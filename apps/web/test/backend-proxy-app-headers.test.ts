@@ -55,6 +55,17 @@ describe("[TC-PDMCP-062] the web proxy carries what MCP and resumable transfers 
     expect(sent?.get("x-pdmux-caller-origin")).toBe("http://box.lan:5001");
   });
 
+  it("[TC-PDAUTO-652] forwards every header a webhook may be signed in, as it came", async () => {
+    let sent: Headers | undefined;
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent = new Headers(init?.headers);
+      return new Response(null, { status: 202 });
+    });
+    const signed = { "x-pdmux-signature": "sha256=aa", "x-hub-signature-256": "sha256=bb", "x-hub-signature": "sha256=cc" };
+    await proxyApi(event(new Request("https://dash.example.com/api/workflows/hooks/token", { method: "POST", body: "{}", headers: signed })));
+    for (const [name, value] of Object.entries(signed)) expect(sent?.get(name), name).toBe(value);
+  });
+
   it("relays the app's response headers", async () => {
     vi.stubGlobal("fetch", async () =>
       new Response("{}", {

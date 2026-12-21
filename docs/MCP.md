@@ -734,7 +734,9 @@ connection also takes `deployment` (`cloud` or `datacenter`) and, behind Atlassi
 `siteUrl`; the tracker kinds need every method their issue steps use
 (`CONNECTION_METHODS_TRACKER`). An update that moves a connection off `jira` drops the Jira
 settings with it. `http_connections_list` reports each connection's kind, so a model building
-an `issue.find`, `issue.get` or `issue.update` step can pick a tracker connection by name. An `issue.get` with a `save` block and a `session` writes the issue and, if asked, its attachments to that session's host ([WORKFLOWS.md](WORKFLOWS.md) §3.4); the workflow tools describe its settings, its output and the authority it needs.
+an `issue.find`, `issue.get` or `issue.update` step can pick a tracker connection by name. An `issue.get` with a `save` block and a `session` writes the issue and, if asked, its attachments to that session's host ([WORKFLOWS.md](WORKFLOWS.md) §3.4); the workflow tools describe its settings, its output and the authority it needs. They also say how
+`issue.find` asks whose an issue's last comment is (`lastCommentBy`, `quietMinutes`), and that the
+labels and the status of `issue.update` are templates while the labels of `issue.find` are not.
 
 **`mcpEnabled` cannot be turned off from here** (`MCP_FLAG_LOCKED`). A key that turns MCP off
 loses the surface it would need to turn it back on, and so does every other key. A person

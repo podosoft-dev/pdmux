@@ -1021,6 +1021,19 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     }
   });
 
+  it("[TC-PDAUTO-650] [TC-PDAUTO-651] tells the model how issue.find asks about the last comment, and what issue.update fills in", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const text = JSON.stringify(tools.find((tool) => tool.name === name));
+      expect(text).toMatch(/issue\.find \([^)]*withoutLabels[^)]*neither of them templates[^)]*lastCommentBy others or connection[^)]*ISSUE_ACCOUNT_UNKNOWN[^)]*quietMinutes 1 to 1440/);
+      expect(text).toMatch(/recentMinutes excludes lastCommentBy and quietMinutes/);
+      expect(text).toMatch(/comments \[id, author, authorId, byApp, byConnection, createdAt, body, bodyTruncated\], lastComment/);
+      expect(text).toMatch(/addLabels and removeLabels, each label a template/);
+      expect(text).toMatch(/comes out empty or is not one the tracker takes fails the step and nothing is sent/);
+    }
+  });
+
   it("[TC-PDFLOW-963] tells the model to end a CLI with agent.stop, and when that step does not succeed", async () => {
     const { client } = await connectFleet("operate");
     const tools = (await client.listTools()).tools;

@@ -39,6 +39,10 @@ export function issueFindProblems(config: Record<string, unknown>, stored = fals
 	if (Array.isArray(config.withoutLabels) && config.withoutLabels.some((label) => String(label).includes('{{'))) {
 		problems.push({ field: 'withoutLabels', code: 'ISSUE_LABEL_NOT_TEMPLATE', message: 'withoutLabels is not a template: write the label itself' });
 	}
+	// Such a label is searched for as it is written, so nothing matches it. ⚠ One saved before this was looked at loads and searches as it did.
+	if (!stored && Array.isArray(config.labels) && config.labels.some((label) => String(label).includes('{{'))) {
+		problems.push({ field: 'labels', code: 'ISSUE_LABEL_NOT_TEMPLATE', message: 'labels of issue.find is not a template: write the label itself' });
+	}
 	const contradicted = askedAndLeftOut(config.labels, config.withoutLabels);
 	if (contradicted !== undefined) {
 		problems.push({ field: 'withoutLabels', code: 'ISSUE_LABELS_CONTRADICT', message: `${contradicted} is in labels too, so no issue can match: leave it out of one of them` });

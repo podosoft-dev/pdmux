@@ -42,7 +42,7 @@ describe('[TC-PDAUTO-171] every setting that holds a template says what a missin
 		// Its facts say "not given" themselves (`approval-facts.ts`).
 		'approval.facts',
 		'claim.check.repo', 'claim.release.repo', 'claim.set.repo', 'condition.left', 'condition.right', 'host.exec.args', 'host.exec.cwd', 'host.exec.outcomes', 'http.request.body', 'http.request.path',
-		'issue.get.issue', 'issue.get.save', 'issue.update.issue', 'notify.key',
+		'issue.get.issue', 'issue.get.save', 'issue.update.addLabels', 'issue.update.issue', 'issue.update.removeLabels', 'issue.update.status', 'notify.key',
 	];
 	const HOLDS = new Set(['template', 'templates', 'json', 'localized', 'save', 'execOutcomes', 'questions', 'facts']);
 

@@ -123,7 +123,7 @@ whether a laptop should act on hosts unattended is a decision of its own.
   | `host.exec` `args` | an argument it fills only a part of: `rm -rf work/{{ inputs.x }}` does not become `rm -rf work/`. An argument that is the input alone is passed as an empty argument |
   | a line starting with `!` in `agent.prompt`, `agent.answer`, `agent.task` | the same, because a coding CLI takes it as a command |
   | `cwd` of `host.exec`, `agent.start`, `agent.judge` | in whole or in part |
-  | `http.request` `path`, the `issue` of `issue.get` and `issue.update`, `issue.get` `save.folder`, the `repo` of a claim step | in whole or in part |
+  | `http.request` `path`, the `issue` of `issue.get` and `issue.update`, `addLabels`, `removeLabels` and `status` of `issue.update`, `issue.get` `save.folder`, the `repo` of a claim step | in whole or in part |
   | the values an outcome sets (`outcomes[].set`) | in whole or in part, because a later step puts them in its own command |
 
   Text for a person or a model (a prompt, a message, a comment, a condition, a request's body) takes the empty text.
@@ -287,8 +287,8 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
-| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`, and none of `withoutLabels`; with `fromMembers`, only one a member of the GitHub organization opened (§3.4); with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10) |
-| `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `hostId` or a `session`, the issue and its files written to that host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `assignee`, `commentCount`, `comments` (`id`, `author`, `createdAt`, `body`, `bodyTruncated`), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
+| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`, and none of `withoutLabels`; with `fromMembers`, only one a member of the GitHub organization opened (§3.4); with `lastCommentBy` or `quietMinutes`, only one whose last comment is somebody else's, or that old (§3.4); with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, `lastComment` and `connectionAccount` when it asked about the last comment (§3.4), and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10) |
+| `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `hostId` or a `session`, the issue and its files written to that host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `authorId`, `assignee`, `assigneeId`, `connectionAccount`, `commentCount`, `comments` (`id`, `author`, `authorId`, `byApp`, `byConnection`, `createdAt`, `body`, `bodyTruncated`), `lastComment` (§3.4), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 | `claim.set` | says what the run's session works on: `repo`, `issue`, `branch`, `paths`, `stage` (§3.11); branch `overlap` or `clear`, and the claim is set either way | `claimId`, the claim's fields, `created`, `changed`, `adopted`, `overlaps` (at most 10), `overlapCount` |
 | `claim.check` | compares `paths` in `repo`, or the session's own claims, with the organization's other claims; sets nothing (§3.11) | `repo`, `claims` (the session's, when no `repo`), `overlaps`, `overlapCount` |
@@ -536,6 +536,27 @@ against either tracker by changing only the connection.
   branch is `none` and the output says that there may be more:
   `skipped: { total: 0, …, boundReached: true, filtered: 90 }`. The run's page says it in a sentence.
   Narrow the search with `labels` or `author`, or take the newest first.
+- **Whose the last comment is, and how old (`lastCommentBy`, `quietMinutes`).** For work that goes on
+  when somebody answers. `lastCommentBy: others` finds only an issue whose last comment is not the
+  connection's own, `connection` only one whose last comment is. `quietMinutes` (1 to 1440) finds
+  only an issue whose last comment is at least that old, so a person who is still writing is not cut
+  short. Both may be set, and hold with `peek` and `skip` too.
+  - The last comment is the newest one that is not an app's, looked for among the newest ten. A
+    comment of the connection's own account counts even when that account is an app. An issue without
+    such a comment is found by neither condition.
+  - The output then has `lastComment` (`id`, `author`, `authorId`, `byApp`, `byConnection`,
+    `createdAt`; not its text, which `issue.get` reads) and `connectionAccount`.
+  - `lastCommentBy` needs to know which account the connection is (GitHub's `/user`, Jira's
+    `/myself`). When the tracker does not say, the step fails with `ISSUE_ACCOUNT_UNKNOWN` before it
+    looks for anything: a comment nobody can place is not counted as somebody else's.
+  - No tracker can be asked for this, so the comments of each issue that nothing else leaves out are
+    read: one request on Jira, one or two on GitHub, and 30 in one search. When the next issue could
+    need more than is left, the search stops there; with nothing found the output says that there may
+    be more (`skipped.boundReached`, with `filtered` for how many the conditions left out). What was
+    read is kept in the server's memory while the issue's `updatedAt` and, on GitHub, its comment
+    count stay the same, so the next search gets further. Put cheap conditions such as `labels`
+    beside these.
+  - They exclude `recentMinutes` (`FIELD_INVALID`), which reads no comments.
 - **Looking without taking (`peek`).** A find makes the issue it finds the run's subject (§3.10), so
   other runs pass it over. With `peek: true` it only looks: the branch and the output are the same,
   but the issue does not become the run's, nothing holds it, and a run that only looked stays a
@@ -562,7 +583,7 @@ against either tracker by changing only the connection.
   ```
 - **Reading an issue in full (`issue.get`).** `issue.find` passes only the description, cut at 8,000
   characters; `issue.get` reads up to 32,000. `issue.get` also reads the latest `comments` (default 10, at most 50; 0 reads none),
-  oldest first, each with its `author` (a GitHub login, or a Jira display name), `createdAt` and
+  oldest first, each with its `author` (a GitHub login, or a Jira display name), whose it is, `createdAt` and
   `body`, and with `attachments: true` the list of attached files. It fails with `ISSUE_NOT_FOUND`
   for an issue the credentials cannot see. **Caps, all applied by the server and reported in the
   output:** the description at 32,000 characters (`bodyTruncated`), a comment at 8,000
@@ -574,6 +595,22 @@ against either tracker by changing only the connection.
   at most 4,084 bytes once filled in, so pass on a field, not the whole description. Comments are
   asked of the tracker 20 at a time, so one answer stays well under the 2 MiB a tracker step reads;
   an answer over that fails the step with `ISSUE_TRACKER_ANSWER_TOO_LARGE`. A Jira Cloud description or comment is flattened to plain text.
+- **Whose a comment is.** A name is what a person reads; a step compares accounts. `authorId` is the
+  GitHub login, the Jira Cloud account id or the Data Center user name, on each comment and, with
+  `assigneeId`, on the issue. `byApp` is true for an app's comment (GitHub's `Bot`, Jira Cloud's
+  `app`; Data Center does not say, so it is always false there). `connectionAccount` is the account
+  the connection signs in as, asked once in ten minutes, and `byConnection` says whether the comment
+  is that account's. When the tracker does not say which account it is, as for a GitHub App's
+  installation token or a Jira token without the right to read it, the step still succeeds with
+  `connectionAccount` and `byConnection` null: that means not known, not "somebody else".
+  `lastComment` is the newest comment that is not an app's, as `lastCommentBy` above takes it,
+  without its text. It is null when there is none and left out with `comments: 0`. A template may
+  name it whole and gets an empty text for null. A part of it, as in
+  `{{ nodes.get.output.lastComment.id }}`, is a missing value when there is no comment, and is treated
+  as one (§2): a text for a person shows a dash, and any other setting fails with
+  `TEMPLATE_MISSING`. ⚠ A comment is a stranger's text. It is put into a later step as it is and
+  never read as a template again; whoever reads a shared run sees the names and the texts as before
+  and none of the accounts.
 - **Saving the issue to a host (`issue.get` with `save`).** `save` writes the issue to the host it names
   (`hostId`, which takes no session) or to the host of a session (`session`, a `session.pick` node, named as
   `host.exec` names its own). Both together are refused when the workflow is saved, and so is a `hostId` without
@@ -695,6 +732,15 @@ against either tracker by changing only the connection.
   an issue without an assignee fails the step with `ISSUE_ASSIGNEE_REFUSED`. `null` is not a value
   for it: to leave the assignee alone, leave the field out.
   `ISSUE_ASSIGNEE_INVALID` is an identifier the server would not send.
+- **Templates in an update.** Each label of `addLabels` and `removeLabels`, and `status`, is a template.
+  `"status": "{{ nodes.find.output.state }}"` puts an issue back to where a find met it. What it comes
+  to is held to the rule of a value written in the definition: a label is 1 to 100 characters on one
+  line without a comma, a quote or a backslash and, on Jira, without a space; a status is one line of
+  up to 100. A value that is empty, or has an empty part, is refused as well. The step then fails with
+  `ISSUE_LABEL_INVALID`, `ISSUE_STATUS_INVALID` or `ISSUE_LABEL_CONFLICT` and nothing is sent, its
+  comment included. The labels of `issue.find` are not templates: one with `{{` is refused when the
+  workflow is saved (`ISSUE_LABEL_NOT_TEMPLATE`). A workflow saved before this still loads and runs;
+  there, braces that are no template fail the step that fills them in.
 - **Order of an update.** Labels, then the assignee, then the status, then the comment, because the
   comment is the only change that is not safe to repeat. An update that changes nothing is refused when the
   workflow is saved (`ISSUE_UPDATE_EMPTY`), and so is a label both added and removed
@@ -730,8 +776,8 @@ the issue closed (or moved to Done) with a comment, or comments that it is block
 block (§3.10) passes over an issue an open run of **any** workflow is about (`held: any`), so two
 queues on one repository never take one issue, and one it tried lately: an issue still open when
 its run ends (blocked, or skipped at the question) comes back 30 minutes later, up to three runs.
-`issue.find` can only require labels, not leave one out, so no label keeps an issue out of the
-queue; a blocked label only records it.
+The queue does not leave any label out by itself. To keep an issue out of it while a label is on it,
+such as the one that marks it as blocked, name that label in `withoutLabels` of its `issue.find`.
 
 The three issue templates ask before they are made, in the new-workflow dialog: the connection
 (one of that tracker's saved connections, to be chosen when there is one or more; with none, or
@@ -4146,8 +4192,10 @@ A delivery:
 
 - is refused with 404 for an unknown token, 403 while workflows are off, 409 for a disabled
   workflow, 401 for a missing or wrong signature, and 413 above 64 KiB;
-- is signed as `sha256=<hex HMAC-SHA256 of the body>` in `X-Pdmux-Signature` or
-  `X-Hub-Signature-256`;
+- is signed as `sha256=<hex HMAC-SHA256 of the body>` in `X-Pdmux-Signature`,
+  `X-Hub-Signature-256` (GitHub, Gitea) or `X-Hub-Signature` (Jira, when the webhook has a secret).
+  The first of these that is there decides, in this order, and the others are not looked at. SHA-1 is
+  refused;
 - is deduplicated by `X-Pdmux-Delivery`, `X-GitHub-Delivery`, `X-Gitea-Delivery`,
   `X-Gitlab-Event-UUID` or `Idempotency-Key`: a redelivery answers with the first run;
 - is answered at once with **202** `{ runId, status, duplicate }`. The run starts from the queue.

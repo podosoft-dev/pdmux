@@ -26,11 +26,12 @@ import {
 	ISSUE_SAVE_LIMITS,
 	ISSUE_LABEL_LIMITS,
 	ISSUE_LABEL_PATTERN,
+	ISSUE_LABEL_TEMPLATE_PATTERN,
 	ISSUE_PROJECT_PATTERN,
 	ISSUE_SKIP_HELD,
 	ISSUE_RECENT_MINUTES,
 	ISSUE_SKIP_LIMITS,
-	ISSUE_STATUS_PATTERN,
+	ISSUE_STATUS_TEMPLATE_PATTERN,
 } from './issue-tracker.js';
 import { issueFindProblems } from './issue-find.js';
 import { ISSUE_SKIP_CHECKED_KEYS, issueSkipProblems } from './issue-skip.js';
@@ -241,6 +242,11 @@ export interface WorkflowField {
 	valueMax?: number;
 	values?: readonly string[];
 	pattern?: RegExp;
+	/**
+	 * A template that was plain text once. ⚠ A stored definition may hold `{{` there that is no template, or names a step that is
+	 * not there: it still loads, and the step that fills it in says what is wrong.
+	 */
+	plainBefore?: true;
 }
 
 export interface WorkflowNodeSpec {
@@ -810,8 +816,9 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			connection: { kind: 'string', required: true, maxLength: 48, pattern: CONNECTION_NAME_PATTERN },
 			/** The key `issue.find` gave: `owner/repo#123` or `ABC-123`. */
 			issue: { kind: 'template', required: true, maxLength: 300 },
-			addLabels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
-			removeLabels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
+			/** Each a template; what it comes to is held to the rule of a label before anything is sent. */
+			addLabels: { kind: 'templates', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_TEMPLATE_PATTERN, plainBefore: true },
+			removeLabels: { kind: 'templates', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_TEMPLATE_PATTERN, plainBefore: true },
 			/**
 			 * Who the issue is assigned to, replacing the assignee: a GitHub login, a Jira Cloud
 			 * account id or a Data Center user name, or `@me` for the connection's own account.
@@ -819,7 +826,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			 */
 			assignee: { kind: 'string', maxLength: 128, pattern: ISSUE_ASSIGNEE_PATTERN },
 			/** GitHub: `open`, `closed` or `closed:not_planned`. Jira: a transition's name or the status it leads to. */
-			status: { kind: 'string', maxLength: 100, pattern: ISSUE_STATUS_PATTERN },
+			status: { kind: 'template', maxLength: 300, valueMax: 100, pattern: ISSUE_STATUS_TEMPLATE_PATTERN, plainBefore: true },
 			/** Markdown for GitHub; for Jira, paragraphs and ``` blocks become the tracker's own. */
 			comment: { kind: 'template', maxLength: ISSUE_COMMENT_MAX },
 		},
@@ -1280,6 +1287,11 @@ function checkTemplate(text: string, path: string, issues: Issues, at: { nodeId?
 	if (!parsed.ok) issues.add(path, 'TEMPLATE_SYNTAX', parsed.message, at);
 }
 
+/** Whether a setting's templates are not looked at here: it was plain text when the definition may have been saved (`plainBefore`). */
+function loadsAsPlain(field: WorkflowField, issues: Issues): boolean {
+	return issues.stored && field.plainBefore === true;
+}
+
 function parseField(
 	name: string,
 	field: WorkflowField,
@@ -1305,7 +1317,7 @@ function parseField(
 				return;
 			}
 			if (field.pattern && !field.pattern.test(value)) issues.add(fieldPath, 'FIELD_INVALID', `${name} has characters it may not contain`, at);
-			if (field.kind === 'template') checkTemplate(value, fieldPath, issues, at);
+			if (field.kind === 'template' && !loadsAsPlain(field, issues)) checkTemplate(value, fieldPath, issues, at);
 			return;
 		case 'number':
 			if (!wholeNumber(value, field.min ?? 0, field.max ?? Number.MAX_SAFE_INTEGER)) {
@@ -1331,7 +1343,7 @@ function parseField(
 					issues.add(`${fieldPath}[${index}]`, 'FIELD_INVALID', `${name} holds text items`, at);
 				} else if (field.pattern && !field.pattern.test(item)) {
 					issues.add(`${fieldPath}[${index}]`, 'FIELD_INVALID', `${name} has an item it may not contain`, at);
-				} else if (field.kind === 'templates') {
+				} else if (field.kind === 'templates' && !loadsAsPlain(field, issues)) {
 					checkTemplate(item, `${fieldPath}[${index}]`, issues, at);
 				}
 			});
@@ -2200,7 +2212,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		const ancestors = ancestorsOf(graph, node.id);
 		for (const [name, field] of Object.entries(spec.fields)) {
 			const value = node.config[name];
-			const texts = templateTexts(field, value);
+			const texts = loadsAsPlain(field, issues) ? [] : templateTexts(field, value);
 			for (const text of texts) {
 				const parsed = templatePaths(text);
 				if (!parsed.ok) continue;

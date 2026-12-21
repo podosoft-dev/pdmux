@@ -114,6 +114,12 @@ export const ISSUE_AUTHOR_PATTERN = /^[A-Za-z0-9:_.-]{1,128}$/;
 export const GITHUB_MEMBER_ASSOCIATIONS = ['OWNER', 'MEMBER'] as const;
 /** `issue.update`'s `status`: a name, one line. */
 export const ISSUE_STATUS_PATTERN = /^[^\x00-\x1f\x7f]{1,100}$/;
+/**
+ * A label and a status as `issue.update` writes them: the value itself, or a template that fills it in, which may be longer
+ * than what it comes to. The value is held to the pattern above once it is filled in.
+ */
+export const ISSUE_LABEL_TEMPLATE_PATTERN = /^(?:(?=\S)[^,"\\\x00-\x1f\x7f]{1,100}(?<=\S)|(?=[^\x00-\x1f\x7f]*\{\{)[^\x00-\x1f\x7f]{1,300})$/u;
+export const ISSUE_STATUS_TEMPLATE_PATTERN = /^(?:[^\x00-\x1f\x7f]{1,100}|(?=[^\x00-\x1f\x7f]*\{\{)[^\x00-\x1f\x7f]{1,300})$/u;
 /** The order `issue.find` takes matches in: the oldest first works a queue in the order it was filled. */
 export const ISSUE_FIND_ORDERS = ['oldest', 'newest'] as const;
 export type IssueFindOrder = (typeof ISSUE_FIND_ORDERS)[number];

@@ -35,7 +35,14 @@ import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
 export const WEBHOOK_BODY_MAX = 64 * 1024;
 /** Headers a sender may name its delivery by, first match wins. */
 const DELIVERY_HEADERS = ["x-pdmux-delivery", "x-github-delivery", "x-gitea-delivery", "x-gitlab-event-uuid", "idempotency-key"];
-const SIGNATURE_HEADERS = ["x-pdmux-signature", "x-hub-signature-256"];
+/**
+ * Headers a sender may sign in, as `sha256=<hex>`; the first one that is there decides, whatever the others say.
+ *
+ * ⚠ `x-hub-signature` IS LAST, AND ONLY ITS SHA-256 COUNTS. Jira signs in it (https://developer.atlassian.com/cloud/jira/platform/webhooks/,
+ * read 2026-12-20: `method=signature`, sha256), but GitHub and Gitea send `sha1=…` there beside their `x-hub-signature-256`: read first, it
+ * would refuse every delivery of theirs, and read after a wrong one, it would be a second try.
+ */
+const SIGNATURE_HEADERS = ["x-pdmux-signature", "x-hub-signature-256", "x-hub-signature"];
 
 /** Who is asking, and whether they may change this fleet (a fleet administrator, or a personal fleet's owner). */
 export interface WorkflowActor {

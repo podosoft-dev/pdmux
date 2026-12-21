@@ -30,6 +30,8 @@ export const APP_FORWARDED_REQUEST_HEADERS: readonly string[] = [
   // delivery is refused as unsigned and a retried one starts a second run.
   "x-pdmux-signature",
   "x-hub-signature-256",
+  // Jira's: it signs in this one, with sha256.
+  "x-hub-signature",
   "x-pdmux-delivery",
   "x-github-delivery",
   "x-gitea-delivery",

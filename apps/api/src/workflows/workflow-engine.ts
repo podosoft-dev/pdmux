@@ -176,6 +176,7 @@ import { readPrefer, type Preference } from "./pick-prefer";
 import { chosenHost, choosesHost, HOST_CHOICES_NOTE, hostChoices, keptOffer, offerOf, onlyHost, type Offer } from "./judge-hosts";
 import { lookAtHosts } from "./session-look";
 import { needsInput, onlyLeadsToInput } from "./input-off";
+import { filledChange } from "./issue-change";
 import { CommentedIssues } from "./issue-commented";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
@@ -5550,15 +5551,15 @@ export class WorkflowEngine {
         return { ...kept, saved, skipped: outcome.skipped };
       };
     } else {
-      const issue = await this.fields(run, node, ["issue", "comment"]);
+      const issue = await this.fields(run, node, ["issue", "comment", "addLabels", "removeLabels", "status"]);
       if (!issue.ok) return issue.result;
       key = (fieldOf(issue.rendered, "issue") ?? "").trim();
       const comment = fieldOf(issue.rendered, "comment");
+      const filled = filledChange(issue.rendered);
+      if (!filled.ok) return fail(filled.code, filled.message);
       const change: IssueChange = {
-        addLabels: strings(node.config.addLabels),
-        removeLabels: strings(node.config.removeLabels),
+        ...filled.change,
         assignee: text(node.config.assignee),
-        status: text(node.config.status),
         comment: comment ?? null,
       };
       const target = key;
