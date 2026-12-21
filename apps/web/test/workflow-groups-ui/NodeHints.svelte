@@ -4,9 +4,12 @@
   import NodePanel from "../../src/lib/workflows/components/node-panel.svelte";
   import type { HttpConnectionRow } from "../../src/lib/workflows/connections";
   import { WorkflowEditor } from "../../src/lib/workflows/editor-state.svelte";
+  import { provideSettings } from "#lib/settings/settings-state.svelte.js";
   import type { ScopedHost } from "../../src/lib/workflows/node-form";
   interface Given { definition: WorkflowDefinition; nodeId: string; programs: ProgramCaps[]; connections: HttpConnectionRow[]; hosts: ScopedHost[]; enabledAt: string; turn: number }
   let { definition, nodeId, programs, connections, hosts, enabledAt, turn }: Given = $props();
+  // As the app's shell does: the list of programs leads to their settings.
+  provideSettings();
   // svelte-ignore state_referenced_locally
   const editor = new WorkflowEditor(definition, programs, connections);
   // What the test reads of the draft, and the save it makes, are the editor's own.

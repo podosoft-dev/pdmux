@@ -128,7 +128,7 @@
     </div>
     {#if settings}
       <div class="border-t pt-1">
-        <Button variant="ghost" size="sm" class="w-full justify-start font-normal" onclick={() => { open = false; settings.show("aiPrograms"); }} data-testid="workflow-program-settings">
+        <Button variant="ghost" size="sm" class="w-full justify-start font-normal pointer-coarse:h-11" onclick={() => { open = false; settings.show("aiPrograms"); }} data-testid="workflow-program-settings">
           <SettingsIcon class="size-4" aria-hidden="true" />{copy.programSettings}
         </Button>
       </div>

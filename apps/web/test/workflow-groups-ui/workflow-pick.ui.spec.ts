@@ -201,7 +201,52 @@ test("[TC-PDWEB-548] on a touch screen the program of a pick is as high to press
   await context.close();
 });
 
+/** The open list of programs of a pick, and the box of each part of it. */
+async function programs(page: Page, look: string): Promise<Record<string, { x: number; width: number; height: number; cut: boolean }>> {
+  const panel = await openNode(page, "session.pick", { look, config: { want: "shell", program: "claude", order: "mostRemaining" } });
+  await panel.getByTestId("workflow-field-program").click();
+  const open = page.getByTestId("workflow-program-list");
+  await expect(open.getByTestId("workflow-program-settings")).toBeVisible();
+  // The list grows into its place: a part measured before that is a little smaller than it is.
+  await open.evaluate((list) => Promise.all(list.getAnimations({ subtree: true }).map((one) => one.finished)));
+  expect(await clipped(page, "[data-testid='workflow-program-list']")).toEqual([]);
+  return open.evaluate((list) => Object.fromEntries([["list", list], ...["search", "any", "option", "settings"].flatMap((name) => [...list.querySelectorAll(`[data-testid='workflow-program-${name}']`)].slice(0, 1).map((part) => [name, part] as const))].map(([name, part]) => {
+    const { x, width, height } = (part as Element).getBoundingClientRect();
+    return [name, { x, width, height, cut: (part as Element).scrollWidth > (part as Element).clientWidth + 1 }];
+  })));
+}
+
+for (const width of [320, 390]) {
+  for (const lang of ["en", "ko"] as const) {
+    test(`[TC-PDWEB-557] the way from the list of programs to their settings is a fingertip high on a touch screen, and moves nothing beside it, ${width} ${lang}`, async ({ browser }) => {
+      const boxes = async (touch: boolean) => {
+        const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
+        const page = await context.newPage();
+        const found = await programs(page, `lang=${lang}`);
+        if (touch) await shot(page, `programs-${width}-${lang}`);
+        await context.close();
+        return found;
+      };
+      const [touch, mouse] = [await boxes(true), await boxes(false)];
+      expect(touch.settings!.height).toBe(44);
+      expect(mouse.settings!.height).toBe(28);
+      // Only its height: the parts stand where they stood, as wide as they were, and its words are not cut.
+      for (const name of ["list", "search", "option", "settings"]) expect([name, touch[name]!.x, touch[name]!.width, touch[name]!.cut]).toEqual([name, mouse[name]!.x, mouse[name]!.width, false]);
+      expect(touch.option!.height).toBeGreaterThanOrEqual(44);
+    });
+  }
+}
+
 if (process.env.SHOTS) {
+  for (const [width, look] of [[1440, "lang=en"], [1440, "lang=ko"], [390, "lang=ko&dark"]] as const) {
+    test(`picture of the list of programs ${width} ${look}`, async ({ browser }) => {
+      const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width < 600, isMobile: width < 600 });
+      const page = await context.newPage();
+      await programs(page, look);
+      await shot(page, `programs-${width}-${look.replace("lang=", "").replace("&", "-")}`);
+      await context.close();
+    });
+  }
   for (const size of [SIZES[0], SIZES[2]]) {
     for (const look of ["lang=en", "lang=ko", "lang=en&dark", "lang=ko&dark"]) {
       test(`picture of a pick ${size[0]} ${look}`, async ({ browser }) => {
