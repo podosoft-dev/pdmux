@@ -174,6 +174,21 @@ share the CLI's `CLAUDE_CONFIG_DIR` looks in `~/.claude`. The same holds for the
 | Snapshot file | the snapshot's own `ts` |
 | Running the CLI | when the CLI answered. One answer is served for fifteen minutes and keeps that time |
 
+**The numbers are the account's, as the CLI on that host last heard them.** pdmux does not ask the provider. They change only
+when the CLI gets an answer on that host, so a connected host where nobody uses the CLI keeps its last numbers until the window
+resets. A new agent, a reconnect or a reload of the page brings no new ones.
+
+**What the age means.** From one hour on the hosts table and the host's page say it, "measured 3h ago", and from two hours
+on the value is dimmed. It is old, not wrong: at least that much of the window is used until it resets. Three things to know
+when you read it:
+
+- **It is counted on the server's clock.** Each heartbeat says how far the host's clock is off, and `ts` is moved by that. For up
+  to one heartbeat after the server restarts nobody knows; a value is then as old as it was when the host last reported,
+  by the host's own clock. What it is subtracted from is the browser's time, as for every other age on the dashboard.
+- **Claude's can be older than it says.** The snapshot is dated when the status line was drawn, and an idle session draws the
+  numbers it heard before.
+- **A value whose source gave no time has no age.**
+
 ⚠ **A transcript is as old as the last session.** A weekly window is still open days after the CLI
 last ran, so its numbers go out with the time of days ago, and the screens dim them. They used to
 go out as taken now.
@@ -209,6 +224,33 @@ beside its token, and reading it would be the easy answer. It is the same exposu
 out for the budget itself: the agent would open the file that holds the token to learn one
 word a person can type once. A host with neither label simply has no account, and its usage
 is not grouped with anyone's.
+
+### One account on several hosts
+
+Each host reports what its own CLI last heard, so two hosts with one account can hold different numbers: 82% used on one, and
+63% on another whose CLI has been idle. Where the provider and the account label are the same, every screen and `session.pick`
+use one value for all of them (`accountUsageByHost` in `@pdmux/core`):
+
+1. **Of one window, the most used counts**, with the time that number was measured. Usage only grows until the window resets, so
+   the higher number is the later one, whatever the two times say. Resets up to fifteen minutes apart are one window.
+2. **A window that is open beats one that has reset**, and beats a report that every limit has (`resetAt`).
+3. **Two open windows with different resets are two accounts** under one label: an account has one window of a kind at a time.
+   They are not joined, and each host shows its own. The exception is a window that began after the other was last
+   measured: the provider replaced it early, and the new one counts.
+4. **A limit without a reset time** goes by when it was measured. Against a window known to be open it counts only when it is both
+   later and higher.
+5. A host where the CLI cannot be read, or where only the label is set, shows the account's value. A host that is not connected shows
+   none.
+
+**To join hosts, give them the same account label** in their settings. Without a label, or with another one, a host goes by its
+own numbers.
+
+When the provider lowers the usage in the middle of a window and keeps its reset time, the higher number stays until that reset.
+
+⚠ **The joining is done for a reader, from the hosts that reader may see**: in the browser from its own host list, where a host shared
+through a team stands alone, and in a workflow from the hosts of the run's organization. A value from another host says that it is
+from another, and does not name it. `GET /api/hosts`, the database and the MCP tool `host_usage` keep what each host
+measured itself.
 
 ---
 

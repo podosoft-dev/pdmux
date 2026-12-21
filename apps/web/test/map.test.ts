@@ -243,28 +243,30 @@ describe("[TC-PDUI-104] resources", () => {
       });
     };
 
-    it("[TC-PDWEB-551] is drawn until another host measured the account later, and then that is, on both", () => {
+    it("[TC-PDWEB-551] is drawn until a limit of the account is open on another host, and then that is, on both", () => {
       expect(cards(on("h1", reset(5)), on("h2", spent(1)))).toEqual(["40", "40"]);
-      expect(cards(on("h1", reset(1)), on("h2", spent(5)))).toEqual(["reset", "reset"]);
+      expect(cards(on("h1", reset(1)), on("h2", spent(5)))).toEqual(["40", "40"]);
       expect(cards(on("h1", reset(5)), on("h2", spent(1, { account: "home" })))).toEqual(["reset", "40"]);
-      // The programs that run stay each host's own, and so do two measurements.
+      // The programs that run stay each host's own.
       const usage = usageByHost([on("h1", reset(5)), on("h2", spent(1))], NOW);
       expect([usage.get("h1")?.[0]?.processes, usage.get("h2")?.[0]?.processes]).toEqual([0, 1]);
-      expect(cards(on("h1", spent(5)), on("h2", spent(1, { windows: [{ key: "weekly", remainingPct: 30, usedPct: 70 }] })))).toEqual(["40", "30"]);
     });
 
-    it("[TC-PDWEB-551] is not said of a host that is away, of one that could not read the limits, or before it happened", () => {
+    it("[TC-PDWEB-551] is not said of a host that is away, of an account whose limits nobody could read, or before it happened", () => {
       const unread = { provider: "codex", account: "work", processes: 1, ts: SEC, windows: [] };
-      expect(cards(on("h1", reset(1), { online: false }), on("h2", unread), on("h3", reset(1)))).toEqual(["?", "?", "reset"]);
+      expect(cards(on("h1", reset(1), { online: false }), on("h2", unread))).toEqual(["?", "?"]);
+      // Another host of the account could: it is the account's then.
+      expect(cards(on("h2", unread), on("h3", reset(1)))).toEqual(["reset", "reset"]);
       expect(cards(on("h1", reset(5)), on("h2", spent(1), { online: false }))).toEqual(["reset", "?"]);
       expect(cards(on("h1", reset(1, { resetAt: SEC + 60 })))).toEqual(["?"]);
-      expect(cards(on("h1", reset(1, { resetAt: SEC + 60 })), on("h2", spent(5)))).toEqual(["?", "40"]);
+      expect(cards(on("h1", reset(1, { resetAt: SEC + 60 })), on("h2", spent(5)))).toEqual(["40", "40"]);
     });
 
     it("[TC-PDWEB-551] compares the measurements by one clock, and takes one without a time for the oldest", () => {
-      // An hour ahead, h1 says it measured half an hour ago; it was an hour and a half.
-      expect(cards(on("h1", reset(0.5), { clockBehindMs: -3_600_000 }), on("h2", spent(1)))).toEqual(["40", "40"]);
-      expect(cards(on("h1", reset(1.5), { clockBehindMs: 3_600_000 }), on("h2", spent(1)))).toEqual(["reset", "reset"]);
+      // An hour ahead, h1 says it measured half an hour ago; it was an hour and a half. Without a reset only the times tell.
+      const undated = (hoursAgo: number) => spent(hoursAgo, { windows: [{ key: "weekly", remainingPct: 40, usedPct: 60 }] });
+      expect(cards(on("h1", reset(0.5), { clockBehindMs: -3_600_000 }), on("h2", undated(1)))).toEqual(["40", "40"]);
+      expect(cards(on("h1", reset(1.5), { clockBehindMs: 3_600_000 }), on("h2", undated(1)))).toEqual(["reset", "reset"]);
       expect(cards(on("h1", reset(0, { ts: null })), on("h2", spent(9)))).toEqual(["40", "40"]);
       expect(cards(on("h1", reset(0, { ts: null })))).toEqual(["reset"]);
     });
@@ -272,6 +274,34 @@ describe("[TC-PDUI-104] resources", () => {
     it("[TC-PDWEB-551] does not take a team's account for one of mine with the same name", () => {
       const team = { sharing: { origin: "team", share: { teamId: "t1", teamName: "Platform", level: "view" } } };
       expect(cards(on("h1", reset(5)), on("h2", spent(1), team), on("h3", reset(5), team))).toEqual(["reset", "40", "reset"]);
+    });
+  });
+
+  describe("[TC-PDAUTO-680] an account's value is joined for the reader, from the hosts in their own list", () => {
+    const NOW = Date.parse("2026-12-20T09:46:00Z");
+    const SEC = NOW / 1000;
+    const used = (id: string, usedPct: number, minutesAgo: number, over: object = {}) =>
+      host({ id, online: true, usage: [{ provider: "claude", account: "work", processes: 1, ts: SEC - minutesAgo * 60, windows: [{ key: "weekly", usedPct, remainingPct: 100 - usedPct, resetsAt: SEC + 86_400 }] }], ...over } as unknown as Partial<HostView>);
+    const shows = (...hosts: HostView[]) => {
+      const usage = usageByHost(hosts, NOW);
+      return Object.fromEntries(hosts.map((one) => {
+        const window = agentRowsFor(one, usage.get(one.id), ["claude"], NOW)[0]!.windows[0];
+        return [one.id, window ? [window.usedPct, Math.round(window.age.ageMs / 60_000), window.elsewhere] : null];
+      }));
+    };
+    const sharing = (origin: string) => ({ sharing: origin === "team" ? { origin, share: { teamId: "t1", teamName: "Platform", level: "view" } } : { origin } });
+
+    it("[TC-PDAUTO-680] one account shows one value and when it was measured, on every host", () => {
+      expect(shows(used("h1", 82, 27), used("h2", 63, 0))).toEqual({ h1: [82, 27, false], h2: [82, 27, true] });
+    });
+
+    it("[TC-PDAUTO-680] who does not see the other host is not told its value, nor that there is one", () => {
+      expect(shows(used("h2", 63, 0))).toEqual({ h2: [63, 0, false] });
+    });
+
+    it("[TC-PDAUTO-680] hosts of my own, of my organization and of a team do not tell each other", () => {
+      const list = [used("mine", 10, 0, sharing("personal")), used("org", 20, 0, sharing("organization")), used("org2", 25, 5, sharing("organization")), used("team1", 30, 0, sharing("team")), used("team2", 40, 0, sharing("team"))];
+      expect(shows(...list)).toEqual({ mine: [10, 0, false], org: [25, 5, true], org2: [25, 5, false], team1: [30, 0, false], team2: [40, 0, false] });
     });
   });
 

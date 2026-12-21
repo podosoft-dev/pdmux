@@ -23,6 +23,9 @@ const vm: HostVmView = {
 /**
  * `?usage`: what the hosts report of their AI CLIs. One has an account whose limits have all reset two days ago, one that was
  * measured and one whose limits nobody could read; the others have one of each.
+ *
+ * `?usage=old`: values of several ages. `build-01` and `laptop-lee` have one Claude account: the first has just sent the number an
+ * idle session heard long ago, the second measured the week three hours ago. The clock of `lab-02` is three hours behind.
  */
 const SEC = NOW / 1000;
 const HOUR = 3600;
@@ -30,6 +33,11 @@ const told = query.has("usage");
 const reset = { provider: "codex", processes: 0, ts: SEC - 80 * HOUR, windows: [], resetAt: SEC - 50 * HOUR };
 const measured = { provider: "gemini", processes: 2, ts: SEC - 60, windows: [{ key: "session", usedPct: 12, remainingPct: 88, resetsAt: SEC + HOUR }, { key: "weekly", usedPct: 60, remainingPct: 40, resetsAt: SEC + 90 * HOUR }] };
 const unread = { provider: "claude", processes: 1, ts: SEC, windows: [] };
+const old = query.get("usage") === "old";
+const row = (provider: string, ago: number, windows: Record<string, number>, account?: string): object => ({
+  provider, processes: 1, ts: SEC - ago, ...(account ? { account } : {}),
+  windows: Object.entries(windows).map(([key, usedPct]) => ({ key, usedPct, remainingPct: 100 - usedPct, resetsAt: SEC + (key === "session" ? 2 : 40) * HOUR })),
+});
 export const PROVIDERS = told ? ["claude", "codex", "gemini"] : [];
 
 /** What `GET /hosts` answers for one connected host with sessions, ports and a machine behind it. */
@@ -57,7 +65,7 @@ export const host = {
     { name: "checkout-api", backend: "tmux", tmuxId: "$3", attached: 1 },
     { name: "fix-42-coupon", backend: "tmux", tmuxId: "$5", attached: 0 },
   ],
-  usage: told ? [unread, reset, measured] : [],
+  usage: old ? [row("claude", 0, { session: 20, weekly: 63 }, "work"), row("codex", 74 * HOUR, { weekly: 60 }), row("gemini", 65 * 60, { session: 12, weekly: 60 })] : told ? [unread, reset, measured] : [],
   diagnostics: [{ code: "git.root_missing", message: "Configured git root is missing or not a checkout: /srv/old/very/long/path/that/no/longer/exists" }],
   services: [],
   gitRootCount: 2,
@@ -70,8 +78,15 @@ export const host = {
   vm,
 } as unknown as HostView & { vm: HostVmView };
 
-const beside = (label: string, usage: object[]): HostView => ({ ...host, id: label, label, vm: null, usage }) as unknown as HostView;
-export const hosts: HostView[] = told ? [host, beside("laptop-lee", [reset]), beside("lab-02", [unread])] : [host];
+const beside = (label: string, usage: object[], over: object = {}): HostView => ({ ...host, id: label, label, vm: null, usage, ...over }) as unknown as HostView;
+export const hosts: HostView[] = old
+  ? [
+      host,
+      beside("laptop-lee", [row("claude", 3 * HOUR, { weekly: 82 }, "Work")]),
+      beside("archive-box", [row("codex", 74 * HOUR, { weekly: 97 })]),
+      beside("lab-02", [row("claude", 3 * HOUR + 60, { weekly: 45 }, "home")], { clockBehindMs: 3 * HOUR * 1000 }),
+    ]
+  : told ? [host, beside("laptop-lee", [reset]), beside("lab-02", [unread])] : [host];
 
 /** The shell these pages read, with no server behind it. */
 const shell = {

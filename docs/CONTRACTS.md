@@ -208,9 +208,9 @@ the tooltip shows the same number the provider's own UI does.
     ran, from an older agent, and when the source reported only a short window (half a day or
     less), because it may have left the weekly one out. It also ends 30 days after that reset: a
     source silent for that long no longer speaks for the account.
-  - ⚠ **It is as old as `ts`.** Another host may have spent from the account since, so a row of the
-    same account with a later `ts` wins. `ts` is never after `resetAt`; it is `null` when the
-    source did not say when it measured.
+  - ⚠ **It is as old as `ts`.** Another host may have spent from the account since, so a limit of the
+    same account that is still open wins ([`USAGE-COLLECTION.md`](USAGE-COLLECTION.md), "One account on
+    several hosts"). `ts` is never after `resetAt`; it is `null` when the source did not say when it measured.
   - ⚠ **It is the provider's time.** An agent whose clock runs ahead sends it early, so hold it
     against the reader's own clock: a time still ahead means "not yet".
   - An older server strips the field and reads the row as one with no budget, so nothing is

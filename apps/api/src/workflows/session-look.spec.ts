@@ -196,6 +196,15 @@ describe("[TC-PDAUTO-609] a look says whether the first host is plainly the one"
     expect(said.output.count).toBe(views.length);
   });
 
+  it("[TC-PDAUTO-680] every host of an account is shown to a script and a judge with the account's value, and the close one is found by it", () => {
+    const resets = { weekly: 48 * 60 * MINUTE };
+    const measured = view("a", { usage: [reported(NOW, { weekly: 18 }, { account: "work", ago: 27 * MINUTE, resets })] });
+    const redrawn = view("b", { usage: [reported(NOW, { weekly: 37 }, { account: "work", resets })] });
+    const { output } = lookWith({}, [measured, redrawn, view("c", left(20, "home"))]);
+    expect(output.hosts.map(({ hostId, usage }) => [hostId, usage?.remainingPct, usage?.measuredAt === new Date(NOW - 27 * MINUTE).toISOString()])).toEqual([["a", 18, true], ["b", 18, true], ["c", 20, false]]);
+    expect(output.unclear).toEqual(["close"]);
+  });
+
   it("[TC-PDAUTO-609] a pick that names no program knows of no usage", () => {
     expect(lookWith({}, [view("a", left(90)), view("b", left(20))], null).output.unclear).toEqual(["unknown"]);
   });

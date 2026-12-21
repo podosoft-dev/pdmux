@@ -2880,16 +2880,17 @@ and it is **offered**. An idle CLI whose subagents still work is not free (§3.6
 **What the accounts have left** (`order: "mostRemaining"`). Hosts are compared by the tightest limit of the account `program`
 uses there: an account with 90% of its session and 20% of its week left counts as 20.
 
-- **One account on several hosts is judged once**, by its latest measure. It is one account where the provider and the label
+- **One account on several hosts is judged once**, by the value the host pages show for it too: of one window, the most used
+  ([`USAGE-COLLECTION.md`](USAGE-COLLECTION.md), "One account on several hosts"). It is one account where the provider and the label
   are the same, the label being the one the usage report names or the one a person gave the host. The measure may come from a host
-  the step may not use; that host is not named. Times are compared on the server's clock. Hosts whose account nobody named go by
+  the step may not use; that host is not named. Times are on the server's clock. Hosts whose account nobody named go by
   their own measure, each.
 - **An old measure counts as it is** and says so (`stale`, after 2 hours, when the host card dims it too). A CLI's
   numbers are only taken anew while it works. Put behind the others for its age, an account that rested, often the one with the
   most left, would never be taken and would stay old.
 - A limit whose reset has passed counts as whole again. An account whose limits have all reset counts as 100, also after
-  its CLI stopped: its host then sends when the last of them reset ([`CONTRACTS.md`](CONTRACTS.md), "Usage windows"). That is as old as
-  its measure, so a later one from another host wins, and a reset that is still to come by the server's clock does not count yet.
+  its CLI stopped: its host then sends when the last of them reset ([`CONTRACTS.md`](CONTRACTS.md), "Usage windows"). A limit
+  of it that is still open on another host wins, and a reset that is still to come by the server's clock does not count yet.
 - **A host nobody has a measure for** comes after every account with something left and before one that is used up. That is also
   a host whose report names no limit and no such reset: the agent sends the same when the CLI runs and its numbers cannot be read.
 - It only sorts. An account at 0% is still taken when nothing else is free, and hosts with as much left keep the order of `listed`.

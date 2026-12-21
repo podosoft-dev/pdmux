@@ -30,7 +30,7 @@
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { providerLabel } from "@pdmux/core";
-  import { usageResetText } from "@pdmux/ui";
+  import { usageAgeText, usageElsewhereText, usageResetText } from "@pdmux/ui";
   import { toast } from "svelte-sonner";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
   import PageHeader from "#lib/components/page-header.svelte";
@@ -405,6 +405,7 @@
       {@const where = standing(host)}
       {@const live = rowById.get(host.id)}
       {@const usage = live ? topUsage(live.agents) : null}
+      {@const measured = usage?.age ? usageAgeText(usage.age, uiTranslate(i18n.t)) : ""}
       {@const note = removalNote(host.lastSeenAt, staleRetentionDays, Date.now())}
       {@const address = [hostAddress(host), host.os].filter(Boolean).join(" · ")}
       {@const marked = editing === host.id ? "bg-state-selected" : ""}
@@ -477,9 +478,14 @@
       </Table.Cell>
       {#if !docked}
         <Table.Cell class="{NARROW_HIDDEN} {marked}">
-          {#if usage}<StatusChip kind={loadKind(usage.usedPct)}>{providerLabel(usage.provider)} {Math.round(usage.usedPct)}%</StatusChip>{/if}
+          {#if usage}
+            <!-- An old value keeps its colour: at least so much is used until the limit resets. -->
+            <StatusChip kind={loadKind(usage.usedPct)} class={usage.age?.stale ? "opacity-60" : undefined}>{providerLabel(usage.provider)} {Math.round(usage.usedPct)}%</StatusChip>
+            {#if usage.elsewhere}<span class="sr-only">{usageElsewhereText(uiTranslate(i18n.t))}</span>{/if}
+          {/if}
           <!-- Under the chip, not in it: in one line the table no longer fitted beside the shell's columns at 1200px. -->
           {#if usage?.reset}<span class="text-muted-foreground text-2xs block" data-testid={`host-usage-reset-${host.label}`}>{usageResetText(usage.reset, uiTranslate(i18n.t))}</span>{/if}
+          {#if measured}<span class="text-muted-foreground text-2xs block" data-testid={`host-usage-age-${host.label}`}>{measured}</span>{/if}
         </Table.Cell>
         <Table.Cell class="text-right tabular-nums {NARROW_HIDDEN} {marked}">{where === "connected" ? (host.sessions?.length ?? 0) : ""}</Table.Cell>
       {/if}

@@ -231,7 +231,10 @@ export interface AgentBudget {
   provider: string;
   /** Processes of that CLI running on the host at the last report. */
   processes: number;
-  /** When the agent read these numbers, ISO 8601. */
+  /**
+   * When these numbers were measured, by the host's clock, ISO 8601; not when the host sent them. Claude Code's are dated when
+   * it drew its status line, which an idle session does again with the numbers it heard before.
+   */
   reportedAt: string | null;
   windows: AgentBudgetWindow[];
   /**

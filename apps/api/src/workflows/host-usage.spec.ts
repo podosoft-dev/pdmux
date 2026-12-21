@@ -104,29 +104,53 @@ describe("[TC-PDAUTO-602] mostRemaining takes the host whose account has the mos
 });
 
 describe("[TC-PDAUTO-603] one account on several hosts is judged once", () => {
-  it("[TC-PDAUTO-603] by its latest measure, wherever that was taken", () => {
+  it("[TC-PDAUTO-603] [TC-PDAUTO-680] by the account's value, the most used of the window, wherever that was measured", () => {
     const older = view("h1", [reported(NOW, { weekly: 78 }, { account: "work", ago: 3 * MINUTE })]);
     const newer = view("h2", [reported(NOW, { weekly: 63 }, { account: "Work ", ago: MINUTE })]);
     const other = view("h3", [reported(NOW, { weekly: 70 }, { account: "home" })]);
     expect(tried([older, newer, other])).toEqual(["h3:70", "h1:63", "h2:63"]);
     expect(tried([newer, older, other])).toEqual(["h3:70", "h2:63", "h1:63"]);
+    // An idle session has just drawn the number it heard long ago, and its host sends it with the time of now.
+    const redrawn = view("h4", [reported(NOW, { weekly: 82 }, { account: "work" })]);
+    expect(tried([older, newer, other, redrawn])).toEqual(["h3:70", "h1:63", "h2:63", "h4:63"]);
+    expect(new AccountUsage([newer, redrawn], "claude", NOW).leftOn("h4")).toEqual({ remainingPct: 63, window: "weekly", measuredAt: "2026-12-16T08:59:00.000Z", stale: false });
+  });
+
+  it("[TC-PDAUTO-680] so a pick does not go to an account for the old number of an idle host", async () => {
+    const at = await three({});
+    const next = at.f.clock.now + MINUTE;
+    at.views.h1 = { usage: [reported(next, { weekly: 37 }, { account: "work" })] };
+    at.views.h2 = { usage: [reported(next, { weekly: 30 }, { account: "home" })] };
+    at.views.h3 = { usage: [reported(next, { weekly: 18 }, { account: "work", ago: 27 * MINUTE })] };
+    const { output } = await at.pick(await at.start(await at.workflow(MOST)));
+    expect(output).toMatchObject({ hostId: "h2", usage: { remainingPct: 30 } });
+    expect((output?.skipped as Json[]).map(({ hostId, usage }) => [hostId, (usage as Json).remainingPct, (usage as Json).measuredAt])).toEqual([["h1", 18, "2026-12-15T23:34:00.000Z"], ["h3", 18, "2026-12-15T23:34:00.000Z"]]);
+  });
+
+  it("[TC-PDAUTO-680] says when the tightest limit was measured, not the others", () => {
+    const usage = new AccountUsage([
+      view("h1", [reported(NOW, { session: 20, weekly: 60 }, { account: "work", ago: 3 * HOUR, resets: { session: HOUR } })]),
+      view("h2", [reported(NOW, { weekly: 55 }, { account: "work" })]),
+    ], "claude", NOW);
+    for (const id of ["h1", "h2"]) expect(usage.leftOn(id)).toEqual({ remainingPct: 20, window: "session", measuredAt: "2026-12-16T06:00:00.000Z", stale: true });
   });
 
   it("[TC-PDAUTO-603] also when the step may not pick there, and without naming that host", async () => {
     const at = await three({});
     const next = at.f.clock.now + MINUTE;
-    at.views.h1 = { tags: ["build"], usage: [reported(next, { weekly: 10 }, { account: "work", ago: 9 * MINUTE })] };
+    at.views.h1 = { tags: ["build"], usage: [reported(next, { weekly: 95 }, { account: "work", ago: 9 * MINUTE })] };
     at.views.h2 = { tags: ["build"], usage: [reported(next, { weekly: 50 }, { account: "home" })] };
-    at.views.h3 = { usage: [reported(next, { weekly: 95 }, { account: "work" })] };
+    at.views.h3 = { usage: [reported(next, { weekly: 10 }, { account: "work" })] };
     const { output } = await at.pick(await at.start(await at.workflow({ ...MOST, tags: ["build"] })));
-    expect(output).toMatchObject({ hostId: "h1", usage: { remainingPct: 95, measuredAt: "2026-12-16T00:01:00.000Z" } });
+    expect(output).toMatchObject({ hostId: "h2", usage: { remainingPct: 50 }, skipped: [{ hostId: "h1", usage: { remainingPct: 10, measuredAt: "2026-12-16T00:01:00.000Z" } }] });
     expect(JSON.stringify(output)).not.toContain("h3");
   });
 
   it("[TC-PDAUTO-603] compares the times on the server's clock", () => {
-    // By its own clock, ten minutes ahead, h2 measured last; by the server's it was h1.
-    const right = view("h1", [reported(NOW, { weekly: 80 }, { account: "work", ago: MINUTE })]);
-    const ahead = view("h2", [reported(NOW, { weekly: 30 }, { account: "work", ago: 5 * MINUTE, behind: -10 * MINUTE })], { clockBehindMs: -10 * MINUTE });
+    // By its own clock, ten minutes ahead, h2 measured last; by the server's it was h1. Without a reset only the times tell.
+    const undated = (usage: AgentUsage): AgentUsage => ({ ...usage, windows: usage.windows.map((window) => ({ ...window, resetsAt: null })) });
+    const right = view("h1", [undated(reported(NOW, { weekly: 80 }, { account: "work", ago: MINUTE }))]);
+    const ahead = view("h2", [undated(reported(NOW, { weekly: 30 }, { account: "work", ago: 5 * MINUTE, behind: -10 * MINUTE }))], { clockBehindMs: -10 * MINUTE });
     expect(tried([right, ahead])).toEqual(["h1:80", "h2:80"]);
     expect(new AccountUsage([ahead], "claude", NOW).leftOn("h2")?.measuredAt).toBe("2026-12-16T08:55:00.000Z");
   });
@@ -146,7 +170,7 @@ describe("[TC-PDAUTO-603] one account on several hosts is judged once", () => {
   it("[TC-PDAUTO-603] leaves out a host that is away: what it last said is not what is left now", () => {
     const away = view("h1", [reported(NOW, { weekly: 5 }, { account: "work" })], { online: false });
     const here = view("h2", [reported(NOW, { weekly: 40 }, { account: "work", ago: HOUR })]);
-    expect(tried([away, here])).toEqual(["h1:40", "h2:40"]);
+    expect(tried([away, here])).toEqual(["h2:40", "h1:?"]);
   });
 
   it("[TC-PDAUTO-603] says which account it is, the same on each of its hosts, and none where nobody named one", () => {
@@ -242,12 +266,12 @@ describe("[TC-PDAUTO-617] an account whose limits have all reset has everything 
     expect((output?.skipped as Json[]).map(({ hostId, usage }) => [hostId, usage && (usage as Json).remainingPct])).toEqual([["h1", 60], ["h2", null]]);
   });
 
-  it("[TC-PDAUTO-617] another host's later measure of the account wins, and so does a later reset", () => {
+  it("[TC-PDAUTO-617] a limit of the account that is open on another host wins, whenever it was measured", () => {
     const both = (first: AgentUsage, second: AgentUsage) => [tried([view("h1", [first]), view("h2", [second])]), tried([view("h1", [second]), view("h2", [first])])];
     const spent = (ago: number) => reported(NOW, { weekly: 40 }, { account: "work", ago });
     const reset = (ago: number) => allReset(HOUR, { account: "Work", ago });
     expect(both(reset(5 * HOUR), spent(MINUTE))).toEqual([["h1:40", "h2:40"], ["h1:40", "h2:40"]]);
-    expect(both(spent(5 * HOUR), reset(2 * HOUR))).toEqual([["h1:100", "h2:100"], ["h1:100", "h2:100"]]);
+    expect(both(spent(5 * HOUR), reset(2 * HOUR))).toEqual([["h1:40", "h2:40"], ["h1:40", "h2:40"]]);
   });
 
   it("[TC-PDAUTO-617] one that does not say when it was measured counts as the oldest, and still counts", () => {

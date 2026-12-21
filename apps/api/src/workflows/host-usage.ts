@@ -1,4 +1,4 @@
-import { accountKey, gaugeCell, latestMeasures, limitsResetAt, liveUsage, resolveAccount, usageAge, usageMeasure, type AgentUsageInput } from "@pdmux/core";
+import { accountKey, accountUsageByHost, gaugeCell, limitsResetAt, resolveAccount, usageAge, type AgentUsageInput } from "@pdmux/core";
 
 import type { HostView } from "../hosts/host-view";
 
@@ -29,8 +29,8 @@ export interface UsageLeft {
 
 interface Measure {
   left: Pick<UsageLeft, "remainingPct" | "window">;
-  /** By the server's clock, in ms; the earliest there is when the host did not say. */
-  at: number;
+  /** By the server's clock, in epoch seconds; null when the host did not say. */
+  ts: number | null;
 }
 
 /**
@@ -40,25 +40,26 @@ interface Measure {
 const NOT_MEASURED = 0.5;
 
 /**
- * The tightest of the limits a host reports, or null when it reports none.
+ * The tightest of the limits in a row of `accountUsageByHost`, with its own time, or null when there is none.
  *
  * A limit whose reset has passed is whole again, and so is the account when they all have: the host says so itself (`limitsResetAt`),
  * or its last report is from before the last of them and the times in it say it. No limit is named then. ⚠ A REPORT WITHOUT A LIMIT IS NO
- * MEASURE unless it says that (`usageMeasure`), not an account with everything left.
+ * MEASURE unless it says that, not an account with everything left.
  */
-function tightest(usage: AgentUsageInput, now: number): Measure["left"] | null {
-  if (limitsResetAt(usage, now) !== null) return { remainingPct: 100, window: null };
-  let least: Measure["left"] | null = null;
+function tightest(usage: AgentUsageInput, now: number): Measure | null {
+  const rowTs = usage.ts ?? null;
+  if (limitsResetAt(usage, now) !== null) return { left: { remainingPct: 100, window: null }, ts: rowTs };
+  let least: Measure | null = null;
   let open = false;
-  for (const { key, remainingPct, resetsAt } of usage.windows ?? []) {
+  for (const { key, remainingPct, resetsAt, ts = rowTs } of usage.windows ?? []) {
     const reset = typeof resetsAt === "number" && resetsAt > 0 && resetsAt * 1000 <= now;
     if (!reset) open = true;
     const { pct } = gaugeCell(remainingPct);
     if (pct === null) continue;
     const left = reset ? 100 : pct;
-    if (least === null || left < least.remainingPct) least = { remainingPct: left, window: key };
+    if (least === null || left < least.left.remainingPct) least = { left: { remainingPct: left, window: key }, ts };
   }
-  return least && !open ? { ...least, window: null } : least;
+  return least && !open ? { ...least, left: { ...least.left, window: null } } : least;
 }
 
 /** The account an AI CLI bills to on a host. */
@@ -78,21 +79,19 @@ export class AccountUsage {
   private readonly accounts = new Map<string, HostAccount>();
 
   /**
-   * `views`: every host of the organization, those the step may not pick on too. Hosts with one account (`accountKey`) have
-   * one budget, and the latest measure of it says what is left, wherever it was taken. A host whose account nobody named
-   * goes by its own. `program`: null for a step that names none, of which nothing is known then.
+   * `views`: every host of the organization, those the step may not pick on too, for hosts with one account have one budget: what
+   * is left of it is the answer the screens draw too (`accountUsageByHost`). `program`: null for a step that names none, of which
+   * nothing is known then.
    */
   constructor(views: readonly HostView[], program: string | null, private readonly now: number) {
     if (program === null) return;
-    const latest = latestMeasures(views, now);
+    const usage = accountUsageByHost(views, now);
     for (const view of views) {
       const label = resolveAccount(program, view.usage, view.accountLabels);
-      const account = label ? { key: accountKey(program, label), label } : null;
-      if (account) this.accounts.set(view.id, account);
-      const own = liveUsage(view.usage, view.online).find((row) => row.provider === program);
-      const measure = account ? latest.get(account.key) : own && usageMeasure(own, view, now);
-      const left = measure ? tightest(measure.usage, now) : null;
-      if (measure && left) this.byHost.set(view.id, { left, at: measure.at });
+      if (label) this.accounts.set(view.id, { key: accountKey(program, label), label });
+      const row = usage.get(view.id)?.find(({ provider }) => provider === program);
+      const measure = row && tightest(row, now);
+      if (measure) this.byHost.set(view.id, measure);
     }
   }
 
@@ -105,8 +104,8 @@ export class AccountUsage {
   leftOn(hostId: string): UsageLeft | null {
     const measure = this.byHost.get(hostId);
     if (!measure) return null;
-    const known = Number.isFinite(measure.at);
-    return { ...measure.left, measuredAt: known ? new Date(measure.at).toISOString() : null, stale: usageAge(measure.at / 1000, this.now).stale };
+    const { left, ts } = measure;
+    return { ...left, measuredAt: ts === null ? null : new Date(Math.round(ts * 1000)).toISOString(), stale: usageAge(ts, this.now).stale };
   }
 
   /** Sorts `candidates` in place: the most left first. */

@@ -389,6 +389,14 @@ describe("[TC-PDMCP-073] the read tools say when their answer is not current", (
     expect(description).not.toContain("nobody could read the budget");
   });
 
+  it("[TC-PDAUTO-681] says whose numbers a budget is, when they were measured and when new ones come", async () => {
+    const { client } = await connect(true);
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "host_usage")?.description ?? "";
+    expect(description).toContain("The numbers are the account's, as the CLI on this host last heard them");
+    expect(description).toMatch(/reportedAt is when that was, by the host's clock, not when the host sent them/);
+    expect(description).toMatch(/change only when that CLI is used on the host, so another host with the same account can have others/);
+  });
+
   it("[TC-PDMCP-073] summarises metrics unless the series is asked for", async () => {
     const { client } = await connect(true);
     metricsCalls.length = 0;

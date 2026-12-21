@@ -25,13 +25,13 @@ import type {
   UncommittedSummary,
 } from "@pdmux/core";
 import {
+  accountUsageByHost,
   agentRows,
   cardPrefs,
   historySeries,
   liveUsage,
   sanitizeCardPrefs,
   serviceOptions,
-  settleResets,
   uncommittedSummary,
 } from "@pdmux/core";
 import type { HostDetail, HostPowerMark, HostResources, HostState, HostSummary, HostUpdateMark, PickerHost, RepoHead } from "@pdmux/ui";
@@ -360,7 +360,10 @@ export function agentRowsFor(host: HostView, usage: readonly AgentUsageInput[] |
 }
 
 /**
- * Each host's usage, by its id, with "every limit has reset" held against the other hosts of the account (`settleResets`).
+ * Each host's usage, by its id, as the account's (`accountUsageByHost`): hosts with one account show one value.
+ *
+ * ⚠ JOINED HERE AND NOT ON THE SERVER, from the hosts in this reader's own list, so that nobody is told what was used on a
+ * host they may not see. What the server stores and sends is what each host measured.
  *
  * ⚠ AN ACCOUNT'S LABEL IS A NAME AMONG THE HOSTS OF ONE OWNER. `work` on a team's host is not my `work`, and whose it is
  * the list does not say: a host shared through a team stands alone.
@@ -372,7 +375,7 @@ export function usageByHost(hosts: readonly HostView[], nowMs: number): Map<stri
     const owner = origin === "team" ? `team:${host.id}` : (origin ?? "");
     owners.set(owner, [...(owners.get(owner) ?? []), host]);
   }
-  return new Map([...owners.values()].flatMap((own) => [...settleResets(own, nowMs)]));
+  return new Map([...owners.values()].flatMap((own) => [...accountUsageByHost(own, nowMs)]));
 }
 
 /** Reference data for the card's settings popover. Empty values are dropped. */

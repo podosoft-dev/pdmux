@@ -488,7 +488,9 @@
       "connectionLost": "Server connection lost — status unknown"
     },
     "usage": {
-      "age": "snapshot age",
+      "measuredAgo": "measured {age} ago",
+      "measuredNow": "measured just now",
+      "elsewhere": "measured on another host with this account",
       "left": "left",
       "none": "no budget reported",
       "resetAgo": "all limits reset {age} ago",
@@ -4956,6 +4958,7 @@
       "open": "Open {host}",
       "noReadings": "No readings",
       "usage": "AI usage",
+      "usageHelp": "AI usage is the account's, as an AI CLI last reported it on a host. A host hears a new value only when its CLI is used. Hosts with the same account label show one value, the most used.",
       "noUsage": "No AI usage reported"
     },
     "phone": {

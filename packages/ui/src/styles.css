@@ -1533,6 +1533,11 @@ button.pdmux-card-pane:focus-visible {
 	gap: 2px 5px;
 }
 
+/* Under the gauges, from their left edge: in their line it takes the width the bars are drawn in, down to none. */
+.pdmux-usage-age {
+	flex: 1 0 100%;
+}
+
 /* Cut with an ellipsis, never mid-word, and drop under the name before it shrinks to a stub;
    the whole sentence stays the text (so the accessible name) and the title. */
 .pdmux-meta[data-pdmux-empty='usage'] {

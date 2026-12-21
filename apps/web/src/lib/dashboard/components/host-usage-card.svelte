@@ -12,6 +12,7 @@
   import { useHostRows } from "../host-rows.svelte";
   import { useShellState } from "../shell-state.svelte";
   import { uiTranslate } from "../ui-i18n";
+  import InfoHint from "./info-hint.svelte";
   import UsageRow from "./usage-row.svelte";
 
   let { hostId }: { hostId: string } = $props();
@@ -35,7 +36,7 @@
 {#if row}
   <Card.Root class="shrink-0" data-testid="host-usage">
     <Card.Header>
-      <Card.Title class="flex items-center gap-2"><ActivityIcon class="size-4" aria-hidden="true" />{copy.caption}</Card.Title>
+      <Card.Title class="flex items-center gap-2"><ActivityIcon class="size-4" aria-hidden="true" /><span class="flex items-center gap-1">{copy.caption}<InfoHint label={copy.usage} text={copy.usageHelp} /></span></Card.Title>
     </Card.Header>
     <Card.Content class="flex flex-col gap-3">
       {#if empty && row}

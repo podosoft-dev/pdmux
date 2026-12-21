@@ -59,6 +59,9 @@ export const LOW_REMAINING_PCT = 20;
 /** A snapshot older than this is dimmed — the reporter may have stopped. */
 export const USAGE_STALE_MS = 2 * 60 * 60_000;
 
+/** From this age on a screen says in words when a value was measured: under it, it is as good as current. */
+export const USAGE_AGE_SAID_MS = 60 * 60_000;
+
 export interface GaugeCell {
 	/** Rounded remaining 0..100, or null when the provider reported nothing. */
 	pct: number | null;
@@ -98,6 +101,10 @@ export interface UsageWindowInput {
 	remainingPct?: number | null;
 	/** Epoch seconds. A window whose reset already passed describes a spent window. */
 	resetsAt?: number | null;
+	/** When it was measured, in epoch seconds, where that is not the report's `ts` (`accountUsageByHost`). */
+	ts?: number | null;
+	/** Another host of the same account measured it. */
+	elsewhere?: boolean;
 }
 
 export interface AgentUsageInput {
@@ -107,6 +114,10 @@ export interface AgentUsageInput {
 	windows?: UsageWindowInput[] | null;
 	/** Epoch seconds, sent without windows: every limit last measured has reset, the last of them then. */
 	resetAt?: number | null;
+	/** Another host of the same account measured that (`resetAt`). */
+	elsewhere?: boolean;
+	/** This host's own report named no limit: what is here is another's. */
+	unread?: boolean;
 }
 
 /**
@@ -131,18 +142,27 @@ export interface AgentWindowRow extends GaugeCell {
 	 */
 	usedPct: number;
 	remainingPct: number;
+	/** How long ago it was measured. */
+	age: RelativeAge;
+	/** Another host of the same account measured it. */
+	elsewhere: boolean;
 }
 
 export interface AgentRow {
 	provider: string;
 	/** Live process count for that provider. */
 	processes: number;
+	/** When it was measured; of several windows, the latest of their times. */
 	ts: number | null;
 	age: RelativeAge;
 	/** Only windows the provider actually reported and that have not reset. */
 	windows: AgentWindowRow[];
 	/** Every limit has reset, so all of it is left; null when one is open and when nobody read them. */
 	reset: UsageReset | null;
+	/** Another host of the same account measured the reset. A window says so itself. */
+	elsewhere: boolean;
+	/** The CLI here named no limit, whatever another host measured of its account. */
+	unread: boolean;
 }
 
 /** When the last of an account's limits reset, and how long ago that was. */
@@ -181,6 +201,8 @@ export function agentRow(usage: unknown, now: number): AgentRow {
 			label: typeof win.label === 'string' && win.label ? win.label : null,
 			usedPct,
 			remainingPct: cell.pct,
+			age: usageAge(win.ts === undefined ? ts : win.ts, now),
+			elsewhere: win.elsewhere === true,
 		});
 	}
 	const resetAt = limitsResetAt(input, now);
@@ -191,6 +213,8 @@ export function agentRow(usage: unknown, now: number): AgentRow {
 		age: usageAge(ts, now),
 		windows,
 		reset: resetAt === null ? null : { at: resetAt, age: usageAge(resetAt, now) },
+		elsewhere: input.elsewhere === true,
+		unread: input.unread === true,
 	};
 }
 

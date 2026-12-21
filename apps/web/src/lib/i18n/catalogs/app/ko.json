@@ -488,7 +488,9 @@
       "connectionLost": "서버 연결 끊김 — 상태 미확인"
     },
     "usage": {
-      "age": "스냅샷 경과",
+      "measuredAgo": "{age} 전에 잰 값",
+      "measuredNow": "방금 잰 값",
+      "elsewhere": "이 계정을 쓰는 다른 호스트에서 잰 값",
       "left": "남음",
       "none": "보고된 사용량 없음",
       "resetAgo": "{age} 전 한도가 모두 초기화됨",
@@ -4956,6 +4958,7 @@
       "open": "{host} 열기",
       "noReadings": "측정값 없음",
       "usage": "AI 사용량",
+      "usageHelp": "AI 사용량은 계정의 값이며, 호스트의 AI CLI가 마지막으로 알린 것입니다. 호스트는 그 CLI를 쓸 때에만 새 값을 받습니다. 계정 라벨이 같은 호스트는 가장 많이 쓴 값 하나를 함께 보여 줍니다.",
       "noUsage": "보고된 AI 사용량 없음"
     },
     "phone": {

@@ -203,6 +203,7 @@ describe("[TC-PDAUTO-019] each host keeps a label per provider for the account i
     const frame = agentUpstreamSchema.parse(JSON.parse(JSON.stringify(sent)));
     if (frame.type !== "heartbeat") throw new Error("not a heartbeat");
     await ctx.service.applyHeartbeat(a.id, frame.heartbeat);
+    await ctx.service.applyHeartbeat(b.id, { ...frame.heartbeat, usage: [] });
     const views = await ctx.service.list(ORG);
     expect(views.find(({ id }) => id === a.id)?.usage).toEqual([{ provider: "codex", account: "work", processes: 0, ts: sec - 600, windows: [], resetAt: sec - 60 }]);
     const left = new AccountUsage(views, "codex", now);

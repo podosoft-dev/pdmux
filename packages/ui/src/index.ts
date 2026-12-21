@@ -38,7 +38,7 @@ export { default as FileTree } from './components/FileTree.svelte';
 export { default as RepoTreeView } from './components/RepoTreeView.svelte';
 export { default as ActivityIcon } from './components/ActivityIcon.svelte';
 export { activityElapsed, activityLabel, activityMeta, activityWord, phaseWord } from './activity.js';
-export { usageResetText } from './usage-reset.js';
+export { usageAgeText, usageElsewhereText, usageResetText } from './usage-reset.js';
 
 export { EchoTerminalAdapter } from './adapters/terminal-adapter.js';
 export type { TerminalAccess, TerminalAdapter, TerminalConnection, TerminalMouse, TerminalOpenTarget, TerminalSize } from './adapters/terminal-adapter.js';

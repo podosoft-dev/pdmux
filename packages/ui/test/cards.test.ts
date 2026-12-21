@@ -417,6 +417,59 @@ describe('[TC-PDWEB-551] an account whose limits have all reset is said to be fu
 	});
 });
 
+describe('[TC-PDWEB-565] a usage row says in words when an old value was measured', () => {
+	const HOUR = 3600;
+	const window = (key: string, over: object = {}) => ({ key, usedPct: 60, remainingPct: 40, ...over });
+	const rowOf = (ago: number | null, windows: object[] = [window('session'), window('weekly')], over: object = {}) =>
+		agentRows([{ provider: 'claude', processes: 1, ts: ago === null ? null : NOW / 1000 - ago, windows, ...over }], ['claude'], NOW)[0]!;
+	const draw = (row: object, props: object = {}) => render(UsageGaugeRow, { props: { row: row as never, windowLabels: { session: '5h', weekly: '7d' }, ...props } }).container;
+	const said = (container: HTMLElement) => container.querySelector('[data-pdmux-usage-age]')?.textContent ?? null;
+	const words: Record<string, string> = { 'pdmux.usage.measuredAgo': 'vor {age} gemessen', 'pdmux.usage.measuredNow': 'eben gemessen', 'pdmux.usage.days': '{n} Tagen', 'pdmux.pane.activity.hours': '{n} Std.', 'pdmux.pane.activity.minutes': '{n} Min.' };
+	const other = { t: (key: string, fallback: string) => words[key] ?? fallback };
+
+	it('[TC-PDWEB-565] from one hour on, in hours, and in days from 48 hours', () => {
+		const ages = [0, 27 * 60, HOUR - 1, HOUR, 3 * HOUR, 47 * HOUR, 48 * HOUR, 74 * HOUR];
+		expect(ages.map((ago) => said(draw(rowOf(ago))))).toEqual([null, null, null, 'measured 1h ago', 'measured 3h ago', 'measured 47h ago', 'measured 2d ago', 'measured 3d ago']);
+		expect([3 * HOUR, 74 * HOUR].map((ago) => said(draw(rowOf(ago), other)))).toEqual(['vor 3 Std. gemessen', 'vor 3 Tagen gemessen']);
+		expect(said(draw(rowOf(null)))).toBeNull();
+	});
+
+	it('[TC-PDWEB-565] and dims it from two hours on', () => {
+		const dimmed = (ago: number) => draw(rowOf(ago)).querySelectorAll('.pdmux-gauge-wrap.pdmux-stale').length;
+		expect([HOUR, 2 * HOUR, 2 * HOUR + 1, 74 * HOUR].map(dimmed)).toEqual([0, 0, 2, 2]);
+	});
+
+	it('[TC-PDWEB-565] its title has the same words, with minutes, and no unit of another language', () => {
+		const title = (ago: number | null, props: object = {}) => draw(rowOf(ago), props).querySelector('li')?.title;
+		expect([5 * 60, 74 * HOUR, 0, null].map((ago) => title(ago))).toEqual(['Claude — measured 5m ago', 'Claude — measured 3d ago', 'Claude — measured just now', 'Claude']);
+		expect([5 * 60, 74 * HOUR].map((ago) => title(ago, other))).toEqual(['Claude — vor 5 Min. gemessen', 'Claude — vor 3 Tagen gemessen']);
+	});
+
+	it('[TC-PDWEB-565] names the limit that is old where the others are not, and dims that one only', () => {
+		const at = (ago: number) => ({ ts: NOW / 1000 - ago });
+		const mixed = draw(rowOf(0, [window('session', at(60)), window('weekly', at(3 * HOUR))]));
+		expect(said(mixed)).toBe('7d: measured 3h ago');
+		expect([...mixed.querySelectorAll('.pdmux-gauge-wrap')].map((one) => one.classList.contains('pdmux-stale'))).toEqual([false, true]);
+		expect(mixed.querySelector('li')?.classList.contains('pdmux-stale')).toBe(false);
+		expect(said(draw(rowOf(0, [window('session', at(HOUR)), window('weekly', at(50 * HOUR))])))).toBe('5h: measured 1h ago · 7d: measured 2d ago');
+	});
+
+	it('[TC-PDWEB-565] says aloud that another host measured it, and names none', () => {
+		const label = (container: HTMLElement, key: string) => container.querySelector(`[data-pdmux-window="${key}"]`)?.getAttribute('aria-label');
+		const row = draw(rowOf(0, [window('session'), window('weekly', { elsewhere: true })]));
+		expect([label(row, 'session'), label(row, 'weekly')]).toEqual(['5h — 60% used · 40% left', '7d — 60% used · 40% left · measured on another host with this account']);
+		const reset = (over: object) => draw(rowOf(3 * HOUR, [], { resetAt: NOW / 1000 - HOUR, ...over })).querySelector('[data-pdmux-usage-reset]')?.textContent;
+		expect(reset({ elsewhere: true })).toContain('measured on another host with this account');
+		expect(reset({})).not.toContain('another host');
+	});
+
+	it('[TC-PDWEB-565] keeps the hint to turn reporting on where this host read nothing itself', () => {
+		const hint = createRawSnippet(() => ({ render: () => '<i>hint</i>' }));
+		const hinted = (over: object) => draw(rowOf(0, [window('weekly')], over), { emptyHint: hint }).querySelector('[data-pdmux-usage-hint]') !== null;
+		expect([hinted({ unread: true }), hinted({ unread: true, processes: 0 }), hinted({})]).toEqual([true, false, false]);
+	});
+});
+
 describe('[TC-PDAUTO-028] a running program that reported no budget gets the consumer\'s hint', () => {
 	const hint = createRawSnippet((row: () => { provider: string }) => ({
 		render: () => `<button type="button" data-testid="usage-hint">${row().provider}</button>`,

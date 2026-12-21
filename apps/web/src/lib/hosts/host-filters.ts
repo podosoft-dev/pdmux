@@ -1,4 +1,4 @@
-import type { UsageReset } from "@pdmux/core";
+import type { RelativeAge, UsageReset } from "@pdmux/core";
 import type { HostView } from "#lib/dashboard/types.js";
 import { offersUpdate } from "#lib/dashboard/agent-update.js";
 import { hostAddress } from "#lib/dashboard/map.js";
@@ -97,19 +97,29 @@ export function removalNote(lastSeenAt: string | null, retentionDays: number, no
   return { kind: "soon", days: Math.max(1, Math.ceil(left)) };
 }
 
+/** What the table's one usage cell says of a host. */
+export interface TopUsage {
+  provider: string;
+  usedPct: number;
+  reset?: UsageReset;
+  age?: RelativeAge;
+  /** Another host of the same account measured it. */
+  elsewhere?: boolean;
+}
+
 /**
- * The heaviest AI usage window a host reports, for the table's one usage cell. An account whose limits have all reset
- * has used nothing: it is named, with its `reset`, where no window is heavier.
+ * The heaviest AI usage window a host reports, for the table's one usage cell, with how old that window's value is. An
+ * account whose limits have all reset has used nothing: it is named, with its `reset`, where no window is heavier.
  */
 export function topUsage(
-  agents: readonly { provider: string; windows: readonly { usedPct: number }[]; reset?: UsageReset | null }[],
-): { provider: string; usedPct: number; reset?: UsageReset } | null {
-  let top: { provider: string; usedPct: number; reset?: UsageReset } | null = null;
+  agents: readonly { provider: string; windows: readonly Pick<TopUsage, "usedPct" | "age" | "elsewhere">[]; reset?: UsageReset | null; elsewhere?: boolean }[],
+): TopUsage | null {
+  let top: TopUsage | null = null;
   for (const agent of agents) {
-    if (agent.reset && !top) top = { provider: agent.provider, usedPct: 0, reset: agent.reset };
+    if (agent.reset && !top) top = { provider: agent.provider, usedPct: 0, reset: agent.reset, elsewhere: agent.elsewhere };
     for (const window of agent.windows) {
       if (!Number.isFinite(window.usedPct)) continue;
-      if (!top || window.usedPct > top.usedPct) top = { provider: agent.provider, usedPct: window.usedPct };
+      if (!top || window.usedPct > top.usedPct) top = { provider: agent.provider, usedPct: window.usedPct, age: window.age, elsewhere: window.elsewhere };
     }
   }
   return top;

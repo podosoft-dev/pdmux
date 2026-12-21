@@ -69,4 +69,11 @@ describe("hosts page filters", () => {
     expect(topUsage([unread])).toBeNull();
     expect(loadKind(0)).toBe("idle");
   });
+
+  it("[TC-PDWEB-565] gives the age of the value it names, and whether another host measured it", () => {
+    const age = (hours: number) => ({ known: true, ageMs: hours * 3_600_000, unit: "hour" as const, value: hours, stale: hours > 2 });
+    const windows = [{ usedPct: 20, age: age(0), elsewhere: false }, { usedPct: 82, age: age(3), elsewhere: true }];
+    expect(topUsage([{ provider: "claude", windows }])).toEqual({ provider: "claude", usedPct: 82, age: age(3), elsewhere: true });
+    expect(topUsage([{ provider: "claude", windows: windows.slice(0, 1) }])).toEqual({ provider: "claude", usedPct: 20, age: age(0), elsewhere: false });
+  });
 });
