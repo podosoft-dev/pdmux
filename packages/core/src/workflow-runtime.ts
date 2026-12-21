@@ -15,7 +15,7 @@ import { cutText } from './workflow-task.js';
 /** How much of a value that is not a number a condition's failure repeats: enough to recognise it. */
 const NOT_A_NUMBER_SHOWN = 80;
 import { execOutcomeBranches, type ExecOutcomeWarning } from './workflow-exec.js';
-import { edgeConditions, effectiveEdges, isAgainEdge, isTriggerType, outerGraph, repeatBody, repeatPasses, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
+import { edgeConditions, edgesBy, effectiveEdges, effectiveGraph, isAgainEdge, isTriggerType, outerGraph, repeatBody, repeatPasses, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
 
@@ -71,12 +71,13 @@ function takenAmong(edges: readonly WorkflowEdge[], node: WorkflowNode, state: S
  */
 export function followedEdges(definition: WorkflowGraph, states: ReadonlyMap<string, StepState>): WorkflowEdge[] {
 	const edges = effectiveEdges(definition);
+	const out = edgesBy(edges, 'from');
 	const followed: WorkflowEdge[] = [];
 	for (const node of definition.nodes) {
 		const state = states.get(node.id);
 		if (!state) continue;
-		const taken = new Set(takenAmong(edges, node, state).edges);
-		for (const edge of edges) if (taken.has(edge.id)) followed.push(edge);
+		const taken = new Set(takenAmong(out.get(node.id) ?? [], node, state).edges);
+		if (taken.size > 0) for (const edge of edges) if (taken.has(edge.id)) followed.push(edge);
 	}
 	return followed;
 }
@@ -87,13 +88,13 @@ function topological(nodes: readonly WorkflowNode[], edges: readonly WorkflowEdg
 	for (const edge of edges) indegree.set(edge.to, (indegree.get(edge.to) ?? 0) + 1);
 	const queue = nodes.filter((node) => (indegree.get(node.id) ?? 0) === 0);
 	const byId = new Map(nodes.map((node) => [node.id, node] as const));
+	const out = edgesBy(edges, 'from');
 	const order: WorkflowNode[] = [];
 	while (queue.length > 0) {
 		const node = queue.shift();
 		if (!node) break;
 		order.push(node);
-		for (const edge of edges) {
-			if (edge.from !== node.id) continue;
+		for (const edge of out.get(node.id) ?? []) {
 			const left = (indegree.get(edge.to) ?? 0) - 1;
 			indegree.set(edge.to, left);
 			const next = byId.get(edge.to);
@@ -111,6 +112,8 @@ function topological(nodes: readonly WorkflowNode[], edges: readonly WorkflowEdg
 export function workflowFrontier(definition: WorkflowGraph, states: ReadonlyMap<string, StepState>): WorkflowFrontier {
 	const outer = outerGraph(definition);
 	const edges = outer.edges;
+	const out = edgesBy(edges, 'from');
+	const into = edgesBy(edges, 'to');
 	const ready: string[] = [];
 	const dead = new Set<string>();
 	const unhandled: string[] = [];
@@ -120,13 +123,13 @@ export function workflowFrontier(definition: WorkflowGraph, states: ReadonlyMap<
 		const state = states.get(node.id);
 		if (state) {
 			if (state.phase === 'active' || state.phase === 'paused') active = true;
-			const followed = takenAmong(edges, node, state);
+			const followed = takenAmong(out.get(node.id) ?? [], node, state);
 			for (const id of followed.edges) taken.add(id);
 			if (followed.unhandled) unhandled.push(node.id);
 			continue;
 		}
 		if (isTriggerType(node.type)) continue;
-		const incoming = edges.filter((edge) => edge.to === node.id);
+		const incoming = into.get(node.id) ?? [];
 		const settled = incoming.every((edge) => {
 			const source = states.get(edge.from);
 			return dead.has(edge.from) || (source !== undefined && source.phase !== 'active' && source.phase !== 'paused');
@@ -268,7 +271,9 @@ export function execOutcomeLeaves(definition: WorkflowGraph, node: Pick<Workflow
  * `failure` on any other), as if it had not matched, and says so in the step's output.
  */
 export function execOutcomeWarnings(definition: WorkflowGraph): ExecOutcomeWarning[] {
-	return definition.nodes.flatMap((node) => (node.type === 'host.exec' ? execOutcomeBranches(node.config).filter((name) => !branchLeaves(definition, node, name)).map((outcome) => ({ nodeId: node.id, outcome })) : []));
+	// The defaults become edges once, not once for every outcome.
+	const graph = effectiveGraph(definition);
+	return definition.nodes.flatMap((node) => (node.type === 'host.exec' ? execOutcomeBranches(node.config).filter((name) => !branchLeaves(graph, node, name)).map((outcome) => ({ nodeId: node.id, outcome })) : []));
 }
 
 /** How a repeat group's pass ended, once nothing in it is under way. */
@@ -302,7 +307,9 @@ export interface RepeatFrontier {
  */
 export function repeatFrontier(definition: WorkflowGraph, groupId: string, states: ReadonlyMap<string, StepState>, pass: number, max: number): RepeatFrontier {
 	const body = repeatBody(definition, groupId);
-	const own = [...body.edges, ...body.again];
+	const out = edgesBy([...body.edges, ...body.again], 'from');
+	const into = edgesBy(body.edges, 'to');
+	const back = new Set(body.again.map((edge) => edge.id));
 	const groupEdges = new Set(effectiveEdges(definition).filter((edge) => edge.from === groupId).map((edge) => edge.when));
 	const ready: string[] = [];
 	const dead = new Set<string>();
@@ -319,14 +326,14 @@ export function repeatFrontier(definition: WorkflowGraph, groupId: string, state
 				continue;
 			}
 			const named = state.branch ?? null;
-			if ((state.phase === 'succeeded' || state.phase === 'skipped') && named !== null && groupEdges.has(named) && !own.some((edge) => edge.from === node.id && edge.when === named)) {
+			if ((state.phase === 'succeeded' || state.phase === 'skipped') && named !== null && groupEdges.has(named) && !(out.get(node.id) ?? []).some((edge) => edge.when === named)) {
 				branch ??= named;
 				continue;
 			}
-			const followed = takenAmong(own, node, state);
+			const followed = takenAmong(out.get(node.id) ?? [], node, state);
 			if (followed.unhandled) failed ??= node.id;
 			for (const id of followed.edges) {
-				if (body.again.some((edge) => edge.id === id)) again = true;
+				if (back.has(id)) again = true;
 				else taken.add(id);
 			}
 			continue;
@@ -335,7 +342,7 @@ export function repeatFrontier(definition: WorkflowGraph, groupId: string, state
 			ready.push(node.id);
 			continue;
 		}
-		const incoming = body.edges.filter((edge) => edge.to === node.id);
+		const incoming = into.get(node.id) ?? [];
 		const settled = incoming.every((edge) => {
 			const source = states.get(edge.from);
 			return dead.has(edge.from) || (source !== undefined && source.phase !== 'active' && source.phase !== 'paused');

@@ -144,10 +144,13 @@ whether a laptop should act on hosts unattended is a decision of its own.
 - Saving a changed definition makes a new **version**. A run keeps the version it started with;
   export gives the saved document, and importing it gives the same definition.
 
-Limits: 100 nodes (the steps in repeat groups count), 200 edges (default branches do not count), 32 inputs, 16 default branches for
+Limits: 200 nodes (the steps in repeat groups count), 400 edges (default branches do not count), a description of 4,000 characters,
+32 inputs, 16 default branches for
 every step and for each of at most 32 node types. Inputs are `string`, `text`, `number`, `boolean` or
 `select`. A schedule or webhook trigger needs a default for every required input, since nobody
-fills in a form for it.
+fills in a form for it. A definition past a limit is refused with how many it has and how many are too many (`TOO_MANY_NODES`,
+`TOO_MANY_EDGES`, `DESCRIPTION_TOO_LONG`). A server up to 0.27 stops at 100 nodes, 200 edges and 2,000 characters: it refuses to
+import a larger definition, and after a server is put back to such a version, a workflow saved larger neither opens nor runs there.
 
 ### 2.1 Positions, automatic layout and the main path
 

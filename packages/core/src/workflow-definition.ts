@@ -179,6 +179,8 @@ export interface WorkflowIssue {
 	message: string;
 	nodeId?: string;
 	edgeId?: string;
+	/** With a limit that was passed: how many there are and how many there may be. */
+	over?: { count: number; limit: number };
 }
 
 export type WorkflowParseResult = { ok: true; definition: WorkflowDefinition } | { ok: false; issues: WorkflowIssue[] };
@@ -883,7 +885,13 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 };
 
 
-export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, description: 2_000 } as const;
+/**
+ * How much one definition holds. ⚠ THE ONE PLACE: the save check, the editor, an import, MCP and a run's edit read it here, and
+ * `docs/WORKFLOWS.md` §1 says the same numbers (`[TC-PDAUTO-682]`). A definition past what an older server allows cannot be
+ * saved or run there. Raising them again needs the check, the trace, the canvas and a run measured at the new size first
+ * (`[TC-PDAUTO-683]`): the check once grew with the cube of the nodes.
+ */
+export const WORKFLOW_LIMITS = { nodes: 200, edges: 400, inputs: 32, name: 120, description: 4_000 } as const;
 
 /** Node types that run on a host named by `hostId` or by a session. */
 export const HOST_TARGET_TYPES: readonly string[] = ['host.exec', 'agent.judge', 'agent.run'];
@@ -980,7 +988,8 @@ export function repeatBody(graph: Pick<WorkflowDefinition, 'nodes' | 'edges'>, g
 	const ids = new Set(nodes.map((node) => node.id));
 	const edges = graph.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to));
 	const again = graph.edges.filter((edge) => ids.has(edge.from) && edge.to === groupId);
-	const entries = nodes.filter((node) => !edges.some((edge) => edge.to === node.id));
+	const entered = new Set(edges.map((edge) => edge.to));
+	const entries = nodes.filter((node) => !entered.has(node.id));
 	return { entry: entries.length === 1 && entries[0] ? entries[0].id : null, nodes, edges, again };
 }
 
@@ -988,6 +997,32 @@ export function repeatBody(graph: Pick<WorkflowDefinition, 'nodes' | 'edges'>, g
 export function isAgainEdge(graph: Pick<WorkflowDefinition, 'nodes'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
 	const from = graph.nodes.find((node) => node.id === edge.from);
 	return from?.group !== undefined && from.group === edge.to && graph.nodes.some((node) => node.id === edge.to && node.type === REPEAT_TYPE);
+}
+
+/** `isAgainEdge` for many edges of one graph, whose nodes are read once: the graph as it is now, so nobody keeps the answer. */
+function againEdges(graph: Pick<WorkflowDefinition, 'nodes'>): (edge: Pick<WorkflowEdge, 'from' | 'to'>) => boolean {
+	const groups = new Map<string, string | undefined>();
+	const repeats = new Set<string>();
+	for (const node of graph.nodes) {
+		// The first of an id, as a look-up by id finds it: a definition being checked may hold one twice.
+		if (!groups.has(node.id)) groups.set(node.id, node.group);
+		if (node.type === REPEAT_TYPE) repeats.add(node.id);
+	}
+	return (edge) => {
+		const group = groups.get(edge.from);
+		return group !== undefined && group === edge.to && repeats.has(edge.to);
+	};
+}
+
+/** The edges by the node at one of their ends, each list in the order of `edges`. */
+export function edgesBy(edges: readonly WorkflowEdge[], end: 'from' | 'to'): Map<string, WorkflowEdge[]> {
+	const by = new Map<string, WorkflowEdge[]>();
+	for (const edge of edges) {
+		const list = by.get(edge[end]);
+		if (list) list.push(edge);
+		else by.set(edge[end], [edge]);
+	}
+	return by;
 }
 
 /**
@@ -1015,14 +1050,14 @@ export function cleanupEntryOf(definition: Pick<WorkflowDefinition, 'nodes'>): W
 	return definition.nodes.find((node) => node.type === CLEANUP_ENTRY_TYPE) ?? null;
 }
 
-/** The nodes reached from `from` along the edges, `from` included. */
-function reachedFrom(edges: readonly WorkflowEdge[], from: string): Set<string> {
+/** The nodes reached from `from` along the edges, `from` included. `out` is the edges by the node they leave (`edgesBy`). */
+function reachedFrom(out: ReadonlyMap<string, readonly WorkflowEdge[]>, from: string): Set<string> {
 	const reached = new Set<string>([from]);
 	const stack = [from];
 	while (stack.length > 0) {
 		const at = stack.pop();
-		for (const edge of edges) {
-			if (edge.from === at && !reached.has(edge.to)) {
+		for (const edge of (at !== undefined && out.get(at)) || []) {
+			if (!reached.has(edge.to)) {
 				reached.add(edge.to);
 				stack.push(edge.to);
 			}
@@ -1034,7 +1069,7 @@ function reachedFrom(edges: readonly WorkflowEdge[], from: string): Set<string> 
 /** The clean-up's nodes: its entry and everything after it. Empty without a clean-up. */
 export function cleanupNodeIds(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>): Set<string> {
 	const entry = cleanupEntryOf(definition);
-	return entry ? reachedFrom(definition.edges, entry.id) : new Set();
+	return entry ? reachedFrom(edgesBy(definition.edges, 'from'), entry.id) : new Set();
 }
 
 /** The clean-up as a graph of its own, for `workflowFrontier`: its nodes and the edges among them. */
@@ -1143,13 +1178,14 @@ export function inheritedEdges(definition: WorkflowGraph): InheritedEdge[] {
 	if (!defaults || (!defaults.any && !defaults.kinds)) return [];
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
 	const cleanup = cleanupNodeIds(definition);
+	const drawn = edgesBy(definition.edges, 'from');
 	const reach = new Map<string, Set<string>>();
 	const usable = (target: string | undefined, node: WorkflowNode): target is string => {
 		const to = target === undefined ? undefined : byId.get(target);
 		if (!to || to.id === node.id || !mainStep(to, cleanup)) return false;
 		let reached = reach.get(to.id);
 		if (!reached) {
-			reached = reachedFrom(definition.edges, to.id);
+			reached = reachedFrom(drawn, to.id);
 			reach.set(to.id, reached);
 		}
 		return !reached.has(node.id);
@@ -1157,7 +1193,7 @@ export function inheritedEdges(definition: WorkflowGraph): InheritedEdge[] {
 	const out: InheritedEdge[] = [];
 	for (const node of definition.nodes) {
 		if (!mainStep(node, cleanup) || node.type === HANDOFF_TYPE) continue;
-		const own = new Set(definition.edges.filter((edge) => edge.from === node.id).map((edge) => edge.when));
+		const own = new Set((drawn.get(node.id) ?? []).map((edge) => edge.when));
 		for (const branch of edgeConditions(node, definition)) {
 			if (branch === 'success' || own.has(branch)) continue;
 			if (branch === 'failure' && node.onError === 'continue') continue;
@@ -1193,30 +1229,74 @@ export function effectiveGraph(definition: WorkflowGraph): Pick<WorkflowDefiniti
  * a step after a group comes after every step inside it.
  */
 export function ancestorsOf(definition: WorkflowGraph, nodeId: string): Set<string> {
+	return ancestorReader(definition)(nodeId);
+}
+
+/** `ancestorsOf` for many nodes of one graph: what leads into each node is read once, and each answer walks only that. */
+function ancestorReader(definition: WorkflowGraph): (nodeId: string) => Set<string> {
 	const incoming = new Map<string, string[]>();
 	const link = (from: string, to: string): void => {
-		incoming.set(to, [...(incoming.get(to) ?? []), from]);
+		const before = incoming.get(to);
+		if (before) before.push(from);
+		else incoming.set(to, [from]);
 	};
-	for (const edge of effectiveEdges(definition)) if (!isAgainEdge(definition, edge)) link(edge.from, edge.to);
+	const isAgain = againEdges(definition);
+	for (const edge of effectiveEdges(definition)) if (!isAgain(edge)) link(edge.from, edge.to);
 	const groups = definition.nodes.filter((node) => node.type === REPEAT_TYPE);
 	for (const group of groups) {
 		const entry = repeatBody(definition, group.id).entry;
 		if (entry !== null) link(group.id, entry);
 	}
-	const seen = new Set<string>();
-	const stack = [...(incoming.get(nodeId) ?? [])];
-	while (stack.length > 0) {
-		const next = stack.pop();
-		if (next === undefined || seen.has(next)) continue;
-		seen.add(next);
-		stack.push(...(incoming.get(next) ?? []));
-	}
-	const inside = definition.nodes.find((node) => node.id === nodeId)?.group;
-	for (const group of groups) {
-		if (!seen.has(group.id) || group.id === inside) continue;
-		for (const node of definition.nodes) if (node.group === group.id) seen.add(node.id);
-	}
-	return seen;
+	return (nodeId) => {
+		const seen = new Set<string>();
+		const stack = [...(incoming.get(nodeId) ?? [])];
+		while (stack.length > 0) {
+			const next = stack.pop();
+			if (next === undefined || seen.has(next)) continue;
+			seen.add(next);
+			stack.push(...(incoming.get(next) ?? []));
+		}
+		if (groups.length === 0) return seen;
+		const inside = definition.nodes.find((node) => node.id === nodeId)?.group;
+		for (const group of groups) {
+			if (!seen.has(group.id) || group.id === inside) continue;
+			for (const node of definition.nodes) if (node.group === group.id) seen.add(node.id);
+		}
+		return seen;
+	};
+}
+
+/**
+ * What comes before the nodes of one graph, for a caller that asks about many of them: `ancestorsOf` and `sessionNodeOf`
+ * with the graph read once and each answer kept.
+ *
+ * ⚠ IT IS THE GRAPH AS IT WAS WHEN THIS WAS MADE. The editor changes a definition in place, so nothing keeps one of these
+ * by definition: whoever needs it makes it, asks while the graph stays as it is, and lets it go.
+ */
+export interface GraphOrder {
+	ancestors(nodeId: string): ReadonlySet<string>;
+	sessionNode(node: WorkflowNode): string | null;
+}
+
+export function graphOrder(definition: WorkflowGraph): GraphOrder {
+	const read = ancestorReader(definition);
+	const known = new Map<string, Set<string>>();
+	const picks = definition.nodes.filter((node) => node.type === 'session.pick');
+	const ancestors = (nodeId: string): ReadonlySet<string> => {
+		const before = known.get(nodeId) ?? read(nodeId);
+		known.set(nodeId, before);
+		return before;
+	};
+	return {
+		ancestors,
+		sessionNode: (node) => {
+			const named = node.config.session;
+			if (typeof named === 'string') return named;
+			const before = picks.length === 0 ? null : ancestors(node.id);
+			const mine = before === null ? [] : picks.filter((pick) => before.has(pick.id));
+			return mine.length === 1 && mine[0] ? mine[0].id : null;
+		},
+	};
 }
 
 /**
@@ -1225,10 +1305,7 @@ export function ancestorsOf(definition: WorkflowGraph, nodeId: string): Set<stri
  */
 export function sessionNodeOf(definition: WorkflowGraph, node: WorkflowNode): string | null {
 	const named = node.config.session;
-	if (typeof named === 'string') return named;
-	const ancestors = ancestorsOf(definition, node.id);
-	const picks = definition.nodes.filter((candidate) => candidate.type === 'session.pick' && ancestors.has(candidate.id));
-	return picks.length === 1 && picks[0] ? picks[0].id : null;
+	return typeof named === 'string' ? named : graphOrder(definition).sessionNode(node);
 }
 
 function narrows(list: unknown): list is unknown[] {
@@ -1263,9 +1340,15 @@ class Issues {
 	readonly list: WorkflowIssue[] = [];
 	/** Reading a stored definition: a check that only got stricter after it was saved is the step's to make (`taskPatternIssue`). */
 	stored = false;
-	add(path: string, code: string, message: string, at: { nodeId?: string; edgeId?: string } = {}): void {
+	add(path: string, code: string, message: string, at: Pick<WorkflowIssue, 'nodeId' | 'edgeId' | 'over'> = {}): void {
 		if (this.list.length < 200) this.list.push({ path, code, message, ...at });
 	}
+}
+
+/** Refuses a definition that holds more than a limit allows, and says how many it has and how many are too many. */
+function overLimit(issues: Issues, path: 'nodes' | 'edges' | 'description', code: string, count: number, what: string): void {
+	const limit = WORKFLOW_LIMITS[path];
+	if (count > limit) issues.add(path, code, `A workflow has at most ${limit} ${path === 'description' ? 'characters of description' : what}; this one has ${count}, ${count - limit} too many`, { over: { count, limit } });
 }
 
 function unknownKeys(value: Record<string, unknown>, allowed: readonly string[], path: string, issues: Issues, at: { nodeId?: string; edgeId?: string } = {}): void {
@@ -2016,7 +2099,7 @@ function parseEdge(value: unknown, index: number, issues: Issues): WorkflowEdge 
 /** Nodes on a cycle, found by depth-first search. */
 function cycleNodes(nodes: WorkflowNode[], edges: WorkflowEdge[]): Set<string> {
 	const out = new Map<string, string[]>();
-	for (const edge of edges) out.set(edge.from, [...(out.get(edge.from) ?? []), edge.to]);
+	for (const [from, list] of edgesBy(edges, 'from')) out.set(from, list.map((edge) => edge.to));
 	const state = new Map<string, 'open' | 'done'>();
 	const onCycle = new Set<string>();
 	const stack: string[] = [];
@@ -2086,7 +2169,8 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 
 	// ⚠ "AGAIN" IS THE ONLY WAY BACK. It leads from a step inside a repeat group to the group, which
 	// counts its passes; every other loop is refused, so no run goes round without end.
-	const flow = valid.filter((edge) => !isAgainEdge(definition, edge));
+	const isAgain = againEdges(definition);
+	const flow = valid.filter((edge) => !isAgain(edge));
 	flow.forEach((edge) => {
 		const from = byId.get(edge.from);
 		const to = byId.get(edge.to);
@@ -2119,9 +2203,9 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 	const entries = nodes.filter((node) => node.type === CLEANUP_ENTRY_TYPE);
 	for (const extra of entries.slice(1)) issues.add(`nodes[${nodes.indexOf(extra)}]`, 'CLEANUP_MULTIPLE', 'A workflow has at most one clean-up', { nodeId: extra.id });
 	const entry = entries[0];
-	const cleanup = entry ? reachedFrom(valid, entry.id) : new Set<string>();
+	const cleanup = entry ? reachedFrom(edgesBy(valid, 'from'), entry.id) : new Set<string>();
 	const root = triggers[0];
-	const main = root ? reachedFrom([...flow, ...entryEdges], root.id) : new Set<string>();
+	const main = root ? reachedFrom(edgesBy([...flow, ...entryEdges], 'from'), root.id) : new Set<string>();
 	valid.forEach((edge) => {
 		const index = edges.indexOf(edge);
 		if (entry && edge.to === entry.id) {
@@ -2150,7 +2234,7 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 			issues.add('defaults', 'DEFAULT_CYCLE', `${id} is on a cycle once the default branches are added; a workflow runs forward only`, { nodeId: id });
 		}
 	}
-	const reached = inherited.length > 0 ? reachedFrom([...flow, ...entryEdges, ...inherited], root?.id ?? '') : main;
+	const reached = inherited.length > 0 ? reachedFrom(edgesBy([...flow, ...entryEdges, ...inherited], 'from'), root?.id ?? '') : main;
 	if (root) {
 		nodes.forEach((node, index) => {
 			if (!reached.has(node.id) && !cleanup.has(node.id) && !isTriggerType(node.type)) issues.add(`nodes[${index}]`, 'ORPHAN', 'Nothing leads to this node from the trigger', { nodeId: node.id });
@@ -2203,13 +2287,13 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
 	const cleanup = cleanupNodeIds(definition);
 	// What runs before a step counts the default branches, as the run does: computed once.
-	const graph = effectiveGraph(definition);
+	const order = graphOrder(effectiveGraph(definition));
 	definition.nodes.forEach((node, index) => {
 		const spec = WORKFLOW_NODE_TYPES[node.type];
 		if (!spec) return;
 		const at = { nodeId: node.id };
 		const path = `nodes[${index}].config`;
-		const ancestors = ancestorsOf(graph, node.id);
+		const ancestors = order.ancestors(node.id);
 		for (const [name, field] of Object.entries(spec.fields)) {
 			const value = node.config[name];
 			const texts = loadsAsPlain(field, issues) ? [] : templateTexts(field, value);
@@ -2266,7 +2350,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			}
 		} else if (spec.session || grants || savesToSession(node) || onSessionHost(node)) {
 			const named = node.config.session;
-			const resolved = sessionNodeOf(graph, node);
+			const resolved = order.sessionNode(node);
 			if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || !ancestors.has(named))) {
 				issues.add(`${path}.session`, 'SESSION_REF_INVALID', `${named} is not a session.pick that runs before this node`, at);
 			} else if (resolved === null) {
@@ -2301,7 +2385,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		if (node.type === 'session.look' && typeof node.config.pick === 'string') {
 			const { pick } = node.config;
-			if (byId.get(pick)?.type !== 'session.pick' || !ancestorsOf(graph, pick).has(node.id)) {
+			if (byId.get(pick)?.type !== 'session.pick' || !order.ancestors(pick).has(node.id)) {
 				issues.add(`${path}.pick`, 'LOOK_PICK_INVALID', `${pick} is not a session.pick that runs after this node`, at);
 			}
 		}
@@ -2312,8 +2396,8 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
 		if (node.type === 'notify') notifyHoldIssues(node.config, path, at, issues);
 		if (node.type === 'session.check') {
-			checkSinceIssues(graph, node, byId, ancestors, path, at, issues);
-			checkNoteIssues(graph, node, byId, ancestors, path, at, issues);
+			checkSinceIssues(order, node, byId, ancestors, path, at, issues);
+			checkNoteIssues(order, node, byId, ancestors, path, at, issues);
 		}
 		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
 			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
@@ -2409,7 +2493,7 @@ export const CHECK_SINCE_TYPES = ['agent.start', 'agent.prompt', 'agent.answer',
  * the request that step sent, so neither clock is compared with the other.
  */
 function checkSinceIssues(
-	graph: WorkflowGraph,
+	order: GraphOrder,
 	node: WorkflowNode,
 	byId: ReadonlyMap<string, WorkflowNode>,
 	ancestors: ReadonlySet<string>,
@@ -2431,8 +2515,8 @@ function checkSinceIssues(
 		issues.add(`${path}.since`, 'CHECK_SINCE_INVALID', `${since} is not an ${CHECK_SINCE_TYPES.join(', ')} step that runs before this node`, at);
 		return;
 	}
-	const mine = sessionNodeOf(graph, node);
-	if (mine !== null && sessionNodeOf(graph, step) !== mine) {
+	const mine = order.sessionNode(node);
+	if (mine !== null && order.sessionNode(step) !== mine) {
 		issues.add(`${path}.since`, 'CHECK_SINCE_INVALID', `${since} works on another session`, at);
 	}
 }
@@ -2457,9 +2541,10 @@ function looksAtRun(node: WorkflowNode): boolean {
  */
 export function startNeedsNote(definition: WorkflowGraph, node: WorkflowNode): boolean {
 	if (!(CHECK_NOTE_TYPES as readonly string[]).includes(node.type)) return false;
-	const mine = sessionNodeOf(definition, node);
+	const order = graphOrder(definition);
+	const mine = order.sessionNode(node);
 	if (mine === null) return false;
-	return definition.nodes.some((check) => check.type === 'session.check' && looksAtRun(check) && sessionNodeOf(definition, check) === mine);
+	return definition.nodes.some((check) => check.type === 'session.check' && looksAtRun(check) && order.sessionNode(check) === mine);
 }
 
 /**
@@ -2467,7 +2552,7 @@ export function startNeedsNote(definition: WorkflowGraph, node: WorkflowNode): b
  * on the session took: one has to run before it, on the same session.
  */
 function checkNoteIssues(
-	graph: WorkflowGraph,
+	order: GraphOrder,
 	node: WorkflowNode,
 	byId: ReadonlyMap<string, WorkflowNode>,
 	ancestors: ReadonlySet<string>,
@@ -2476,10 +2561,10 @@ function checkNoteIssues(
 	issues: Issues,
 ): void {
 	if (!looksAtRun(node)) return;
-	const mine = sessionNodeOf(graph, node);
+	const mine = order.sessionNode(node);
 	const noted = [...ancestors].some((id) => {
 		const step = byId.get(id);
-		return step !== undefined && (CHECK_NOTE_TYPES as readonly string[]).includes(step.type) && mine !== null && sessionNodeOf(graph, step) === mine;
+		return step !== undefined && (CHECK_NOTE_TYPES as readonly string[]).includes(step.type) && mine !== null && order.sessionNode(step) === mine;
 	});
 	if (!noted) {
 		issues.add(`${path}.rules`, 'CHECK_START_REQUIRED', `A rule on the files this run changed compares with the folder as the run's first ${CHECK_NOTE_TYPES.join(', ')} on this session found it: put one before this check`, at);
@@ -2677,14 +2762,15 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean; place
 	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);
 	const name = typeof value.name === 'string' ? value.name.trim() : '';
 	if (name.length === 0 || name.length > WORKFLOW_LIMITS.name) issues.add('name', 'FIELD_INVALID', `name is 1 to ${WORKFLOW_LIMITS.name} characters`);
-	if (value.description !== undefined && (typeof value.description !== 'string' || value.description.length > WORKFLOW_LIMITS.description)) {
-		issues.add('description', 'FIELD_INVALID', `description is at most ${WORKFLOW_LIMITS.description} characters`);
-	}
+	if (value.description !== undefined && typeof value.description !== 'string') issues.add('description', 'FIELD_INVALID', 'description is text');
+	else if (value.description !== undefined) overLimit(issues, 'description', 'DESCRIPTION_TOO_LONG', value.description.length, 'characters');
 	const inputs = parseInputs(value.inputs, issues);
 	const rawNodes = Array.isArray(value.nodes) ? value.nodes : [];
 	const rawEdges = value.edges === undefined ? [] : Array.isArray(value.edges) ? value.edges : null;
-	if (!Array.isArray(value.nodes) || rawNodes.length > WORKFLOW_LIMITS.nodes) issues.add('nodes', 'FIELD_INVALID', `nodes is a list of at most ${WORKFLOW_LIMITS.nodes}`);
-	if (rawEdges === null || rawEdges.length > WORKFLOW_LIMITS.edges) issues.add('edges', 'FIELD_INVALID', `edges is a list of at most ${WORKFLOW_LIMITS.edges}`);
+	if (!Array.isArray(value.nodes)) issues.add('nodes', 'FIELD_INVALID', `nodes is a list of at most ${WORKFLOW_LIMITS.nodes}`);
+	if (rawEdges === null) issues.add('edges', 'FIELD_INVALID', `edges is a list of at most ${WORKFLOW_LIMITS.edges}`);
+	overLimit(issues, 'nodes', 'TOO_MANY_NODES', rawNodes.length, 'nodes');
+	overLimit(issues, 'edges', 'TOO_MANY_EDGES', rawEdges?.length ?? 0, 'edges');
 	const unplaced = new Set<WorkflowNode>();
 	const nodes = rawNodes.slice(0, WORKFLOW_LIMITS.nodes).flatMap((node, index) => {
 		const parsed = parseNode(node, index, issues, unplaced);

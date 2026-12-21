@@ -1788,7 +1788,7 @@ describe("[TC-PDMCP-116] the workflow tools tell an AI about default branches", 
       expect(definition).toMatch(/set defaults: \{ any: \{ failure:/);
       expect(definition).toMatch(/kinds wins over any, and a step's own edge for that branch wins over both/);
       expect(definition).toMatch(/never for success, never leads to the clean-up or the trigger/);
-      expect(definition).toMatch(/do not count toward the 200-edge limit/);
+      expect(definition).toMatch(/do not count toward the 400-edge limit/);
     }
   });
 });

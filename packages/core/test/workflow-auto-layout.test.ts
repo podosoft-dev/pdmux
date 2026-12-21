@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { crowdedCards, FRAME_HEADER, frameBox, layoutPositions, mainPath, NODE_HEIGHT, NODE_WIDTH, parseWorkflow, ROW_GAP, WORKFLOW_SCHEMA, type WorkflowDefinition } from '../src/index.js';
+import { crowdedCards, FRAME_HEADER, frameBox, layoutPositions, mainPath, NODE_HEIGHT, NODE_WIDTH, parseWorkflow, ROW_GAP, WORKFLOW_LIMITS, WORKFLOW_SCHEMA, type WorkflowDefinition } from '../src/index.js';
 
 type Raw = { schema: string; name: string; inputs: unknown[]; nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>>; [key: string]: unknown };
 
@@ -236,7 +236,7 @@ function conditionChain(count: number, handler: 'own' | 'shared' | 'shared-two')
 }
 
 describe('[TC-PDFLOW-278] the main path follows the longest way out of a condition and the edge that says main', () => {
-	// A definition holds at most 100 nodes: one handler per test fits 48 tests (50 in the column), a shared one 78 (80).
+	// Two sizes are enough for the rule: one handler per test makes 48 tests 98 nodes, a shared one 78 tests about 80.
 	for (const [handler, count] of [['own', 48], ['shared', 78], ['shared-two', 78]] as const) {
 		it(`stands a chain of ${count} conditions with ${handler === 'own' ? 'a one-step handler each' : handler === 'shared' ? 'one shared handler' : 'a shared handler of two steps'} in a column as long as its longest path`, () => {
 			const definition = conditionChain(count, handler);
@@ -306,28 +306,30 @@ describe('[TC-PDFLOW-278] the main path follows the longest way out of a conditi
 });
 
 describe('[TC-PDFLOW-284] placing a definition at the node and edge limits is fast, and a draft with a cycle ends', () => {
-	/** 100 nodes and 200 edges: a chain, a test at every third step with both sides leading on, and a failure line from every step into one card. */
+	/** 200 nodes and 400 edges: a chain, a test at every third step with both sides leading on, and a failure line from every step into one card. */
 	function atTheLimit(): WorkflowDefinition {
 		const nodes: Node[] = [{ id: 'start', type: 'trigger.manual', config: {} }, step('blocked')];
 		const edges: Edge[] = [link('start', 's1')];
-		for (let i = 1; i <= 98; i++) nodes.push(i % 3 === 0 ? test(`s${i}`) : step(`s${i}`));
-		for (let i = 1; i <= 98; i++) {
+		const steps = WORKFLOW_LIMITS.nodes - 2;
+		for (let i = 1; i <= steps; i++) nodes.push(i % 3 === 0 ? test(`s${i}`) : step(`s${i}`));
+		for (let i = 1; i <= steps; i++) {
 			const node = nodes.find((candidate) => candidate.id === `s${i}`)!;
-			const next = i === 98 ? 'blocked' : `s${i + 1}`;
+			const next = i === steps ? 'blocked' : `s${i + 1}`;
 			if (node.type === 'condition') {
-				edges.push(link(`s${i}`, next, 'true'), link(`s${i}`, i + 2 > 98 ? 'blocked' : `s${i + 2}`, 'false'));
+				edges.push(link(`s${i}`, next, 'true'), link(`s${i}`, i + 2 > steps ? 'blocked' : `s${i + 2}`, 'false'));
 			} else {
 				edges.push(link(`s${i}`, next));
 			}
-			if (i <= 66) edges.push(link(`s${i}`, 'blocked', 'failure'));
+			if (i <= 134) edges.push(link(`s${i}`, 'blocked', 'failure'));
 		}
 		return parsed({ schema: WORKFLOW_SCHEMA, name: 'Limit', inputs: [], nodes: nodes.map((node) => ({ ...node, position: { x: 0, y: 0 } })), edges });
 	}
 
-	it('places 100 nodes and about 200 edges in well under a second', () => {
+	it('places 200 nodes and about 400 edges in well under a second', () => {
 		const definition = atTheLimit();
-		expect(definition.nodes.length).toBe(100);
-		expect(definition.edges.length).toBeGreaterThan(190);
+		expect(definition.nodes.length).toBe(WORKFLOW_LIMITS.nodes);
+		expect(definition.edges.length).toBeGreaterThan(WORKFLOW_LIMITS.edges - 10);
+		expect(definition.edges.length).toBeLessThanOrEqual(WORKFLOW_LIMITS.edges);
 		layoutPositions(definition);
 		const started = performance.now();
 		for (let round = 0; round < 5; round++) layoutPositions(definition);

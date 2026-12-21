@@ -2903,6 +2903,9 @@
     "issues": {
       "FIELD_REQUIRED": "Required.",
       "FIELD_INVALID": "Not a valid value here.",
+      "TOO_MANY_NODES": "A workflow has at most {limit} steps, those in repeat groups included. This one has {count}, {over} too many.",
+      "TOO_MANY_EDGES": "A workflow has at most {limit} connections. This one has {count}, {over} too many.",
+      "DESCRIPTION_TOO_LONG": "A description has at most {limit} characters. This one has {count}, {over} too many.",
       "UNKNOWN_FIELD": "A field this version of pdmux does not know.",
       "CONCURRENCY_GROUP_REQUIRED": "This says how runs share a lock group. Name the group, or leave this out.",
       "CONCURRENCY_MODE_REQUIRED": "Choose how this workflow uses the lock group: alone, or together with others.",

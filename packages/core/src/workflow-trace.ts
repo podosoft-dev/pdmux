@@ -22,6 +22,7 @@ import {
 	cleanupEntryOf,
 	cleanupGraph,
 	cleanupRunsAfter,
+	effectiveGraph,
 	HANDOFF_TYPE,
 	isTriggerType,
 	REPEAT_TYPE,
@@ -328,6 +329,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	const began = clock();
 	const cap = Math.max(1, Math.min(request.maxVisits ?? TRACE_LIMITS.visits, TRACE_LIMITS.visits));
 	const timeMs = Math.max(1, Math.min(request.timeMs ?? TRACE_LIMITS.timeMs, TRACE_LIMITS.timeMs));
+	// Every question about where the run goes is asked of this: the default branches become edges once, not at every step.
+	const graph = effectiveGraph(definition);
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
 	const inputs: Record<string, unknown> = request.inputsNotGiven ? { ...request.inputs } : {};
 	for (const input of request.inputsNotGiven ? [] : definition.inputs) {
@@ -415,7 +418,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	 * Whether the next step depends on a choice: the node has a way (`branchLeaves`: its own edge, its group's, or a
 	 * default) for a branch other than success or failure.
 	 */
-	const hasChoice = (node: WorkflowNode): boolean => edgeConditions(node, definition).some((branch) => branch !== 'success' && branch !== 'failure' && branchLeaves(definition, node, branch)) || execOutcomeLeaves(definition, node);
+	const hasChoice = (node: WorkflowNode): boolean => edgeConditions(node, graph).some((branch) => branch !== 'success' && branch !== 'failure' && branchLeaves(graph, node, branch)) || execOutcomeLeaves(graph, node);
 
 	/**
 	 * Whether a template that names nothing is a failure for certain. A value the trace was not given is not one: a real run
@@ -446,8 +449,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			const output = item.output ?? {};
 			if (item.branch === 'failure') return { source: 'given', phase: 'failed', branch: null, output };
 			if (item.branch !== undefined) return { source: 'given', phase: 'succeeded', branch: item.branch, output };
-			const outcome = outcomeOfOutput(node, output, execOutcomeLeaves(definition, node));
-			return { source: 'given', phase: outcome?.phase ?? 'succeeded', branch: outcome ? outcome.branch : hasChoice(node) ? UNDECIDED : ordinaryBranch(node, definition), output };
+			const outcome = outcomeOfOutput(node, output, execOutcomeLeaves(graph, node));
+			return { source: 'given', phase: outcome?.phase ?? 'succeeded', branch: outcome ? outcome.branch : hasChoice(node) ? UNDECIDED : ordinaryBranch(node, graph), output };
 		}
 		// A step that ran outside a group in an older version is its latest pass when it is asked for as pass 0.
 		const step = past.get(givenKey(node.id, pass)) ?? (pass === 0 ? latestPast.get(node.id) : undefined);
@@ -596,7 +599,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			} else {
 				// The one thing a trace assumes, once, as its premise: a step ends the ordinary way, with nothing in its output.
 				source = 'assumed';
-				branch = ordinaryBranch(node, definition);
+				branch = ordinaryBranch(node, graph);
 			}
 			if (node.type === 'condition' && branch !== UNDECIDED) {
 				notes.push({ kind: 'computed', code: 'PATTERN_NOT_RUN', nodeId: node.id, pass: null, message: `${node.id} matches a pattern this trace did not work out, so it takes the branch given or the past run's` });
@@ -677,7 +680,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const subject = reads && status === 'succeeded' && context.subject === undefined ? cleanSubject(visit.output) : null;
 		if (subject) context.subject = { ...subject };
 		if (node.type !== REPEAT_TYPE) {
-			visit.edges = takenEdges(definition, node, state).edges;
+			visit.edges = takenEdges(graph, node, state).edges;
 			for (const id of visit.edges) followedEdgeIds.add(id);
 		}
 		return state;
@@ -687,7 +690,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	const handsOver = (node: WorkflowNode, state: StepState, states: ReadonlyMap<string, StepState>): boolean => {
 		if (node.type !== HANDOFF_TYPE || state.phase !== 'succeeded') return false;
 		const view = visits[visits.length - 1];
-		if (view) view.output = { ...view.output, from: followedEdges(definition, states).filter((edge) => edge.to === node.id).map((edge) => ({ nodeId: edge.from, when: edge.when })) };
+		if (view) view.output = { ...view.output, from: followedEdges(graph, states).filter((edge) => edge.to === node.id).map((edge) => ({ nodeId: edge.from, when: edge.when })) };
 		stop = { kind: 'handed-over', nodeId: node.id, code: null, message: `${node.id} hands the run over to a person` };
 		return true;
 	};
@@ -695,7 +698,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	/** Runs a repeat group's passes: the frame is one visit, the steps in it are visited by pass. */
 	const visitGroup = (frame: WorkflowNode): StepState | null => {
 		const max = repeatPasses(frame.config);
-		const entry = repeatBody(definition, frame.id).entry;
+		const entry = repeatBody(graph, frame.id).entry;
 		const opened = visits.length;
 		const state = visitNode(frame, 0, false);
 		if (!state) return null;
@@ -725,7 +728,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			const states = new Map<string, StepState>();
 			let ended = false;
 			while (!ended && !stop) {
-				const frontier = repeatFrontier(definition, frame.id, states, pass, max);
+				const frontier = repeatFrontier(graph, frame.id, states, pass, max);
 				for (const id of frontier.ready) {
 					const inner = byId.get(id);
 					if (!inner) continue;
@@ -764,7 +767,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		visit.output = { pass: Math.min(lastPass, max), max, ...(result.phase === 'failed' ? { nodeId: visit.message?.split(':')[0] ?? '' } : {}) };
 		base.nodes[frame.id] = { output: visit.output };
 		if (result.phase === 'succeeded') visit.branch = result.branch ?? null;
-		visit.edges = takenEdges(definition, frame, result).edges;
+		visit.edges = takenEdges(graph, frame, result).edges;
 		for (const id of visit.edges) followedEdgeIds.add(id);
 		return result;
 	};
@@ -781,7 +784,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		if (state) states.set(trigger.id, state);
 	}
 	while (!stop) {
-		const frontier = workflowFrontier(definition, states);
+		const frontier = workflowFrontier(graph, states);
 		const unhandled = frontier.unhandled[0];
 		if (unhandled !== undefined) {
 			failedAt = unhandled;
@@ -830,9 +833,9 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const entered = visitNode(entry, 0, true);
 		const inner = new Map<string, StepState>();
 		if (entered) inner.set(entry.id, entered);
-		const graph = cleanupGraph(definition);
+		const after = cleanupGraph(definition);
 		while (!stop && entered) {
-			const frontier = workflowFrontier(graph, inner);
+			const frontier = workflowFrontier(after, inner);
 			if (frontier.unhandled.length > 0 || frontier.ready.length === 0) break;
 			for (const id of frontier.ready) {
 				const node = byId.get(id);

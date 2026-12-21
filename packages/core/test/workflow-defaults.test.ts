@@ -136,12 +136,12 @@ describe('[TC-PDFLOW-095] defaults are checked on the graph they make', () => {
 		// A template may read a step before it on a default branch, as on a drawn one.
 		expect(ancestorsOf(parsed(issueFlow(DEFAULTS)), 'person')).toEqual(new Set(['start', 'pick', 'prompt', 'wait', 'check', 'done', 'ask']));
 
-		// 97 checks in a row, each drawn true and false (and the first five a failure): 200 drawn edges.
+		// 197 checks in a row, each drawn true and false (and the first five a failure): 400 drawn edges.
 		const nodes: Record<string, unknown>[] = [{ id: 'start', type: 'trigger.manual', config: {}, position: at }];
 		const edges: Record<string, unknown>[] = [{ id: 'e0', from: 'start', to: 'c0', when: 'success' }];
-		for (let index = 0; index < 97; index++) {
+		for (let index = 0; index < 197; index++) {
 			nodes.push({ id: `c${index}`, type: 'condition', config: { left: '1', op: 'eq', right: '1' }, position: at });
-			edges.push({ id: `t${index}`, from: `c${index}`, to: index < 96 ? `c${index + 1}` : 'end', when: 'true' });
+			edges.push({ id: `t${index}`, from: `c${index}`, to: index < 196 ? `c${index + 1}` : 'end', when: 'true' });
 			edges.push({ id: `f${index}`, from: `c${index}`, to: 'catch', when: 'false' });
 			if (index < 5) edges.push({ id: `x${index}`, from: `c${index}`, to: 'catch', when: 'failure' });
 		}

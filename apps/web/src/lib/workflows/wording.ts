@@ -60,11 +60,16 @@ function adminSettingText(cause: unknown, copy: Copy): string | null {
 const PROBLEMS_LISTED = 8;
 
 /** Problems of a document as lines: the step by its title where the problem is in one, the place in the document, and what is wrong. */
-export function problemLines(issues: readonly Pick<WorkflowIssue, "path" | "code">[], copy: Copy, definition?: unknown): string[] {
+export function problemLines(issues: readonly Pick<WorkflowIssue, "path" | "code" | "over">[], copy: Copy, definition?: unknown): string[] {
   return issues.slice(0, PROBLEMS_LISTED).map((issue) => {
     const step = stepTitle(definition, issue.path);
     return `${step ? `${step} (${issue.path})` : issue.path}: ${issueText(issue, copy)}`;
   });
+}
+
+/** A server's count of what passed a limit: both numbers, or none is said. */
+function isOver(value: unknown): value is NonNullable<WorkflowIssue["over"]> {
+  return typeof value === "object" && value !== null && "count" in value && typeof value.count === "number" && "limit" in value && typeof value.limit === "number";
 }
 
 /** The problems a refused save or import names (`WORKFLOW_INVALID`), as `problemLines`; none for any other refusal. */
@@ -72,8 +77,10 @@ export function refusedLines(cause: unknown, copy: Copy, definition?: unknown): 
   if (!(cause instanceof ApiError) || cause.code !== "WORKFLOW_INVALID") return [];
   const details: unknown = cause.details;
   if (typeof details !== "object" || details === null || !("issues" in details) || !Array.isArray(details.issues)) return [];
-  const issues = (details.issues as unknown[]).filter((issue): issue is Pick<WorkflowIssue, "path" | "code"> =>
-    typeof issue === "object" && issue !== null && "path" in issue && typeof issue.path === "string" && "code" in issue && typeof issue.code === "string");
+  const issues = (details.issues as unknown[]).flatMap((issue): Pick<WorkflowIssue, "path" | "code" | "over">[] => {
+    if (typeof issue !== "object" || issue === null || !("path" in issue) || typeof issue.path !== "string" || !("code" in issue) || typeof issue.code !== "string") return [];
+    return [{ path: issue.path, code: issue.code, ...("over" in issue && isOver(issue.over) ? { over: issue.over } : {}) }];
+  });
   return problemLines(issues, copy, definition);
 }
 

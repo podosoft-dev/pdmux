@@ -18,13 +18,11 @@ import { inheritedByNode } from "./defaults";
 import { frameBox, routeEdges, type EdgeRoute } from "./layout";
 import { edgeConditionLabel, nodeSummary, nodeTitle, typeLabel } from "./node-form";
 
-/** The card's mark for a command with outcomes: how many there are and how many go nowhere. */
-function outcomeMark(definition: WorkflowDefinition, node: WorkflowNode): { outcomes: { count: number; unconnected: number } } | null {
+/** The card's mark for a command with outcomes: how many there are and how many of them go nowhere (`nowhere`, by step). */
+function outcomeMark(node: WorkflowNode, nowhere: ReadonlyMap<string, number>): { outcomes: { count: number; unconnected: number } } | null {
   if (node.type !== "host.exec") return null;
   const count = execOutcomeBranches(node.config).length;
-  if (count === 0) return null;
-  const unconnected = execOutcomeWarnings(definition).filter((warning) => warning.nodeId === node.id).length;
-  return { outcomes: { count, unconnected } };
+  return count === 0 ? null : { outcomes: { count, unconnected: nowhere.get(node.id) ?? 0 } };
 }
 
 export type WorkflowNodeData = {
@@ -139,6 +137,9 @@ export function toFlowNodes(
   const before = new Map(previous.map((node) => [node.id, node] as const));
   const cleanup = cleanupNodeIds(definition);
   const inherits = inheritedByNode(definition);
+  // Asked once for the whole canvas: it reads the whole graph, and there are as many cards as steps.
+  const nowhere = new Map<string, number>();
+  for (const { nodeId } of execOutcomeWarnings(definition)) nowhere.set(nodeId, (nowhere.get(nodeId) ?? 0) + 1);
   const frames = new Map(definition.nodes.filter((node) => node.type === REPEAT_TYPE).map((node) => [node.id, frameBox(definition, node)] as const));
   const again = againMarks(definition, copy, locale);
   // The library wants a frame before the cards in it.
@@ -181,7 +182,7 @@ export function toFlowNodes(
         ...(mark?.changed ? { changed: true } : {}),
         ...(mark?.carried ? { carried: true } : {}),
         ...(inherited > 0 ? { inherited } : {}),
-        ...(outcomeMark(definition, node) ?? {}),
+        ...(outcomeMark(node, nowhere) ?? {}),
         ...(marks ? { again: marks } : {}),
       },
     };

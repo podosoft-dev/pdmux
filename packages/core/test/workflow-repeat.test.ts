@@ -9,6 +9,7 @@ import {
 	renderTemplate,
 	repeatFrontier,
 	workflowFrontier,
+	WORKFLOW_LIMITS,
 	WORKFLOW_SCHEMA,
 	type ContinueSourceStep,
 	type StepState,
@@ -142,9 +143,9 @@ describe('[TC-PDFLOW-101] a repeat group is a frame of steps with one entry and 
 	});
 
 	it('counts the steps inside toward the node limit', () => {
-		const many = reviewFlow({ nodes: Array.from({ length: 93 }, (_, index) => ({ id: `n${index}`, type: 'notify', group: 'review', config: { title: 'n' }, position: at })) });
-		expect(many.nodes).toHaveLength(101);
-		expect(codes(many)).toContain('FIELD_INVALID');
+		const many = reviewFlow({ nodes: Array.from({ length: WORKFLOW_LIMITS.nodes - 7 }, (_, index) => ({ id: `n${index}`, type: 'notify', group: 'review', config: { title: 'n' }, position: at })) });
+		expect(many.nodes).toHaveLength(WORKFLOW_LIMITS.nodes + 1);
+		expect(codes(many)).toContain('TOO_MANY_NODES');
 	});
 
 	it('lets a step inside read any step of its group and the pass, and a step after it read them all', () => {

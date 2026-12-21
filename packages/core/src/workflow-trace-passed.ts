@@ -5,7 +5,7 @@
  * before it that the path never visited did not run. Two are not certain: a step still to come when the run, or a pass, ended on
  * a failure elsewhere (in a run it may have been quicker), and a step of the same group beside the one that reads it.
  */
-import { ancestorsOf, effectiveGraph, type WorkflowDefinition } from './workflow-definition.js';
+import { graphOrder, type GraphOrder, type WorkflowDefinition } from './workflow-definition.js';
 import type { StepState } from './workflow-runtime.js';
 
 export interface StepsPassed {
@@ -23,14 +23,9 @@ export function stepsPassed(definition: WorkflowDefinition): StepsPassed {
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
 	const seen = new Set<string>();
 	const unsure = new Set<string>();
-	const before = new Map<string, Set<string>>();
-	let graph: ReturnType<typeof effectiveGraph> | null = null;
+	let order: GraphOrder | null = null;
 	let reader: string | null = null;
-	const comesBefore = (first: string, second: string): boolean => {
-		const known = before.get(second) ?? ancestorsOf((graph ??= effectiveGraph(definition)), second);
-		before.set(second, known);
-		return known.has(first);
-	};
+	const comesBefore = (first: string, second: string): boolean => (order ??= graphOrder(definition)).ancestors(second).has(first);
 	return {
 		readBy: (nodeId) => {
 			reader = nodeId;

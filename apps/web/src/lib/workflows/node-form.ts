@@ -683,9 +683,15 @@ export function permissionHint(chosen: string, program: { label: string; permiss
  * constraint is added to a bare "not valid", since the code alone cannot say which bound
  * was crossed.
  */
-export function issueText(issue: Pick<WorkflowIssue, "code">, copy: Copy, field?: WorkflowField): string {
+export function issueText(issue: Pick<WorkflowIssue, "code" | "over">, copy: Copy, field?: WorkflowField): string {
   const sentences = copy.issues as Record<string, string>;
   const sentence = sentences[issue.code] ?? copy.issues.other;
+  // How much is too much, in numbers: the parser counted it.
+  if (issue.over) {
+    const { count, limit } = issue.over;
+    return fmt(sentence, { count: count.toLocaleString("en-US"), limit: limit.toLocaleString("en-US"), over: (count - limit).toLocaleString("en-US") });
+  }
+  if (sentence.includes("{over}")) return copy.issues.other;
   if (issue.code !== "FIELD_INVALID" || !field) return sentence;
   const constraint = constraintText(field, copy);
   return constraint ? `${sentence} ${constraint}` : sentence;

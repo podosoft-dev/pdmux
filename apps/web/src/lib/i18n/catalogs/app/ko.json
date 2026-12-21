@@ -2903,6 +2903,9 @@
     "issues": {
       "FIELD_REQUIRED": "필수입니다.",
       "FIELD_INVALID": "여기에 쓸 수 없는 값입니다.",
+      "TOO_MANY_NODES": "단계는 반복 안의 것까지 모두 {limit}개까지 둘 수 있습니다. 지금 {count}개라 {over}개를 줄여야 합니다.",
+      "TOO_MANY_EDGES": "연결은 {limit}개까지 둘 수 있습니다. 지금 {count}개라 {over}개를 줄여야 합니다.",
+      "DESCRIPTION_TOO_LONG": "설명은 {limit}자까지 쓸 수 있습니다. 지금 {count}자라 {over}자를 줄여야 합니다.",
       "UNKNOWN_FIELD": "이 버전의 pdmux가 모르는 필드입니다.",
       "CONCURRENCY_GROUP_REQUIRED": "잠금 그룹을 어떻게 함께 쓰는지 정하는 값입니다. 그룹 이름을 적거나 이 값을 지우세요.",
       "CONCURRENCY_MODE_REQUIRED": "이 워크플로가 잠금 그룹에서 혼자 실행할지 함께 실행할지 고르세요.",
