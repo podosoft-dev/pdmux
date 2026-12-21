@@ -16,8 +16,9 @@ import { WorkflowCostMark } from "../src/workflows/workflow.entity";
  * nothing there shows that the rows and the conversation are locked.
  * Run by `bun run test:migrations` against its own PostgreSQL; it makes databases of its own.
  *
- * ⚠ EACH UNDER BOTH DEFAULTS OF THE SERVER. The transactions name READ COMMITTED themselves: under a server whose default is stricter,
- * who waited for a lock would otherwise read what was there before it waited, or be refused.
+ * ⚠ EACH UNDER BOTH DEFAULTS OF THE SERVER. The product's connections ask for READ COMMITTED (`isolation-postgres.spec.ts`), and the
+ * transactions name it: under a server whose default is stricter, who waited for a lock would otherwise read what was there before it waited,
+ * or be refused.
  */
 if (process.env.PDMUX_MIGRATION_TEST_ISOLATED !== "1" || process.env.POSTGRES_HOST !== "127.0.0.1") {
   throw new Error("Run this fixture only through bun run test:migrations: it needs the gate's throwaway PostgreSQL");
@@ -212,8 +213,7 @@ describe.each([...DEFAULTS])("two connections at once, with %s as the server's d
   });
 });
 
-// Under the product's own default only: the engine's single writes name no isolation, and a stricter one refuses the later of two that meet.
-describe("an answer that another server writes as its step is given up", () => {
+describe.each([...DEFAULTS])("an answer that another server writes as its step is given up, with %s as the server's default", (level) => {
   const issue = { number: 5, title: "Issue 5", body: "", html_url: "https://github.com/acme/app/issues/5", state: "open", user: { login: "octo" }, labels: [], assignees: [], created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
   const tracker = {
     connections: { resolve: async () => ({ id: randomUUID(), name: "tracker", kind: "github", methods: ["GET"], headers: {}, internal: false, deployment: null, target: { origin: "https://api.github.com", basePath: "" } }) },
@@ -225,7 +225,7 @@ describe("an answer that another server writes as its step is given up", () => {
     ["a tracker", { id: "work", type: "issue.get", config: { connection: "tracker", issue: "acme/app#5", comments: 0 }, timeoutMs: 5_000 }, { key: "acme/app#5" }],
     ["a person", { id: "work", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] }, timeoutMs: 60_000 }, { decision: "go" }],
   ])("[TC-PDAUTO-620] of %s is what the step ends with, and not that its time was over", async (_name, node, output) => {
-    isolation = "read committed";
+    isolation = level;
     const h = await made();
     Object.assign(h.engine["deps"], tracker);
     const steps = h.engine["deps"].repos.steps as unknown as { update: Write };

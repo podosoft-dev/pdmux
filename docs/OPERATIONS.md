@@ -690,6 +690,9 @@ pool (`PDMUX_DB_POOL_MAX`, 10), so up to 41 connections. A deployment profile se
 pool too. One API and one worker then hold at most 82, and a migration adds 2, of the 97 that the
 default `max_connections` of 100 leaves.
 
+Each connection of pdmux's own pool sets `default_transaction_isolation` to `read committed` when it
+opens, so another default of the server, the database or the role does not change how it works.
+
 ---
 
 ## 4. Backup and recovery

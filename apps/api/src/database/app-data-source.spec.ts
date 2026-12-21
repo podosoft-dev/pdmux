@@ -31,6 +31,17 @@ async function openedPool(options: DataSourceOptions): Promise<PoolConfig> {
   return config;
 }
 
+describe("pdmux TypeORM connections", () => {
+  it("[TC-PDAUTO-686] ask for READ COMMITTED before they are handed out, in the API and in the worker", async () => {
+    for (const options of [createDataSourceOptions({}), applicationDataSourceOptions(createDataSourceOptions({}), validateEnv({}))]) {
+      const asked: string[] = [];
+      const { onConnect } = await openedPool(options) as { onConnect?: (client: { query(sql: string): Promise<void> }) => Promise<unknown> };
+      await onConnect?.({ query: async (sql) => void asked.push(sql) });
+      expect(asked).toEqual(["SET default_transaction_isolation TO 'read committed'"]);
+    }
+  });
+});
+
 describe("pdmux TypeORM pool size", () => {
   it("caps the pool the API and the worker open at 10 connections by default", async () => {
     const worker = createDataSourceOptions({});
