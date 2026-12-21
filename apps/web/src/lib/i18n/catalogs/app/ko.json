@@ -2417,6 +2417,9 @@
       "valueNotRunMessage": "메시지에 쓴 값 가운데 아직 돌지 않은 단계의 것은 —로 적힙니다.",
       "valueNotRunComment": "댓글에 쓴 값 가운데 아직 돌지 않은 단계의 것은 —로 적힙니다.",
       "cleanupSession": "고른 세션의 호스트",
+      "cleanupOneEnd": "하나는 켜 두어야 합니다.",
+      "cleanupHandedOver": "이때 세션은 이미 그 사람에게 있습니다. 정리는 세션에 아무것도 입력하지 않지만, 정리의 명령이 그 사람이 작업하는 파일을 바꿀 수 있습니다.",
+      "handoffCleanup": "넘긴 뒤에 이 실행의 정리를 실행합니다. 정리의 명령이 이어받은 사람이 작업하는 파일을 바꿀 수 있습니다.",
       "detachedCleanup": "정리에서는 쓸 수 없습니다. 정리의 명령은 정리의 시간 제한 안에 끝나야 합니다.",
       "hostCannotRunJob": "Windows 호스트에서는 명령을 작업으로 실행할 수 없습니다. Linux나 macOS 호스트를 고르거나 「호스트의 작업으로 실행」을 끄세요.",
       "pending": {
@@ -2649,7 +2652,7 @@
       "when": {
         "failed": "실행이 실패했을 때",
         "cancelled": "실행이 취소됐을 때",
-        "both": "실행이 실패하거나 취소됐을 때"
+        "handed-over": "실행을 사람에게 넘겼을 때"
       },
       "held": {
         "workflow": "이 워크플로의 실행",
@@ -2889,7 +2892,7 @@
       },
       "cleanup.start": {
         "label": "정리",
-        "description": "실행이 실패하거나 취소된 뒤에 따로 단계를 실행합니다."
+        "description": "실행이 실패하거나 취소된 뒤에 따로 단계를 실행합니다. 켜 두면 사람에게 넘긴 뒤에도 실행합니다."
       },
       "repeat": {
         "label": "반복",
@@ -3821,7 +3824,8 @@
       "handoff": {
         "title": "사람에게 넘김",
         "from": "앞 단계: {steps}",
-        "noMessage": "남긴 메시지가 없습니다."
+        "noMessage": "남긴 메시지가 없습니다.",
+        "cleanupRunning": "이 실행의 정리가 아직 실행 중입니다. 정리의 명령이 작업할 파일을 바꿀 수 있습니다."
       },
       "carriedFrom": "{time} 실행에서 가져왔습니다. 다시 실행하지 않았습니다.",
       "carriedFromGone": "이전 실행에서 가져왔습니다. 다시 실행하지 않았습니다.",
@@ -4269,7 +4273,7 @@
       "visitsTitle": "경로",
       "visitsCount": "{count}단계",
       "pass": "{pass}번째",
-      "cleanup": "뒷정리",
+      "cleanup": "정리",
       "source": {
         "computed": "계산함",
         "past-run": "지난 실행",
@@ -4299,7 +4303,8 @@
         "cannot-tell-timeout": "{node}에서 경로 보기가 멈춥니다. 패턴을 판단하는 데 너무 오래 걸렸습니다. 패턴을 더 간단하게 쓰거나 이 단계의 답을 줍니다.",
         "cannot-tell-busy": "{node}에서 경로 보기가 멈춥니다. 서버가 바빠서 패턴을 판단하지 못했습니다. 다시 따라가거나 이 단계의 답을 줍니다."
       },
-      "cleanupRan": "실패한 뒤의 뒷정리도 따라갑니다.",
+      "cleanupRan": "실패한 뒤의 정리도 따라갑니다.",
+      "cleanupHandedOver": "사람에게 넘긴 뒤의 정리도 따라갑니다.",
       "notes": "참고",
       "limits": "경로 보기는 최대 {count}단계입니다.",
       "cannot": "호스트나 서비스가 무엇이라고 답할지, 단계가 얼마나 걸릴지는 알 수 없습니다.",

@@ -159,7 +159,7 @@ export interface RunView {
   /** The issue the run is about, once it has one: the tracker's key and the page a person opens. */
   subject: { key: string; url: string | null } | null;
   /**
-   * The clean-up after the run ended failed or cancelled: `none` when none ran, `running`
+   * The clean-up after the run ended failed, cancelled or handed over: `none` when none ran, `running`
    * until `deadlineAt`, then how it went. `status` above stays the run's own end.
    */
   cleanup: { status: WorkflowCleanupStatus; deadlineAt: string | null };

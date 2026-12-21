@@ -114,7 +114,7 @@ export class WorkflowVersion {
 
 /**
  * `handed-over`: a hand-over step ended the run for a person to take on. Neither a success nor a
- * failure: no clean-up runs, and its sessions were given back as they were.
+ * failure: its sessions were given back as they were, and a clean-up runs only where its `when` names this end.
  */
 export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled" | "handed-over";
 
@@ -295,7 +295,7 @@ export class WorkflowRun {
   subjectReset!: boolean;
 
   /**
-   * The clean-up that runs after the run ended failed or cancelled. The run's `status` is its
+   * The clean-up that runs after the run ended failed, cancelled or handed over. The run's `status` is its
    * end and never changes for the clean-up; this says how the clean-up went.
    */
   @Column({ type: "varchar", length: 16, default: "none" })

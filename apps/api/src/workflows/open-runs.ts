@@ -12,8 +12,8 @@ export const OPEN_RUNS: readonly WorkflowRunStatus[] = ["pending", "queued", "ru
 export type RunStatusFilter = WorkflowRunStatus | "open";
 
 /**
- * The condition for a list narrowed by status. ⚠ A RUN IN CLEAN-UP IS OPEN, WHATEVER ITS STATUS SAYS: it has failed
- * or was cancelled, and its clean-up steps still run commands and hold its place.
+ * The condition for a list narrowed by status. ⚠ A RUN IN CLEAN-UP IS OPEN, WHATEVER ITS STATUS SAYS: it has failed,
+ * was cancelled or was handed over, and its clean-up steps still run commands and hold its place.
  */
 export function runsWhere(base: FindOptionsWhere<WorkflowRun>, status: RunStatusFilter | undefined): FindOptionsWhere<WorkflowRun> | FindOptionsWhere<WorkflowRun>[] {
   if (status === undefined) return base;

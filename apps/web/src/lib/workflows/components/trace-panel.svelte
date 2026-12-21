@@ -298,7 +298,7 @@
         <p class="text-xs" data-testid="workflow-trace-end" data-kind={result.end.kind}>{endSentence(result, copy, nameOf)}</p>
         {#if pauses}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-trace-pauses">{pauses}</p>{/if}
         {#if result.end.kind === "too-large"}<p class="text-muted-foreground text-xs">{words.tooLargeHint}</p>{/if}
-        {#if result.end.kind === "failed" && result.cleanup === "ran"}<p class="text-muted-foreground text-xs">{words.cleanupRan}</p>{/if}
+        {#if result.cleanup === "ran"}<p class="text-muted-foreground text-xs" data-testid="workflow-trace-cleanup">{result.end.kind === "handed-over" ? words.cleanupHandedOver : words.cleanupRan}</p>{/if}
         <ol class="grid gap-2" aria-label={words.pathLabel}>
           {#each result.visits as visit (visit.index)}
             <li class="grid gap-1.5 rounded-md border p-2" data-testid="workflow-trace-visit" data-node-id={visit.nodeId} data-pass={visit.pass} data-source={visit.source}>

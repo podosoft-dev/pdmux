@@ -296,7 +296,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `claim.set` | says what the run's session works on: `repo`, `issue`, `branch`, `paths`, `stage` (§3.11); branch `overlap` or `clear`, and the claim is set either way | `claimId`, the claim's fields, `created`, `changed`, `adopted`, `overlaps` (at most 10), `overlapCount` |
 | `claim.check` | compares `paths` in `repo`, or the session's own claims, with the organization's other claims; sets nothing (§3.11) | `repo`, `claims` (the session's, when no `repo`), `overlaps`, `overlapCount` |
 | `claim.release` | releases the claims the run set on the session, on `repo` or all of them; succeeds when there are none (§3.11) | `released` (`claimId`, `repo`), `kept` |
-| `cleanup.start` | the clean-up's entry: what follows it runs after the run failed or was cancelled (§5.3). `when` is `failed`, `cancelled` or `both` (the default); `timeoutSec` bounds the whole clean-up (10 to 1800, 300 by default) | `status`, `code`, `message`, `nodeId`: how the run ended |
+| `cleanup.start` | the clean-up's entry: what follows it runs after the run failed, was cancelled or, where `when` says so, was handed over (§5.3). `when` is `failed`, `cancelled`, `handed-over`, `both` (the default: failed and cancelled) or a list of the first three; `timeoutSec` bounds the whole clean-up (10 to 1800, 300 by default) | `status`, `code`, `message`, `nodeId`: how the run ended |
 | `repeat` | a frame around steps it runs again, up to `max` passes (1 to 10, required); the steps in it name it in their `group` (§5.5). It takes no `timeoutMs`, `retry` or `onError`: its steps have their own | `pass`, `max`; when it fails, also `nodeId`, the step inside that failed. Its branches are `done`, `exhausted` and any branch its steps leave without an edge |
 | `handoff` | ends the run as `handed-over`: a person takes the work on from here (§5.4). `message` (a template, up to 4000 characters) says what to do, and `localized` adds it in other languages (`{ ko: { message } }`), as an approval's words. Nothing follows it (`HANDOFF_IS_END`), it has no `onError`, and it is not a clean-up step | `message`, `localized`, `from`: the steps whose edges led there and the branch each took |
 
@@ -1971,7 +1971,7 @@ matching issue, whatever other runs did. The editor gives a **new** `issue.find`
   With `held: off` nothing is exclusive.
 - **Putting a status back.** The queue does not restore anything by itself. A step that takes an
   issue (it sets a status and an assignee with `issue.update`) is paired with a **clean-up**
-  (§5.3) that puts it back when the run fails or is cancelled. On a hand-over nothing runs, so the
+  (§5.3) that puts it back when the run fails or is cancelled. This one runs nothing on a hand-over, so the
   issue stays as it is for the person who takes it on.
 
 ```text
@@ -3490,9 +3490,9 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
   announced as any run: it is announced when its own first acting step is created, not by a
   carried one.
 
-### 5.3 Clean-up after a failed or cancelled run
+### 5.3 Clean-up after a run that failed, was cancelled or was handed over
 
-A workflow may undo or report what a run left behind when the run fails or is cancelled: a branch
+A workflow may undo or report what a run left behind when the run fails, is cancelled or is handed over to a person: a branch
 it checked out, a lock it took, a ticket it moved. That is a **clean-up**, a second graph in the
 same definition.
 
@@ -3511,17 +3511,35 @@ same definition.
   that left the organization (`HOST_NOT_FOUND`) or the workflow's `hostScope`, by id or by tag as they are then
   (`HOST_OUT_OF_SCOPE`), is sent nothing, and neither is any when the owner lost authority. When the pick never picked a session the step
   fails with `SESSION_NOT_PICKED`; it never goes to another host. `hostId` takes no template, so what started the run cannot name the machine.
+- **After which ends.** The entry's `when`:
+
+  | `when` | the clean-up runs after |
+  |---|---|
+  | left out, or `"both"` | `failed` and `cancelled` |
+  | `"failed"`, `"cancelled"`, `"handed-over"` | that one |
+  | `["failed", "cancelled", "handed-over"]`, or any of them, each once | those |
+
+  The words are the run's own statuses, as in `pauseOn` (§5.9). `both` keeps the meaning it had before a hand-over could be named, so a
+  stored definition does what it did: **a hand-over runs no clean-up unless `when` names it.** The editor writes the single words
+  wherever they say it, and the list only with `handed-over` in it. A server up to 0.27 refuses a definition whose `when` names
+  `handed-over`, and after a server is put back to such a version a workflow saved with it neither opens nor runs there.
+- ⚠ **After a hand-over a person is there.** The run gives its sessions back at the hand-over, before the clean-up starts, so
+  the person can open theirs at once. No step of a clean-up works on a session, so it never types into it, interrupts it or
+  closes it. **Its commands run on the host all the same, perhaps in the folder the person works in**: one that resets a
+  checkout takes their work away. Give such a step a `condition` on `{{ end.status }}` before it, as the example below does. The
+  editor says so where the end is switched on and on the hand-over itself, and the run's page says so while the clean-up runs.
 - **What it reads.** The inputs, the trigger data, the output of any step of the run that finished, that of
-  a `host.exec` which had ended or was stopped when the run was cancelled, and how the run ended: `{{ end.status }}` (`failed` or `cancelled`), `{{ end.code }}`,
-  `{{ end.message }}` and `{{ end.nodeId }}` (the step that ended it, empty when none did). `end`
+  a `host.exec` which had ended or was stopped when the run was cancelled, and how the run ended: `{{ end.status }}` (`failed`, `cancelled` or `handed-over`), `{{ end.code }}`,
+  `{{ end.message }}` and `{{ end.nodeId }}` (the step that ended it, empty when none did). After a hand-over `code` is empty,
+  `message` is the whole text the hand-over told the person and `nodeId` is the hand-over. `end`
   outside a clean-up step is refused (`TEMPLATE_END_OUTSIDE_CLEANUP`), as is any other key under it
   (`TEMPLATE_UNKNOWN_END`). Reading a step whose output the run never made fails that clean-up
   step when it runs, as a missing path does anywhere.
-- **When it runs.** In the same run, after the run reached `failed` or `cancelled` and the entry's
-  `when` includes that end. Never after `succeeded`, never while the run is stopped for a person
+- **When it runs.** In the same run, once, after the run reached an end that the entry's
+  `when` includes. Never after `succeeded`, never while the run is stopped for a person
   (`needs-attention`, `paused`), and not for a run that never started (cancelled while it was
-  queued or waiting for its start approval). The run's own `workflow.run.failed` or
-  `workflow.run.cancelled` event and audit come first, exactly as without a clean-up.
+  queued or waiting for its start approval). The run's own `workflow.run.failed`,
+  `workflow.run.cancelled` or `workflow.run.handed-over` event and audit come first, exactly as without a clean-up.
 - **What it changes.** Not the run's status, code, message or end time. The run records the
   clean-up's own outcome, `cleanup.status` in its view: `none`, `running`, `succeeded`, `failed`,
   `cancelled` (a person stopped it) or `timed-out`, with `cleanup.deadlineAt` while it runs. Its
@@ -3529,7 +3547,7 @@ same definition.
   step that would stop the run for attention fails the clean-up instead. A failure branch is
   followed as anywhere.
 - **Limits.** The run keeps its place under its owner's limit and the workflow's `maxRuns` until
-  the clean-up ends, so a run waiting for room starts only then, and a schedule's tick at the limit
+  the clean-up ends, and in its lock group (§5.8), so a run waiting for room starts only then, and a schedule's tick at the limit
   is skipped. The whole clean-up has the entry's `timeoutSec`, 5 minutes by default and **30
   minutes at most**. While the organization's automation is paused the limit stands still, and
   `cleanup.deadlineAt` moves on by that time after the pause. At the limit the step it is on is cancelled (`CLEANUP_TIMED_OUT`, announced as
@@ -3542,15 +3560,68 @@ same definition.
 - **After a restart.** A clean-up resumes by the ordinary rules. The sweeper wakes its steps again
   as it does any step, moves on a clean-up with nothing in flight, and ends one whose time limit
   passed while the server was down as `timed-out`. A server that stopped between ending the run
-  and writing the entry records the entry with `nodeId` empty.
+  and writing the entry records the entry with `nodeId` empty, except after a hand-over, whose step it finds again.
 - **Trying again and continuing.** Once a clean-up ran, the run's failed step is not tried again
   in place (`CLEANUP_RAN`, 409): the clean-up may have undone what the step needed. Continue the
   run from that step instead (§5.2). Continuing is refused while the clean-up runs
   (`CLEANUP_RUNNING`, 409), while its `agent.run`, or a command that runs detached, is being stopped (`AGENT_RUN_STOPPING`, 409) and from a clean-up step (`CONTINUE_FROM_CLEANUP`, 400). The new run
-  carries no clean-up step, and runs its own clean-up only if it fails or is cancelled too.
+  carries no clean-up step, and runs its own clean-up only after an end of its own.
 - **Recorded.** `workflow.run.cleanup` with the run and the outcome when a clean-up ends, and
   `workflow.run.cleanup.stop` when a person stops one. There are no new event kinds: a clean-up
   step whose failure the clean-up does not go on from is announced as any such step is (§5).
+
+**One place for what several branches do alike.** Steps need no copies: an edge from each branch into the first step of a chain
+brings them together, and the step runs once, after the branch the run took. `defaults` (§2) does the same for what stops a
+run, and one clean-up takes every end that is not a success. Here a command says what kind of change is asked for, two
+branches work on it differently and meet in `check`; whatever cannot go on is handed over; and the clean-up gives the test database
+back after every such end, but removes the checkout only when no person took the run over:
+
+<!-- shared-chain-example -->
+```json
+{
+  "schema": "pdmux.workflow/v1",
+  "name": "One chain, one clean-up",
+  "layout": "auto",
+  "inputs": [{ "key": "task", "label": "What to change", "type": "text", "required": true }],
+  "defaults": { "any": { "failure": "person", "waiting": "person", "interrupted": "person", "intervened": "person" } },
+  "nodes": [
+    { "id": "start", "type": "trigger.manual", "config": {} },
+    { "id": "pick", "type": "session.pick", "config": { "want": "idle", "program": "claude" } },
+    { "id": "kind", "type": "host.exec", "config": { "session": "pick", "command": "./scripts/kind-of-change.sh", "args": ["{{ inputs.task }}"],
+      "outcomes": [{ "name": "docs", "when": { "match": "^docs$" } }, { "name": "code", "when": { "match": "^code$" } }] } },
+    { "id": "write", "type": "agent.task", "config": { "session": "pick", "text": "Change the documents only: {{ inputs.task }}" } },
+    { "id": "fix", "type": "agent.task", "config": { "session": "pick", "text": "Write a failing test first, then: {{ inputs.task }}" } },
+    { "id": "check", "type": "host.exec", "config": { "session": "pick", "command": "./scripts/check.sh", "args": ["--database", "{{ run.id }}"] } },
+    { "id": "publish", "type": "host.exec", "config": { "session": "pick", "command": "./scripts/open-pull-request.sh" } },
+    { "id": "done", "type": "notify", "config": { "title": "Ready to review", "message": "{{ nodes.publish.output.stdout }}" } },
+    { "id": "person", "type": "handoff", "config": { "message": "{{ inputs.task }}: the work stopped before it was ready to review." } },
+
+    { "id": "after", "type": "cleanup.start", "config": { "when": ["failed", "cancelled", "handed-over"] } },
+    { "id": "database", "type": "host.exec", "config": { "session": "pick", "command": "./scripts/drop-test-database.sh", "args": ["{{ run.id }}"] } },
+    { "id": "taken", "type": "condition", "config": { "left": "{{ end.status }}", "op": "eq", "right": "handed-over" } },
+    { "id": "tell", "type": "notify", "config": { "title": "A run needs you", "message": "{{ end.message }}" } },
+    { "id": "discard", "type": "host.exec", "config": { "session": "pick", "command": "./scripts/remove-checkout.sh", "args": ["{{ run.id }}"] } }
+  ],
+  "edges": [
+    { "id": "e1", "from": "start", "to": "pick", "when": "success" },
+    { "id": "e2", "from": "pick", "to": "kind", "when": "success" },
+    { "id": "e3", "from": "kind", "to": "write", "when": "docs" },
+    { "id": "e4", "from": "kind", "to": "fix", "when": "code" },
+    { "id": "e5", "from": "kind", "to": "person", "when": "success" },
+    { "id": "e6", "from": "write", "to": "check", "when": "success" },
+    { "id": "e7", "from": "fix", "to": "check", "when": "success" },
+    { "id": "e8", "from": "check", "to": "publish", "when": "success" },
+    { "id": "e9", "from": "publish", "to": "done", "when": "success" },
+    { "id": "c1", "from": "after", "to": "database", "when": "success" },
+    { "id": "c2", "from": "database", "to": "taken", "when": "success" },
+    { "id": "c3", "from": "taken", "to": "tell", "when": "true" },
+    { "id": "c4", "from": "taken", "to": "discard", "when": "false" }
+  ]
+}
+```
+
+The default `failure` sends every step's failure to the hand-over, so a person takes over instead of reading a failed run. A
+workflow that should fail instead leaves `failure` out of the defaults, and the same clean-up serves it.
 
 ### 5.4 Handing a run over to a person
 
@@ -3566,7 +3637,8 @@ and the run ends **`handed-over`**: neither a success nor a failure.
   with no code or message of its own. A hand-over decides the run even when another branch failed
   unhandled at the same time. Branches still in progress stop as on a cancel (`RUN_ENDED`), but the
   cancel's `onCancel` does not act: **sessions are left exactly as they are**, with no interrupt
-  and no keys, and their leases are given back so a person can pick them up. **No clean-up runs.**
+  and no keys, and their leases are given back so a person can pick them up. **No clean-up runs, unless its `when` names
+  `handed-over`** (§5.3); then it starts after the sessions went back, and the run's page says that it still runs.
 - **What it announces.** Audit `workflow.run.handed-over` and the event `workflow.run.handed-over`
   (severity warning). The notice names the workflow only; the message, which can carry step output,
   stays on the run's page.
@@ -3576,11 +3648,12 @@ and the run ends **`handed-over`**: neither a success nor a failure.
   the one that failed into the hand-over is refused (`CONTINUE_NOT_READY`): continue from the
   failed step.
 - **Limits.** It has ended: its place under the owner's limit and the workflow's `maxRuns` is
-  free at once, and it is kept and deleted as any ended run.
+  free at once (with a clean-up that runs after it, once that has ended), and it is kept and deleted as any ended run.
 - **Pausing the workflow.** With `handed-over` in `pauseOn` (§5.9) the hand-over's message is also the
   reason the workflow's page gives, so each path can say its own.
 - **On screen.** Lists, Home and the run's page say "Handed over to a person" in the attention
-  colour, and the run's page shows the message, the steps that led there and the session to open.
+  colour, and the run's page shows the message, the steps that led there and the session to open. While a clean-up runs after it,
+  the same card says that its commands may change files the person works on, and the clean-up has its own section below.
   The MCP run tools say `handed-over`.
 
 ### 5.5 Running steps again: repeat groups
@@ -3888,7 +3961,7 @@ same afterwards (`[TC-PDFLOW-402]`).
   taken, and for each setting the text as the step would send it (`inputs`: the command and its arguments, a prompt, a
   notice's title and text, an HTTP path and body). `unfilled`: every template that names a value not given, with its node,
   field, expression and whether it fails for certain. `undecided`: the steps waiting for an answer. `end`: `succeeded`, `failed`, `handed-over`, `cannot-tell`, or `visit-cap`, `time-cap`, `too-large` or `unfollowable`
-  with the node. When the main path ends in failure the clean-up (§5.3) is traced as a run would start it, with
+  with the node. When the main path ends in a failure or a hand-over that the clean-up (§5.3) runs after, it is traced as a run would start it, with
   `{{ end.* }}` filled in.
 - **A pattern is run only when asked.** A `condition` with `matches` is not worked out by default: a pattern can take the
   server seconds, and a trace is open to everyone who may read the workflow. It takes the branch given or the past run's.

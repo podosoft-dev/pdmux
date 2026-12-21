@@ -1295,6 +1295,9 @@ describe("[TC-PDMCP-114] the workflow tools tell an AI about the clean-up after 
     const describe = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
     const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
     expect(definition).toMatch(/one clean-up entry \(type cleanup\.start; config when: failed, cancelled or both/);
+    // [TC-PDAUTO-645] The end that has to be asked for, the form it is written in, and who may be there.
+    expect(definition).toMatch(/or handed-over, or a list such as \[\\"failed\\", \\"cancelled\\", \\"handed-over\\"\], for a hand-over runs no clean-up unless when names it/);
+    expect(definition).toMatch(/a person may be at work in the session and its folder: no step there types into it/);
     expect(definition).toMatch(/host\.exec with its hostId, http\.request, notify, condition, delay, issue\.update .* or claim\.check \(session: one of the run's session\.pick ids\) only/);
     expect(definition).toMatch(/a host\.exec there may name such a pick as its session instead of a hostId: it runs on the host that pick chose/);
     expect(definition).toMatch(/claims end with its lease before the clean-up, so claim\.set, claim\.release and session\.tag are refused there/);
@@ -1311,7 +1314,7 @@ describe("[TC-PDMCP-115] the workflow tools tell an AI about handing a run over 
     const describe = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
     const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
     expect(definition).toMatch(/end a path with a handoff step \(config message, and localized/);
-    expect(definition).toMatch(/ends the run as handed-over with its sessions left as they are and no clean-up/);
+    expect(definition).toMatch(/ends the run as handed-over with its sessions left as they are and no clean-up, unless the clean-up's when names handed-over/);
     expect(describe("workflow_runs_list")).toMatch(/handed-over means a handoff step ended the run for a person/);
     expect(describe("workflow_run_get")).toMatch(/output\.from: the steps whose edges led there/);
     expect(describe("workflow_run_continue")).toMatch(/succeeded, failed, cancelled or handed-over/);

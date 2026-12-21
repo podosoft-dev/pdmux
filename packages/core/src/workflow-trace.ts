@@ -217,7 +217,7 @@ export interface TraceResult {
 	/** How many more unfilled templates the visits carry than this list holds (`TRACE_LIMITS.unfilledListed`). */
 	unfilledMore: number;
 	end: TraceEnd;
-	/** The clean-up ran as the main path ended, or why it did not (`none`: no clean-up, or the run did not fail). */
+	/** The clean-up ran as the main path ended, or why it did not (`none`: no clean-up, or none for this end). */
 	cleanup: 'ran' | 'none';
 	/** The nodes visited and the edges taken, for drawing the path. */
 	followed: { nodes: string[]; edges: string[] };
@@ -779,6 +779,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	const states = new Map<string, StepState>();
 	let failedAt: string | null = null;
 	let failure: TraceVisit | null = null;
+	// Where the run ended with steps still to come, a run might have got further on those than this path did.
+	const endsHere = (dead: readonly string[]): void => passed.stopped(definition.nodes.filter((node) => node.group === undefined).map((node) => node.id), states, dead);
 	if (trigger) {
 		const state = visit(trigger);
 		if (state) states.set(trigger.id, state);
@@ -788,7 +790,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const unhandled = frontier.unhandled[0];
 		if (unhandled !== undefined) {
 			failedAt = unhandled;
-			passed.stopped(definition.nodes.filter((node) => node.group === undefined).map((node) => node.id), states, frontier.dead);
+			endsHere(frontier.dead);
 			const last = [...visits].reverse().find((item) => item.nodeId === unhandled && !item.cleanup);
 			failure = last ?? null;
 			stop = { kind: 'failed', nodeId: unhandled, code: last?.code ?? null, message: stepFailureMessage(unhandled, last?.message) };
@@ -814,15 +816,17 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		}
 	}
 
-	// The clean-up starts as a failed run ends, with how it ended for its steps to read.
+	// The clean-up starts as the run ends, failed or handed over, with how it ended for its steps to read.
 	let cleanupRan: TraceResult['cleanup'] = 'none';
 	const main = stop as TraceEnd | null;
 	const entry = cleanupEntryOf(definition);
-	if (main?.kind === 'failed' && entry && cleanupRunsAfter(entry, 'failed')) {
+	if ((main?.kind === 'failed' || main?.kind === 'handed-over') && entry && cleanupRunsAfter(entry, main.kind)) {
 		cleanupRan = 'ran';
+		if (main.kind === 'handed-over') endsHere(workflowFrontier(graph, states).dead);
+		const told = main.kind === 'handed-over' ? [...visits].reverse().find((visit) => visit.nodeId === main.nodeId)?.output?.message : undefined;
 		// ⚠ HOW THE RUN ENDED, AS A RUN RECORDS IT: the failed step's code and `node: message`. Where the step has none
 		// (an output given as a failure), the key is left out and a template that reads it is unfilled: never a made-up code.
-		const end = cleanupEntryOutput({
+		const end = cleanupEntryOutput(main.kind === 'handed-over' ? { status: main.kind, code: null, message: typeof told === 'string' ? told : null, nodeId: main.nodeId } : {
 			status: 'failed',
 			nodeId: failedAt,
 			...(failure?.code ? { code: failure.code } : {}),

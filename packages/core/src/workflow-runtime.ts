@@ -400,13 +400,14 @@ export function triggerOutput(kind: string): { type: string } {
 /**
  * What the clean-up's entry records: how the run ended. ONE FUNCTION for the engine and a trace. A field left `undefined` is
  * left OUT (a trace that does not know it: a template reading it is "not given"); `null` is a recorded empty (the engine's).
- * The message is cut to what a run keeps.
+ * A failure's message is cut to what a run keeps. A hand-over's is the text a person reads on the run's page, whole: the
+ * hand-over step keeps it, and the run's own message stays empty.
  */
 export function cleanupEntryOutput(end: { status: string; code?: string | null; message?: string | null; nodeId?: string | null }): Record<string, unknown> {
 	return {
 		status: end.status,
 		...(end.code === undefined ? {} : { code: end.code }),
-		...(end.message === undefined ? {} : { message: end.message ? cutText(end.message, 512) : null }),
+		...(end.message === undefined ? {} : { message: end.message ? (end.status === 'handed-over' ? end.message : cutText(end.message, 512)) : null }),
 		...(end.nodeId === undefined ? {} : { nodeId: end.nodeId }),
 	};
 }

@@ -705,6 +705,8 @@
           </h2>
           <p class={["text-sm break-words whitespace-pre-line select-text", !handoff.message && "text-muted-foreground"]} data-testid="workflow-run-handoff-message">{handoff.message || copy.runView.handoff.noMessage}</p>
           {#if handoffFrom}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-run-handoff-from">{handoffFrom}</p>{/if}
+          <!-- Before the way into the session: the run's own commands may still change what the person is about to work on. -->
+          {#if cleanupStatus === "running"}<p class="text-sm break-words" data-testid="workflow-run-handoff-cleanup">{copy.runView.handoff.cleanupRunning}</p>{/if}
           {#if handoff.session}<SessionActions session={handoff.session} {run} />{/if}
           {@render showStop()}
         </section>

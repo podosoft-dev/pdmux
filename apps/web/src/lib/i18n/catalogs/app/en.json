@@ -2417,6 +2417,9 @@
       "valueNotRunMessage": "In the message, the value of a step that has not run is written as —.",
       "valueNotRunComment": "In the comment, the value of a step that has not run is written as —.",
       "cleanupSession": "Host of a picked session",
+      "cleanupOneEnd": "At least one stays on.",
+      "cleanupHandedOver": "The person has the session by then. These steps type nothing into it, but their commands may change files the person works on.",
+      "handoffCleanup": "The run's clean-up runs after this. Its commands may change files the person works on.",
       "detachedCleanup": "Not available in a clean-up: its commands have to end within the clean-up's own time limit.",
       "hostCannotRunJob": "A command cannot run as a job on a Windows host. Choose a Linux or macOS host, or switch off “Run it as a job of the host”.",
       "pending": {
@@ -2649,7 +2652,7 @@
       "when": {
         "failed": "The run failed",
         "cancelled": "The run was cancelled",
-        "both": "The run failed or was cancelled"
+        "handed-over": "The run was handed over to a person"
       },
       "held": {
         "workflow": "A run of this workflow",
@@ -2889,7 +2892,7 @@
       },
       "cleanup.start": {
         "label": "Clean-up",
-        "description": "Runs its own steps after the run failed or was cancelled."
+        "description": "Runs its own steps after the run failed or was cancelled and, where that is switched on, after it was handed over to a person."
       },
       "repeat": {
         "label": "Repeat",
@@ -3821,7 +3824,8 @@
       "handoff": {
         "title": "Handed over to a person",
         "from": "Came here from {steps}",
-        "noMessage": "The hand-over left no message."
+        "noMessage": "The hand-over left no message.",
+        "cleanupRunning": "The run's clean-up is still running. Its commands may change files you work on."
       },
       "carriedFrom": "Carried over from the run of {time}; not run again.",
       "carriedFromGone": "Carried over from an earlier run; not run again.",
@@ -4300,6 +4304,7 @@
         "cannot-tell-busy": "The trace stops at {node}. The server was too busy to work out its pattern. Trace again, or give this step's answer."
       },
       "cleanupRan": "The clean-up is traced after the failure.",
+      "cleanupHandedOver": "The clean-up is traced after the hand-over.",
       "notes": "Notes",
       "limits": "A trace is at most {count} steps.",
       "cannot": "A trace cannot tell what a host or a service would answer, or how long a step takes.",

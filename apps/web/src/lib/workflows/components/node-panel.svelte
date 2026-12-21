@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { JUDGE_HOST_BRANCH, APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
+  import { JUDGE_HOST_BRANCH, APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, cleansUpAfterHandover, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -100,6 +100,7 @@
   import ScheduleEditor from "./schedule-editor.svelte";
   import StepSelect from "./step-select.svelte";
   import UnclearWhenField from "./unclear-when-field.svelte";
+  import CleanupEndsField from "./cleanup-ends-field.svelte";
   import ApproversField from "./approvers-field.svelte";
   import { factEditRows, withFactAdded } from "../approval-facts";
   import type { OpenWorkflow } from "../node-run-view";
@@ -194,7 +195,7 @@
   const NAMED_ENOUGH = new Set(["trigger.manual", "trigger.schedule", "session.pick", "agent.prompt", "session.screen", "lease.release", "host.exec", "approval", "condition", "delay"]);
   const about = $derived(node && !NAMED_ENOUGH.has(node.type) ? ((copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? "") : "");
   /** What somebody must know before the step is used, such as that it costs something: in the open, above its fields. */
-  const nodeRule = $derived(node ? (copy.nodeRules as Record<string, string | undefined>)[node.type] : undefined);
+  const nodeRule = $derived(node?.type === "handoff" && cleansUpAfterHandover(editor.draft) ? copy.sheet.handoffCleanup : node ? (copy.nodeRules as Record<string, string | undefined>)[node.type] : undefined);
   /** The steps that write a text with a value missing instead of failing: what stands in its place is told with the values. */
   const NOT_RUN: Readonly<Record<string, "valueNotRunMessage" | "valueNotRunComment">> = { approval: "valueNotRunMessage", handoff: "valueNotRunMessage", notify: "valueNotRunMessage", "issue.update": "valueNotRunComment" };
   const variables = $derived([copy.sheet.templateHint, ...(node && NOT_RUN[node.type] ? [copy.sheet[NOT_RUN[node.type]!]] : [])]);
@@ -260,7 +261,7 @@
   }
 
   /** Widgets of several controls: their label names the group, and the description is the group's. */
-  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached"]);
+  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "runEnds", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached"]);
 
   function update(next: WorkflowNode): void {
     if (!node || !editable) return;
@@ -683,6 +684,8 @@
       none={{ name: copy.sheet.pickNone, refused: copy.sheet.pickNoneWhy }} {editable} onChange={(next) => setField(spec.name, next ?? undefined)} />
   {:else if spec.widget === "unclearWhen"}
     <UnclearWhenField config={current.config} noProgram={looksWithoutProgram(editor.draft, current.config)} {editable} onChange={(next) => setField(spec.name, next)} />
+  {:else if spec.widget === "runEnds"}
+    <CleanupEndsField {id} when={value} {editable} onChange={(next) => setField(spec.name, next)} />
   {:else if spec.widget === "answersFrom"}
     {@const options = stepOptions(lookChoices(editor.draft, current.id), copy.sheet.lookRefused).map((option) => ({ ...option, name: fmt(copy.sheet.answersLook, { step: option.name }) }))}
     <StepSelect {id} describedBy={described} value={text(value)} shown={options.find((option) => option.id === text(value))?.name ?? (text(value) || copy.sheet.answersHere)} {options}

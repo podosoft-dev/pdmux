@@ -216,6 +216,8 @@ export type WorkflowFieldKind =
 	| 'execOutcomes'
 	/** `session.check`: 1 to `maxLength` rules (`checkRuleProblems`); each id once. */
 	| 'checkRules'
+	/** `cleanup.start`'s `when`: one word or a list of a run's ends (`cleanupEnds`). */
+	| 'runEnds'
 	/** `issue.find`'s `skip` block: `{ held?, maxAttempts?, cooldownMinutes?, countStatuses?, resetOnChange? }` (`ISSUE_SKIP_LIMITS`, `issue-skip.ts`). */
 	| 'skip'
 	/** `issue.get`'s `save` block: `{ folder?, attachments?, maxFileMiB?, maxFiles?, keep? }` (`ISSUE_SAVE_LIMITS`, `ISSUE_SAVE_KEEPS`). */
@@ -365,14 +367,17 @@ export type WorkflowEventSeverity = (typeof WORKFLOW_EVENT_SEVERITIES)[number];
 /** Methods an `http.request` may use. A connection narrows them further. */
 /**
  * The clean-up's entry: the root of a second graph that runs after the run has ended
- * `failed` or `cancelled` (`when`), never after `succeeded`. Nothing leads into it and no
- * edge joins its graph to the rest. A workflow has at most one.
+ * `failed`, `cancelled` or, where `when` says so, `handed-over`; never after `succeeded`.
+ * Nothing leads into it and no edge joins its graph to the rest. A workflow has at most one.
  */
 export const CLEANUP_ENTRY_TYPE = 'cleanup.start';
 
-/** Which ends a clean-up runs after. Absent is `both`. */
-export const CLEANUP_WHEN = ['failed', 'cancelled', 'both'] as const;
-export type CleanupWhen = (typeof CLEANUP_WHEN)[number];
+/** The ends of a run a clean-up may run after, in the words a run's status has and `pauseOn` uses. */
+export const CLEANUP_ENDS = ['failed', 'cancelled', 'handed-over'] as const;
+export type CleanupEnd = (typeof CLEANUP_ENDS)[number];
+
+/** A clean-up's `when`. `both` is `failed` and `cancelled`, as it was before a hand-over could be named; so is no `when`. */
+export type CleanupWhen = 'both' | CleanupEnd | readonly CleanupEnd[];
 
 /**
  * The kinds a clean-up may hold after its entry. No approval (nobody is asked after the
@@ -383,16 +388,17 @@ export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request
 /** The whole clean-up's time limit, in seconds: the default and the most a definition may ask for. */
 export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as const;
 
-/** What a clean-up step reads as `{{ end.* }}`. */
 /** What a step reads as `{{ subject.* }}`. */
 export const RUN_SUBJECT_KEYS = ['key', 'url'] as const;
 
+/** What a clean-up step reads as `{{ end.* }}`. After a hand-over `message` is what the hand-over step told the person. */
 export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId'] as const;
 
 /**
  * The hand-over: a step that ends the run as `handed-over`, which is neither a success nor a
  * failure. The run gives its sessions back as they are (nothing is interrupted, no key is
- * pressed) for a person to take on, and no clean-up runs. Nothing follows it.
+ * pressed) for a person to take on. Nothing follows it. The clean-up runs only where its `when` names `handed-over`:
+ * it holds no session kind, so it never types into the session, but its commands run on the host while the person works there.
  */
 export const HANDOFF_TYPE = 'handoff';
 
@@ -479,7 +485,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		trigger: false,
 		session: false,
 		fields: {
-			when: { kind: 'enum', values: CLEANUP_WHEN },
+			when: { kind: 'runEnds', values: CLEANUP_ENDS },
 			timeoutSec: { kind: 'number', min: CLEANUP_TIMEOUT_SEC.min, max: CLEANUP_TIMEOUT_SEC.max },
 		},
 	},
@@ -1078,11 +1084,32 @@ export function cleanupGraph(definition: Pick<WorkflowDefinition, 'nodes' | 'edg
 	return { nodes: definition.nodes.filter((node) => ids.has(node.id)), edges: definition.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)) };
 }
 
+/** The ends a clean-up's `when` names, in the order of `CLEANUP_ENDS`. A value this version does not know names none. */
+export function cleanupEnds(when: unknown): CleanupEnd[] {
+	if (when === undefined || when === null || when === 'both') return ['failed', 'cancelled'];
+	const named: readonly unknown[] = Array.isArray(when) ? when : [when];
+	return CLEANUP_ENDS.filter((end) => named.includes(end));
+}
+
+/**
+ * `when` for these ends, in the form the most readers understand: the words every version knows where they can say it, and a
+ * list only with `handed-over` in it. A server from before that end refuses such a list, rather than leave the hand-over out.
+ */
+export function cleanupWhenOf(ends: readonly CleanupEnd[]): CleanupWhen {
+	const named = CLEANUP_ENDS.filter((end) => ends.includes(end));
+	if (named.length === 1 && named[0]) return named[0];
+	return named.includes('handed-over') ? named : 'both';
+}
+
 /** Whether a clean-up runs after a run that ended `status`. */
 export function cleanupRunsAfter(entry: Pick<WorkflowNode, 'config'>, status: string): boolean {
-	if (status !== 'failed' && status !== 'cancelled') return false;
-	const when = entry.config.when ?? 'both';
-	return when === 'both' || when === status;
+	return (cleanupEnds(entry.config.when) as readonly string[]).includes(status);
+}
+
+/** Whether the definition has a clean-up that runs after a hand-over, while a person may be at work where the run was. */
+export function cleansUpAfterHandover(definition: Pick<WorkflowDefinition, 'nodes'>): boolean {
+	const entry = cleanupEntryOf(definition);
+	return entry !== null && cleanupRunsAfter(entry, 'handed-over');
 }
 
 /** The whole clean-up's time limit, in milliseconds. */
@@ -1415,6 +1442,15 @@ function parseField(
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be one of ${(field.values ?? []).join(', ')}`, at);
 			}
 			return;
+		case 'runEnds': {
+			const ends = field.values ?? [];
+			if (typeof value === 'string' && (value === 'both' || ends.includes(value))) return;
+			const listed: readonly unknown[] = Array.isArray(value) ? value : [];
+			if (listed.length === 0 || new Set(listed).size !== listed.length || !listed.every((end) => typeof end === 'string' && ends.includes(end))) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} is one of ${ends.join(', ')}, both (${ends.slice(0, 2).join(' and ')}), or a list of the first ${ends.length}, each once`, at);
+			}
+			return;
+		}
 		case 'strings':
 		case 'templates':
 			if (!Array.isArray(value) || value.length > max) {
@@ -2209,7 +2245,7 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 	valid.forEach((edge) => {
 		const index = edges.indexOf(edge);
 		if (entry && edge.to === entry.id) {
-			issues.add(`edges[${index}].to`, 'CLEANUP_NOT_ROOT', 'Nothing leads into the clean-up: it starts on its own when the run fails or is cancelled', { edgeId: edge.id, nodeId: entry.id });
+			issues.add(`edges[${index}].to`, 'CLEANUP_NOT_ROOT', 'Nothing leads into the clean-up: it starts on its own when the run ends', { edgeId: edge.id, nodeId: entry.id });
 			return;
 		}
 		// ⚠ THE TWO GRAPHS NEVER MEET. A main step after a clean-up step would run after the end;

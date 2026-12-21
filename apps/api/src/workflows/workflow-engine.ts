@@ -6581,8 +6581,8 @@ export class WorkflowEngine {
 
   /**
    * Closes a run: open steps stop, held slots and sessions go back, the next queued run may start.
-   * A run that ended `failed` or `cancelled` then runs its clean-up, if it has one for that end.
-   * `nodeId` is the step whose failure ended it, which the clean-up reads as `end.nodeId`.
+   * A run that ended `failed`, `cancelled` or `handed-over` then runs its clean-up, if it has one for that end.
+   * `nodeId` is the step whose failure or hand-over ended it, which the clean-up reads as `end.nodeId`.
    */
   private async finishRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, message: string | null, revision?: number, nodeId?: string): Promise<boolean> {
     const entry = await this.cleanupAfter(run, status);
@@ -6651,8 +6651,11 @@ export class WorkflowEngine {
     this.changed(run.organizationId);
     await this.refreshWatch();
     // ⚠ ANNOUNCED FIRST, CLEANED UP AFTER. The end's notice goes out as for any run; the
-    // clean-up neither delays it nor sends one of its own.
-    if (entry) await this.startCleanup(run, entry, cleanupEntryOutput({ status, code, message: message ?? null, nodeId: nodeId ?? null }));
+    // clean-up neither delays it nor sends one of its own. Its sessions are free by now: after a hand-over the person has
+    // theirs at once, and the clean-up, which holds no session kind, types into none of them.
+    // ⚠ A MOVE OF THE ISSUE THAT IS TO COME BEFORE THE CLEAN-UP GOES HERE. The clean-up's time limit already runs: it was
+    // written with the run's end.
+    if (entry) await this.startCleanup(run, entry, await this.endOf(run.id, { status, code, message, nodeId: nodeId ?? null }));
     await this.wakeQueuedRuns(run);
     for (const name of off ?? []) await this.wakeGroup(run.organizationId, name);
     if (run.lockGroup) await this.wakeGroup(run.organizationId, run.lockGroup);
@@ -6776,7 +6779,7 @@ export class WorkflowEngine {
    * cannot be read runs none.
    */
   private async cleanupAfter(run: WorkflowRun, status: WorkflowRunStatus): Promise<WorkflowNode | null> {
-    if (status !== "failed" && status !== "cancelled") return null;
+    if (status === "succeeded") return null;
     // A run of one node did nothing a clean-up is there to undo, and the clean-up is other nodes.
     if (run.onlyNodeId) return null;
     // Read again: the caller's row may be from before the run started.
@@ -6788,6 +6791,17 @@ export class WorkflowEngine {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * How a run ended, as its clean-up's entry records it. A hand-over leaves no message on the run: what it told the person is on
+   * its step, which is read here, and so is which step it was when the caller does not know.
+   */
+  private async endOf(runId: string, end: { status: WorkflowRunStatus; code: string | null; message: string | null; nodeId: string | null }): Promise<Record<string, unknown>> {
+    if (end.status !== "handed-over") return cleanupEntryOutput(end);
+    const handed = (await this.repos.steps.find({ where: { runId, nodeType: HANDOFF_TYPE, status: "succeeded" } })).find((step) => step.carriedFromRunId === null);
+    const told = handed?.output?.message;
+    return cleanupEntryOutput({ ...end, message: typeof told === "string" ? told : null, nodeId: end.nodeId ?? handed?.nodeId ?? null });
   }
 
   /** Records how the run ended on the clean-up's entry step, and queues the clean-up and its time limit. */
@@ -6818,13 +6832,13 @@ export class WorkflowEngine {
       return;
     }
     // The entry step is written when the run ends; a worker that died before writing it left
-    // the clean-up marked, and this writes it without the end's failed step, which is lost.
+    // the clean-up marked, and this writes it. Which step's failure ended the run is lost then; a hand-over's step is not.
     await this.insertStep(run, entry, {
       status: "succeeded",
       cleanup: true,
       startedAt: this.date(),
       finishedAt: this.date(),
-      output: { status: run.status, code: run.code, message: run.message, nodeId: null },
+      output: await this.endOf(run.id, { status: run.status, code: run.code, message: run.message, nodeId: null }),
     });
     const steps = await this.repos.steps.find({ where: { runId, cleanup: true } });
     const states = new Map<string, StepState>();

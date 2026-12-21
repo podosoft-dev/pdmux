@@ -568,7 +568,7 @@ that turns its start approval off.
 `workflow_create` and `workflow_update` tell a builder to leave every `position` out and, to keep the cards arranged on every save, to set `"layout": "auto"` ([WORKFLOWS.md](WORKFLOWS.md) §2.1). Without it, `workflow_update` leaves the cards that are there where they stand and places only the new ones. `workflow_export` with `positions: "omit"` gives the definition without any node's position, to compare it with a file that has none.
 
 A definition may carry a clean-up ([WORKFLOWS.md](WORKFLOWS.md) §5.3): one `cleanup.start` entry
-with nothing leading into it, and after it only `host.exec` (with its `hostId`), `http.request`,
+(`when`: after a failure, a cancel, or a hand-over, which has to be named) with nothing leading into it, and after it only `host.exec` (with its `hostId`), `http.request`,
 `notify`, `condition`, `delay`, `issue.update` and `claim.check` (naming one of the run's picks in
 `session`; the run's claims ended with its lease, so `claim.set` and `claim.release` are refused), reading how the run ended as `{{ end.status }}`, `end.code`,
 `end.message` and `end.nodeId`. `workflow_create` and `workflow_update` say so in their definition's
