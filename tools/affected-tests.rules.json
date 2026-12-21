@@ -5,7 +5,7 @@
     {"id": "container-config", "globs": ["Dockerfile.dev", "compose.dev.yaml", ".dockerignore", ".env.example", ".env.docker.example", "infra/**", "apps/*/Dockerfile", "apps/*/image.extensions.sh"], "full": ["e2e", "gates"], "e2e": "none", "unit": "none"},
     {"id": "workspace-manifest", "globs": ["{apps,packages}/*/package.json"], "full": ["unit", "e2e", "gates"]},
     {"id": "contract", "globs": ["packages/protocol/{src,schema,scripts,conformance}/**"], "full": ["unit", "go", "e2e", "gates"]},
-    {"id": "shell-stylesheets-and-hooks", "globs": ["packages/ui/src/styles.css", "apps/web/src/{app.css,app.extensions.css,app.html,error.html,hooks.server.ts}", "apps/web/src/routes/+layout*", "apps/web/src/routes/(shell)/+layout*", "apps/web/{vite.config.ts,vite.extensions.ts,svelte.config.js}"], "full": ["e2e"]},
+    {"id": "shell-stylesheets-and-hooks", "globs": ["packages/ui/src/styles.css", "apps/web/src/lib/cn.extensions.ts", "apps/web/src/{app.css,app.extensions.css,app.html,error.html,hooks.server.ts}", "apps/web/src/routes/+layout*", "apps/web/src/routes/(shell)/+layout*", "apps/web/{vite.config.ts,vite.extensions.ts,svelte.config.js}"], "full": ["e2e"]},
     {"id": "api-core-auth-defaults", "globs": ["apps/api/src/{auth,core,config,common,database,rate-limit,settings}/**", "apps/api/src/{app,app.extensions,main,main-worker,worker.extensions,bootstrap-admin-runtime,migrate,desktop-migrate}.ts", "apps/api/src/migrations/**"], "full": ["e2e"]},
     {"id": "layout-defaults-in-core", "globs": ["packages/core/src/{terminal-grid,layout-sync,viewport,listeners,time,index}.ts"], "full": ["e2e"]},
     {"id": "i18n-catalogues", "globs": ["apps/web/src/lib/i18n/catalogs/**/*.json"], "full": ["e2e"], "unlessAdditive": true, "e2e": "none"},
