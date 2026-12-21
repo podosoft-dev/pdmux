@@ -60,6 +60,7 @@ import {
   UpdateServiceExposureDto,
 } from "../integrations/dto/cloudflare.dto";
 import { MuxCopyModeDto, MuxHistoryDto, MuxRenameDto, MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
+import { PICTURE_REQUEST_SECONDS } from "../terminal/session-picture.service";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
 import { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
@@ -214,6 +215,17 @@ function resolveQuery(params: URLSearchParams): { sessionRef: string; paths: str
     throw new AppException("FILE_RESOLVE_INVALID", `Between 1 and ${FS_RESOLVE_CAPS.maxPaths} paths are required`, 400);
   }
   return { sessionRef, paths };
+}
+
+/**
+ * The session a picture is for, from `?backend=&sessionId=&tmuxId=`: the body is the picture. The names are those of the
+ * other session routes' bodies. Any other parameter is not read.
+ */
+function pictureTarget(request: Request): MuxSessionDto & { sessionKey: string } {
+  const query = new URL(request.url).searchParams;
+  const named = ["backend", "sessionId", "tmuxId"].flatMap((name) => (query.has(name) ? [[name, query.get(name)]] : []));
+  const target = dto(MuxSessionDto, Object.fromEntries(named));
+  return { ...target, sessionKey: target.backend === "native" ? target.sessionId ?? "" : "" };
 }
 
 /** A malformed or multipart range is ignored; valid unsatisfiable ranges return 416. */
@@ -1104,6 +1116,26 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       return audit(services, request, session, "terminal.terminate",
         () => services.terminalMux.terminate(session, params.hostId, input),
         () => ({ type: "host", id: params.hostId, metadata: { backend: input.backend, sessionId: input.sessionId, tmuxId: input.tmuxId } }));
+    })
+    .post("/terminal/:hostId/sessions/picture", async ({ request, params, server }) => {
+      const session = await fileSessionFor(services, request);
+      const { backend, sessionId, tmuxId, sessionKey } = pictureTarget(request);
+      // ⚠ THE SESSION, NOT THE HOST'S FILES: whoever may type into it may put a picture there, and nobody else.
+      const access = await services.access.session(session, params.hostId, sessionKey, ROUTE_LEVELS["POST /terminal/:hostId/sessions/picture"]!.need);
+      server?.timeout(request, PICTURE_REQUEST_SECONDS);
+      const { path, width, height, bytes, type } = await services.sessionPictures.take(access.homeScope, params.hostId, request);
+      return audit(services, request, session, "terminal.picture",
+        () => ({ path, width, height, bytes: bytes.byteLength }),
+        () => ({ type: "host", id: params.hostId, metadata: { backend, sessionId, tmuxId, type, bytes: bytes.byteLength, ...sharedVia(access) } }));
+    }, {
+      parse: "none",
+      detail: {
+        tags: ["terminal"],
+        summary: "Store a picture on a session's host",
+        description: "The body is the picture: PNG, JPEG or WebP, at most 10 MiB and 100 million pixels, judged by its bytes. "
+          + "The query names the session (`backend`, `sessionId` or `tmuxId`). Needs what typing into the session needs. "
+          + "Answers `{ path, width, height, bytes }`; `path` is absolute on the host. The file is removed after 7 days.",
+      },
     })
     .post("/terminal/:hostId/history", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);

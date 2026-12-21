@@ -164,7 +164,7 @@ export class StackManager {
       DATABASE_URL: `sqlite://${this.layout.databasePath}`,
       LOCAL_STORAGE_PATH: this.layout.filesDirectory,
       FILE_TRANSFER_DIR: join(this.layout.dataDirectory, "file-transfers"),
-      BODY_SIZE_LIMIT: "3M",
+      BODY_SIZE_LIMIT: "11M",
       AGENT_RELEASE_DIR: this.layout.agentReleaseDirectory,
       PDMUX_DESKTOP_AGENT_CACHE: join(this.layout.dataDirectory, "agent-cache"),
       BETTER_AUTH_SECRET: secret,

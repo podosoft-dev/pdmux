@@ -120,6 +120,65 @@ and partial downloads are temporary, not backups. Clearing a transfer removes it
 temporary data, while uploaded files and saved downloads remain in place. Cancel/expiry never deletes
 a saved output file.
 
+## Pictures put into a session
+
+A coding CLI attaches a picture when the path of one is pasted into it. So a picture from the browser is stored as a
+file on the session's host and the answer is its absolute path.
+
+```
+POST /terminal/:hostId/sessions/picture?backend=native&sessionId=<uuid>
+POST /terminal/:hostId/sessions/picture?backend=tmux&tmuxId=$3
+body: the bytes of the picture
+200  { path, width, height, bytes }
+```
+
+**Who.** Whoever may type into the session: the host's own people, a key of the write tier in its own scope, and a team the
+host or that one session is shared with to operate. It is asked of the session, not of the host's files, so somebody
+with one shared session puts pictures there and still cannot use the file explorer. A view share, a read key and everybody
+else is refused before the body is read, and nothing goes to the host. MCP has no tool for it.
+
+**What.** PNG, JPEG or WebP, at most 10 MiB and 100 million pixels. The server reads the type, the width and the height
+from the bytes. `Content-Type`, a file name and any other field decide nothing and are written nowhere. The bytes are
+stored as they came: what a picture says about itself (a place, a camera) is still in it.
+
+**Where, and for how long.** `~/.cache/pdmux-images/<UTC time>-<8 random characters>.<png|jpg|webp>` in the home of the
+account the agent runs as, the file `0600` and the folder `0700`. The server keeps no copy. It removes a picture after
+**7 days**: at each upload, when the host's agent connects, and once a day while it stays connected. A host that is away keeps its
+pictures until it is back. Only regular files whose name has exactly this form are removed; any other file, a folder and a
+link stay. The folder holds 200 pictures or 500 MiB. When it is full, those over a day old go first, the oldest
+before the others, and if that is not enough the picture is refused.
+
+**Who can read it.** Everybody who can read files as that account: whoever the host is shared with to operate, in a terminal
+or in the file explorer, and whoever has one session of it to operate, through that session's shell.
+
+**How.** Through the agent's transfer frames (`mkdir`, `write`, `commit`, `discard`), without a transfer job: the bytes go
+beside the final name, and the file gets its name when all of them are there. A failed or cancelled upload is taken back. If the
+agent left in the middle, that is done when it is back, and the agent removes what it staged after 24 hours in any case.
+A folder that is a symbolic link, or stands behind one, is refused and not replaced by another folder.
+
+**Limits.** 30 pictures a minute for each person (the `session-picture` request budget), 4 at a time for each API process and
+one at a time for each host. The body has 60 seconds to arrive and the host 50 seconds to store it.
+
+**Records.** The audit entry `terminal.picture` holds the host, the session, the type, the byte count and the team when it came
+through a share. No record, log line or error holds the picture, its original name or its path.
+
+| Refusal | Status | |
+|---|---:|---|
+| `PICTURE_TYPE_UNSUPPORTED` | 415 | Not a PNG, JPEG or WebP, or its header is cut off |
+| `PICTURE_TOO_LARGE` | 413 | Over 10 MiB; the web proxy says `PAYLOAD_TOO_LARGE` |
+| `PICTURE_TOO_MANY_PIXELS` | 422 | Over 100 million pixels |
+| `PICTURE_BUSY` | 429 | Four pictures are on their way in this API process |
+| `RATE_LIMIT_EXCEEDED` | 429 | Over 30 in a minute, with `Retry-After` |
+| `PICTURE_AGENT_TOO_OLD` | 409 | The agent has no folder transfers (before 0.1.25) or no home folder |
+| `PICTURE_FOLDER_LINK` | 409 | The folder, or one above it, is a symbolic link |
+| `PICTURE_FOLDER_FULL` | 409 | Full of pictures from the last day |
+| `PICTURE_PATH_INVALID` | 502 | The host's home folder is not an absolute path that can be pasted |
+| `PICTURE_WRITE_FAILED` | 502 | The host could not store it |
+| `PICTURE_TIMEOUT` | 504 | The body or the host took too long |
+
+The refusals of any host route are the same here: 404 `HOST_NOT_FOUND`, 403 `SHARE_LEVEL_TOO_LOW`, 403 `API_KEY_FORBIDDEN`,
+409 `HOST_DISABLED`, 409 `HOST_OFFLINE`, 429 `HOST_FILES_BUSY`.
+
 ## Limits and deployment
 
 | Setting | Default | Scope |
@@ -162,7 +221,7 @@ replica with its agent registry. Persist the spool across API replacement:
   `file-transfers/downloads.json`; partial files live beside the chosen output.
 
 The web adapter/reverse proxy must allow a 1 MiB binary body (supplied web configurations use
-`BODY_SIZE_LIMIT=3M`). Web proxy and API independently enforce the chunk cap: the proxy's is the
+`BODY_SIZE_LIMIT=11M`, for a picture put into a session). Web proxy and API independently enforce the chunk cap: the proxy's is the
 `APP_BODY_LIMITS` entry in `apps/web/src/lib/server/body-limits.ts` (413 `PAYLOAD_TOO_LARGE`). Never
 buffer a whole folder/archive in the renderer or proxy.
 

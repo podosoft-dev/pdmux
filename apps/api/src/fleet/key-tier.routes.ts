@@ -179,6 +179,7 @@ const WORK = lines(`
   POST /terminal/:hostId/sessions/automation
   POST /terminal/:hostId/sessions/keys
   POST /terminal/:hostId/sessions/lease
+  POST /terminal/:hostId/sessions/picture
   POST /terminal/:hostId/sessions/rename
   POST /terminal/:hostId/sessions/screen
   POST /terminal/:hostId/sessions/send

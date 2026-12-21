@@ -99,6 +99,7 @@ export const ROUTE_LEVELS: Readonly<Record<string, RouteNeed>> = {
   "POST /terminal/:hostId/sessions/rename": operate,
   "POST /terminal/:hostId/sessions/terminate": operate,
   "POST /terminal/:hostId/sessions/send": operate,
+  "POST /terminal/:hostId/sessions/picture": { need: "operate", note: "Decided on the session, as typing into it: one shared session takes a picture without the host's files." },
   "POST /terminal/:hostId/sessions/keys": operate,
   "POST /terminal/:hostId/sessions/start": { need: "operate", note: "Starting a CLI that asks before nothing stays home." },
   "POST /terminal/:hostId/sessions/lease": operate,

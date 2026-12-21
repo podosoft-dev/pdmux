@@ -26,4 +26,7 @@ export const APP_PROXY_TIMEOUTS: ReadonlyArray<{ pathPrefix: string; timeoutMs: 
   // The wait cannot be bounded below Bun's 255-second idle cap, which is why the
   // web server runs with CONNECTION_IDLE_TIMEOUT=0 (docs/FILE-TRANSFERS.md).
   { pathPrefix: "/api/hosts/:hostId/file-transfers", timeoutMs: null },
+  // A picture of 10 MiB goes on to the host over the host's own line. The API gives that 50 seconds and then says
+  // so itself (SessionPictureService), so its answer comes before this one.
+  { pathPrefix: "/api/terminal/:hostId/sessions/picture", timeoutMs: 60_000 },
 ];

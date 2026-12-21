@@ -487,7 +487,11 @@ The authenticated HTTP endpoints are:
   or `{ backend: "tmux", tmuxId, name }`.
 - `POST /terminal/:hostId/sessions/terminate`: the same engine and identity, without
   `name`. The optional `session` field preserves compatibility with existing clients.
+- `POST /terminal/:hostId/sessions/picture?backend=native&sessionId=…` (or `?backend=tmux&tmuxId=…`):
+  the body is a picture, which is stored on the host so that its path can be pasted into the session.
+  Judged on the session, as typing into it is. See
+  [FILE-TRANSFERS.md](FILE-TRANSFERS.md#pictures-put-into-a-session).
 
-Both operations authorize the current host scope, use the ordinary desktop bridge
+Renaming and terminating authorize the current host scope, use the ordinary desktop bridge
 when the host belongs to another backend, record an audit event, and refresh the
 shared host list through the heartbeat path. No database migration is required.

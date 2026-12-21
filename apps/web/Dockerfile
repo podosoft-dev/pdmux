@@ -47,7 +47,7 @@ RUN mkdir -p /app/packages
 FROM oven/bun:1.4.4-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
-ENV BODY_SIZE_LIMIT=3M
+ENV BODY_SIZE_LIMIT=11M
 # ⚠ NO IDLE TIMEOUT. File transfers have no /api proxy deadline: a commit can wait
 # five minutes for the agent behind the host's transfer lock, and Bun allows at
 # most 255 seconds. See docs/FILE-TRANSFERS.md.

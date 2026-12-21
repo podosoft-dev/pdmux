@@ -124,6 +124,7 @@ import { HeadlessTerminal } from "../terminal/headless-terminal";
 import { TerminalRelayService } from "../terminal/terminal-relay.service";
 import { hostListChanged } from "./host-change";
 import { HostEvents } from "./host-events";
+import { SessionPictureService } from "../terminal/session-picture.service";
 import { TerminalMuxController } from "../terminal/terminal-mux.controller";
 import { addSessionFacts } from "../terminal/session-facts";
 import { SessionRenames, isSessionRenamedEvent } from "../terminal/session-renames";
@@ -167,6 +168,7 @@ export interface PdmuxServices {
   agentUpdates: AgentUpdateService;
   terminalRelay: TerminalRelayService;
   terminalMux: TerminalMuxController;
+  sessionPictures: SessionPictureService;
   prefs: PrefsService;
   hostMcpKeys: HostMcpKeysService;
   userMcpKeys: UserMcpKeysService;
@@ -258,6 +260,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const agentChecks = new AgentCheckService(agentRegistry);
   const agentFiles = new AgentFilesService(agentRegistry, hosts);
   const fileTransfers = new FileTransfersService(dataSource, agentFiles, hosts);
+  const sessionPictures = new SessionPictureService({ files: agentFiles, hosts, registry: agentRegistry });
   const agentConfig = new AgentConfigService(fleetSettings, hostServices, hostGitRoots, cloudflare, aiPrograms);
   const disconnect = new AgentDisconnectService(hosts, agentRegistry, agentExec.live);
   const agentTokens = new AgentTokensService(dataSource.getRepository(AgentToken), hosts, disconnect);
@@ -500,6 +503,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     configPush.connect();
     detailRequests.connect();
     terminalRelay.attach();
+    background.stops.push(sessionPictures.start());
     void queue.process(DISPATCH_JOB, (payload) => sessionDispatch.run(payload));
     void queue.process(DISPATCH_SWEEP_JOB, () => sessionDispatch.sweep());
     void queue.schedule(DISPATCH_SWEEP_JOB, DISPATCH_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
@@ -554,6 +558,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     fileTransfers,
     terminalRelay,
     terminalMux,
+    sessionPictures,
     prefs,
     hostMcpKeys,
     userMcpKeys,

@@ -1,3 +1,4 @@
+import { PICTURE_MAX_BYTES } from "@pdmux/core";
 import { FILE_TRANSFER_CHUNK_BYTES } from "@pdmux/protocol/transfer-limits";
 
 /**
@@ -24,6 +25,8 @@ export const APP_BODY_LIMITS: ReadonlyArray<{ pathPrefix: string; maxBytes: numb
     pathPrefix: "/api/hosts/:hostId/file-transfers/:transferId/entries/:entryId/chunk",
     maxBytes: FILE_TRANSFER_CHUNK_BYTES,
   },
+  // A picture put into a terminal session; the API counts the same bytes while it reads.
+  { pathPrefix: "/api/terminal/:hostId/sessions/picture", maxBytes: PICTURE_MAX_BYTES },
   // A workflow webhook's body is kept on its run and read by templates; the API
   // checks the same 64 KiB (WEBHOOK_BODY_MAX), this stops a larger one first.
   { pathPrefix: "/api/workflows/hooks/", maxBytes: 64 * 1024 },

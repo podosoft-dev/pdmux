@@ -159,7 +159,7 @@ const app = application(asked);
 async function ask(route: string, resource: (route: string) => string = pathOf, body: object = BODIES[route] ?? GENERIC_BODY): Promise<Answer> {
   asked.length = 0;
   const [method] = route.split(" ") as [string];
-  const query = `?path=%2F&sessionKey=${SESSION_KEY}&session=${SESSION_KEY}&backend=native`;
+  const query = `?path=%2F&sessionKey=${SESSION_KEY}&session=${SESSION_KEY}&backend=native&sessionId=${SESSION_KEY}`;
   touched.calls = [];
   const response = await app.handle(new Request(`http://localhost${resource(route)}${query}`, {
     method,

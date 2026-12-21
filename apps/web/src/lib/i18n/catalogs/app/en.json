@@ -1286,7 +1286,30 @@
       "reconnecting": "Reconnecting to the terminal relay…",
       "restored": "Reconnected to the terminal",
       "unavailable": "The terminal relay is not reachable",
-      "failed": "The terminal stopped with an error: {message}"
+      "failed": "The terminal stopped with an error: {message}",
+      "picture": {
+        "problems": {
+          "FAILED": "The image could not be put in.",
+          "PICTURE_TYPE_UNSUPPORTED": "Only PNG, JPEG and WebP images can be put in.",
+          "PICTURE_TOO_LARGE": "The image is larger than 10 MB.",
+          "PAYLOAD_TOO_LARGE": "The image is larger than 10 MB.",
+          "PICTURE_TOO_MANY_PIXELS": "The image has more than 100 million pixels. Make it smaller first.",
+          "PICTURE_BUSY": "Other images are being sent. Try again in a moment.",
+          "RATE_LIMIT_EXCEEDED": "That is more than 30 images in a minute. Try again in a moment.",
+          "PICTURE_AGENT_TOO_OLD": "This host's agent cannot take images yet. Update the agent.",
+          "PICTURE_FOLDER_LINK": "The image folder on this host (~/.cache/pdmux-images) is a symbolic link, so nothing was stored.",
+          "PICTURE_FOLDER_FULL": "The image folder on this host (~/.cache/pdmux-images) is full. Delete some images in it.",
+          "PICTURE_PATH_INVALID": "The path of this host's home folder cannot be pasted into a terminal.",
+          "PICTURE_WRITE_FAILED": "The host could not store the image.",
+          "PICTURE_TIMEOUT": "The image did not reach the host in time.",
+          "HOST_NOT_FOUND": "You can no longer use this session.",
+          "HOST_DISABLED": "This host is switched off in pdmux.",
+          "HOST_OFFLINE": "The host is not connected.",
+          "HOST_FILES_BUSY": "The host is busy with other files. Try again in a moment.",
+          "SHARE_LEVEL_TOO_LOW": "This session is shared with you to view only.",
+          "API_KEY_FORBIDDEN": "This API key can only read."
+        }
+      }
     },
     "title": "Dashboard",
     "tokens": {

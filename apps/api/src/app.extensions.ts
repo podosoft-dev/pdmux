@@ -11,6 +11,7 @@ import { surviveConnectionLoss } from "./database/connection-loss";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
 import { registerPdmuxKeyScopes } from "./mcp/podokit-key-identity";
 import { pdmuxModule } from "./pdmux/pdmux.module";
+import { SESSION_PICTURE_BUDGET } from "./terminal/session-picture";
 import { vmModule } from "./vm/vm.module";
 import { workflowModule } from "./workflows/workflow.module";
 
@@ -34,6 +35,7 @@ export function configureServices(services: ServiceRegistry): void {
   budgets?.register(FILE_TRANSFER_BUDGET);
   budgets?.register(FILE_RESOLVE_BUDGET);
   budgets?.register(CLAIMS_BUDGET);
+  budgets?.register(SESSION_PICTURE_BUDGET);
   const keyScopes = services.tryResolve(API_KEY_SCOPES);
   if (keyScopes) registerPdmuxKeyScopes(keyScopes);
   registerPersonOnlyRoutes(services.resolve(REQUEST_GUARDS));
