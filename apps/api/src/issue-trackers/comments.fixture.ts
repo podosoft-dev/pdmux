@@ -64,6 +64,16 @@ export class FakeComments {
       if (typeof this.me === "number") return { status: this.me, json: { message: "Resource not accessible by integration", status: String(this.me) } };
       return { status: 200, json: { login: this.me.id, id: 1, type: this.me.app ? "Bot" : "User" } };
     }
+    const project = /^\/repos\/([^/]+\/[^/]+)\/issues\/comments$/.exec(path)?.[1];
+    if (project) {
+      const size = Math.min(100, Number(query.get("per_page") ?? "30"));
+      const start = (Number(query.get("page") ?? "1") - 1) * size;
+      const since = Date.parse(query.get("since") ?? "") || 0;
+      const all = [...this.byIssue].flatMap(([key, list]) => key.startsWith(project + "#") ? list.filter((c) => c.at > since).map((c) => this.githubComment(key, c)) : []);
+      const direction = query.get("direction") === "desc" ? -1 : 1;
+      all.sort((a, b) => direction * (Number(a.id) - Number(b.id)));
+      return { status: 200, json: all.slice(start, start + size) };
+    }
     const [, owner, repo, number] = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/.exec(path) ?? [];
     if (number === undefined) return null;
     const key = `${owner}/${repo}#${number}`;

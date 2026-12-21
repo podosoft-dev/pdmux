@@ -21,6 +21,7 @@ import {
   cleanupGraph,
   cleanupLimitMs,
   cleanSubject,
+  reopenedSubject,
   cleanupNodeIds,
   cleanupRunsAfter,
   claimBranch,
@@ -186,6 +187,7 @@ import { CommentedIssues } from "./issue-commented";
 import { IssueMoves } from "./issue-moves";
 import { WorkflowIssueMove } from "./issue-move.entity";
 import { StageSearch } from "./issue-stage-search";
+import { acknowledgeReplies, findReopened } from "./issue-reopen";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -3501,7 +3503,11 @@ export class WorkflowEngine {
     const groups = steps.filter((step) => step.pass === 0 && !step.cleanup && step.nodeType === REPEAT_TYPE);
     const { definition } = await this.runDefinition(run);
     const names = issueStateNames(definition);
-    const about = names.length === 0 ? subject : { ...subject, state: issueStateValues(names, subject ? await this.remembered(run, subject.key, steps) : {}) };
+    const replies = subject && reopenedSubject(steps.find((step) => step.nodeType === "issue.find" && step.status === "succeeded" && step.output?.key === subject.key && step.output.reopened === true)?.output);
+    const about = !subject && !names.length ? null : {
+      ...subject, ...replies,
+      ...(names.length ? { state: issueStateValues(names, subject ? await this.remembered(run, subject.key, steps) : {}) } : {}),
+    };
     if (groups.length === 0) return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, unanswered: [...unanswered], ...(end ? { end } : {}), ...(about ? { subject: about } : {}) };
     const repeat: NonNullable<TemplateContext["repeat"]> = {};
     const loose: string[] = [];
@@ -5586,6 +5592,15 @@ export class WorkflowEngine {
         }));
         const source = check ? search.wrap() : client;
         if (peek) return search.show(await peekAt(source, query, node.config.recentMinutes, this.now(), asked));
+        if (rule && isRecord(node.config.reopen)) {
+          const reopened = await findReopened({
+            manager: this.repos.runs.manager, run, client, query, stages: definition.issues?.stages ?? [],
+            reopen: node.config.reopen, assignee: node.config.assignee, now: this.now(), commented,
+            queue: () => this.skipMemory(run, { ...rule, resetOnChange: false }, run.subjectKey, null),
+            take: async (issue, reset, revision) => (await this.takeSubject(run, requestId, issue, rule.held, reset, revision)) === true,
+          });
+          if (reopened) return search.show(reopened);
+        }
         if (!rule) {
           const { issue, output } = await findFirst(source, query, asked);
           if (issue && await this.takeSubject(run, requestId, issue, "off") !== true) return { found: false };
@@ -5867,7 +5882,7 @@ export class WorkflowEngine {
    * A run that already has a subject keeps it (the first wins). With a hold rule it may then take that issue and no
    * other, for a second issue would be held by nobody: a plain run could take it too.
    */
-  private async takeSubject(run: WorkflowRun, requestId: string, issue: { key: string; url: string | null }, held: IssueSkipHeld, reset = false): Promise<true | "held" | "subject" | "stale"> {
+  private async takeSubject(run: WorkflowRun, requestId: string, issue: { key: string; url: string | null }, held: IssueSkipHeld, reset = false, seenRevision?: number | null): Promise<true | "held" | "subject" | "stale"> {
     const subject = cleanSubject(issue);
     if (!subject) return true;
     if (await this.repos.runs.manager.existsBy(WorkflowIssueRecord, {
@@ -5892,6 +5907,12 @@ export class WorkflowEngine {
         'NOT EXISTS (SELECT 1 FROM "workflow_issues" "i" WHERE "i"."organizationId" = :org AND "i"."subjectKey" = :key AND "i"."claimRunId" <> :id)',
         { org: run.organizationId, key: subject.key },
       );
+      if (seenRevision !== undefined) {
+        // Another run could have finished and acknowledged these comments while the tracker answered.
+        const row = 'SELECT 1 FROM "workflow_issues" i WHERE i."workflowId" = :workflow AND i."subjectKey" = :key';
+        builder.andWhere(seenRevision === null ? `NOT EXISTS (${row} AND i."seenCommentAt" IS NOT NULL)` : `EXISTS (${row} AND i."revision" = :seenRevision)`,
+          { workflow: run.workflowId, key: subject.key, seenRevision });
+      }
       if (held !== "off") {
         builder.andWhere(
           `NOT EXISTS (SELECT 1 FROM "workflow_runs" "other" WHERE "other"."organizationId" = :org AND "other"."subjectKey" = :key AND "other"."id" <> :id AND "other"."status" IN (:...open) AND NOT "other"."dryRun"${held === "workflow" ? ' AND "other"."workflowId" = :workflow' : ""})`,
@@ -6782,6 +6803,7 @@ export class WorkflowEngine {
       const ended = await end(manager.getRepository(this.repos.runs.target));
       if (!ended.affected) return { moved: false, off: null, left: [], returning: false };
       const returning = !run.dryRun && (!definition || canGiveBack(definition)) && await markReturns(manager, run, status, !!entry, this.date());
+      if (definition && (status === "succeeded" || status === "handed-over")) await acknowledgeReplies(manager, run, definition, this.date());
       const switched = pause ? await switchOff(manager, run.workflowId, { runId: run.id, reason: pause.reason }, this.date()) : null;
       return { moved: true, off: switched, left: definition ? await this.noteLeft(manager, run, definition) : [], returning };
     });

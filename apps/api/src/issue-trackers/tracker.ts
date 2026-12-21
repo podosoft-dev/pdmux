@@ -7,6 +7,7 @@
  * internal. A tracker client only chooses paths, and every value in a path is encoded.
  */
 import { cutText } from "../common/text-cut";
+import type { RawComment } from "./issue-detail";
 import { connectionRequestUrl, ISSUE_RATE_LIMIT_WAIT_MAX_MS, type IssueFindOrder, type IssueStage, type TrackedCommentHead, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
@@ -121,6 +122,13 @@ export interface IssueStageSnapshot {
 }
 
 export interface IssueTrackerClient {
+  /** Recently commented issues, narrowed to issues this workflow has handled. Reads only. */
+  replies(query: IssueQuery, window: RecentWindow, known: (key: string, updatedAt?: string | null) => boolean): AsyncIterable<{
+    key: string;
+    comments: RawComment[];
+    /** The GitHub feed has only a key. Read the issue only if a new human reply is quiet. */
+    read: () => Promise<TrackedIssue | null>;
+  }>;
   stageOf?(key: string, stages: readonly IssueStage[]): Promise<IssueStageSnapshot>;
   /** A null assignee leaves the assignment alone. */
   moveStage?(key: string, stages: readonly IssueStage[], to: string, assignee: string | null, comment: string | null): Promise<IssueUpdateResult>;

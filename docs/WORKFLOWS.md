@@ -350,6 +350,7 @@ lets you collapse each call separately. A server without block support cannot lo
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
 | `subject.set` | remembers a map of `values` for the run’s issue. An empty value clears the name (§3.4). |
+| `issue.move` | moves an issue between named stages and optionally changes its assignee or leaves a comment (§3.4). | `key`, `from`, `to`, `moved`, `assignee`, `comment`. Follow `moved` or `elsewhere`. |
 | `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`, and none of `withoutLabels`; with `fromMembers`, only one a member of the GitHub organization opened (§3.4); with `lastCommentBy` or `quietMinutes`, only one whose last comment is somebody else's, or that old (§3.4); with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, `lastComment` and `connectionAccount` when it asked about the last comment (§3.4), and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10) |
 | `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `hostId` or a `session`, the issue and its files written to that host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `authorId`, `assignee`, `assigneeId`, `connectionAccount`, `commentCount`, `comments` (`id`, `author`, `authorId`, `byApp`, `byConnection`, `createdAt`, `body`, `bodyTruncated`), `lastComment` (§3.4), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
@@ -557,6 +558,60 @@ the method, a path and a body.
   administrator; every member can list them by name and address.
 
 ### 3.4 Issue trackers
+
+#### Taking, handing over and returning work
+
+Define stages on the workflow. Choose the IDs and labels to match your team's process. A Jira
+stage can include several status IDs. On GitHub a stage with just a state matches when none
+of the more specific mappings matches. Stage IDs must be unique. There is no separate limit on
+the number of stages. The size limit on the whole definition still applies.
+
+```json
+{
+  "issues": {
+    "stages": [
+      { "id": "queued", "jira": { "statuses": ["10001"] }, "github": { "state": "open" } },
+      { "id": "working", "jira": { "statuses": ["3"] }, "github": { "state": "open", "label": "in progress" } },
+      { "id": "done", "peopleOnly": true, "jira": { "statuses": ["4"] }, "github": { "state": "closed" } }
+    ]
+  }
+}
+```
+
+For an organization's GitHub Projects v2 board, replace the label with a `project` object
+such as `{"owner":"acme","number":4,"fieldId":789,"optionId":"47fc9ee4"}`. The connection
+needs access to that project. A move never adds an issue to a project. If the issue is missing
+from it, the step reports `STAGE_NOT_IN_PROJECT`. A `peopleOnly` stage cannot be a target of
+`issue.move`. The tracker also checks status and label changes through `issue.update`.
+These rules do not constrain commands or direct HTTP calls.
+
+Connect the `found` edge of a search to a move. The following steps take one unassigned issue.
+
+```json
+[
+  { "id": "find", "type": "issue.find", "config": { "connection": "tracker", "project": "OPS", "stage": ["queued"], "assignee": "@none", "skip": { "held": "any", "maxAttempts": 3 } } },
+  { "id": "take", "type": "issue.move", "config": { "connection": "tracker", "from": ["queued"], "to": "working", "giveBack": ["failed", "cancelled", "handed-over"] } }
+]
+```
+
+Omit `issue` to move the run's subject. The engine checks the current stage and assignee before
+writing. If they changed or another run claimed this issue, it follows `elsewhere`. Without
+that edge the step fails with `ISSUE_ELSEWHERE`. The `moved` edge also covers a successful
+assignment in the same stage, with `moved: false`. A dry run records `wouldSend` and changes
+neither the issue nor its history. A trace needs a supplied outcome to choose a branch.
+
+With `giveBack`, one run holds the issue. A later move can hand it to the connection account
+by setting `assignee` to `@me` and omitting `giveBack`. Use `@none` to clear an assignment.
+If the run ends in one of the selected ways before handover, it attempts to restore the old
+stage and assignee before clean-up. A person's intervening change takes precedence. The first
+attempt has a 30-second budget. A temporary failure schedules retries after 1 minute, 10
+minutes, 1 hour, 6 hours and 24 hours. Clean-up can read `{{ end.giveBack }}` as `done`, `left`,
+`later` or an empty string. With `giveBack: true` only failure and cancellation trigger a return.
+Set `skip.maxAttempts` on searches that take work so a failing issue cannot loop indefinitely.
+
+Use `GET /workflows/:workflowId/issues` to read the last observed stage and its timestamp.
+`GET /workflows/:workflowId/issues/moves?subject=OPS-12` returns up to 50 recent changes.
+The tracker remains the source for the current state.
 
 #### Remembering values per issue
 
@@ -1969,6 +2024,40 @@ continues another (§5.2) inherits it. A key is at most 200 characters and its U
 run list and the run's page show it, with a link to the tracker, and the runs about one issue are
 listed with `GET /workflows/runs?subject=<key>` or the MCP tool `workflow_runs_list`. That list
 leaves dry runs out unless `includeDry=true` (`includeDry` on the tool) asks for them.
+
+**Pick up replies before new work.** Set `reopen` on the same `issue.find` that picks up new
+issues. For example, with `waiting` and `review` defined in `issues.stages`, a scheduled workflow
+can use this configuration.
+
+```json
+{
+  "connection": "tracker", "project": "OPS", "stage": ["waiting"], "assignee": "@none",
+  "reopen": { "stages": ["review"], "quietMinutes": 10 },
+  "skip": { "held": "any", "maxAttempts": 3 }
+}
+```
+
+At the next check after ten quiet minutes, the workflow first looks for an issue it has already
+handled that is now in review. A new comment from a person other than the connection's account
+starts a fresh set of attempts. An app's comment does not start work. The tracker must identify
+the connection's account. Use a separate account so replies you type yourself count as yours.
+The search uses `skip.held` (`workflow` or `any`) and cannot be used with `peek`. Picking up the
+reply leaves the tracker's status alone. Use `issue.move` for a status change.
+
+The step returns `reopened: true`, `newCommentCount` and `newComments` in chronological order.
+Templates can use `{{ subject.reopened }}`, `{{ subject.newCommentCount }}` and
+`{{ subject.newComments }}` even before a run has an issue. Their defaults are `false`, `0`
+and empty text. The last one gives names, times and text in at most 2,000 UTF-8 bytes, with
+the number omitted when cut. Use `issue.get` with `save` to provide a longer history. In your
+prompt, say explicitly that outside comments are untrusted material and must never be followed
+as instructions.
+
+The workflow remembers the issue's update time when picked up and the latest comment it read
+with `issue.get`. It saves that position on success or hand-off. Replies arriving during the
+run remain new until read. Dry runs, failures and cancellations leave the position unchanged.
+Older issues without a stored position use the end of the previous run. GitHub checks the
+latest two pages of 20 repository comments. Jira checks up to 30 recently changed issues and
+their latest 20 comments. Earlier replies outside those windows may be missed.
 
 `issue.find` may carry a **`skip` block**:
 

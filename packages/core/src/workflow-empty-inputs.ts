@@ -40,7 +40,7 @@ const RULES: Readonly<Record<string, Readonly<Record<string, EmptyInputRule>>>> 
 
 /** Whether the value at `path` may be "" for a reason a command or a path has to refuse: an input nobody filled in, or a value the workflow never remembered. */
 export function mayComeEmpty(path: readonly string[] | null): boolean {
-	return path?.[0] === 'inputs' || (path?.[0] === 'subject' && path[1] === 'state');
+	return path?.[0] === 'inputs' || (path?.[0] === 'subject' && (path[1] === 'state' || path[1] === 'newComments'));
 }
 
 /** Settings typed into a coding CLI: a line that starts with `!` is one it runs in a shell, also when only templates come before the `!`. */

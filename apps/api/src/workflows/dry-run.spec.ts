@@ -76,6 +76,9 @@ describe("[TC-PDFLOW-269] a dry run's way out sends what reads and records what 
       },
       account: async () => ({ id: "octo" }),
       lastComment: async () => null,
+      replies: () => {
+        throw new Error("not read here");
+      },
       update: async () => {
         throw new Error("a dry run changed an issue");
       },

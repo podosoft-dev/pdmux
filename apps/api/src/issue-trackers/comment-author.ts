@@ -79,7 +79,7 @@ export function byConnection(comment: Pick<RawHead, "author" | "authorId">, acco
 }
 
 /** A tracker's comment id, which grows with each comment: the longer one of two numbers is the later, and then the greater. */
-function laterId(a: string, b: string): number {
+export function laterId(a: string, b: string): number {
   return /^\d+$/.test(a) && /^\d+$/.test(b) ? a.length - b.length || (a < b ? -1 : a > b ? 1 : 0) : 0;
 }
 

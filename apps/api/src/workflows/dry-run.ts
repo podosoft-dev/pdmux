@@ -117,6 +117,7 @@ export function dryTracker(client: IssueTrackerClient, options: DryRunOptions): 
     account: () => client.account(),
     ...(client.stageOf ? { stageOf: client.stageOf.bind(client) } : {}),
     lastComment: (issue, reads) => client.lastComment(issue, reads),
+    replies: client.replies,
     // The issues a find looks through before it picks one are read the same way.
     candidates: (query, options) => client.candidates(query, options),
     update: async (key, change) => {

@@ -19,6 +19,7 @@
 
 import { emptyInputMessage, mayComeEmpty, notYetMessage, refusesNotYet, type EmptyInputRule, type EmptySetting } from './workflow-empty-inputs.js';
 import { marksMissing, MISSING_MARK, type MissingRule } from './workflow-person-text.js';
+import { cutText } from './workflow-task.js';
 
 /** What a template can name. Node outputs are keyed by node id. */
 export interface TemplateContext {
@@ -161,7 +162,53 @@ export function templatePaths(text: string): TemplatePathsResult {
 	return { ok: true, paths: parsed.tokens.flatMap((token) => (token.path ? [token.path] : [])) };
 }
 
+const REOPEN_DEFAULTS = { reopened: false, newCommentCount: 0, newComments: '' };
+const REPLY_BYTES = 2_000;
+
+/** Material for prompts, oldest first. Count only whole comments left out after a partial one. */
+export function reopenedSubject(output: Record<string, unknown> | null | undefined): typeof REOPEN_DEFAULTS | undefined {
+	if (output?.reopened !== true || !Array.isArray(output.newComments)) return undefined;
+	const count = typeof output.newCommentCount === 'number' ? output.newCommentCount : output.newComments.length;
+	const parts: string[] = [];
+	let text = '';
+	for (const row of output.newComments as unknown[]) {
+		if (!row || typeof row !== 'object' || !('body' in row) || typeof row.body !== 'string') continue;
+		const author = 'author' in row && typeof row.author === 'string' ? row.author : 'unknown';
+		const when = 'createdAt' in row && typeof row.createdAt === 'string' ? row.createdAt : '';
+		const part = `${author} (${when})\n${row.body}`;
+		parts.push(part);
+		text += (text ? '\n\n' : '') + part;
+		if (text.length > REPLY_BYTES) break;
+	}
+	if (utf8Bytes(text) > REPLY_BYTES || parts.length < count) {
+		let used = 0;
+		let kept = 0;
+		// Reserve room for the omission count before cutting the last body, on code points.
+		const room = REPLY_BYTES - utf8Bytes(`… [${count} comments omitted]`);
+		for (const part of parts) {
+			if (used + (kept ? 2 : 0) >= room) break;
+			used += (kept ? 2 : 0) + utf8Bytes(part);
+			kept++;
+		}
+		const omitted = count - kept;
+		let length = 0;
+		let bytes = 0;
+		for (const char of text) {
+			bytes += utf8Bytes(char);
+			if (bytes > room) break;
+			length++;
+		}
+		text = cutText(text, length) + `… [${omitted} comment${omitted === 1 ? '' : 's'} omitted]`;
+	}
+	return { reopened: true, newCommentCount: count, newComments: text };
+}
+
 function lookup(context: TemplateContext, path: string[]): { found: boolean; value: unknown } {
+	const name = path[1];
+	if (path[0] === 'subject' && path.length === 2 && name && Object.hasOwn(REOPEN_DEFAULTS, name)) {
+		const value = context.subject && Object.hasOwn(context.subject, name) ? context.subject[name] : REOPEN_DEFAULTS[name as keyof typeof REOPEN_DEFAULTS];
+		return { found: true, value };
+	}
 	let current: unknown = context;
 	for (const segment of path) {
 		if (Array.isArray(current)) {

@@ -67,7 +67,7 @@ function quotedLabel(label: string): string {
 }
 
 /** The JQL `issue.find` sends: every condition joined with AND, selected stages or open issues, in the node's order. */
-export function jiraQuery(query: IssueQuery, recent: RecentWindow | null = null): string {
+export function jiraQuery(query: IssueQuery, recent: RecentWindow | null = null, updatedMinutes?: number): string {
   const clauses: string[] = [];
   if (query.fromMembers === true) {
     throw new TrackerFailure("ISSUE_QUERY_UNSUPPORTED", 'fromMembers is for a GitHub connection: Jira does not say who belongs to an organization. Name one reporter in author, or a group in jql: reporter in membersOf("group-name")', "never");
@@ -93,6 +93,7 @@ export function jiraQuery(query: IssueQuery, recent: RecentWindow | null = null)
   if (query.jql && query.jql.trim() !== "") clauses.push(`(${query.jql.trim()})`);
   if (query.createdAfter) clauses.push(`created >= ${ago(query.createdAfter.minutesAgo)}`);
   if (recent) clauses.push(`(created >= "-${recent.minutes}m" OR status CHANGED AFTER "-${recent.minutes}m")`);
+  if (updatedMinutes !== undefined) return `${clauses.join(" AND ")} AND updated >= ${ago(updatedMinutes)} ORDER BY updated DESC, key DESC`;
   return `${clauses.join(" AND ")} ORDER BY created ${query.order === "newest" ? "DESC" : "ASC"}, key ${query.order === "newest" ? "DESC" : "ASC"}`;
 }
 
@@ -257,6 +258,16 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
 
   const client: IssueTrackerClient = {
     ...whose,
+    async *replies(query, { minutes }, known) {
+      const jql = jiraQuery(query, null, minutes);
+      const { issues } = await search(jql, ISSUE_LAST_COMMENT_LIMITS.reads, FIELDS);
+      for (const item of issues) {
+        const issue = issueOf(item);
+        if (!JIRA_ISSUE_KEY_PATTERN.test(issue.key) || !known(issue.key, issue.updatedAt)) continue;
+        const { comments } = await commentPage(`${api}/issue/${encodeURIComponent(issue.key)}`, ISSUE_GET_LIMITS.commentPage, 0);
+        yield { key: issue.key, comments, read: async () => issue };
+      }
+    },
     async stageOf(key, stages): Promise<IssueStageSnapshot> {
       return guard.remember(key, (await readStage(key, stages)).snapshot);
     },

@@ -401,7 +401,7 @@ export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request
 export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as const;
 
 /** What a step reads as `{{ subject.* }}`. */
-export const RUN_SUBJECT_KEYS = ['key', 'url'] as const;
+export const RUN_SUBJECT_KEYS = ['key', 'url', 'reopened', 'newCommentCount', 'newComments'] as const;
 
 /** Whether `subject.<rest>` names something a run has: its key or address, or a value the workflow remembers (`issues.state`). */
 function namesSubject(rest: readonly string[], names: readonly string[]): boolean {

@@ -44,7 +44,7 @@ import { cleanupEntryOutput, branchLeaves, execOutcomeLeaves, followedEdges, rep
 import { readableOutput } from './workflow-step-output.js';
 import { stepsPassed } from './workflow-trace-passed.js';
 import { cutText, taskFormat, taskResultPath, taskTemplateValues, textLength } from './workflow-task.js';
-import { jsonBytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
+import { jsonBytes, reopenedSubject, type RenderBudget, type TemplateContext } from './workflow-template.js';
 
 /** The bounds of one trace. The caller may ask for less. */
 export const TRACE_LIMITS = {
@@ -691,6 +691,9 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const reads = node.type === 'issue.get' || (node.type === 'issue.find' && branch === 'found' && !findOnlyLooks(node.config));
 		const subject = reads && status === 'succeeded' && context.subject?.key === undefined ? cleanSubject(visit.output) : null;
 		if (subject) context.subject = { ...context.subject, ...subject };
+		if (reads && node.type === 'issue.find' && status === 'succeeded' && context.subject?.key && context.subject.key === visit.output.key) {
+			context.subject = { ...context.subject, ...reopenedSubject(visit.output) };
+		}
 		// Nothing is written; a later step reads what this one would have, and a value that could not be filled in is not known.
 		if (node.type === 'subject.set' && status === 'succeeded') {
 			const state = { ...stateRemembered(context) };

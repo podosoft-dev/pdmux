@@ -22,7 +22,7 @@ import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, git
 import { authorship, enoughHeads, lastCommentOf, lastCommentOutput, TrackerMemory, type AuthorshipContext } from "./comment-author";
 import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, isoTime, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueToRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
-import { leftOut } from "./github-conditions";
+import { labelNames, leftOut } from "./github-conditions";
 import { githubStages } from "./github-stages";
 import { githubRecent } from "./github-recent";
 
@@ -339,6 +339,43 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
     ...whose,
     stageOf: stages.stageOf,
     moveStage: stages.moveStage,
+    async *replies(query, { since }, known) {
+      const { base, owner, repo } = listOf(query);
+      // The repository feed is newest first, including pull requests. Never follow a link from it.
+      const size = ISSUE_GET_LIMITS.commentPage;
+      const params = `sort=created&direction=desc&per_page=${size}&since=${encodeURIComponent(since.toISOString())}`;
+      const grouped = new Map<string, Map<string, RawComment>>();
+      for (let page = 1; page <= 2; page++) {
+        const { json } = await request({ method: "GET", path: `${base}/issues/comments?${params}&page=${page}` });
+        if (!Array.isArray(json)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "GitHub did not answer with comments", "never");
+        for (const item of json) {
+          if (!isRecord(item)) continue;
+          const url = stringOf(item.issue_url);
+          const number = URL.canParse(url) ? /\/issues\/(\d+)$/.exec(new URL(url).pathname)?.[1] : undefined;
+          if (!number) continue;
+          const key = `${owner}/${repo}#${number}`;
+          if (!known(key)) continue;
+          const comment = rows([item])[0];
+          if (!comment) continue;
+          const comments = grouped.get(key) ?? new Map<string, RawComment>();
+          comments.set(comment.id, comment);
+          grouped.set(key, comments);
+        }
+        if (json.length < size) break;
+      }
+      for (const [key, comments] of grouped) {
+        const read = async (): Promise<TrackedIssue | null> => {
+          const { status, json } = await request({ method: "GET", path: pathOf(key), accept: [404] });
+          if (status === 404 || !isRecord(json) || "pull_request" in json || leftOut(json, query)) return null;
+          const issue = issueOf(owner, repo, json);
+          if (issue.key !== key || (query.author && issue.author?.toLowerCase() !== query.author.toLowerCase())) return null;
+          const labels = labelNames(json);
+          if (query.labels.some((label) => !labels.has(label.toLowerCase()))) return null;
+          return issue;
+        };
+        yield { key, comments: [...comments.values()], read };
+      }
+    },
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
       const parsed = parseIssueKey("github", key);
       if (!parsed || parsed.kind !== "github") throw new TrackerFailure("ISSUE_KEY_INVALID", `${cutText(key, 120).text} is not a GitHub issue key (owner/repo#123)`, "never");
