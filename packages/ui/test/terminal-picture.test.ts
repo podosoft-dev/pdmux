@@ -20,6 +20,15 @@ const at = (name: string): string => `/home/ann/.cache/pdmux-images/${name}.png`
 const later = (ms = 20): Promise<void> => new Promise((done) => setTimeout(done, ms));
 const photo = (name: string, type = 'image/png'): File => new File([name], name, { type });
 
+/** WebKit drops the tap's click when pointerdown is cancelled. jsdom's click() skips both down events. */
+function clickKeepingFocus(button: HTMLElement): void {
+	const options = { bubbles: true, cancelable: true };
+	const down = Object.assign(new MouseEvent('pointerdown', options), { pointerType: 'touch' });
+	expect(button.dispatchEvent(down), 'let a tap produce a click').toBe(true);
+	expect(button.dispatchEvent(new MouseEvent('mousedown', options)), 'keep the keyboard on the field').toBe(false);
+	button.click();
+}
+
 beforeEach(() => {
 	// The browser pieces xterm asks for at start-up and jsdom does not have.
 	vi.stubGlobal('matchMedia', () => ({ matches: false, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined }));
@@ -132,7 +141,7 @@ async function pane(over: Partial<ComponentProps<typeof TerminalPane>> = {}) {
 		press: async (name: string) => {
 			const button = find<HTMLButtonElement>(`[data-pdmux-picture-act="${name}"]`);
 			expect(button, `the line offers "${name}"`).not.toBeNull();
-			button!.click();
+			clickKeepingFocus(button!);
 			await later();
 		},
 		offers: () => [...root.querySelectorAll('[data-pdmux-picture-act]')].map((node) => node.getAttribute('data-pdmux-picture-act')),
@@ -247,7 +256,7 @@ describe('[TC-PDTERM-298] the ways in', () => {
 		on(view.find('[data-pdmux-key="paste"]')!, 'pointerup');
 		await later();
 		const opened = vi.spyOn(view.find<HTMLInputElement>('[data-pdmux-picture-file]')!, 'click').mockImplementation(() => undefined);
-		view.find('[data-pdmux-paste-picture]')!.click();
+		clickKeepingFocus(view.find('[data-pdmux-paste-picture]')!);
 		expect(opened).toHaveBeenCalledTimes(1);
 	});
 

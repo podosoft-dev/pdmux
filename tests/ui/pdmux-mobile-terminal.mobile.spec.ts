@@ -491,7 +491,10 @@ test.describe("pdmux terminal on a phone", () => {
         line: parseFloat(style(keys).borderTopWidth),
         sides: [style(keys).borderLeftWidth, style(keys).borderRightWidth].map(parseFloat),
         above: Math.round(box.top - pane.querySelector("[data-pdmux-surface]")!.getBoundingClientRect().bottom),
-        fields: pane.querySelectorAll("form, input").length,
+        // A hidden image chooser occupies no row and cannot receive typed commands.
+        fields: Array.from(pane.querySelectorAll("form, input")).filter(
+          (field) => !field.matches('input[type="file"][data-pdmux-picture-file][hidden][tabindex="-1"]') || field.getClientRects().length > 0,
+        ).length,
       };
     });
     expect(frame, "the key row is drawn inside a frame, or something is above it").toEqual({ left: 0, right: 0, paneOutline: 0, paneBorder: [0, 0, 0], line: 1, sides: [0, 0], above: 0, fields: 0 });

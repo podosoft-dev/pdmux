@@ -168,8 +168,8 @@
 		closePanel();
 	}
 
-	/** A press on a button of the panel must not take the keyboard away from the field first. */
-	const hold = (event: PointerEvent): void => event.preventDefault();
+	/** Keep focus on the field. Cancelling pointerdown instead also suppresses a tap's click in WebKit. */
+	const hold = (event: MouseEvent): void => event.preventDefault();
 
 	function choose(): void {
 		closePanel();
@@ -184,7 +184,7 @@
 		<div class="pdmux-paste-panel" role="dialog" tabindex="-1" aria-labelledby={`${id}-title`} aria-describedby={`${id}-how`} data-pdmux-paste-panel onkeydown={escape}>
 			<div class="pdmux-paste-head">
 				<label class="pdmux-paste-title" id={`${id}-title`} for={`${id}-field`}>{tr('pdmux.paste.title', 'Paste here')}</label>
-				<button type="button" class="pdmux-paste-close" aria-label={tr('pdmux.paste.close', 'Close')} data-pdmux-paste-close onpointerdown={hold} onclick={closePanel}><XIcon aria-hidden="true" /></button>
+				<button type="button" class="pdmux-paste-close" aria-label={tr('pdmux.paste.close', 'Close')} data-pdmux-paste-close onmousedown={hold} onclick={closePanel}><XIcon aria-hidden="true" /></button>
 			</div>
 			<p class="pdmux-paste-how" id={`${id}-how`}>{tr('pdmux.paste.how', 'This browser does not let pdmux read the clipboard. Press and hold the box and choose Paste.')}</p>
 			<div class="pdmux-paste-row">
@@ -201,9 +201,9 @@
 					oninput={edited}
 				></textarea>
 				{#if typed}
-					<button type="button" class="pdmux-btn pdmux-paste-insert" data-pdmux-paste-insert onpointerdown={hold} onclick={() => takeText(field?.value ?? '')}>{tr('pdmux.paste.insert', 'Insert')}</button>
+					<button type="button" class="pdmux-btn pdmux-paste-insert" data-pdmux-paste-insert onmousedown={hold} onclick={() => takeText(field?.value ?? '')}>{tr('pdmux.paste.insert', 'Insert')}</button>
 				{:else if onChoose}
-					<button type="button" class="pdmux-btn pdmux-paste-insert" data-pdmux-paste-picture onpointerdown={hold} onclick={choose}>{tr('pdmux.picture.add', 'Add picture')}</button>
+					<button type="button" class="pdmux-btn pdmux-paste-insert" data-pdmux-paste-picture onmousedown={hold} onclick={choose}>{tr('pdmux.picture.add', 'Add picture')}</button>
 				{/if}
 			</div>
 		</div>

@@ -218,12 +218,12 @@
 	});
 	const percent = $derived(line?.state === 'sending' ? Math.floor(line.share * 100) : 0);
 
-	/** A press here must not take the focus, and with it a phone's keyboard, from the terminal. */
-	const hold = (event: PointerEvent): void => event.preventDefault();
+	/** Keep focus on the terminal. Cancelling pointerdown instead also suppresses a tap's click in WebKit. */
+	const hold = (event: MouseEvent): void => event.preventDefault();
 </script>
 
 {#snippet button(name: string, label: string, act: () => void)}
-	<button type="button" class="pdmux-btn" data-pdmux-picture-act={name} onpointerdown={hold} onclick={act}>{label}</button>
+	<button type="button" class="pdmux-btn" data-pdmux-picture-act={name} onmousedown={hold} onclick={act}>{label}</button>
 {/snippet}
 
 <!-- Always here and without a height until there is something to say: what a screen reader is to read
@@ -247,7 +247,7 @@
 					{@const text = line.text}
 					{@render button('copy', line.copied === 'yes' ? tr('pdmux.picture.copied', 'Copied') : tr('pdmux.picture.copy', 'Copy path'), () => void copy(text))}
 				{/if}
-				<button type="button" class="pdmux-picture-close" aria-label={tr('pdmux.picture.close', 'Close')} data-pdmux-picture-act="close" onpointerdown={hold} onclick={next}><XIcon aria-hidden="true" /></button>
+				<button type="button" class="pdmux-picture-close" aria-label={tr('pdmux.picture.close', 'Close')} data-pdmux-picture-act="close" onmousedown={hold} onclick={next}><XIcon aria-hidden="true" /></button>
 			{/if}
 		</span>
 	{/if}
