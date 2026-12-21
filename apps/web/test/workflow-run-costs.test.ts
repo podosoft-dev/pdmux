@@ -168,7 +168,7 @@ describe("what the AI of a run is said to have cost", () => {
   });
 
   it("[TC-PDAUTO-370] a command's own figure is the sum of its attempts, with where its conversation is kept", () => {
-    expect(reportedOf(step("host.exec", TRIED, { attempt: 3 }))).toEqual({ usd: 3.41, attempts: 4, transcriptPath: TRIED.transcriptPath, problem: null });
+    expect(reportedOf(step("host.exec", TRIED, { attempt: 3 }))).toEqual({ usd: 3.41, attempts: 4, conversationId: null, transcriptPath: TRIED.transcriptPath, problem: null });
     expect(reportedOf(step("host.exec", { ...TRIED, earlierCostUsd: 10 }, { attempt: 3 }))?.usd).toBeCloseTo(13.41);
     // [TC-PDAUTO-402] An attempt that has not ended has said no cost: it is not among those the sum is of.
     for (const status of ["queued", "running", "waiting"] as const) expect(reportedOf(step("host.exec", TRIED, { attempt: 3, status }))?.attempts, status).toBe(3);

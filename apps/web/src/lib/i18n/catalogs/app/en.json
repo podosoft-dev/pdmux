@@ -2382,6 +2382,8 @@
       "valueNotRunMessage": "In the message, the value of a step that has not run is written as —.",
       "valueNotRunComment": "In the comment, the value of a step that has not run is written as —.",
       "cleanupSession": "Host of a picked session",
+      "detachedCleanup": "Not available in a clean-up: its commands have to end within the clean-up's own time limit.",
+      "hostCannotRunJob": "A command cannot run as a job on a Windows host. Choose a Linux or macOS host, or switch off “Run it as a job of the host”.",
       "pending": {
         "label": "Run again until it is ready",
         "over": "When the waiting time is over, the step fails.",
@@ -2409,12 +2411,18 @@
       },
       "lineHangs": "The line “{when}” to “{step}” goes by something this step no longer ends with. Choose its condition again on the graph, or delete the line.",
       "preferChosen": "Add the host “{step}” chose",
-      "preferPrinted": "Add what “{step}” printed"
+      "preferPrinted": "Add what “{step}” printed",
+      "resume": {
+        "none": "None, start a new one",
+        "place": "Runs on the same host and in the same folder as that step.",
+        "alone": "No other step of this workflow runs Claude.",
+        "later": "Does not run before this step.",
+        "maybe": "A run that passes it by has no conversation to continue, and this step fails."
+      }
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
       "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them where automated input was switched on for that session itself (in its pane menu, with an API key or over MCP), or where it is an empty shell nobody used for ten minutes.",
-      "retryLost": "When the host's agent restarts or the connection drops while the command runs, its answer is lost and nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), and a person is asked only when no attempt is left. Off: the run waits for a person.",
       "assignee": "On GitHub, @none takes off every assignee. The step fails if the tracker does not do it.",
       "fromMembers": "The repository's owner counts as a member. Issues of people from outside are left out, also of those who were given access to the repository.",
       "attachments": "Lists the names and links of the attached files. Nothing is downloaded unless you also save the issue to a host. GitHub has no list: these are the uploaded files linked in the description and the comments.",
@@ -2428,7 +2436,7 @@
     },
     "fieldRules": {
       "report": "The script prints a line like this to its standard output: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. On another attempt, report only what is new, or the conversation's total so far as totalCostUsd with its conversationId. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know.",
-      "retryLost": "When on, the command may run twice: turn it on only for one that may.",
+      "retryLost": "When the host's agent restarts or the connection drops while the command runs, nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), so the command may run twice: turn it on only for one that may. Off: the run waits for a person, as it does when no attempt is left.",
       "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee.",
       "comments": "Empty reads 10; the most is 50, oldest first. A comment is cut at 8,000 characters and all of them together at 64,000.",
       "choices": "An ID is lowercase letters, digits and dashes. With the label left empty, the graph shows the ID.",
@@ -2528,7 +2536,8 @@
       "save": "Save to a host",
       "max": "Most passes",
       "since": "Counts from",
-      "rules": "Rules"
+      "rules": "Rules",
+      "resume": "Conversation to continue"
     },
     "values": {
       "waitBackground": {
@@ -2668,8 +2677,8 @@
       },
       "host.exec": {
         "outcomes": "Outcomes",
-        "detached": "Run it apart from the step",
-        "timeLimitMinutes": "Time limit when apart (minutes)"
+        "detached": "Run it as a job of the host",
+        "timeLimitMinutes": "Time limit (minutes)"
       },
       "agent.run": {
         "prompt": "What Claude should do",
@@ -2953,7 +2962,11 @@
       "EXEC_OUTCOME_PATTERN": "This pattern cannot be used: it is not a regular expression, it is too long (200 characters), or matching it could take too long (a repeated group with a repeat or a choice inside, a back-reference, or more than 3 repeats). Prefer exit codes, or make the command print a fixed first line.",
       "EXEC_VALUES_TOO_MANY": "An outcome sets at most 8 values.",
       "EXEC_VALUE_NAME": "A value's name starts with a lowercase letter and holds lowercase letters, digits, dashes and underscores, at most 32 characters.",
-      "EXEC_VALUE_TEMPLATE": "A value is text of at most 200 characters, with {{ }} fields that exist."
+      "EXEC_VALUE_TEMPLATE": "A value is text of at most 200 characters, with {{ }} fields that exist.",
+      "AGENT_RUN_RESUME_INVALID": "The step to continue is gone, or does not run before this one. Choose another, or start a new conversation.",
+      "AGENT_RUN_RESUME_PLACE": "A step that continues a conversation runs where that conversation is. Clear its own host, session and folder.",
+      "EXEC_DETACHED_LIMIT": "A command has one time limit: the one in minutes as a job of the host, the one in milliseconds otherwise. Clear the other one.",
+      "CLEANUP_DETACHED": "A command in the clean-up cannot run as a job of the host. Switch that off, or move the command out of the clean-up."
     },
     "settings": {
       "general": "General",
@@ -3338,7 +3351,7 @@
         "DISPATCH_UNCONFIRMED": "Nobody can tell whether the text reached the session. Look at the session before you try again.",
         "DISPATCH_UNSUPPORTED": "This host's agent cannot do what the step asks. Update the agent from the hosts screen.",
         "EXEC_BUSY": "The host was already running as many commands as it can at once. Try the step again later.",
-        "EXEC_DETACHED_UNSUPPORTED": "This host cannot run a command detached, so nothing was started. Choose a Linux or macOS host.",
+        "EXEC_DETACHED_UNSUPPORTED": "This host cannot run a command as a job, so nothing was started. Choose a Linux or macOS host.",
         "EXEC_FAILED": "The command could not be run on the host. Try the step again.",
         "EXEC_NOT_SENT": "The command was not sent to the host, so it did not run. Try the step again.",
         "EXEC_STOPPED": "The command was stopped before it had finished. Check the host before you try again.",
@@ -3388,13 +3401,11 @@
         "JUDGE_FAILED": "The judging command ended with an error, so there is no answer to use.",
         "JUDGE_NO_ANSWER": "The judging command gave no answer that names one of the choices.",
         "JUDGE_NO_HOSTS": "There was no host to choose from: the look before this step found none with a free session.",
-        "AGENT_RUN_CONVERSATION_BUSY": "Another step or an open session was using the conversation this step goes on in, so Claude was not started. Try the step again once it is free.",
         "AGENT_RUN_FAILED": "Claude ended with an error. Read what it said on this step before you try again.",
         "AGENT_RUN_HOST_REMOVED": "Claude was stopped because its host was removed. Choose another host and start the workflow again.",
         "AGENT_RUN_LOST": "It is not known how Claude's run ended, and it may have done its work. Check the host before you try again.",
         "AGENT_RUN_NOT_STARTED": "The host did not start Claude within the time limit. Check the host's connection, then try the step again.",
         "AGENT_RUN_NO_RESULT": "Claude ended without a result that could be read. Check the host and the command of this step.",
-        "AGENT_RUN_NO_CONVERSATION": "The earlier step left no conversation that this one can go on in, so nothing was started. Run the workflow again from that step.",
         "AGENT_RUN_PROMPT_TOO_LONG": "The prompt, once filled in, is too long to send. Shorten it.",
         "AGENT_RUN_STOPPED": "Something on the host stopped Claude. Check the host, then try the step again.",
         "AGENT_RUN_TIMEOUT": "Claude did not finish within the time limit and was stopped. Give the step more time, or a smaller task.",
@@ -3493,7 +3504,9 @@
         "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters, so the step checked nothing. Fix the pattern in the workflow, then try the step again.",
         "SETTING_TOO_LONG": "A setting of the step is too long once its values are filled in. Shorten what goes into it.",
         "EXEC_PENDING_TIMEOUT": "The command was still not ready when the waiting time was over.",
-        "LOOK_PICK_INVALID": "The session pick this step looks for is not in the workflow, or does not run after it."
+        "LOOK_PICK_INVALID": "The session pick this step looks for is not in the workflow, or does not run after it.",
+        "AGENT_RUN_NO_CONVERSATION": "The step to continue left no conversation in this run, so Claude was not started. Continue the run from that step.",
+        "AGENT_RUN_CONVERSATION_BUSY": "The conversation to continue is still in use on the host, so Claude was not started. Try the step again once the work or the session that uses it has ended."
       },
       "noReason": "No reason was given.",
       "title": "Run",
@@ -3527,6 +3540,7 @@
         "lastAttempt": "Last attempt",
         "lastAttemptTook": "started {time}, {took}",
         "exitCode": "Exit code",
+        "byStop": "because it was stopped",
         "overTime": "Past its time limit",
         "host": "Host",
         "stdout": "Output",
@@ -3619,7 +3633,7 @@
         "approval": "Waiting for an answer",
         "time": "Waiting until the time comes",
         "http": "Waiting for the answer",
-        "job": "Waiting for Claude"
+        "job": "Waiting for the job on the host"
       },
       "inputs": "Inputs",
       "code": "Code",
@@ -3747,7 +3761,9 @@
         },
         "agentRun": "Estimated Claude runs {cost} (at API prices)",
         "agentRunHint": "What the steps that run Claude used, counted apart from the other figures.",
-        "decisions": "Estimated AI decisions and answers {cost} (at API prices)"
+        "decisions": "Estimated AI decisions and answers {cost} (at API prices)",
+        "conversation": "Estimated for the whole conversation so far {cost}",
+        "commandConversation": "The whole conversation so far, as the command reported it {cost}"
       },
       "carried": "Carried",
       "carriedMark": "Carried over from the run this one continues; not run again",
@@ -3860,6 +3876,16 @@
       "continueSavedGone": "The files this run saved were removed, or are about to be. Continue from “{step}”, which saves them again.",
       "continueFilesGone": "This run's temporary files were removed when it ended. Continue from “{step}”.",
       "continueHeldRun": "Open that run",
+      "commandJob": {
+        "place": "Waiting in line. A host runs at most two such jobs at a time, and none beside an earlier one of this workflow that may still be running there.",
+        "sent": "Sent to {host}. It has not yet said that the command started.",
+        "working": "The command has been running on {host} for {passed}, of at most {limit}.",
+        "workingPlain": "The command is running on {host}.",
+        "stopping": "The run is over. Stopping the command on {host}; this step ends once it has stopped.",
+        "stoppingLate": "The time limit has passed. Stopping the command on {host}.",
+        "stoppingRemoved": "{host} is being removed. Stopping the command there.",
+        "gone": "Confirmed on {time}: the command is no longer running on {host}."
+      },
       "agentRun": {
         "theHost": "the host",
         "offline": "{host} is not connected. Claude starts when it is back; if that takes longer than {limit}, this step fails.",
@@ -3867,7 +3893,7 @@
         "earlier": "A Claude that this workflow started before may still be working on {host}. This one starts once the host says that it has stopped, however long that takes.",
         "busy": "{host} is too busy to start Claude now. It starts when there is room; if that takes longer than {limit}, this step fails.",
         "busyNoLimit": "{host} is too busy to start Claude now. It starts when there is room.",
-        "place": "Claude runs at most twice at a time on one host. This run starts when one of them has ended.",
+        "place": "A host runs at most two such jobs at a time. This step starts when one of them has ended.",
         "sent": "Sent to {host}. It has not yet said that Claude started.",
         "working": "Claude has been working on {host} for {passed}, of at most {limit}.",
         "workingPlain": "Claude is working on {host}.",
@@ -3882,7 +3908,9 @@
         "answerCut": "The answer is longer than what is kept here. The rest is in the conversation.",
         "turns": "Turns",
         "nothingSaid": "Claude has started and has not said anything yet.",
-        "noLive": "This host's agent does not send what Claude does while it runs. Update the agent to see it here."
+        "noLive": "This host's agent does not send what Claude does while it runs. Update the agent to see it here.",
+        "resumed": "Continues the conversation of “{name}”.",
+        "totalBelow": "Claude reported a lower total for this conversation than before, so it is not known what this step cost. Claude Code before 2.1.277 starts from zero each time it continues a conversation. Update it on the host."
       },
       "attemptOf": "Attempt {attempt}",
       "skipWays": {
@@ -4440,7 +4468,8 @@
         "permissionMode": "Ask first starts the program in its mode that asks before it edits a file or runs a command."
       },
       "host.exec": {
-        "outcomes": "The first outcome that fits is the branch the run takes, whatever the exit code was. With none that fits, the step is a success on exit 0 and a failure otherwise. With both exit codes and a pattern, both must fit."
+        "outcomes": "The first outcome that fits is the branch the run takes, whatever the exit code was. With none that fits, the step is a success on exit 0 and a failure otherwise. With both exit codes and a pattern, both must fit.",
+        "detached": "For a command that takes longer than ten minutes. It goes on while the host's agent restarts or the connection is down, and it is stopped when the run is cancelled."
       },
       "session.look": {
         "pick": "Which hosts, tags, program and order count is read from that step. It looks again when its turn comes, so this step only sees and holds nothing.",
@@ -4480,8 +4509,7 @@
         "minIntervalMinutes": "From 1 minute to 30 days (43200)."
       },
       "host.exec": {
-        "detached": "For a command that may take longer than 10 minutes. It goes on when pdmux or the agent restarts. Cancelling the run stops it. A clean-up step cannot use it.",
-        "timeLimitMinutes": "Needed when the command runs apart from the step. The command is stopped when this time is over."
+        "timeLimitMinutes": "The command is stopped when this time is over."
       },
       "agent.run": {
         "prompt": "Nobody can answer a question on the way, so say all it needs to know.",

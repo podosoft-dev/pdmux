@@ -6,7 +6,7 @@
  * screen is not given the trigger's data (a webhook's body), so references into it are left
  * to the API, which answers a refusal the toast then says.
  */
-import { agentRunStatus } from "./agent-run-view";
+import { jobStatus } from "./job-view";
 import { cleanupNodeIds, isTriggerType, planRunContinue, type ContinuePlan, type WorkflowDefinition, withInputDefaults } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
@@ -21,7 +21,7 @@ const ENDED = new Set(["succeeded", "failed", "cancelled", "handed-over"]);
 /** Step names a sentence lists before it says how many more. */
 const NAMES_SHOWN = 3;
 
-/** A plan, or the server's own refusal while Claude of the run is still being stopped: a second one would work in the same folder beside it. */
+/** A plan, or the server's own refusal while a job of the run is still being stopped: a second one would work in the same folder beside it. */
 export type ContinueOffer = ContinuePlan | { ok: false; code: "AGENT_RUN_STOPPING" };
 
 /**
@@ -34,7 +34,7 @@ export function continueOffer(run: Pick<WorkflowRunDetail, "status" | "steps" | 
   if (!definition || !nodeId || run.onlyNodeId || !ENDED.has(run.status) || run.cleanup?.status === "running") return null;
   const node = definition.nodes.find((candidate) => candidate.id === nodeId);
   if (!node || isTriggerType(node.type) || cleanupNodeIds(definition).has(node.id)) return null;
-  if (run.steps.some((step) => agentRunStatus(step) !== null)) return { ok: false, code: "AGENT_RUN_STOPPING" };
+  if (run.steps.some((step) => jobStatus(step) !== null)) return { ok: false, code: "AGENT_RUN_STOPPING" };
   return planRunContinue(definition, { steps: run.steps, inputs: withInputDefaults(definition.inputs, run.inputs), trigger: null, subject: run.subject ?? null }, nodeId, { checkTrigger: false });
 }
 

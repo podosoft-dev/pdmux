@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { defaultConfig, type NodeWords } from "#lib/workflows/graph.js";
-import { agentRunDoing, agentRunLines, agentRunResult, AGENT_RUN_SAID, agentRunStatus, liveConversation } from "#lib/workflows/agent-run-view.js";
+import { agentRunDoing, agentRunLines, agentRunResult, AGENT_RUN_SAID, liveConversation } from "#lib/workflows/agent-run-view.js";
 import { heldBackWords, shownHeldBackKey, wouldSendOf, wouldSendRows } from "#lib/workflows/dry-run-view.js";
 import { execAttempts, saidElsewhere } from "#lib/workflows/exec-attempts.js";
 import { hostCannot, nodeFields, nodeSummary, paletteGroup, permissionChoices, programIdOf } from "#lib/workflows/node-form.js";
+import { jobStatus } from "#lib/workflows/job-view.js";
 import { estimateOf } from "#lib/workflows/run-costs.js";
 import { continueOffer, continueRefusalText } from "#lib/workflows/run-continue.js";
 import { nodeStates, stepShownStatus, stepWaitingFor } from "#lib/workflows/run-model.js";
@@ -27,7 +28,7 @@ describe("an agent.run that has not ended", () => {
       [step({ output: { heldFor: "offline" } }), "offline", "not connected"],
       [step({ output: { heldFor: "earlier" } }), "earlier", "started before may still be working"],
       [step({ output: { heldFor: "load-high" }, waitingFor: "time" }), "busy", "too busy"],
-      [step({ status: "queued", waitingFor: "slot" }), "place", "twice at a time"],
+      [step({ status: "queued", waitingFor: "slot" }), "place", "two such jobs at a time"],
       [step({ output: job() }), "sent", "not yet said"],
       [step({ output: job({ seen: true, startedAt: "2026-12-16T00:00:00Z" }) }), "working", "3m 12s"],
       [step({ output: job({ seen: true, stop: { why: "timeout" } }) }), "stopping", "time limit has passed"],
@@ -62,14 +63,14 @@ describe("an agent.run that has not ended", () => {
     expect(over).not.toBeNull();
     expect(over).not.toMatchObject({ code: "AGENT_RUN_STOPPING" });
     for (const copy of [en, ko]) expect(continueRefusalText(offered([stopping]), String, copy.workflows as never)).toBe(copy.workflows.errors.AGENT_RUN_STOPPING);
-    expect(agentRunStatus(step({ status: "cancelled", output: job({ stop: {} }) }))).toBeNull();
+    expect(jobStatus(step({ status: "cancelled", output: job({ stop: {} }) }))).toBeNull();
     for (const copy of [en, ko]) for (const word of [copy.workflows.stepStatus.stopping, copy.workflows.runView.waitingFor.job]) expect(word).toBeTruthy();
     expect(stepWaitingFor(step({}))).toBe("job");
   });
 
   it("[TC-PDAUTO-426] Claude that has ended is not at work, though its step is settled only when the run goes on", () => {
     const ended = step({ output: job({ seen: true, startedAt: "2026-12-16T00:00:00Z", end: { state: "exited" } }) });
-    expect([agentRunDoing(ended), agentRunStatus(ended)]).toEqual(["ended", null]);
+    expect([agentRunDoing(ended), jobStatus(ended)]).toEqual(["ended", null]);
     for (const copy of [en, ko]) {
       for (const waits of ["paused", "needs-attention"]) expect(lines(ended, copy.workflows as never, "build-1", AT, waits)).toEqual([copy.workflows.runView.agentRun.ended.replace("{host}", "build-1")]);
       // [TC-PDAUTO-432] In any other run the step ends by itself, and nothing has to go on first.
@@ -77,7 +78,7 @@ describe("an agent.run that has not ended", () => {
     }
     // [TC-PDAUTO-432] Cancelled, and its end is there a moment before the step's: it is still said to be stopped, not to wait.
     const cancelled = step({ output: job({ seen: true, stop: { why: "ended" }, end: { state: "stopped" } }) });
-    expect([agentRunDoing(cancelled), agentRunStatus(cancelled)]).toEqual(["stopping", "stopping"]);
+    expect([agentRunDoing(cancelled), jobStatus(cancelled)]).toEqual(["stopping", "stopping"]);
     // Also when it ended while it was being stopped.
     expect(agentRunDoing(step({ output: job({ stop: { why: "timeout" }, end: { state: "stopped" } }) }))).toBe("ended");
   });

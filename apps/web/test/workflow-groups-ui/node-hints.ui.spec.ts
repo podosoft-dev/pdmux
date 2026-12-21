@@ -22,7 +22,7 @@ const HINTS: Record<string, readonly (readonly [string, ...string[]])[]> = {
   "agent.task": [about("agent.task"), VARIABLES, ["fields/waitBackground", "fieldHints/waitBackground"]],
   "agent.stop": [about("agent.stop"), ["typeFields/agent.stop/interrupt", "typeFieldHints/agent.stop/interrupt"]],
   "session.check": [about("session.check"), ["fields/since", "fieldHints/since"], ["fields/rules", "fieldHints/rules"]],
-  "host.exec": [VARIABLES, ["fields/retryLost", "fieldHints/retryLost"], ["typeFields/host.exec/outcomes", "typeFieldHints/host.exec/outcomes"]],
+  "host.exec": [VARIABLES, ["typeFields/host.exec/detached", "typeFieldHints/host.exec/detached"], ["typeFields/host.exec/outcomes", "typeFieldHints/host.exec/outcomes"]],
   "agent.judge": [about("agent.judge"), VARIABLES, ["fields/votes", "typeFieldHints/agent.judge/votes"]],
   "agent.run": [about("agent.run"), ["typeFields/agent.run/prompt", "typeFieldHints/agent.run/prompt", "sheet/templateHint"], ["typeFields/agent.run/timeLimitMinutes", "typeFieldHints/agent.run/timeLimitMinutes"]],
   approval: [[...VARIABLES, "sheet/valueNotRunMessage"], ["typeFields/approval/timeLimitMinutes", "fieldHints/timeLimitMinutes"], ["typeFields/approval/facts", "fieldHints/facts"]],
@@ -109,7 +109,7 @@ for (const type of TYPES) {
 test("[TC-PDWEB-507] a press elsewhere in the panel puts the explanation away and keeps the panel", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const panel = await openNode(page, "host.exec");
-  await panel.getByRole("button", { name: "Help: Run again if its answer is lost" }).click();
+  await panel.getByRole("button", { name: "Help: Run it as a job of the host" }).click();
   await expect(hint(page)).toBeVisible();
   await panel.getByTestId("workflow-node-panel-id").click();
   await expect(hint(page)).toHaveCount(0);

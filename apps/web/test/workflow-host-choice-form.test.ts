@@ -189,6 +189,11 @@ describe("[TC-PDWEB-549] a judge that changes over to the hosts of a look, and b
     for (const hidden of ["choices", "votes", "undecided"]) expect(names({ choicesFrom: "look" })).not.toContain(hidden);
     // Written beside each other by an import, the save refuses them: what is to go stays in sight.
     expect(names({ choicesFrom: "look", votes: 3 })).toContain("votes");
+    // A change of something else leaves them there to be read; a look chosen here takes them away.
+    const brought = { choicesFrom: "look", choices: answers, votes: 3, undecided: "no" };
+    expect(configWith("agent.judge", brought, "prompt", "Which?")).toEqual({ ...brought, prompt: "Which?" });
+    expect(names(configWith("agent.judge", brought, "choices", []))).not.toContain("choices");
+    expect(configWith("agent.judge", brought, "choicesFrom", "look2")).toEqual({ choicesFrom: "look2" });
   });
 });
 

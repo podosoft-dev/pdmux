@@ -53,6 +53,7 @@
     withSave,
     choiceDefault,
     choiceWritten,
+    configBack,
     configWith,
     constraintText,
     edgeConditionLabel,
@@ -69,9 +70,11 @@
     programIdOf,
     permissionHint,
     programChoices,
+    resumeChoices,
     sessionChoices,
     sinceChoices,
     tagsOf,
+    TAKES_AWAY,
     translationOf,
     typeLabel,
     withField,
@@ -85,12 +88,14 @@
   import { pendingProblems, retryShown, withRetryPart } from "../retry-form";
   import RetryPendingField from "./retry-pending-field.svelte";
   import CheckRulesField from "./check-rules-field.svelte";
+  import ExecJobField from "./exec-job-field.svelte";
   import ExecOutcomesField from "./exec-outcomes-field.svelte";
   import IssueAgeField from "./issue-age-field.svelte";
   import IssueTriesField from "./issue-tries-field.svelte";
   import OutcomeLabelsField from "./outcome-labels-field.svelte";
   import ModelPicker from "./model-picker.svelte";
   import NodeRun from "./node-run.svelte";
+  import ResumeField from "./resume-field.svelte";
   import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
   import StepSelect from "./step-select.svelte";
@@ -155,10 +160,15 @@
   const problems = $derived(node && !withheld ? (editor.index.byNode.get(node.id) ?? []) : []);
   /** Fields drawn outside the spec's list: the node's own name, timeout, retry and onError. */
   const OWN_FIELDS = new Set(["name", "timeoutMs", "retry", "onError"]);
+  /** What is wrong with a job's time limit: said by the line under its own box, which is there while the switch is on. */
+  function aboutJobLimit(issue: { path: string }): boolean {
+    return node?.type === "host.exec" && node.config.detached === true && issueField(issue) === "timeLimitMinutes";
+  }
   /** Issues with a control to sit under; the rest are listed at the top. */
   function onAField(issue: { path: string }): boolean {
     const field = issueField(issue);
     if (!field || !node) return false;
+    if (aboutJobLimit(issue)) return true;
     return OWN_FIELDS.has(field) || fields.some((spec) => spec.name === field);
   }
   /** What the connection of this name reaches; undefined where the page does not know. */
@@ -207,7 +217,7 @@
   const TYPED_WIDGETS = new Set(["text", "textarea", "number", "lines", "tags"]);
 
   function fieldProblems(name: string): string[] {
-    return node ? fieldMessages(problems, node, name, copy) : [];
+    return node ? fieldMessages(problems.filter((issue) => !aboutJobLimit(issue)), node, name, copy) : [];
   }
 
   /**
@@ -231,6 +241,8 @@
    */
   function fieldWords(name: string): { about?: string; rule?: string } {
     const type = node?.type ?? "";
+    // Closed in a clean-up, the switch says why and not what it would be good for. Left on there, the problem says it.
+    if (cleanupCommand && name === "detached") return node?.config.detached === true ? {} : { rule: copy.sheet.detachedCleanup };
     const ownAbout = (copy.typeFieldHints as Record<string, Record<string, string> | undefined>)[type]?.[name];
     const ownRule = (copy.typeFieldRules as Record<string, Record<string, string> | undefined>)[type]?.[name];
     if (ownAbout || ownRule) return { about: ownAbout, rule: ownRule };
@@ -244,7 +256,7 @@
   }
 
   /** Widgets of several controls: their label names the group, and the description is the group's. */
-  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save"]);
+  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached"]);
 
   function update(next: WorkflowNode): void {
     if (!node || !editable) return;
@@ -254,6 +266,21 @@
   function setField(name: string, value: unknown): void {
     if (!node) return;
     update({ ...node, config: configWith(node.type, node.config, name, value, name === "connection" ? connectionKind(value) : undefined) });
+  }
+
+  /** What a step's settings were before one of them took others away: put back when it is unset again while the panel is open. */
+  const beforeTaking = new Map<string, Record<string, unknown>>();
+
+  /** Sets a field that takes others away while it is set (`TAKES_AWAY`), or unsets it and gives those back. */
+  function setTaking(name: string, value: unknown): void {
+    if (!node) return;
+    const key = `${node.id}:${name}`;
+    if (value !== undefined) {
+      if (node.config[name] === undefined) beforeTaking.set(key, node.config);
+      return setField(name, value);
+    }
+    update({ ...node, config: configBack(configWith(node.type, node.config, name, undefined), beforeTaking.get(key), TAKES_AWAY[name] ?? []) });
+    beforeTaking.delete(key);
   }
 
   function jsonOf(current: WorkflowNode, name: string): { text: string; invalid: boolean } {
@@ -643,6 +670,11 @@
     {@const options = stepOptions(lookChoices(editor.draft, current.id), copy.sheet.lookRefused).map((option) => ({ ...option, name: fmt(copy.sheet.answersLook, { step: option.name }) }))}
     <StepSelect {id} describedBy={described} value={text(value)} shown={options.find((option) => option.id === text(value))?.name ?? (text(value) || copy.sheet.answersHere)} {options}
       lead={copy.sheet.answersHere} none={{ name: copy.sheet.lookNone, refused: copy.sheet.lookNoneWhy }} {editable} onChange={(next) => setAnswersFrom(current, next)} testid="workflow-answers-from" />
+  {:else if spec.widget === "resume"}
+    <ResumeField {id} value={text(value)} choices={resumeChoices(editor.draft, current)} {titleOf} {editable} onChange={(step) => setTaking(spec.name, step)} />
+  {:else if spec.widget === "detached"}
+    <ExecJobField {id} node={current} cleanup={cleanupCommand} {editable} bad={problems.some(aboutJobLimit)}
+      onSwitch={(on) => setTaking(spec.name, on || undefined)} onLimit={(raw) => setField("timeLimitMinutes", numberOf(raw))} />
   {:else if spec.widget === "checkRules"}
     <CheckRulesField {id} {value} issues={problems} {editable} onChange={(rules) => setField(spec.name, rules)} />
   {:else if spec.widget === "execOutcomes"}
@@ -711,7 +743,7 @@
         {#each hosts as host (host.id)}<Select.Item value={host.id}><SelectName text={host.label} wrap /></Select.Item>{/each}
       </Select.Content>
     </Select.Root>
-    {#if hostCannot(current.type, hosts.find((host) => host.id === text(value)))}<p class="text-status-danger text-xs" data-testid="workflow-host-cannot">{copy.sheet.hostCannotRunClaude}</p>{/if}
+    {#if hostCannot(current.type, hosts.find((host) => host.id === text(value)), current.config)}<p class="text-status-danger text-xs" data-testid="workflow-host-cannot">{current.type === "agent.run" ? copy.sheet.hostCannotRunClaude : copy.sheet.hostCannotRunJob}</p>{/if}
   {:else if spec.widget === "connection"}
     <!-- An issue step speaks a tracker's API, so only a GitHub or Jira connection can serve it. -->
     {@const trackerOnly = node?.type.startsWith("issue.") === true}

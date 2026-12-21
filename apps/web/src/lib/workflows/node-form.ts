@@ -9,7 +9,7 @@
  * node can work on).
  */
 import { isOutcomeListIssue } from "./exec-outcomes";
-import { choosesHost, unclearCounted } from "./host-choice-form";
+import { ANSWER_FIELDS, choosesHost, unclearCounted } from "./host-choice-form";
 import { asksSeveral, choicesForOneAnswer } from "./judge-votes";
 import {
   AI_PROGRAM_IDS,
@@ -27,6 +27,7 @@ import {
   checkSentence,
   CLEANUP_ENTRY_TYPE,
   edgeConditions,
+  effectiveEdges,
   eventNamesProgram,
   handoffMessage,
   hostInWorkflowScope,
@@ -36,12 +37,14 @@ import {
   WAIT_BACKGROUND_DEFAULT,
   QUESTIONS_PERSON_MINUTES,
   REPEAT_TYPE,
+  repeatBody,
   sessionNodeOf,
   TASK_RESULT_FIELDS,
   TASK_TYPE,
   taskFormat,
   taskOutcomes,
   execOutcomeBranches,
+  triggerOf,
   type CheckVerdict,
   type SessionCheckRule,
   WORKFLOW_NODE_TYPES,
@@ -60,7 +63,7 @@ import { issueField, type NodeWords } from "./graph";
 import { assigneeSummary } from "./queue-text";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions" | "resume" | "detached";
 
 export interface FieldSpec {
   name: string;
@@ -99,6 +102,10 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "unclearWhen" && type === "session.look") return "unclearWhen";
   // The step a check counts from is one of the steps before it, chosen, never typed.
   if (name === "since" && type === "session.check") return "since";
+  // So is the step an `agent.run` goes on with.
+  if (name === "resume" && type === "agent.run") return "resume";
+  // The switch brings its time limit with it (`DRAWN_WITH`).
+  if (name === "detached" && type === "host.exec") return "detached";
   switch (field.kind) {
     case "sessionRef":
       return "session";
@@ -151,6 +158,12 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
  */
 const DERIVED_FIELDS: Readonly<Record<string, readonly string[]>> = { "trigger.schedule": ["timezone"] };
 
+/** Fields another field's control draws: a command's time limit in minutes is the job's, asked for where the job is switched on. */
+const DRAWN_WITH: Readonly<Record<string, readonly string[]>> = { "host.exec": ["timeLimitMinutes"] };
+
+/** What an `agent.run` that goes on with another may not say itself (`AGENT_RUN_RESUME_PLACE`): it runs where that one ran. */
+export const RESUME_PLACES: readonly string[] = ["session", "hostId", "cwd"];
+
 /**
  * Fields that mean nothing for the node's other settings: an event trigger's program, for an
  * event about no program; a task's outcomes and reminders, for a task that reads no result
@@ -169,6 +182,10 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
   if (type === "agent.judge" && name === "undecided") return choosesHost(config) || !asksSeveral(config);
   // How near counts as close says nothing where close does not count.
   if (type === "session.look" && name === "closePct") return !unclearCounted(config).includes("close");
+  // It runs where the step it goes on with ran, and a job of the host has a time limit of its own.
+  if (type === "agent.run" && RESUME_PLACES.includes(name)) return config.resume !== undefined;
+  if (type === "host.exec" && name === "execTimeoutMs") return config.detached === true;
+  if (type === "host.exec" && name === "timeLimitMinutes") return config.detached !== true;
   // `skip` chooses an issue to take, and a find that only looks takes none; "lately" is asked only of such a look.
   if (type === "issue.find" && name === "skip") return findOnlyLooks(config);
   if (type === "issue.find" && name === "recentMinutes") return !findOnlyLooks(config);
@@ -179,7 +196,7 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
 }
 
 /** Fields drawn before another one of the spec's: a choice that says what the fields after it are about. */
-const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" } };
+const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" }, "agent.run": { resume: "session" }, "host.exec": { detached: "execTimeoutMs" } };
 
 function inOrder(type: string, names: readonly string[]): string[] {
   const order = [...names];
@@ -190,9 +207,15 @@ function inOrder(type: string, names: readonly string[]): string[] {
   return order;
 }
 
-/** Whether a field that means nothing here is written all the same, by an import, and refused for it: hidden, it would leave nothing to take out. */
-function strayAnswer(type: string, name: string, config: Record<string, unknown>): boolean {
-  return type === "agent.judge" && choosesHost(config) && (name === "choices" || name === "votes" || name === "undecided") && config[name] !== undefined;
+/** The fields that take others away while they are set (`inapplicable`), and which. */
+export const TAKES_AWAY: Readonly<Record<string, readonly string[]>> = { resume: RESUME_PLACES, detached: ["execTimeoutMs"], choicesFrom: ANSWER_FIELDS };
+
+/**
+ * Whether a field that another one has taken away is written all the same, by a definition made elsewhere: shown, it can
+ * be emptied. Hidden, it would refuse every save with nothing to see.
+ */
+function heldAnyway(name: string, config: Record<string, unknown>): boolean {
+  return config[name] !== undefined && Object.entries(TAKES_AWAY).some(([taker, taken]) => config[taker] !== undefined && taken.includes(name));
 }
 
 /** Whether a connection of this kind has no such thing as the field asks for: Jira does not say who is a member of an organization, and the run is refused. */
@@ -233,9 +256,9 @@ export function choiceWritten(name: string, value: string): string | undefined {
 export function nodeFields(type: string, config: Record<string, unknown> = {}, connection?: HttpConnectionKind): FieldSpec[] {
   const spec = WORKFLOW_NODE_TYPES[type];
   if (!spec) return [];
-  const derived = DERIVED_FIELDS[type] ?? [];
+  const apart = [...(DERIVED_FIELDS[type] ?? []), ...(DRAWN_WITH[type] ?? [])];
   return inOrder(type, Object.keys(spec.fields))
-    .filter((name) => !derived.includes(name) && (!inapplicable(type, name, config) || strayAnswer(type, name, config)) && (!unknownTo(connection, type, name) || config[name] === true))
+    .filter((name) => !apart.includes(name) && (!inapplicable(type, name, config) || heldAnyway(name, config)) && (!unknownTo(connection, type, name) || config[name] === true))
     .flatMap((name) => {
       const field = spec.fields[name];
       return field ? [{ name, field, widget: widgetOf(type, name, field) }] : [];
@@ -251,10 +274,20 @@ export function configWith(type: string, config: Record<string, unknown>, name: 
   // ⚠ The one list whose empty form says something: no reason counts. Left out, every one does.
   let next = type === "session.look" && name === "unclearWhen" && value !== undefined ? { ...config, unclearWhen: value } : withField(config, name, value);
   for (const other of Object.keys(next)) {
-    if (other !== name && (inapplicable(type, other, next) || (name === "connection" && unknownTo(connection, type, other)))) next = withField(next, other, undefined);
+    if (other !== name && ((inapplicable(type, other, next) && (TAKES_AWAY[name] !== undefined || !heldAnyway(other, next))) || (name === "connection" && unknownTo(connection, type, other)))) next = withField(next, other, undefined);
   }
   if (type === "agent.judge" && name === "votes" && !asksSeveral(next)) next = withField(next, "choices", choicesForOneAnswer(next.choices));
   return next;
+}
+
+/**
+ * A config that no longer has such a field, with what the field had taken away as `before` held it: a person who only
+ * looked has not lost the host and the folder. The keys stand as they stood, so that the draft is what was saved.
+ */
+export function configBack(config: Record<string, unknown>, before: Record<string, unknown> | undefined, taken: readonly string[]): Record<string, unknown> {
+  if (!before) return config;
+  const all = { ...Object.fromEntries(taken.filter((name) => before[name] !== undefined).map((name) => [name, before[name]])), ...config };
+  return Object.fromEntries([...new Set([...Object.keys(before), ...Object.keys(config)])].filter((name) => Object.hasOwn(all, name)).map((name) => [name, all[name]]));
 }
 
 export interface ScopedHost {
@@ -322,6 +355,33 @@ export function sinceChoices(definition: WorkflowDefinition, node: WorkflowNode)
     .filter((candidate) => (CHECK_SINCE_TYPES as readonly string[]).includes(candidate.type) && before.has(candidate.id))
     .filter((candidate) => session === null || sessionNodeOf(definition, candidate) === session)
     .map((candidate) => candidate.id);
+}
+
+/**
+ * A step an `agent.run` might go on with, and what there is to know of it: it does not run before, so it cannot be chosen
+ * (`later`); or there is a way here past it, and a run that takes it finds no conversation (`maybe`).
+ */
+export interface EarlierRun {
+  id: string;
+  about: "later" | "maybe" | null;
+}
+
+/** Whether a way leads from the trigger to `node` past `earlier`: with the lines that leave it cut, the trigger still comes before. */
+function waysPast(definition: WorkflowDefinition, earlier: WorkflowNode, node: Pick<WorkflowNode, "id" | "group">): boolean {
+  const trigger = triggerOf(definition);
+  // A repeat group always starts its first step: from outside, past that one means past the group.
+  const first = earlier.group !== undefined && earlier.group !== node.group && repeatBody(definition, earlier.group).entry === earlier.id;
+  const cut = first ? earlier.group : earlier.id;
+  return trigger !== null && ancestorsOf({ ...definition, edges: effectiveEdges(definition).filter((edge) => edge.from !== cut) }, node.id).has(trigger.id);
+}
+
+/** The other steps that run Claude, those that can come before it first. A save holds `resume` to the same rule (`AGENT_RUN_RESUME_INVALID`). */
+export function resumeChoices(definition: WorkflowDefinition, node: Pick<WorkflowNode, "id" | "group">): EarlierRun[] {
+  const before = ancestorsOf(definition, node.id);
+  const runs = definition.nodes
+    .filter((candidate) => candidate.type === "agent.run" && candidate.id !== node.id)
+    .map((candidate): EarlierRun => ({ id: candidate.id, about: !before.has(candidate.id) ? "later" : waysPast(definition, candidate, node) ? "maybe" : null }));
+  return [...runs.filter((run) => run.about !== "later"), ...runs.filter((run) => run.about === "later")];
 }
 
 /** A check's rules as the form edits them: records, in order. */
@@ -595,9 +655,9 @@ export function programIdOf(node: Pick<WorkflowNode, "type" | "config">): string
   return node.type === "agent.run" ? "claude" : typeof node.config.program === "string" ? node.config.program : "";
 }
 
-/** Whether the host a step names cannot do it, as far as this page knows: Claude is not run without a screen on a Windows host. */
-export function hostCannot(type: string, host: ScopedHost | undefined): boolean {
-  return type === "agent.run" && (host?.os ?? "").toLowerCase().startsWith("windows");
+/** Whether the host a step names cannot do it, as far as this page knows: a Windows host runs no job, neither Claude without a screen nor a command. */
+export function hostCannot(type: string, host: ScopedHost | undefined, config: Record<string, unknown> = {}): boolean {
+  return (type === "agent.run" || (type === "host.exec" && config.detached === true)) && (host?.os ?? "").toLowerCase().startsWith("windows");
 }
 
 /**

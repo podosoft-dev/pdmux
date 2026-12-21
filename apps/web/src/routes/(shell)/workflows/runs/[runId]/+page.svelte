@@ -869,6 +869,7 @@
     carried={carriedText(step)}
     waitingSaidAbove={heldQuestions.some((held) => held.step.id === step.id)}
     host={hostOf(step)}
+    {titleOf}
     since={run.createdAt}
     offer={offerOf(step.nodeId, step.id)}
     skippable={!run.onlyNodeId}

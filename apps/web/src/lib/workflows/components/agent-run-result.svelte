@@ -36,7 +36,7 @@
         {/each}
       </dl>
     {/if}
-    {#each [["conversation", words.agentRun.conversation, result.conversationId], ["transcript", words.cost.transcript, result.transcriptPath]] as const as [key, label, value] (key)}
+    {#each [["cwd", copy.fields.cwd, result.cwd], ["conversation", words.agentRun.conversation, result.conversationId], ["transcript", words.cost.transcript, result.transcriptPath]] as const as [key, label, value] (key)}
       {#if value}
         <div class="grid min-w-0 gap-0.5">
           <p class="text-muted-foreground">{label}</p>

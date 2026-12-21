@@ -59,7 +59,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   result: { engineOn: ["host.exec", "agent.judge", "http.request", "issue."] },
   request: { engineOn: ["http.request", "issue."] },
   verdict: { engineOn: ["agent.judge"] },
-  // What an `agent.run` keeps of its job while it waits; the page says it in sentences.
+  // What a step keeps of its job on the host while it waits; the page says it in sentences.
   job: { engineOn: ["agent.run", "host.exec"] },
   transcriptPath: "shown", permissionModeShown: "shown", autoModeOff: "shown", autoModeByDefault: "shown", account: "shown", granted: "shown",
   localized: "shown", grantsTo: "shown", timeLimit: "shown",

@@ -5,7 +5,7 @@
  * Pure, so the rules are unit-tested without a browser; the run view, the status cards
  * and the approval inbox all read a run through these and never decide it twice.
  */
-import { agentRunStatus } from "./agent-run-view";
+import { jobStatus } from "./job-view";
 import { factsOf } from "./approval-facts";
 import { approvalOptionLabel, approvalWords, type ApprovalFact, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES } from "@pdmux/protocol";
@@ -65,9 +65,9 @@ export function stepTone(status: string | undefined): "active" | "bad" | "done" 
 export function stepShownStatus(status: string, nodeType: string | undefined, branch?: string | null, step?: Pick<WorkflowStepView, "nodeType" | "status" | "output" | "waitingFor"> & Partial<Pick<WorkflowStepView, "pending">>): string {
   // Between two looks nothing runs, whatever the engine calls the step meanwhile.
   if (waitsToLookAgain(step)) return "waiting";
-  // Claude works on its host, or is being stopped there, while the engine waits for its job.
-  const claude = step ? agentRunStatus(step) : null;
-  if (claude) return claude;
+  // Claude or a detached command works on its host, or is being stopped there, while the engine waits for its job.
+  const job = step ? jobStatus(step) : null;
+  if (job) return job;
   if (nodeType === HANDOFF_TYPE && status === "succeeded") return "handed-over";
   // A repeat group that left by its out-of-passes branch did not succeed at what it repeated: it says so, in the
   // branch's own word. The run's state, not this chip, is what calls a person.
@@ -128,7 +128,7 @@ export interface NodeRunState {
 /** What each node's card shows on a run's graph. Nodes the run never reached are absent. */
 export function nodeStates(steps: readonly WorkflowStepView[], now: number, runEnd: string | null = null): Map<string, NodeRunState> {
   const states = new Map<string, NodeRunState>();
-  for (const [nodeId, step] of latestSteps(steps)) states.set(nodeId, { status: agentRunStatus(step) ?? step.status, elapsedMs: stepElapsedMs(step, now, runEnd), attempt: step.attempt });
+  for (const [nodeId, step] of latestSteps(steps)) states.set(nodeId, { status: jobStatus(step) ?? step.status, elapsedMs: stepElapsedMs(step, now, runEnd), attempt: step.attempt });
   return states;
 }
 

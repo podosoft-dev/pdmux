@@ -56,19 +56,47 @@ export function estimateOf(step: { nodeType: string; output: Output | null }): {
   return usd > 0 ? { usd, signIn: signInOf(step.output?.judgeApiKey) } : null;
 }
 
+/** The steps that say what a conversation cost in all: Claude run without a screen, and a command that reports it. */
+const CONVERSATIONS: ReadonlySet<string> = new Set(["agent.run", "host.exec"]);
+
+/**
+ * What the whole conversation is said to have cost, of a step that went on in one: more than the step itself did. ⚠ NOT A TOTAL BELOW
+ * THE ONE BEFORE (`REPORT_TOTAL_BELOW`): the conversation had cost more than that already.
+ */
+export function conversationCostOf(step: { nodeType: string; output: Output | null }): number | null {
+  const total = step.output?.totalCostUsd;
+  return CONVERSATIONS.has(step.nodeType) && isCost(total) && total !== step.output?.costUsd && problemOf(step.output)?.code !== "REPORT_TOTAL_BELOW" ? total : null;
+}
+
+/** Why a value a step was told of its cost was not taken as it was; null when nothing was wrong. */
+function problemOf(output: Output | null): { code: string; message: string } | null {
+  const problem = output?.reportProblem;
+  return isOutput(problem) && typeof problem.code === "string" ? { code: problem.code, message: typeof problem.message === "string" ? problem.message : "" } : null;
+}
+
+/** Why what an `agent.run` cost is not known, in a sentence: a Claude Code that counts from zero each time it goes on in a conversation. */
+export function claudeCostProblem(step: { nodeType: string; output: Output | null }, copy: Copy): { code: string; text: string } | null {
+  const problem = step.nodeType === "agent.run" ? problemOf(step.output) : null;
+  if (!problem) return null;
+  return { code: problem.code, text: problem.code === "REPORT_TOTAL_BELOW" ? copy.agentRun.totalBelow : reportProblemText(problem, copy) };
+}
+
 /** Statuses in which the attempt the server counts has not ended, so has said no cost yet. */
 const UNDER_WAY: ReadonlySet<string> = new Set(["queued", "running", "waiting"]);
 
 /** What a command said of its own AI, over every attempt at it that ended; `attempts` is how many the sum is of. Null when it said nothing. */
-export function reportedOf(step: { nodeType: string; attempt: number; status: string; output: Output | null }): { usd: number | null; attempts: number; transcriptPath: string | null; problem: { code: string; message: string } | null } | null {
+export function reportedOf(step: { nodeType: string; attempt: number; status: string; output: Output | null }): { usd: number | null; attempts: number; conversationId: string | null; transcriptPath: string | null; problem: { code: string; message: string } | null } | null {
   if (step.nodeType !== "host.exec" || !step.output) return null;
   const { output } = step;
   const earlier = Array.isArray(output.previousAttempts) ? output.previousAttempts.filter(isOutput) : [];
-  const costs = [output.earlierCostUsd, ...earlier.map((attempt) => attempt.costUsd), output.costUsd].filter(isCost);
-  const transcriptPath = typeof output.transcriptPath === "string" && output.transcriptPath !== "" ? output.transcriptPath : null;
-  const problem = isOutput(output.reportProblem) && typeof output.reportProblem.code === "string" ? { code: output.reportProblem.code, message: typeof output.reportProblem.message === "string" ? output.reportProblem.message : "" } : null;
-  if (costs.length === 0 && transcriptPath === null && problem === null) return null;
-  return { usd: costs.length === 0 ? null : costs.reduce((sum, cost) => sum + cost, 0), attempts: UNDER_WAY.has(step.status) ? step.attempt : step.attempt + 1, transcriptPath, problem };
+  const told = (key: string): string | null => (typeof output[key] === "string" && output[key] !== "" ? output[key] : null);
+  const [conversationId, transcriptPath] = [told("conversationId"), told("transcriptPath")];
+  const problem = problemOf(output);
+  // ⚠ THE ZERO OF A REFUSED TOTAL IS THE SERVER'S, NOT THE COMMAND'S WORD: its sentence says that nothing was added.
+  const own = problem?.code === "REPORT_TOTAL_BELOW" && output.costUsd === 0 ? null : output.costUsd;
+  const costs = [output.earlierCostUsd, ...earlier.map((attempt) => attempt.costUsd), own].filter(isCost);
+  if (costs.length === 0 && conversationId === null && transcriptPath === null && problem === null) return null;
+  return { usd: costs.length === 0 ? null : costs.reduce((sum, cost) => sum + cost, 0), attempts: UNDER_WAY.has(step.status) ? step.attempt : step.attempt + 1, conversationId, transcriptPath, problem };
 }
 
 /** Why a value the command reported was not used, in the reader's language; the server's own sentence for a code this page does not know. */

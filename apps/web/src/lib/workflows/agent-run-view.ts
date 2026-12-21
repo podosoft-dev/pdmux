@@ -2,12 +2,12 @@
  * An `agent.run` step for a person: what it waits for, how long Claude has worked, that it is being stopped, and what it ended
  * with (docs/WORKFLOWS.md §3.21). The output is another machine's and a model's: each value is read by its type and drawn as text.
  */
-import { readConversation, type Conversation } from "@pdmux/core";
+import { readConversation, type Conversation, type WorkflowNode } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { LivePart } from "./live-output";
-import { formatElapsed, shownLines } from "./run-model";
-import { formatFlowDateTime } from "./time";
+import { goneText, jobDoing, jobTime, stoppingWords, type JobDoing } from "./job-view";
+import { shownLines } from "./run-model";
 import type { WorkflowStepView } from "./types";
 
 type Output = Record<string, unknown>;
@@ -19,31 +19,22 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 const UNDER_WAY: ReadonlySet<string> = new Set(["queued", "running", "waiting"]);
 
 /** What such a step is doing while it has not ended. */
-export type AgentRunDoing = "offline" | "earlier" | "busy" | "place" | "sent" | "working" | "stopping" | "ended";
+export type AgentRunDoing = "offline" | "earlier" | "busy" | "place" | JobDoing;
 
 export function agentRunDoing(step: Step): AgentRunDoing | null {
   if (step.nodeType !== "agent.run" || !UNDER_WAY.has(step.status)) return null;
-  const job = record(step.output?.job);
-  // ⚠ ITS END CAN BE THERE BEFORE THE STEP'S: a step is settled when its run goes on, and a run that waits for a person does not.
-  const stop = record(job?.stop);
-  // Of a run that is over the step is settled at once, and until then it is what it was: being stopped.
-  if (job && record(job.end)) return stop?.why === "ended" ? "stopping" : "ended";
-  if (job) return stop ? "stopping" : job.seen === true ? "working" : "sent";
+  const doing = jobDoing(step);
+  if (doing) return doing;
   if (step.waitingFor === "slot") return "place";
   const held = text(step.output?.heldFor);
   if (held === "" || step.status !== "waiting") return null;
   return held === "offline" || held === "earlier" ? held : "busy";
 }
 
-/** The status word of a step whose job is on its host: the engine waits, Claude works or is being stopped. Null for any other. */
-export function agentRunStatus(step: Step): "running" | "stopping" | null {
-  const doing = agentRunDoing(step);
-  return doing === "stopping" ? "stopping" : doing === "working" || doing === "sent" ? "running" : null;
-}
-
-/** A stop that could not be confirmed, and then the host said that Claude is gone: "not known whether it stopped" is over. */
-export function stoppedSince(step: Pick<WorkflowStepView, "nodeType" | "code" | "output">): boolean {
-  return step.nodeType === "agent.run" && step.code === "JOB_STOP_UNCONFIRMED" && text(step.output?.goneAt) !== "";
+/** Which earlier step's conversation the step goes on with, as the run's definition has it; null for a conversation of its own. */
+export function resumedText(node: Pick<WorkflowNode, "type" | "config"> | null | undefined, titleOf: (nodeId: string) => string, copy: Copy): string | null {
+  const resume = node?.type === "agent.run" ? text(node.config.resume) : "";
+  return resume === "" ? null : fmt(copy.runView.agentRun.resumed, { name: titleOf(resume) });
 }
 
 /** What there is to say of it beside its code, one sentence each. `runStatus`: whether its run waits for a person, and a step whose Claude has ended with it. */
@@ -51,20 +42,15 @@ export function agentRunLines(step: Step, config: Readonly<Output> | null | unde
   if (step.nodeType !== "agent.run") return [];
   const words = copy.runView.agentRun;
   const on = host ?? words.theHost;
-  const gone = text(step.output?.goneAt);
   const doing = agentRunDoing(step);
-  if (doing === null) return gone === "" ? [] : [fmt(words.gone, { host: on, time: formatFlowDateTime(gone, locale) })];
-  const job = record(step.output?.job);
-  if (doing === "stopping") {
-    const why = text(record(job?.stop)?.why);
-    return [fmt(why === "timeout" ? words.stoppingLate : why === "host-removed" ? words.stoppingRemoved : words.stopping, { host: on })];
+  if (doing === null) {
+    const gone = goneText(step, host, copy, locale);
+    return gone === null ? [] : [gone];
   }
+  if (doing === "stopping") return [fmt(words[stoppingWords(step)], { host: on })];
   if (doing === "ended" && runStatus !== "paused" && runStatus !== "needs-attention") return [fmt(words.endedNow, { host: on })];
-  const minutes = config?.timeLimitMinutes;
-  const limit = typeof minutes === "number" ? formatElapsed(minutes * 60_000, copy.elapsed) : null;
+  const { passed, limit } = jobTime(step, config, now, copy);
   if (doing !== "working") return [fmt(limit === null && (doing === "offline" || doing === "busy") ? words[`${doing}NoLimit`] : words[doing], { host: on, limit: limit ?? "" })];
-  const since = Date.parse(text(job?.startedAt));
-  const passed = Number.isFinite(since) ? formatElapsed(now - since, copy.elapsed) : null;
   return [passed === null || limit === null ? fmt(words.workingPlain, { host: on }) : fmt(words.working, { host: on, passed, limit })];
 }
 
@@ -76,6 +62,8 @@ export interface AgentRunResult {
   /** Claude's conversation, to go on from it on the host: its id, and where it is kept. Empty where it is not known, or withheld. */
   conversationId: string;
   transcriptPath: string;
+  /** Where it worked: a step that goes on with another has no folder of its own to read it from. */
+  cwd: string;
 }
 
 /** The codes of a step whose Claude pdmux stopped. */
@@ -94,9 +82,9 @@ export function agentRunResult(step: Pick<WorkflowStepView, "nodeType" | "status
   if (failed && !stopped && typeof output.exitCode === "number" && output.exitCode >= 0) facts.push({ key: "exit", label: words.rows.exitCode, value: String(output.exitCode) });
   const answer = shownLines(text(output.answer).trim());
   const stderr = failed ? text(output.stderr).trim() : "";
-  const [conversationId, transcriptPath] = [text(output.conversationId), text(output.transcriptPath)];
-  const nothing = facts.length === 0 && [answer, stderr, conversationId, transcriptPath].every((one) => one === "");
-  return nothing ? null : { answer, answerCut: output.answerCut === true, facts, stderr, conversationId, transcriptPath };
+  const [conversationId, transcriptPath, cwd] = [text(output.conversationId), text(output.transcriptPath), text(output.cwd)];
+  const nothing = facts.length === 0 && [answer, stderr, conversationId, transcriptPath, cwd].every((one) => one === "");
+  return nothing ? null : { answer, answerCut: output.answerCut === true, facts, stderr, conversationId, transcriptPath, cwd };
 }
 
 /** Claude's output so far, read as the conversation it is. The line that is still being written is not a broken one. */
@@ -106,5 +94,5 @@ export function liveConversation(stdout: readonly LivePart[]): Conversation | nu
 
 /** What the step's own parts say, and the engine's: never again as raw rows. */
 export const AGENT_RUN_SAID: readonly string[] = [
-  "answer", "answerCut", "turns", "costUsd", "apiKeySource", "durationMs", "exitCode", "timedOut", "stderr", "previousAttempts", "goneAt", "jobId", "command", "startedAt", "endedAt", "conversationId", "transcriptPath",
+  "answer", "answerCut", "turns", "costUsd", "totalCostUsd", "apiKeySource", "durationMs", "exitCode", "timedOut", "stderr", "previousAttempts", "goneAt", "jobId", "command", "startedAt", "endedAt", "conversationId", "transcriptPath", "cwd", "reportProblem",
 ];

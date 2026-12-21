@@ -18,4 +18,6 @@
 <main class={["bg-background text-foreground flex h-dvh min-w-0 justify-end", phone ? "items-end" : "items-stretch"]} data-testid="part" data-turn={turn}>
   <NodePanel {editor} {nodeId} {hosts} {enabledAt} editable placement={phone ? "bottom" : "side"} workflow={{ id: "w1", onChanged: () => nothing }} onDeleteNode={nothing} onCancel={() => (cancelled += 1)} onApply={nothing} />
   <output class="sr-only start-0 top-0" data-testid="cancelled">{cancelled}</output>
+  <!-- What a save would send of the step. -->
+  <output class="sr-only start-0 top-0" data-testid="draft">{JSON.stringify(editor.node(nodeId)?.config)}</output>
 </main>

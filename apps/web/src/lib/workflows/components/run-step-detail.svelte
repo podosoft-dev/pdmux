@@ -29,7 +29,8 @@
   import { goesOnAfterLost, lostAnswerLines } from "../exec-lost";
   import { NOTIFY_BODY_KEPT, outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
-  import { agentRunLines, stoppedSince } from "../agent-run-view";
+  import { agentRunLines, resumedText } from "../agent-run-view";
+  import { commandJobLine, confirmedSince, stoppedExit, waitsForJobPlace } from "../job-view";
   import { conversationsOf, type AskConversation } from "../conversation";
   import { hookNoteView } from "../hook-note";
   import { backgroundWaitText } from "../background-wait";
@@ -63,6 +64,7 @@
     run = null,
     around = null,
     host = null,
+    titleOf = (nodeId) => nodeId,
     since = null,
     offer = NO_OFFER,
     skippable = true,
@@ -86,6 +88,8 @@
     around?: RunAround | null;
     /** The name of the host it ran on, where the page knows it. */
     host?: string | null;
+    /** A step's name, by its id. */
+    titleOf?: (nodeId: string) => string;
     /** When the run began: a step of another day says its date, which its line does not. */
     since?: string | null;
     /** What a person may do about it, and what each button asks the page. */
@@ -137,8 +141,11 @@
       shown.push({ key: "attempt", label: words.lastAttempt, value: last.elapsedMs === null ? fmt(words.startedAt, { time }) : fmt(words.lastAttemptTook, { time, took: formatElapsed(last.elapsedMs, copy.elapsed) }) });
     }
     if (result?.ended) {
-      const code = result.timedOut && result.exitCode < 0 ? [] : [String(result.exitCode)];
-      shown.push({ key: "exit", label: step !== null && waitsToLookAgain(step) ? words.lastExitCode : words.exitCode, value: [...code, ...(result.timedOut ? [words.overTime] : [])].join(", ") });
+      // ⚠ WHAT A STOP LEFT IS NOT AN ERROR OF THE COMMAND: its code says so beside itself, and -1, which is none, is not shown.
+      const byStop = step !== null && stoppedExit(step, node?.config, result.exitCode);
+      const code = result.exitCode < 0 && (result.timedOut || byStop) ? [] : [String(result.exitCode)];
+      const said = [...code, ...(result.timedOut ? [words.overTime] : [])];
+      if (said.length > 0) shown.push({ key: "exit", label: step !== null && waitsToLookAgain(step) ? words.lastExitCode : words.exitCode, value: said.join(", "), ...(byStop && !result.timedOut ? { note: words.byStop } : {}) });
     }
     const taken = picked?.facts ?? [];
     // A step with its session's buttons names the host there; a pick names the one it took.
@@ -188,6 +195,8 @@
   const conversationGoesOn = $derived(step !== null && (step.status === "running" || step.status === "waiting" || (runGoesOn && step.nodeType !== "host.exec" && step.nodeType !== "agent.run")));
   /** What an `agent.run` waits for, how long Claude has worked, or that it is being stopped. */
   const claude = $derived(step ? agentRunLines(step, node?.config, host, now, copy, i18n.locale, run?.status) : []);
+  /** What a detached command does on its host, that it is being stopped, or that it is gone after a stop nobody could confirm. */
+  const command = $derived(step ? commandJobLine(step, node?.config, host, now, copy, i18n.locale) : null);
   const taskOutcome = $derived(step ? stepOutcomeText(step, node, copy, i18n.locale) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
@@ -201,6 +210,8 @@
   });
   /** What a notify step with a key did: held back, or sent after holding some. */
   const holdWords = $derived(step ? noticeHoldSentence(step.nodeType, step.output ?? null, copy.runView, (iso) => formatFlowDateTime(iso, i18n.locale)) : null);
+  /** The step whose conversation it goes on with: above what Claude did, since that is where it began. */
+  const resumed = $derived(resumedText(node, titleOf, copy));
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
   const waitingFor = $derived(step ? stepWaitingFor(step) : null);
   /** The turn is over and the step waits for what the CLI left running, or the host never said what was. */
@@ -218,7 +229,7 @@
 
 <section class="grid min-w-0 gap-3 text-xs" data-testid="workflow-step-detail" data-node-id={node?.id ?? step?.nodeId ?? ""}>
   {#if step}
-      {#if (step.message || step.code) && !stoppedSince(step) && !goesOnAfterLost(step) && (refused || !tellsEarlierAttempt(step))}
+      {#if (step.message || step.code) && confirmedSince(step, host, copy, i18n.locale) === null && !goesOnAfterLost(step) && (refused || !tellsEarlierAttempt(step))}
         <!-- `wrap-anywhere`: the sentence may name a folder, one long word that `break-words` lets widen the panel past a phone's screen. -->
         <p class={["text-ui wrap-anywhere", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
           {#if refused}{@render withFolder(refused)}{:else}{failureText}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}{/if}
@@ -226,10 +237,11 @@
       {/if}
       <div class="text-muted-foreground grid min-w-0 gap-0.5 not-has-[*]:hidden">
         {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}
+        {#if resumed}<p class="break-words" data-testid="workflow-step-resumed">{resumed}</p>{/if}
         {#if startSaid}<p data-testid="workflow-step-started">{fmt(copy.runView.started, { time: formatFlowDateTime(rowStart(step), i18n.locale) })}</p>{/if}
         {#if away}<p class="text-foreground break-words" data-testid="workflow-step-pending-away">{away}</p>{/if}
         {#if pending}<p class="text-foreground break-words tabular-nums" data-testid="workflow-step-pending">{pending}</p>{/if}
-        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0 && !waitsToLookAgain(step)}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
+        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0 && command === null && !waitsToLookAgain(step)}<p data-testid="workflow-step-waiting">{waitsForJobPlace(step, node?.config) ? copy.runView.commandJob.place : (waitingWords[waitingFor] ?? waitingFor)}</p>{/if}
         {#if noHost}<p class="text-foreground break-words" data-testid="workflow-step-no-host">{noHost}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
@@ -247,6 +259,7 @@
         {#each claimed as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-claim">{line}</p>{/each}
         {#each stopped as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-stopped">{line}</p>{/each}
         {#each claude as line, index (index)}<p class="text-foreground wrap-anywhere" data-testid="workflow-step-agent-run">{line}</p>{/each}
+        {#if command}<p class="text-foreground wrap-anywhere tabular-nums" data-testid="workflow-step-command-job">{command}</p>{/if}
         {#each lost as line, index (index)}<p class="break-words" data-testid="workflow-step-lost">{line}</p>{/each}
       </div>
       {#if hookNote}

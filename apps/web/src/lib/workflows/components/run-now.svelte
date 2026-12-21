@@ -10,6 +10,7 @@
   import { agentRunDoing } from "../agent-run-view";
   import { backgroundWaitText } from "../background-wait";
   import { failureWords } from "../error-words";
+  import { confirmedSince } from "../job-view";
   import { nodeTitle, typeLabel } from "../node-form";
   import { formatElapsed, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, stepWaitingFor, tellsEarlierAttempt, waitsByItself } from "../run-model";
   import { rowStart } from "../run-rows";
@@ -32,8 +33,11 @@
   const title = $derived(node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy));
   const attention = $derived(step.status === "needs-attention");
   const elapsed = $derived(stepElapsedMs(step, now));
+  /** A stop nobody could confirm, confirmed since: no longer "it is not known whether it stopped". */
+  const gone = $derived(confirmedSince(step, host, copy, i18n.locale));
   /** Why it stands still, in the reader's words: a start that left a question to a person, else its code or message. */
   const said = $derived.by(() => {
+    if (gone) return gone;
     const waiting = startWaitingText(step.output, copy.runView, true, step.code);
     if (waiting) return sentenceText(waiting);
     // Its host is away while it waits to look again: what the step does about it, not an error.
@@ -68,7 +72,7 @@
     <StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch, step)} byItself={waitsByItself(step)} />
     {#if elapsed !== null}<span class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-run-now-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
   </div>
-  {#if said}<p class={["text-ui wrap-anywhere", attention && "text-status-danger"]} data-testid="workflow-run-now-said">{said}</p>{/if}
+  {#if said}<p class={["text-ui wrap-anywhere", attention && !gone && "text-status-danger"]} data-testid="workflow-run-now-said">{said}</p>{/if}
   {#if !attention && facts.length > 0}
     <!-- The dot stays with the word before it: a line never begins with one. -->
     <p class="text-muted-foreground text-xs break-words tabular-nums" title={step.startedAt ? formatFlowDateTime(rowStart(step), i18n.locale) : undefined} data-testid="workflow-run-now-facts">{facts.join("\u00a0· ")}</p>

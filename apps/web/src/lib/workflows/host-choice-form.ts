@@ -76,7 +76,8 @@ export interface AnswersAside {
   order: { config: string[]; edges: string[] };
 }
 
-const ANSWER_FIELDS = ["choices", "votes", "undecided"] as const;
+/** What a judge with answers of its own says about them, and one that chooses among hosts may not (`JUDGE_CHOICES_FROM_ALONE`). */
+export const ANSWER_FIELDS = ["choices", "votes", "undecided"] as const;
 
 /** Whether a judge chooses among the hosts of a look. */
 export function choosesHost(config: Readonly<Config>): boolean {

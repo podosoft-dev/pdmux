@@ -53,7 +53,8 @@ for (const size of SIZES) {
         }
         await panel(page, "tidy", `lang=${lang}`);
         await page.locator('[data-testid="workflow-field"][data-field="session"]').scrollIntoViewIfNeeded();
-        await expect(page.getByTestId("info-hint")).toHaveCount(3);
+        // One fewer than elsewhere: a command of the clean-up cannot be a job of the host, and that is said on the page.
+        await expect(page.getByTestId("info-hint")).toHaveCount(2);
         expect(await clipped(page)).toEqual([]);
         await shot(page, `editor-cleanup-${size.name}-${lang}`);
         await trace(page, `&lang=${lang}`);

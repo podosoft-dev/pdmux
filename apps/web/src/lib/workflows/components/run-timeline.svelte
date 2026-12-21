@@ -31,6 +31,7 @@
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, tellsEarlierAttempt, TIMELINE_LIMIT, waitsByItself } from "../run-model";
   import { attemptsMade, rowStart } from "../run-rows";
   import { failureWords, stepSaid } from "../error-words";
+  import { confirmedSince } from "../job-view";
   import { goesOnAfterLost } from "../exec-lost";
   import { decisionByText, decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
   import { decisionAct, shortReason } from "../run-end";
@@ -144,7 +145,8 @@
    */
   function stepSaidText(step: WorkflowStepView): string | null {
     if (tellsEarlierAttempt(step) || goesOnAfterLost(step) || stepSaid(step, copy.runView.cleanup.codes) === null) return null;
-    return failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text;
+    // A stop nobody could confirm, confirmed since. The step's panel names the host.
+    return confirmedSince(step, null, copy, i18n.locale) ?? failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text;
   }
 </script>
 

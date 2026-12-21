@@ -99,7 +99,7 @@ export function execAttempts(
 /** Output keys the step's detail says in their own places, so never again as raw rows. */
 export function saidElsewhere(nodeType: string, output: Output | null): ReadonlySet<string> {
   if (nodeType === "host.exec") {
-    const always = ["previousAttempts", "earlierAttempts", "costUsd", "transcriptPath", "reportProblem"];
+    const always = ["previousAttempts", "earlierAttempts", "costUsd", "conversationId", "totalCostUsd", "transcriptPath", "reportProblem", "goneAt"];
     return new Set(number(output?.exitCode) === null ? always : [...always, "exitCode", "timedOut", "truncated", "stdout", "stderr"]);
   }
   if (nodeType === "agent.run") return new Set(AGENT_RUN_SAID);

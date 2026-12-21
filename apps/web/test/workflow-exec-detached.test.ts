@@ -30,11 +30,13 @@ function panel(locale: string, messages: unknown): string {
 describe("[TC-PDWEB-553] the settings of a command that runs apart from its step", () => {
   it.each(languages)("have names and rules of their own, and none of a step that waits for a person (%s)", (locale, copy) => {
     const body = panel(locale, copy);
-    const { typeFields, typeFieldRules, fieldRules, fieldHints } = copy.workflows;
+    const { typeFields, typeFieldRules, typeFieldHints, fieldRules, fieldHints } = copy.workflows;
+    // What the switch is good for stands behind the circled i, what its limit does on the page.
+    const own = { ...typeFieldHints["host.exec"], ...typeFieldRules["host.exec"] };
     for (const name of ["detached", "timeLimitMinutes"] as const) {
       expect(WORKFLOW_NODE_TYPES["host.exec"]!.fields).toHaveProperty(name);
       expect(body).toContain(typeFields["host.exec"][name]);
-      expect(body).toContain(typeFieldRules["host.exec"][name]);
+      expect(body).toContain(own[name]);
     }
     // ⚠ A step without words of its own takes the field's shared ones, and those speak of an answer somebody is asked for.
     expect(body).not.toContain(fieldRules.timeLimitMinutes);
