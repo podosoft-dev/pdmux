@@ -38,6 +38,17 @@ describe("[TC-PDAUTO-610] prefer moves hosts to the front, and does nothing else
     expect((await picked(at, "h1"))[0]).toBe("h3/w1");
   });
 
+  it("[TC-PDAUTO-634] a host it names that refuses one session is tried for its others before any other host, in every order", async () => {
+    for (const config of [MOST, {}, { order: "leastRecent" }]) {
+      const at = await three();
+      at.refused.add("h1/w1");
+      expect([config, await picked(at, "h1", config)]).toEqual([config, ["h1/w2", { used: [{ hostId: "h1", hostLabel: "h1" }], ignored: [] }]]);
+      // And then the others, as their order has them.
+      at.refused.add("h1/w2");
+      expect((await picked(at, "h1", config))[0]).toBe("h2/w1");
+    }
+  });
+
   it.each<[string, Json, string]>([["listed", {}, "h3/w1"], ["least recently taken", { order: "leastRecent" }, "h3/w1"], ["most left", MOST, "h3/w1"]])("[TC-PDAUTO-610] with every order: %s", async (_name, config, first) => {
     expect((await picked(await three(), "h3", config))[0]).toBe(first);
   });
@@ -156,6 +167,50 @@ describe("[TC-PDAUTO-611] how prefer names hosts", () => {
 
   it("[TC-PDAUTO-611] an author may write several hosts in the setting", async () => {
     expect((await picked(await three(), "h9, h3\nh1"))[0]).toBe("h3/w1");
+  });
+});
+
+describe("[TC-PDAUTO-635] a run that continues an earlier one", () => {
+  const chosen = (prefer: string): Json => flow([
+    { id: "look", type: "session.look", config: { pick: "pick" } },
+    { id: "choose", type: "host.exec", config: { hostId: HOST, command: "choose", args: [] } },
+    { id: "pick", type: "session.pick", config: { want: "shell", ...MOST, prefer } },
+    { id: "last", type: "host.exec", config: { hostId: HOST, command: "last", args: [] } },
+  ], [["start", "look"], ["look", "choose"], ["look", "choose", "unclear"], ["choose", "pick"], ["pick", "last"]]);
+
+  /** A run that took h3, for what it asked said so, and failed after; then `h1` is what would be said. */
+  async function earlier(prefer: string): Promise<{ at: Fleet; from(nodeId: string): Promise<[unknown, unknown, number]> }> {
+    const at = await three();
+    at.f.answers.set("choose", { stdout: "h3\n" }).set("last", { exitCode: 2 });
+    const runId = await at.start((await at.f.service.create(ORG, OWNER, chosen(prefer))).id);
+    expect((await at.pick(runId)).output).toMatchObject({ hostId: "h3", prefer: { used: [{ hostId: "h3" }] } });
+    at.f.answers.set("choose", { stdout: "h1\n" });
+    const asked = (): number => at.f.out.filter((one) => one.what.command === "choose").length;
+    return {
+      at,
+      async from(nodeId) {
+        const before = asked();
+        const { id } = await at.f.service.continueRun(ORG, runId, OWNER, { nodeId, confirm: true });
+        await at.f.settle();
+        const { output } = await at.pick(id);
+        return [output?.hostId, (output?.prefer as PreferOutput | undefined)?.used.map(({ hostId }) => hostId), asked() - before];
+      },
+    };
+  }
+
+  it("[TC-PDAUTO-635] from its pick goes by the order, and not by what the earlier run was told", async () => {
+    const { from } = await earlier(CHOSEN);
+    expect(await from("pick")).toEqual(["h2", undefined, 0]);
+  });
+
+  it.each(["look", "choose"])("[TC-PDAUTO-635] from %s asks again and goes by that", async (nodeId) => {
+    const { from } = await earlier(CHOSEN);
+    expect(await from(nodeId)).toEqual(["h1", ["h1"], 1]);
+  });
+
+  it("[TC-PDAUTO-635] from its pick still prefers a host that its author wrote", async () => {
+    const { from } = await earlier("h3");
+    expect(await from("pick")).toEqual(["h3", ["h3"], 0]);
   });
 });
 

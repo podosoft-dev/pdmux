@@ -124,7 +124,7 @@ describe("[TC-PDAUTO-608] a look says what the pick after it would find", () => 
   it("[TC-PDAUTO-608] a script gets the hosts as one argument, and what did not fit is counted", async () => {
     const ids = Array.from({ length: 60 }, (_, index) => hostId(index));
     const at = await fleet(Object.fromEntries(ids.map((id) => [id, ["w1"]])));
-    for (const id of ids) at.views[id] = { tags: ["🛠".repeat(20)] };
+    for (const id of ids) at.views[id] = { tags: Array.from({ length: 4 }, () => "🛠".repeat(60)) };
     const decide = flow([
       { id: "look", type: "session.look", config: { pick: "pick" } },
       { id: "choose", type: "host.exec", config: { hostId: hostId(0), command: "choose", args: ["{{ nodes.look.output.hosts }}", "{{ nodes.look.output.count }}"] } },
@@ -133,11 +133,14 @@ describe("[TC-PDAUTO-608] a look says what the pick after it would find", () => 
     const { look } = await looked(at, decide);
     const { hosts, count, hostsMore } = outputOf(look);
     expect(count).toBe(60);
-    expect(hosts.length).toBeGreaterThan(5);
+    expect(hosts.length).toBeGreaterThan(1);
     expect(hosts.length + (hostsMore ?? 0)).toBe(60);
     const sent = at.f.out.find((one) => one.kind === "exec")?.what as { args: string[] };
     expect(JSON.parse(sent.args[0]!)).toEqual(hosts);
     expect([textLength(sent.args[0]!) <= COMMAND_ARG_MAX, sent.args[1]]).toEqual([true, "60"]);
+    // As many as fit, counted in characters as the limit is: an emoji is one. Another host, all of which are as long, would not have.
+    expect(textLength(JSON.stringify([...hosts, hosts[0]]))).toBeGreaterThan(COMMAND_ARG_MAX);
+    expect(sent.args[0]!.length).toBeGreaterThan(COMMAND_ARG_MAX);
   });
 
   it("[TC-PDAUTO-608] names are cut by whole characters, and one long host is listed all the same", () => {

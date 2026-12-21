@@ -22,15 +22,19 @@ export function checkRequest(
   since: string | undefined,
   startNote?: string,
 ): SessionCheckRequest {
-  const seconds = typeof config.timeoutSec === "number" ? config.timeoutSec : CHECK_DEFAULT_TIMEOUT_SEC;
   return {
     backend: session.backend,
     ...(session.backend === "native" ? { sessionId: session.sessionKey } : { tmuxId: session.sessionKey }),
     ...(since ? { since } : {}),
     ...(startNote ? { startNote } : {}),
     rules: checkRules(config),
-    timeoutMs: seconds * 1000,
+    timeoutMs: checkLimitMs(config),
   };
+}
+
+/** How long the host may take over a `session.check`. */
+export function checkLimitMs(config: Record<string, unknown>): number {
+  return (typeof config.timeoutSec === "number" ? config.timeoutSec : CHECK_DEFAULT_TIMEOUT_SEC) * 1000;
 }
 
 /** The node's rules, as stored. */

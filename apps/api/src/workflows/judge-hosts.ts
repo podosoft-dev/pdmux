@@ -75,16 +75,19 @@ function oneLine(value: Output): string {
   return JSON.stringify(value).replace(/[\u2028\u2029]/g, (end) => `\\u${end.charCodeAt(0).toString(16)}`);
 }
 
-/** The end of a judge that would be asked about one host: it takes that one, and asks nobody. Null when there are more, or none. */
+/**
+ * The end of a judge whose look found one host: it takes that one, and asks nobody. Null when there are more, or none.
+ * ⚠ ALSO WHEN MORE WERE FOUND AND ONE COULD BE HANDED ON (`offeredMore`): nobody has chosen that one yet.
+ */
 export function onlyHost({ offered, offeredMore }: Offer): { branch: string; output: Output } | null {
   const [host] = offered;
-  if (!host || offered.length > 1) return null;
-  return { branch: JUDGE_HOST_BRANCH, output: { ...host, reason: "", asked: false, costUsd: null, durationMs: null, offered, ...(offeredMore === undefined ? {} : { offeredMore }) } };
+  if (!host || offered.length > 1 || offeredMore !== undefined) return null;
+  return { branch: JUDGE_HOST_BRANCH, output: { ...host, reason: "", asked: false, costUsd: null, durationMs: null, offered } };
 }
 
 /** The same once the model has `chosen` a host of the offer kept on `output`. Null when it is none of them. */
 export function chosenHost(output: Output | null | undefined, chosen: string): { branch: string; output: Output } | null {
-  const kept = keptOffer(output);
-  const host = kept.offered?.find(({ hostId }) => hostId === chosen);
-  return host ? { branch: JUDGE_HOST_BRANCH, output: { ...host, asked: true, ...kept } } : null;
+  const { offered, offeredMore } = keptOffer(output);
+  const host = offered?.find(({ hostId }) => hostId === chosen);
+  return host ? { branch: JUDGE_HOST_BRANCH, output: { ...host, asked: true, offered, ...(offeredMore === undefined ? {} : { offeredMore }) } } : null;
 }

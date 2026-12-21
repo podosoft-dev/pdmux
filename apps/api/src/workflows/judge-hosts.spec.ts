@@ -121,6 +121,60 @@ describe("[TC-PDAUTO-612] a judge that chooses a host", () => {
     expect(asked(at)).toEqual([]);
   });
 
+  it("[TC-PDAUTO-612] nor when the look ran in a pass before this one, and not in this one", async () => {
+    const at = await close();
+    at.f.answers.set("claude", says(H3));
+    const inside = { group: "loop" };
+    const { id } = await at.f.service.create(ORG, OWNER, flow([
+      { id: "loop", type: "repeat", config: { max: 2 } },
+      { id: "first", type: "condition", config: { left: "{{ repeat.loop.pass }}", op: "eq", right: "1" }, ...inside },
+      { id: "look", type: "session.look", config: { pick: "pick" }, ...inside },
+      { ...judge, ...inside },
+      { id: "pick", type: "session.pick", config: { want: "shell", ...MOST, prefer: JUDGED }, ...inside },
+    ], [["start", "loop"], ["first", "look", "true"], ["first", "decide", "false"], ["look", "decide"], ["look", "decide", "unclear"], ["decide", "pick"], ["decide", "pick", "failure"], ["pick", "loop"]]));
+    const { steps } = await at.f.service.getRun(ORG, await at.start(id), OWNER);
+    const decided = steps.filter((step) => step.nodeId === "decide").sort((a, b) => a.pass - b.pass);
+    expect(decided.map((step) => [step.pass, step.status, step.code])).toEqual([[1, "succeeded", null], [2, "failed", "JUDGE_NO_HOSTS"]]);
+    expect(asked(at)).toHaveLength(1);
+  });
+
+  it("[TC-PDAUTO-636] asks about one host when the look found more than it could hand on", async () => {
+    const at = await close();
+    // So long once written as JSON that the list ends after the first.
+    for (const id of [H1, H2, H3]) at.views[id] = { ...at.views[id], tags: Array.from({ length: 32 }, (_, index) => `${'"'.repeat(60)}${index}`) };
+    at.f.answers.set("claude", says(H2, "It is the one I was given"));
+    const { decide, pick } = await go(at, deciding(judge, JUDGED));
+    expect(asked(at)).toHaveLength(1);
+    expect([decide?.status, decide?.branch]).toEqual(["succeeded", "decided"]);
+    expect(decide?.output).toMatchObject({ hostId: H2, reason: "It is the one I was given", asked: true, offered: [{ hostId: H2, hostLabel: H2 }], offeredMore: 2, costUsd: realJudgeResult.total_cost_usd });
+    expect(pick?.output?.hostId).toBe(H2);
+  });
+
+  it("[TC-PDAUTO-636] and goes by the order when it will not take that one", async () => {
+    const at = await close();
+    for (const id of [H1, H2, H3]) at.views[id] = { ...at.views[id], tags: Array.from({ length: 32 }, (_, index) => `${'"'.repeat(60)}${index}`) };
+    at.f.answers.set("claude", says(H3));
+    const { decide, pick, run } = await go(at, deciding(judge, JUDGED));
+    expect([decide?.status, decide?.code, pick?.output?.hostId, run.status]).toEqual(["failed", "JUDGE_NO_ANSWER", H2, "succeeded"]);
+  });
+
+  it("[TC-PDAUTO-635] of a run continued from it asks again, about the hosts of the look that was carried over", async () => {
+    const at = await close();
+    at.f.answers.set("claude", says(H3));
+    const raw = deciding(judge, JUDGED) as { nodes: Json[]; edges: Json[] };
+    raw.nodes.push({ id: "last", type: "host.exec", position: { x: 0, y: 0 }, config: { hostId: H1, command: "last", args: [] } });
+    raw.edges.push({ id: "end", from: "pick", to: "last", when: "success" });
+    at.f.answers.set("last", { exitCode: 2 });
+    const { run } = await go(at, raw);
+    at.f.answers.set("claude", says(H1));
+    const again = await at.f.service.continueRun(ORG, run.id, OWNER, { nodeId: "decide", confirm: true });
+    await at.f.settle();
+    const steps = await at.f.steps(again.id);
+    expect([steps.get("look")?.carriedFromRunId, steps.get("decide")?.carriedFromRunId]).toEqual([run.id, null]);
+    expect(steps.get("decide")?.output).toMatchObject({ hostId: H1, asked: true });
+    expect(steps.get("pick")?.output).toMatchObject({ hostId: H1, prefer: { used: [{ hostId: H1 }] } });
+  });
+
   it("[TC-PDAUTO-612] tries again about the same hosts, and keeps what the attempt before was asked", async () => {
     const at = await close();
     at.f.answers.set("claude", says(H3, "late", { is_error: true, terminal_reason: "api_error" }));
@@ -224,6 +278,8 @@ describe("[TC-PDAUTO-615] a run goes on to its pick whatever becomes of the one 
     at.f.answers.set("claude", answer);
     const { decide, pick, run } = await go(at, deciding(judge, JUDGED));
     expect([decide?.status, decide?.code]).toEqual(["failed", code]);
+    // Whom it was asked about stays on the step that failed: a person reads there what it had to choose from.
+    expect((decide?.output?.offered as Json[] | undefined)?.map((host) => host.hostId)).toEqual([H2, H1, H3]);
     expect([pick?.status, pick?.output?.hostId, pick?.output && "prefer" in pick.output]).toEqual(["succeeded", H2, false]);
     expect(run.status).toBe("succeeded");
   });
@@ -331,6 +387,16 @@ describe("[TC-PDAUTO-614] a run read through a team share", () => {
     const shared = runForSharedReader(run);
     expect([of(shared)?.branch, of(shared)?.output]).toEqual(["decided", { costUsd: realJudgeResult.total_cost_usd, durationMs: realJudgeResult.duration_ms }]);
     expect(JSON.stringify(shared)).not.toMatch(SECRET);
+  });
+
+  it("[TC-PDAUTO-614] nor of a judge that only the run's own definition says was asked about hosts", async () => {
+    const at = await machines();
+    at.f.answers.set("claude", says(MACHINE_2, "secret-machine-2 is idle"));
+    const raw = deciding(on(judge), JUDGED);
+    const { run } = await go(at, raw);
+    const changed = { ...run, definition: raw as never, steps: run.steps.map((step) => ({ ...step, output: step.output && Object.fromEntries(Object.entries(step.output).filter(([key]) => key !== "offered")) })) };
+    expect(JSON.stringify(changed.steps)).toContain("secret-machine-2 is idle");
+    expect(JSON.stringify(runForSharedReader(changed).steps)).not.toMatch(SECRET);
   });
 
   it("[TC-PDAUTO-614] nor what a question that failed had said, of this attempt or one before, nor the run that ended by it", async () => {

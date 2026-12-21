@@ -195,7 +195,7 @@ import { hasActed, nodeActs, noticeHoldOf, runOnlyChecked } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
 import { sentBody } from "./notify-body";
-import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
+import { checkFailure, checkFloor, checkLimitMs, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { attemptContext, RETRYABLE, type EarlierRuns } from "./attempt-cause";
 import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts";
@@ -273,6 +273,11 @@ const LOAD_RECHECK_MS = 30_000;
 const EXEC_TIMEOUT_MS = 120_000;
 /** Past the agent's own deadline and the server's grace, after which a command's fate is unknown. */
 const EXEC_GRACE_MS = 60_000;
+/** How long the command of `node` may run, a judge's CLI included, as its host is told. */
+function commandLimitMs({ type, config }: Pick<WorkflowNode, "type" | "config">): number {
+  if (type === "agent.judge") return (typeof config.timeoutSec === "number" ? config.timeoutSec : JUDGE_DEFAULT_TIMEOUT_SEC) * 1000;
+  return typeof config.execTimeoutMs === "number" ? config.execTimeoutMs : EXEC_TIMEOUT_MS;
+}
 /** Past a check's own limit before nobody answering counts: the server's wait is 5 s past it. */
 const CHECK_GRACE_MS = 30_000;
 const LEASE_TTL_MS = 30 * 60_000;
@@ -337,8 +342,17 @@ const HTTP_TIMEOUT_MS = 30_000;
 const HTTP_TIMEOUT_MAX_MS = 120_000;
 /** Past the request's own timeout, after which its fate is unknown (the process may have died). */
 const HTTP_GRACE_MS = 30_000;
+/** How long one request of `node` may take. */
+const requestLimitMs = ({ timeoutMs }: Pick<WorkflowNode, "timeoutMs">): number => Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(1_000, timeoutMs ?? HTTP_TIMEOUT_MS));
 /** What a step that saves is given beyond a read's time: downloads, then the transfer to the host. */
 const ISSUE_SAVE_BUDGET_MS = 5 * 60_000;
+/**
+ * How long `node` may take at a tracker in all. A Jira status change is up to three calls and a comment a fourth: room for each, and for
+ * the time a limited tracker asks the step to wait (at most once per call, 60 s in all). No call is sent after it. A step that saves also
+ * downloads and writes: room for that on top, so the step's deadline does not fall in the middle of it.
+ */
+const issueLimitMs = (node: Pick<WorkflowNode, "timeoutMs" | "config">): number =>
+  requestLimitMs(node) * 5 + HTTP_GRACE_MS + ISSUE_RATE_LIMIT_WAIT_MAX_MS + (isRecord(node.config.save) ? ISSUE_SAVE_BUDGET_MS : 0);
 /** The most of a response read; the socket closes past it. */
 export const HTTP_RESPONSE_MAX = 256 * 1024;
 /** What a step keeps of a response that is not JSON, from the start. */
@@ -3388,7 +3402,8 @@ export class WorkflowEngine {
     return step.deadlineAt ?? new Date((step.startedAt ?? this.date()).getTime() + (node.timeoutMs ?? fallbackMs));
   }
 
-  private async context(run: WorkflowRun): Promise<TemplateContext> {
+  /** What the templates of a run read. Without `carriedAnswers` a step that the run carried over from an earlier one counts as `unanswered`. */
+  private async context(run: WorkflowRun, { carriedAnswers = true } = {}): Promise<TemplateContext> {
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     const nodes: TemplateContext["nodes"] = {};
     const read = new Map<string, WorkflowStep>();
@@ -3400,7 +3415,7 @@ export class WorkflowEngine {
       nodes[step.nodeId] = { output: readableOutput(step.nodeType, step.output) };
       read.set(step.nodeId, step);
     }
-    const unanswered = new Set([...read.values()].filter((step) => step.status !== "succeeded").map((step) => step.nodeId));
+    const unanswered = new Set([...read.values()].filter((step) => step.status !== "succeeded" || (!carriedAnswers && step.carriedFromRunId !== null)).map((step) => step.nodeId));
     // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
     const end = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
     // The subject is set once and never changes, so a run loaded before it was set is read again; one that has it is not.
@@ -3439,8 +3454,8 @@ export class WorkflowEngine {
    * The templates of a node's settings, filled in from the run: the first one that cannot be is the step's failure.
    * ⚠ ONE FUNCTION FILLS THEM FOR A STEP AND FOR A TRACE (`renderNodeFields`); a trace shows what this sends.
    */
-  private async fields(run: WorkflowRun, node: WorkflowNode, only?: readonly string[], extra?: Pick<TemplateContext, "task" | "notify">): Promise<{ ok: true; rendered: RenderedNode } | { ok: false; result: StepResult }> {
-    const rendered = renderNodeFields(node, await this.context(run), { first: true, ...(only ? { only } : {}), ...(extra ? { extra } : {}) });
+  private async fields(run: WorkflowRun, node: WorkflowNode, only?: readonly string[], extra?: Pick<TemplateContext, "task" | "notify">, context?: TemplateContext): Promise<{ ok: true; rendered: RenderedNode } | { ok: false; result: StepResult }> {
+    const rendered = renderNodeFields(node, context ?? (await this.context(run)), { first: true, ...(only ? { only } : {}), ...(extra ? { extra } : {}) });
     const [problem] = rendered.problems;
     return problem ? { ok: false, result: fail(problem.code, problem.message) } : { ok: true, rendered };
   }
@@ -3518,7 +3533,8 @@ export class WorkflowEngine {
     const program = programOfPick(node);
     const ttl = (typeof node.config.leaseTtlSec === "number" ? node.config.leaseTtlSec : LEASE_TTL_MS / 1000) * 1000;
     // ⚠ FILLED IN AT EVERY LOOK, from outputs that do not change while this step waits.
-    const filled = node.config.prefer === undefined ? null : await this.fields(run, node, ["prefer"]);
+    // ⚠ FROM ANSWERS OF THIS RUN: one it carried over is about the hosts as they were when the earlier run asked.
+    const filled = node.config.prefer === undefined ? null : await this.fields(run, node, ["prefer"], undefined, await this.context(run, { carriedAnswers: false }));
     if (filled && !filled.ok) return filled.result;
     const { look, accounts, candidates, preference } = await this.pickable(run, definition, node, filled ? fieldOf(filled.rendered, "prefer") : "");
     const turns = node.config.order === "leastRecent" ? this.hostTurns : null;
@@ -3534,7 +3550,8 @@ export class WorkflowEngine {
         // Taken a moment ago, or the host went away: the next candidate.
         if (!(error instanceof AppException)) throw error;
         look.refused(candidate, error.code);
-        if (turns) hostLast(candidates, candidate);
+        // ⚠ NOT A HOST THE PICK PREFERS: it was asked for, and its other sessions are free.
+        if (turns && !preference.hostIds.includes(candidate.hostId)) hostLast(candidates, candidate);
         continue;
       }
       if (!run.dryRun) turns?.took(leaseId, run.workflowId, candidate.hostId);
@@ -4497,8 +4514,7 @@ export class WorkflowEngine {
     if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
     const cwd = fieldOf(filled.rendered, "cwd");
     if (node.config.detached === true) return this.launchDetached(run, node, step, hostId, args, cwd);
-    const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
-    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, { ...execReading(node, null), live: true });
+    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, commandLimitMs(node), { ...execReading(node, null), live: true });
   }
 
   /**
@@ -4547,18 +4563,21 @@ export class WorkflowEngine {
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const commandId = randomUUID();
+    const deadlineAt = this.date(timeoutMs + EXEC_GRACE_MS);
     // ⚠ NOT OF A JUDGE THAT ANSWERS A CLI'S QUESTIONS (`read`): the attempt is the task's, which asks as often as it has to in each.
     const attempt = extra.read ? {} : await attemptContext({ run, step }, this.earlierRuns);
     const slot = await this.deps.slots.claimOne(
       placesOf(family),
-      { id: commandId, organizationId: run.organizationId, hostId, kind: "flow", holderId: step.id, expiresAt: this.date(timeoutMs + EXEC_GRACE_MS) },
+      { id: commandId, organizationId: run.organizationId, hostId, kind: "flow", holderId: step.id, expiresAt: deadlineAt },
     );
     if (!slot) return { kind: "blocked", wakeKey: family, hostId };
     // ⚠ ONTO WHAT THE STEP HOLDS NOW, NOT WHEN THIS LOOK BEGAN: an earlier attempt's cost may have come before the claim. From the
     // claim on it waits (`addLateCost`).
     const held = step.nodeType === "host.exec" || extra.offer ? (await this.repos.steps.findOne({ where: { id: step.id } }))?.output : null;
     const launched = step.nodeType === "host.exec" ? { output: launchedOutput(held, this.date()) } : extra.offer ? { output: { ...held, ...extra.offer } } : {};
-    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: commandId, hostId, ...launched, updatedAt: this.date() }));
+    // ⚠ WITH ITS DEADLINE, IN THE ONE WRITE. A server that stops right after it may have sent nothing: without a deadline the step would
+    // wait for that answer for good. A task's question (`read`) is under the deadline of its task.
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: commandId, hostId, ...(extra.read ? {} : { deadlineAt }), ...launched, updatedAt: this.date() }));
     if (!recorded.affected) {
       // ⚠ THE PLACE TAKEN HERE, NOT THE STEP'S: the step holds the place of the command that the other loop has just sent.
       await this.wakeSlotWaiters(await this.deps.slots.releaseClaim(commandId));
@@ -4580,7 +4599,15 @@ export class WorkflowEngine {
       .catch((error: unknown) => this.logger.warn(`Record command result failed step=${step.id}: ${String(error)}`));
     // ⚠ NO OUTPUT HERE. A fast command's answer can land before this result is applied,
     // and the answer is what the step's output must hold.
-    return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId, deadlineAt: this.date(timeoutMs + EXEC_GRACE_MS) };
+    return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId, deadlineAt };
+  }
+
+  /**
+   * Until when a step waits for the answer to what it sent. ⚠ ITS ROW MAY NOT SAY: a server from before the two were written together put
+   * the deadline down only after it had sent, and may have stopped in between. Such a step has all of its time once more, from now.
+   */
+  private waitsUntil(step: WorkflowStep, limitMs: number): Date {
+    return step.deadlineAt ?? this.date(limitMs);
   }
 
   /** A step that ended, or will be tried again: its places on the host go back and what its command printed is forgotten. */
@@ -4807,7 +4834,7 @@ export class WorkflowEngine {
    * and `unconnected: true` says no line left it.
    */
   private async awaitExecOutcomes(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult | NotYet> {
-    const waited = this.awaitExec(step);
+    const waited = this.awaitExec(step, node);
     if (waited.kind === "attention" && waited.lost && node.config.retryLost === true) {
       const lost = lostOutput(step.output, { attempt: step.attempt + 1, at: this.date().toISOString(), reason: waited.lost });
       return withPendingKept(withExecKept({ ...waited, again: true, output: { ...waited.output, ...lost } }, step.output), step.output);
@@ -4854,7 +4881,7 @@ export class WorkflowEngine {
     return done("succeeded", { branch: matched.name, output: { ...base.output, outcome: matched.name, values } });
   }
 
-  private awaitExec(step: WorkflowStep): StepResult {
+  private awaitExec(step: WorkflowStep, node: WorkflowNode): StepResult {
     const result = isRecord(step.output?.result) ? step.output.result : null;
     if (!result) {
       // ⚠ NO ANSWER PAST THE DEADLINE IS NOT A FAILURE: the command may have run. A person looks, unless the node says the
@@ -4862,7 +4889,7 @@ export class WorkflowEngine {
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) {
         return { kind: "attention", code: "EXEC_UNCONFIRMED", message: "No result arrived for the command; it may or may not have run", lost: "no-result" };
       }
-      return { kind: "wait", wakeKind: "exec", wakeKey: step.dispatchId, hostId: step.hostId, deadlineAt: step.deadlineAt };
+      return { kind: "wait", wakeKind: "exec", wakeKey: step.dispatchId, hostId: step.hostId, deadlineAt: this.waitsUntil(step, commandLimitMs(node) + EXEC_GRACE_MS) };
     }
     const output = commandOutput(step.output, result);
     const code = typeof result.code === "string" ? result.code : null;
@@ -4906,14 +4933,16 @@ export class WorkflowEngine {
     const startNote = checkRules(node.config).some(ruleLooksAtRun) && !run.dryRun ? ((await this.runNote(run, session)) ?? undefined) : undefined;
     const request = checkRequest(node.config, session, since, startNote);
     const commandId = randomUUID();
-    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: commandId, hostId: session.hostId, updatedAt: this.date() });
+    const deadlineAt = this.date(request.timeoutMs + CHECK_GRACE_MS);
+    // ⚠ WITH ITS DEADLINE, as a command is (`launchExec`).
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: commandId, hostId: session.hostId, deadlineAt, updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
     // ⚠ NOT AWAITED, as a command is not: the answer wakes the step.
     void checks
       .run(session.hostId, request)
       .then((result) => this.finishCheck(step.id, commandId, result))
       .catch((error: unknown) => this.logger.warn(`Record session check failed step=${step.id}: ${String(error)}`));
-    return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId: session.hostId, deadlineAt: this.date(request.timeoutMs + CHECK_GRACE_MS) };
+    return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId: session.hostId, deadlineAt };
   }
 
   /**
@@ -4998,7 +5027,7 @@ export class WorkflowEngine {
     if (!answer) {
       // A check only reads, so asking again is safe; the node's retry policy decides.
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) return fail("CHECK_UNANSWERED", "No answer arrived from the host", "policy");
-      return { kind: "wait", wakeKind: "exec", wakeKey: step.dispatchId, hostId: step.hostId, deadlineAt: step.deadlineAt };
+      return { kind: "wait", wakeKind: "exec", wakeKey: step.dispatchId, hostId: step.hostId, deadlineAt: this.waitsUntil(step, checkLimitMs(node.config) + CHECK_GRACE_MS) };
     }
     const outcome = checkOutcome(checkRules(node.config), answer, { dryRun: run.dryRun });
     if (outcome.kind === "fail") return fail(outcome.code, outcome.message, outcome.retry);
@@ -5134,8 +5163,7 @@ export class WorkflowEngine {
     const cwd = fieldOf(filled.rendered, "cwd");
     const model = typeof node.config.model === "string" ? node.config.model : undefined;
     const command = typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND;
-    const seconds = typeof node.config.timeoutSec === "number" ? node.config.timeoutSec : JUDGE_DEFAULT_TIMEOUT_SEC;
-    return this.launchExec(run, step, hostId, command, judgeArgs(ids, model), cwd, seconds * 1000, { stdin, judge: ids, ...(found ? { offer: found.offer } : {}) });
+    return this.launchExec(run, step, hostId, command, judgeArgs(ids, model), cwd, commandLimitMs(node), { stdin, judge: ids, ...(found ? { offer: found.offer } : {}) });
   }
 
   /**
@@ -5242,7 +5270,7 @@ export class WorkflowEngine {
   }
 
   private awaitJudge(step: WorkflowStep, node: WorkflowNode): StepResult {
-    const base = this.awaitExec(step);
+    const base = this.awaitExec(step, node);
     // A non-zero exit still carries what the CLI said, which the verdict reads.
     const read = base.kind === "done" && (base.status === "succeeded" || base.code === "EXIT_NONZERO");
     if (!read) {
@@ -5271,7 +5299,7 @@ export class WorkflowEngine {
    * server takes. The answer is written onto the step and wakes it.
    */
   private async httpRequest(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    if (step.dispatchId) return this.awaitHttp(step);
+    if (step.dispatchId) return this.awaitHttp(step, node);
     const { connections } = this.deps;
     const { send } = this.outward(run, node);
     if (!connections || !send) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
@@ -5289,9 +5317,11 @@ export class WorkflowEngine {
     const filledBody = await this.fields(run, node, ["body"]);
     if (!filledBody.ok) return filledBody.result;
     const body = fieldOf(filledBody.rendered, "body");
-    const timeoutMs = Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(1_000, node.timeoutMs ?? HTTP_TIMEOUT_MS));
+    const timeoutMs = requestLimitMs(node);
     const requestId = randomUUID();
-    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, updatedAt: this.date() });
+    const deadlineAt = this.date(timeoutMs + HTTP_GRACE_MS);
+    // ⚠ WITH ITS DEADLINE, as a command is (`launchExec`).
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, deadlineAt, updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
     const request = { connection: connection.name, method, path: target.url.pathname };
     void send({
@@ -5311,7 +5341,7 @@ export class WorkflowEngine {
       .then((response) => this.finishHttp(run, step.id, requestId, connection, request, { response }))
       .catch((error: unknown) => this.finishHttp(run, step.id, requestId, connection, request, { error }))
       .catch((error: unknown) => this.logger.warn(`Record request result failed step=${step.id}: ${String(error)}`));
-    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(timeoutMs + HTTP_GRACE_MS) };
+    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt };
   }
 
   private async finishHttp(
@@ -5354,7 +5384,7 @@ export class WorkflowEngine {
     await this.wake(stepId);
   }
 
-  private awaitHttp(step: WorkflowStep): StepResult {
+  private awaitHttp(step: WorkflowStep, node: WorkflowNode): StepResult {
     const request = isRecord(step.output?.request) ? step.output.request : {};
     const result = isRecord(step.output?.result) ? step.output.result : null;
     if (!result) {
@@ -5362,7 +5392,7 @@ export class WorkflowEngine {
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) {
         return { kind: "attention", code: "HTTP_UNCONFIRMED", message: "No answer was recorded for the request; it may or may not have arrived" };
       }
-      return { kind: "wait", wakeKind: "http", wakeKey: step.dispatchId, deadlineAt: step.deadlineAt };
+      return { kind: "wait", wakeKind: "http", wakeKey: step.dispatchId, deadlineAt: this.waitsUntil(step, requestLimitMs(node) + HTTP_GRACE_MS) };
     }
     if (result.notSent !== undefined) {
       // ⚠ A LATER STEP READS NO STATUS: `status` is empty, as an answer that never came is.
@@ -5404,11 +5434,8 @@ export class WorkflowEngine {
     const name = String(node.config.connection ?? "");
     const connection = await connections.resolve(run.organizationId, name);
     if (!connection) return fail("CONNECTION_NOT_FOUND", `No connection is named ${name}`);
-    const timeoutMs = Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(1_000, node.timeoutMs ?? HTTP_TIMEOUT_MS));
-    // A Jira status change is up to three calls and a comment a fourth: room for each, and for the time a limited
-    // tracker asks the step to wait (at most once per call, 60 s in all). No call is sent after it.
-    // A step that saves also downloads and writes: room for that on top, so the step's deadline does not fall in the middle of it.
-    const budgetMs = timeoutMs * 5 + HTTP_GRACE_MS + ISSUE_RATE_LIMIT_WAIT_MAX_MS + (isRecord(node.config.save) ? ISSUE_SAVE_BUDGET_MS : 0);
+    const timeoutMs = requestLimitMs(node);
+    const budgetMs = issueLimitMs(node);
     const requestId = randomUUID();
     const client = outward.tracker(connection, timeoutMs, this.now() + budgetMs, { ...systemClock, now: () => this.now() });
     if (!client) return fail("CONNECTION_NOT_TRACKER", `The connection ${name} is not a GitHub or Jira connection`);
@@ -5511,7 +5538,9 @@ export class WorkflowEngine {
       const target = key;
       operation = async () => ({ ...(await client.update(target, change)) });
     }
-    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, ...(hostId !== null ? { hostId } : {}), updatedAt: this.date() });
+    const deadlineAt = this.date(budgetMs);
+    // ⚠ WITH ITS DEADLINE, as a command is (`launchExec`).
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, deadlineAt, ...(hostId !== null ? { hostId } : {}), updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
     const request = { connection: connection.name, tracker: connection.kind, operation: node.type === "issue.find" ? "find" : node.type === "issue.get" ? "get" : "update", ...(key ? { key } : {}), ...(isRecord(node.config.save) ? { save: true } : {}) };
     void operation()
@@ -5519,7 +5548,7 @@ export class WorkflowEngine {
       .then((outcome) => this.finishIssue(run, step.id, requestId, connection, request, outcome))
       .finally(() => (run.dryRunFiles && hostId !== null ? this.savedAfterEnd(run.id) : undefined))
       .catch((error: unknown) => this.logger.warn(`Record issue result failed step=${step.id}: ${String(error)}`));
-    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(budgetMs) };
+    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt };
   }
 
   /**
@@ -5771,7 +5800,7 @@ export class WorkflowEngine {
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) {
         return { kind: "attention", code: "ISSUE_UNCONFIRMED", message: "No answer was recorded; the tracker may or may not have changed the issue" };
       }
-      return { kind: "wait", wakeKind: "http", wakeKey: step.dispatchId, deadlineAt: step.deadlineAt };
+      return { kind: "wait", wakeKind: "http", wakeKey: step.dispatchId, deadlineAt: this.waitsUntil(step, issueLimitMs(node)) };
     }
     if (typeof result.code === "string") {
       return fail(result.code, String(result.message ?? result.code), result.retry === "policy" ? "policy" : "never", { ...request, code: result.code, status: result.status ?? null });

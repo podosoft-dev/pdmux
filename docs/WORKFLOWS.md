@@ -861,8 +861,10 @@ or as many times as `votes` says.
   - There is one branch, `decided`, and the output has `hostId`, `hostLabel` and `reason` in the place of `choice`. `offered`
     lists the hosts the model could choose from, as `{ hostId, hostLabel }`, and `offeredMore` how many more the look had found.
     The answer is held to that list, also when the hosts have changed since: any other answer is `JUDGE_NO_ANSWER`.
-  - **With one host there is nothing to ask**: the step takes it at once, starts no CLI and costs nothing. `asked` is then
+  - **With one host found there is nothing to ask**: the step takes it at once, starts no CLI and costs nothing. `asked` is then
     `false`, `reason` is empty and `costUsd` null. With none, or when the look did not run, it fails with `JUDGE_NO_HOSTS`.
+    Where the look found more and could list only one (`hostsMore`), the model is asked about that one, and `offeredMore` says
+    that there were others.
   - It is asked once: `choices`, `votes` and `undecided` beside it are refused (`JUDGE_CHOICES_FROM_ALONE`).
 - **Output.** `choice`, `reason` (at most 600 characters), `costUsd` (the CLI's `total_cost_usd`, or
   null), `durationMs` and, when the CLI said how it was signed in, `apiKeySource` (`ANTHROPIC_API_KEY`,
@@ -3059,9 +3061,12 @@ of the sessions `session.pick` may take it tries first. A wrong answer, a slow o
 - Hosts by id or name, the first one first: one, or several on lines of their own, between commas, or as a JSON array of texts. A name
   that has a comma in it goes on a line of its own.
 - **It only moves hosts to the front.** The others follow in the order of `order`. A name is compared as it is written, capitals too.
+  Where another workflow takes one of a host's sessions first, the step tries that host's others before any other host.
 - **A step that did not run leaves it empty.** On the way from `clear` no one was asked, and `{{ nodes.judge.output.hostId }}` names
   nothing: for this setting that is no failure, and `order` decides alone. It is as empty when that step failed, whatever it had
   printed, and when its answer is an earlier pass's of a repeat group.
+- **Nor does an answer that a continued run carried over count** (§5.2): it is about the hosts as they were when the earlier run asked.
+  A run continued from its pick goes by `order`, and its output has no `prefer`. To have the choice made again, continue from the look.
 - While the step waits it looks again with the same `prefer`.
 - The output says what became of it, when it named anything: `prefer: { used, ignored }`. `used` lists the hosts it put first, as
   `{ hostId, hostLabel }`; `ignored` the names it did not use, as `{ name, reason }`. Ten of each are listed, and `usedMore` and
