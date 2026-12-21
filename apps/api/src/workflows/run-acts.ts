@@ -62,6 +62,7 @@ export const ACTS_ON_PURPOSE: readonly string[] = [
   "agent.stop",
   "approval",
   "issue.update",
+  "issue.move",
   "claim.set",
   "claim.release",
   "lease.release",

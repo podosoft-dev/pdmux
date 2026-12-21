@@ -124,6 +124,23 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     return this.sendRun(run, status, code, paused);
   }
 
+  issueNotGivenBack(run: WorkflowRun, code: string, moveId: string): Promise<void> {
+    return this.withName(run, (name) => this.notices.emit({
+      event: "workflow.issue.not-given-back",
+      ...noticeText(({ workflow }) => {
+        const words = workflow.run.notGivenBack;
+        const values = { workflow: name };
+        return {
+          title: fill(words.title, values),
+          message: withCode(fill(words.message, values), code, workflow.run.code),
+        };
+      }),
+      path: `/workflows/runs/${run.id}`,
+      link: "run",
+      dedupeKey: `workflow.issue.not-given-back:${moveId}`,
+    }));
+  }
+
   /** Only the ids leave in a failure notice. A double underscore alone may belong to an ordinary step. */
   private async failedStep(run: WorkflowRun, id: string): Promise<string> {
     if (!run.definition || !id.includes("__") || !this.deps.versions) return id;

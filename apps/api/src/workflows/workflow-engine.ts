@@ -152,6 +152,7 @@ import { ProductLogger } from "../logging/product-logger";
 import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
 import { WorkflowIssueRecord } from "./workflow.entity";
+import { canGiveBack, IssueReturns, markReturns, refuseIssueRetry, releaseReturned, RETURN_BUDGET } from "./issue-give-back";
 import type {
   Workflow,
   WorkflowCleanupStatus,
@@ -182,6 +183,9 @@ import { lookAtHosts } from "./session-look";
 import { needsInput, onlyLeadsToInput } from "./input-off";
 import { filledChange } from "./issue-change";
 import { CommentedIssues } from "./issue-commented";
+import { IssueMoves } from "./issue-moves";
+import { WorkflowIssueMove } from "./issue-move.entity";
+import { StageSearch } from "./issue-stage-search";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -493,6 +497,7 @@ export interface WorkflowEvents {
   question?(run: WorkflowRun, step: WorkflowStep, held: { id: string; kind: string }): void;
   /** A run that still waits for its lock group after its workflow's `noticeMinutes`; once per run. */
   groupWaiting?(run: WorkflowRun, group: string, waitedMs: number): void;
+  issueNotGivenBack?(run: WorkflowRun, code: string, moveId: string): void | Promise<void>;
 }
 
 /** Which reminder this is (`n` of `of`) and how long the approval has waited. */
@@ -1257,11 +1262,35 @@ export class WorkflowEngine {
   private readonly savedLook: SavedFilesLook;
   private readonly hostTurns: HostTurns;
   private readonly earlierRuns: EarlierRuns;
+  private readonly returns: IssueReturns;
   private readonly now: () => number;
 
   constructor(private readonly deps: EngineDependencies) {
     this.now = deps.now ?? Date.now;
     this.savedLook = new SavedFilesLook(deps.repos.runs, deps.repos.steps);
+    this.returns = new IssueReturns({
+      db: deps.repos.runs.manager,
+      now: this.now,
+      client: async (run, node, name, deadline) => {
+        const tier = await deps.authority.ceilingFor(run.ownerId, run.organizationId);
+        if (!tierAtLeast(tier, run.ownerTier ?? "operate") || !tierAtLeast(tier, "operate")) {
+          throw new TrackerFailure("OWNER_AUTHORITY_REDUCED", "The workflow owner can no longer move issues", "never");
+        }
+        const connection = await deps.connections?.resolve(run.organizationId, name);
+        if (!connection) throw new TrackerFailure("CONNECTION_NOT_FOUND", "The tracker connection is unavailable", "never");
+        const client = this.outward(run, node, deadline).tracker(connection, RETURN_BUDGET, deadline, { ...systemClock, now: this.now });
+        if (!client) throw new TrackerFailure("CONNECTION_NOT_TRACKER", "This connection cannot move issues", "never");
+        return client;
+      },
+      warn: (run, code, moveId) => this.event((events) => events.issueNotGivenBack?.(run, code, moveId)),
+      changed: (run, move, code) => {
+        deps.audit({
+          action: "workflow.issue", actorId: run.ownerId, actorName: run.ownerName, targetType: "workflow", targetId: run.workflowId,
+          metadata: { runId: run.id, kind: move.kind, moveId: move.id, code },
+        });
+        this.changed(run.organizationId);
+      },
+    });
     this.hostTurns = new HostTurns(deps.repos.steps, this.now);
     this.earlierRuns = { steps: deps.repos.steps, runOf: (runId) => deps.repos.runs.findOne({ where: { id: runId } }) };
     this.agentRuns = new AgentRunJobs({
@@ -1338,8 +1367,12 @@ export class WorkflowEngine {
    * leaves, and a step that does not know `NotSent` fails with nothing sent. What reads still
    * goes out (`DRY_RUN_SENT_METHODS`, a tracker's find).
    */
-  private outward(run: WorkflowRun, node: WorkflowNode): Outward {
-    const send = this.deps.http ?? null;
+  private outward(run: WorkflowRun, node: WorkflowNode, deadline?: number): Outward {
+    const sender = this.deps.http ?? null;
+    // Every request of a return shares one budget, including the final read after the move.
+    const send: EgressSender | null = sender && deadline !== undefined
+      ? (request) => sender({ ...request, timeoutMs: Math.max(1, Math.min(request.timeoutMs, deadline - this.now())) })
+      : sender;
     const notifier = this.ports.notifier;
     const hostFiles = this.deps.transfers ? transferWriter(this.deps.transfers) : null;
     const claims = this.deps.claims ?? null;
@@ -1707,10 +1740,13 @@ export class WorkflowEngine {
    */
   private async subjectFree(manager: Repository<WorkflowRun>["manager"], from: WorkflowRun, definition: WorkflowDefinition): Promise<void> {
     const held = continueHeld(definition);
-    if (from.dryRun || !from.subjectKey || held === "off") return;
+    if (from.dryRun || !from.subjectKey) return;
     if (manager.connection.options.type === "postgres") {
       await manager.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [subjectLockKey(from.organizationId, from.subjectKey)]);
     }
+    const claim = await manager.getRepository(WorkflowIssueRecord).findOneBy({ organizationId: from.organizationId, subjectKey: from.subjectKey, claimRunId: Not(IsNull()) });
+    if (claim) throw new AppException("CONTINUE_SUBJECT_HELD", "Wait for the other run to release this issue", 409, { subject: from.subjectKey, runId: claim.claimRunId });
+    if (held === "off") return;
     const other = await manager.getRepository(this.repos.runs.target).findOne({
       where: { organizationId: from.organizationId, subjectKey: from.subjectKey, status: In(OPEN_RUN), dryRun: false, ...(held === "workflow" ? { workflowId: from.workflowId } : {}) },
       select: { id: true },
@@ -2263,6 +2299,13 @@ export class WorkflowEngine {
     const { definition } = await this.runDefinition(run);
     if (run.onlyNodeId) {
       await this.advanceOnly(run, definition, run.onlyNodeId);
+      return;
+    }
+    // Do this here, after approval and queueing, so a lost first advance also checks the issue.
+    const reclaimed = await this.returns.reclaim(run, definition);
+    if (reclaimed === "waiting") return;
+    if (reclaimed === "elsewhere") {
+      await this.finishRun(run, "failed", "ISSUE_ELSEWHERE", "The returned issue is no longer available to this run", run.revision, undefined, true);
       return;
     }
     let steps = await this.repos.steps.find({ where: { runId } });
@@ -2976,6 +3019,7 @@ export class WorkflowEngine {
    */
   private async expectRecoverable(run: WorkflowRun, step: WorkflowStep, expected: number): Promise<WorkflowStep[]> {
     this.expectRevision(run, expected);
+    await refuseIssueRetry(this.repos.runs.manager, run);
     // A person has the run now; reopening it would type into the sessions under their hands.
     if (run.status === "handed-over") {
       throw new AppException("RUN_HANDED_OVER", "This run was handed over to a person; continue it from a step instead", 409, { revision: run.revision });
@@ -3412,6 +3456,7 @@ export class WorkflowEngine {
         return this.httpRequest(run, node, step);
       case "issue.find":
       case "issue.get":
+      case "issue.move":
       case "issue.update":
         return this.issueStep(run, definition, node, step);
       case "claim.set":
@@ -3446,7 +3491,8 @@ export class WorkflowEngine {
     }
     const unanswered = new Set([...read.values()].filter((step) => step.status !== "succeeded" || (!carriedAnswers && step.carriedFromRunId !== null)).map((step) => step.nodeId));
     // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
-    const end = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
+    const recorded = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
+    const end = recorded ? { giveBack: "", ...recorded } : null;
     // The subject is set once and never changes, so a run loaded before it was set is read again; one that has it is not.
     const subject = run.subjectKey !== null && run.subjectKey !== undefined
       ? { key: run.subjectKey, url: run.subjectUrl ?? null }
@@ -5494,7 +5540,7 @@ export class WorkflowEngine {
    * the output itself: the rule is that nothing here passes it to an audit, a notice or a log.
    */
   private async issueStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    if (step.dispatchId) return this.awaitIssue(node, step);
+    if (step.dispatchId) return this.awaitIssue(definition, node, step);
     const { connections } = this.deps;
     const outward = this.outward(run, node);
     const send = outward.send;
@@ -5507,6 +5553,8 @@ export class WorkflowEngine {
     const requestId = randomUUID();
     const client = outward.tracker(connection, timeoutMs, this.now() + budgetMs, { ...systemClock, now: () => this.now() });
     if (!client) return fail("CONNECTION_NOT_TRACKER", `The connection ${name} is not a GitHub or Jira connection`);
+    const stages = definition.issues?.stages ?? [];
+    const moves = new IssueMoves(this.repos.runs.manager, () => this.now(), run, stages, client);
     const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
     const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
     let operation: () => Promise<Record<string, unknown>>;
@@ -5515,6 +5563,7 @@ export class WorkflowEngine {
     let hostId: string | null = null;
     if (node.type === "issue.find") {
       const query: IssueQuery = {
+        ...(Array.isArray(node.config.stage) ? { stages: stages.filter((stage) => strings(node.config.stage).includes(stage.id)) } : {}),
         project: text(node.config.project),
         labels: strings(node.config.labels),
         withoutLabels: strings(node.config.withoutLabels),
@@ -5529,13 +5578,44 @@ export class WorkflowEngine {
       const asked = commented ? { commented, limit } : null;
       operation = async () => {
         await commented?.ready();
-        if (findOnlyLooks(node.config)) return peekAt(client, query, node.config.recentMinutes, this.now(), asked);
+        const peek = findOnlyLooks(node.config);
+        const search = new StageSearch(moves, text(node.config.assignee), peek, limit);
+        if (node.config.count === true) return search.count(query, commented, connection.kind === "jira" ? 500 : 90);
+        const check = stages.length || node.config.assignee || (!peek && await this.repos.runs.manager.existsBy(WorkflowIssueRecord, {
+          organizationId: run.organizationId, claimRunId: Not(IsNull()),
+        }));
+        const source = check ? search.wrap() : client;
+        if (peek) return search.show(await peekAt(source, query, node.config.recentMinutes, this.now(), asked));
         if (!rule) {
-          const { issue, output } = await findFirst(client, query, asked);
-          if (issue) await this.takeSubject(run, requestId, issue, "off");
-          return output;
+          const { issue, output } = await findFirst(source, query, asked);
+          if (issue && await this.takeSubject(run, requestId, issue, "off") !== true) return { found: false };
+          return search.show(output);
         }
-        return this.findPassingOver(run, requestId, client, query, rule, limit, commented);
+        return search.show(await this.findPassingOver(run, requestId, source, query, rule, limit, commented));
+      };
+    } else if (node.type === "issue.move") {
+      const issue = await this.fields(run, node, ["issue", "comment"]);
+      if (!issue.ok) return issue.result;
+      const about = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } });
+      const target = node.config.issue === undefined ? about?.subjectKey : fieldOf(issue.rendered, "issue")?.trim();
+      if (!target) return fail("SUBJECT_MISSING", "Name an issue or find one before moving it");
+      key = target;
+      operation = async () => {
+        const steps = await this.repos.steps.find({
+          where: { runId: run.id, nodeType: In(["issue.get", "issue.find", "issue.move"]), status: "succeeded" },
+          order: { finishedAt: "DESC", createdAt: "DESC" },
+        });
+        const recent = steps.filter((row) => row.output?.key === target);
+        // SQLite and a fast tracker can put two successive steps in the same millisecond.
+        const tied = recent.filter((row) => row.finishedAt?.getTime() === recent[0]?.finishedAt?.getTime());
+        const last = (tied.find((row) => definition.edges.some((edge) => edge.from === row.nodeId && edge.to === node.id))
+          ?? tied.find((row) => row.nodeType === "issue.move") ?? recent[0])?.output;
+        const expected = last && typeof last.stage === "string" ? { stage: last.stage, assigneeId: text(last.assigneeId) }
+          : last && typeof last.to === "string" && isRecord(last.assignee) ? { stage: last.to, assigneeId: text(last.assignee.to) } : undefined;
+        return moves.move({
+          key: target, stepId: step.id, nodeId: node.id, cleanup: step.cleanup, connection: name, from: strings(node.config.from), to: String(node.config.to),
+          assignee: text(node.config.assignee), comment: fieldOf(issue.rendered, "comment") ?? null, giveBack: node.config.giveBack, expected: step.cleanup ? undefined : expected,
+        });
       };
     } else if (node.type === "issue.get") {
       const issue = await this.fields(run, node, ["issue"]);
@@ -5561,6 +5641,11 @@ export class WorkflowEngine {
       operation = async () => {
         const detail = await client.get(target, read);
         await this.takeSubject(run, requestId, detail, "off");
+        if (stages.length) {
+          const at = await moves.read(detail.key);
+          await moves.observe(detail.key, at);
+          Object.assign(detail, { stage: at.stage, assigneeId: at.assigneeId });
+        }
         // The addresses are kept whole for the fetch; what the step stores and shows has no query (a signed link's token).
         const shown = <T extends { attachments: Array<{ ref: string }> | null }>(value: T): T => ({ ...value, attachments: value.attachments === null ? null : value.attachments.map((entry) => ({ ...entry, ref: plainRef(entry.ref) })) });
         if (!save) return { ...shown(detail) };
@@ -5603,6 +5688,7 @@ export class WorkflowEngine {
       if (!filled.ok) return fail(filled.code, filled.message);
       const change: IssueChange = {
         ...filled.change,
+        ...(stages.length ? { stages } : {}),
         assignee: text(node.config.assignee),
         comment: comment ?? null,
       };
@@ -5613,7 +5699,7 @@ export class WorkflowEngine {
     // ⚠ WITH ITS DEADLINE, as a command is (`launchExec`).
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, deadlineAt, ...(hostId !== null ? { hostId } : {}), updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
-    const request = { connection: connection.name, tracker: connection.kind, operation: node.type === "issue.find" ? "find" : node.type === "issue.get" ? "get" : "update", ...(key ? { key } : {}), ...(isRecord(node.config.save) ? { save: true } : {}) };
+    const request = { connection: connection.name, tracker: connection.kind, operation: node.type.slice("issue.".length), ...(key ? { key } : {}), ...(isRecord(node.config.save) ? { save: true } : {}) };
     void operation()
       .then((output) => ({ output }), (error: unknown) => ({ error }))
       .then((outcome) => this.finishIssue(run, step.id, requestId, connection, request, outcome))
@@ -5741,9 +5827,10 @@ export class WorkflowEngine {
       const stored = await manager.getRepository(WorkflowIssueRecord).find({
         where: [
           { workflowId: run.workflowId, triesFrom: Not(IsNull()) },
+          ...(rule.resetOnChange ? [{ workflowId: run.workflowId, ownWriteAt: Not(IsNull()) }] : []),
           ...(rule.remember ? [{ workflowId: run.workflowId, tries: Not(IsNull()) }] : []),
         ],
-        select: { subjectKey: true, tries: true, triesFrom: true },
+        select: { subjectKey: true, tries: true, triesFrom: true, ownWriteAt: true },
       });
       const memory = new QueueMemory([], rule, context, new Map(stored.map((row) => [row.subjectKey, row])));
       for (let skip = 0; ; skip += SUBJECT_MEMORY_ROWS) {
@@ -5783,6 +5870,9 @@ export class WorkflowEngine {
   private async takeSubject(run: WorkflowRun, requestId: string, issue: { key: string; url: string | null }, held: IssueSkipHeld, reset = false): Promise<true | "held" | "subject" | "stale"> {
     const subject = cleanSubject(issue);
     if (!subject) return true;
+    if (await this.repos.runs.manager.existsBy(WorkflowIssueRecord, {
+      organizationId: run.organizationId, subjectKey: subject.key, claimRunId: Not(run.id),
+    })) return "held";
     const current = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } });
     if (current?.subjectKey) {
       // ⚠ A RUN WORKS ON ONE ISSUE: with a hold rule, another issue is not its to take (nothing would record the hold), so it
@@ -5798,6 +5888,10 @@ export class WorkflowEngine {
           'EXISTS (SELECT 1 FROM "workflow_steps" WHERE "runId" = :id AND "dispatchId" = :requestId AND "status" IN (:...active))',
           { requestId, active: [...ACTIVE_STEP] },
         );
+      builder.andWhere(
+        'NOT EXISTS (SELECT 1 FROM "workflow_issues" "i" WHERE "i"."organizationId" = :org AND "i"."subjectKey" = :key AND "i"."claimRunId" <> :id)',
+        { org: run.organizationId, key: subject.key },
+      );
       if (held !== "off") {
         builder.andWhere(
           `NOT EXISTS (SELECT 1 FROM "workflow_runs" "other" WHERE "other"."organizationId" = :org AND "other"."subjectKey" = :key AND "other"."id" <> :id AND "other"."status" IN (:...open) AND NOT "other"."dryRun"${held === "workflow" ? ' AND "other"."workflowId" = :workflow' : ""})`,
@@ -5807,7 +5901,7 @@ export class WorkflowEngine {
       return (await builder.execute()).affected ?? 0;
     };
     const manager = this.repos.runs.manager;
-    const affected = held !== "off" && manager.connection.options.type === "postgres"
+    const affected = manager.connection.options.type === "postgres"
       ? await manager.transaction(async (transaction) => {
           await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [subjectLockKey(run.organizationId, subject.key)]);
           return write(transaction);
@@ -5879,7 +5973,7 @@ export class WorkflowEngine {
     return { savedFiles: files + 1, skippedFiles: skipped, savedBytes: typeof saved.bytes === "number" ? saved.bytes : 0 };
   }
 
-  private awaitIssue(node: WorkflowNode, step: WorkflowStep): StepResult {
+  private awaitIssue(definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): StepResult {
     const request = isRecord(step.output?.request) ? step.output.request : {};
     const result = isRecord(step.output?.result) ? step.output.result : null;
     if (!result) {
@@ -5888,7 +5982,7 @@ export class WorkflowEngine {
         // (the default folder is new each time, but an explicit one would meet its own files). It writes nothing after this.
         return fail("SAVE_TIMEOUT", SAVE_TIMEOUT_MESSAGE, "never");
       }
-      if (step.deadlineAt && step.deadlineAt.getTime() <= this.now() && node.type !== "issue.update") {
+      if (step.deadlineAt && step.deadlineAt.getTime() <= this.now() && node.type !== "issue.update" && node.type !== "issue.move") {
         // A read changes nothing, so running out of time is a failure the retry setting may act on, not a doubt about the issue.
         return fail("ISSUE_READ_TIMEOUT", "The tracker did not answer in time; nothing was changed", "policy");
       }
@@ -5908,6 +6002,12 @@ export class WorkflowEngine {
     }
     const output = isRecord(result.output) ? result.output : {};
     if (node.type === "issue.find") return done("succeeded", { branch: findBranch(output.found), output });
+    if (node.type === "issue.move") {
+      if (output.reason && !definition.edges.some((edge) => edge.from === node.id && edge.when === "elsewhere")) {
+        return fail("ISSUE_ELSEWHERE", "The stage or assignee changed, or another run holds this issue", "never", output);
+      }
+      return done("succeeded", { branch: output.reason ? "elsewhere" : "moved", output });
+    }
     return done("succeeded", { output });
   }
 
@@ -6651,8 +6751,8 @@ export class WorkflowEngine {
    * A run that ended `failed`, `cancelled` or `handed-over` then runs its clean-up, if it has one for that end.
    * `nodeId` is the step whose failure or hand-over ended it, which the clean-up reads as `end.nodeId`.
    */
-  private async finishRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, message: string | null, revision?: number, nodeId?: string): Promise<boolean> {
-    const entry = await this.cleanupAfter(run, status);
+  private async finishRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, message: string | null, revision?: number, nodeId?: string, beforeFirstStep = false): Promise<boolean> {
+    const entry = beforeFirstStep ? null : await this.cleanupAfter(run, status);
     const pause = await this.pauseAfter(run, status, message, nodeId);
     // ⚠ THE CLEAN-UP IS MARKED IN THE SAME WRITE AS THE END. A worker that dies between the
     // two would otherwise leave an ended run whose clean-up nobody starts; the sweeper finds
@@ -6678,11 +6778,12 @@ export class WorkflowEngine {
     // ⚠ A WORKFLOW THAT PAUSES ITSELF IS OFF IN THE SAME TRANSACTION. Between the two writes the next run could start:
     // the place is free, and the workflow still on. ⚠ AND THE FAILURES NOBODY WILL TAKE ANY MORE ARE NOTED IN IT: noted before, they would
     // be told of a run that goes on when this end is refused, and after it a server that stops between the two writes would lose them.
-    const { moved, off, left } = await this.repos.runs.manager.transaction(async (manager) => {
+    const { moved, off, left, returning } = await this.repos.runs.manager.transaction(async (manager) => {
       const ended = await end(manager.getRepository(this.repos.runs.target));
-      if (!ended.affected) return { moved: false, off: null, left: [] };
+      if (!ended.affected) return { moved: false, off: null, left: [], returning: false };
+      const returning = !run.dryRun && (!definition || canGiveBack(definition)) && await markReturns(manager, run, status, !!entry, this.date());
       const switched = pause ? await switchOff(manager, run.workflowId, { runId: run.id, reason: pause.reason }, this.date()) : null;
-      return { moved: true, off: switched, left: definition ? await this.noteLeft(manager, run, definition) : [] };
+      return { moved: true, off: switched, left: definition ? await this.noteLeft(manager, run, definition) : [], returning };
     });
     if (!moved) return false;
     if (off) await this.pausedItself(run, status, code);
@@ -6720,9 +6821,11 @@ export class WorkflowEngine {
     // ⚠ ANNOUNCED FIRST, CLEANED UP AFTER. The end's notice goes out as for any run; the
     // clean-up neither delays it nor sends one of its own. Its sessions are free by now: after a hand-over the person has
     // theirs at once, and the clean-up, which holds no session kind, types into none of them.
-    // ⚠ A MOVE OF THE ISSUE THAT IS TO COME BEFORE THE CLEAN-UP GOES HERE. The clean-up's time limit already runs: it was
-    // written with the run's end.
-    if (entry) await this.startCleanup(run, entry, await this.endOf(run.id, { status, code, message, nodeId: nodeId ?? null }));
+    if (entry || returning) {
+      const output = await this.endOf(run.id, { status, code, message, nodeId: nodeId ?? null });
+      if (returning) await this.tryReturns(run.id, output);
+      else if (entry) await this.startCleanup(run, entry, output);
+    }
     await this.wakeQueuedRuns(run);
     for (const name of off ?? []) await this.wakeGroup(run.organizationId, name);
     if (run.lockGroup) await this.wakeGroup(run.organizationId, run.lockGroup);
@@ -6871,6 +6974,33 @@ export class WorkflowEngine {
     return cleanupEntryOutput({ ...end, message: typeof told === "string" ? told : null, nodeId: end.nodeId ?? handed?.nodeId ?? null });
   }
 
+  /** Close any remaining host work first. A null deadline means clean-up still awaits the first return attempt. */
+  private async tryReturns(runId: string, output?: Record<string, unknown>): Promise<void> {
+    const run = await this.repos.runs.findOneBy({ id: runId });
+    if (!run || !FINAL_RUN.includes(run.status)) return;
+    const active = await this.repos.steps.findBy({ runId, cleanup: false, status: In(ACTIVE_STEP) });
+    if (active.length) {
+      // The worker may have stopped just after recording the end, before closing a waiting approval.
+      if (output || !run.finishedAt || run.finishedAt.getTime() > this.now() - MISSED_WAKE_MS) return;
+      for (const step of active) await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
+      if (await this.repos.steps.countBy({ runId, cleanup: false, status: In(ACTIVE_STEP) })) return;
+    }
+    const { definition } = await this.runDefinition(run);
+    const deadline = this.now() + RETURN_BUDGET;
+    for (const row of await this.returns.due(runId)) await this.returns.send(run, definition, row, deadline);
+    if (run.cleanupStatus !== "running" || run.cleanupDeadlineAt !== null) return;
+    const giveBack = await this.returns.forCleanup(run);
+    const entry = cleanupEntryOf(definition);
+    if (giveBack === null || !entry) return;
+    const began = await this.repos.runs.update({ id: runId, cleanupStatus: "running", cleanupDeadlineAt: IsNull() }, {
+      cleanupDeadlineAt: this.date(cleanupLimitMs(entry)), updatedAt: this.date(),
+    });
+    if (began.affected) {
+      const end = output ?? await this.endOf(run.id, { status: run.status, code: run.code, message: run.message, nodeId: null });
+      await this.startCleanup(run, entry, { ...end, giveBack });
+    }
+  }
+
   /** Records how the run ended on the clean-up's entry step, and queues the clean-up and its time limit. */
   private async startCleanup(run: WorkflowRun, entry: WorkflowNode, end: Record<string, unknown>): Promise<void> {
     await this.insertStep(run, entry, { status: "succeeded", cleanup: true, startedAt: this.date(), finishedAt: this.date(), output: end });
@@ -6886,6 +7016,10 @@ export class WorkflowEngine {
   private async advanceCleanup(runId: string): Promise<void> {
     const run = await this.repos.runs.findOne({ where: { id: runId } });
     if (!run || run.cleanupStatus !== "running") return;
+    if (run.cleanupDeadlineAt === null) {
+      await this.tryReturns(runId);
+      return;
+    }
     if (await this.cleanupOver(runId)) {
       await this.endCleanup(run, "timed-out");
       return;
@@ -6905,7 +7039,7 @@ export class WorkflowEngine {
       cleanup: true,
       startedAt: this.date(),
       finishedAt: this.date(),
-      output: await this.endOf(run.id, { status: run.status, code: run.code, message: run.message, nodeId: null }),
+      output: { ...await this.endOf(run.id, { status: run.status, code: run.code, message: run.message, nodeId: null }), ...(canGiveBack(definition) ? { giveBack: await this.returns.forCleanup(run) } : {}) },
     });
     const steps = await this.repos.steps.find({ where: { runId, cleanup: true } });
     const states = new Map<string, StepState>();
@@ -6976,7 +7110,11 @@ export class WorkflowEngine {
    * place under its limits is free. `false` when it was not running.
    */
   private async endCleanup(run: Pick<WorkflowRun, "id" | "organizationId" | "ownerId" | "ownerName" | "workflowId" | "lockGroup">, outcome: Exclude<WorkflowCleanupStatus, "none" | "running">): Promise<boolean> {
-    const moved = await this.repos.runs.update({ id: run.id, cleanupStatus: "running" }, { cleanupStatus: outcome, revision: () => '"revision" + 1', updatedAt: this.date() });
+    const moved = await this.repos.runs.manager.transaction(async (manager) => {
+      const result = await manager.getRepository(this.repos.runs.target).update({ id: run.id, cleanupStatus: "running" }, { cleanupStatus: outcome, revision: () => '"revision" + 1', updatedAt: this.date() });
+      if (result.affected) await releaseReturned(manager, run, this.date());
+      return result;
+    });
     if (!moved.affected) return false;
     const closing = CLEANUP_CLOSE[outcome];
     const current = await this.repos.runs.findOne({ where: { id: run.id } });
@@ -7265,6 +7403,35 @@ export class WorkflowEngine {
   }
 
   /** The minute schedule: lost wakeups, loops that died holding a step, leases, old runs. */
+  /** A move whose reply was lost can be observed again. It cannot safely be sent again. */
+  private async reconcileIssueMoves(now: number): Promise<void> {
+    const manager = this.repos.runs.manager;
+    const pending = await manager.find(WorkflowIssueMove, {
+      where: { status: "sending", stepId: Not(IsNull()), createdAt: LessThan(new Date(now - 60_000)) },
+      order: { createdAt: "ASC" }, take: 25,
+    });
+    for (const move of pending) {
+      if (!move.runId || !move.stepId) continue;
+      try {
+        const step = await this.repos.steps.findOneBy({ id: move.stepId, runId: move.runId });
+        if (!step || (step.deadlineAt && step.deadlineAt.getTime() > now)) continue;
+        const run = await this.repos.runs.findOneBy({ id: move.runId, workflowId: move.workflowId, organizationId: move.organizationId });
+        if (!run || run.dryRun || !tierAtLeast(await this.deps.authority.ceilingFor(run.ownerId, run.organizationId), "operate")) continue;
+        const { definition } = await this.runDefinition(run);
+        const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
+        if (node?.type !== "issue.move" || !definition.issues?.stages) continue;
+        const connection = await this.deps.connections?.resolve(run.organizationId, String(node.config.connection));
+        if (!connection) continue;
+        const client = this.outward(run, node).tracker(connection, requestLimitMs(node), now + issueLimitMs(node), { ...systemClock, now: () => this.now() });
+        if (!client) continue;
+        const moves = new IssueMoves(manager, () => this.now(), run, definition.issues.stages, client);
+        await moves.confirm(move, await moves.read(move.subjectKey), null, step.cleanup);
+      } catch {
+        this.logger.warn(`Could not read back issue move ${move.id}; the next sweep will try again`);
+      }
+    }
+  }
+
   async sweep(): Promise<void> {
     const now = this.now();
     const stale = new Date(now - MISSED_WAKE_MS);
@@ -7302,7 +7469,11 @@ export class WorkflowEngine {
       const moved = await this.repos.steps.update({ id: step.id, status: "running", wakes: step.wakes }, { status: back, updatedAt: this.date() });
       if (moved.affected) await this.wake(step.id);
     }
+    await this.reconcileIssueMoves(now);
     await this.agentRuns.sweep();
+    for (const runId of new Set((await this.returns.due()).map((row) => row.claimRunId))) {
+      if (runId) await this.tryReturns(runId).catch(() => this.logger.warn(`Return a workflow issue failed run=${runId}`));
+    }
     await this.sweepGroups();
     const draining = (await this.drain()).on;
     // One that was made, or approved, while the drain was being turned on.

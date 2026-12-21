@@ -23,6 +23,7 @@ export const PDMUX_NOTIFY_EVENTS = [
 	{ event: 'workflow.run.needs-attention', severity: 'warning', key: 'workflowRunNeedsAttention' },
 	{ event: 'workflow.run.handed-over', severity: 'warning', key: 'workflowRunHandedOver' },
 	{ event: 'workflow.step.failed', severity: 'warning', key: 'workflowStepFailed' },
+	{ event: 'workflow.issue.not-given-back', severity: 'warning', key: 'workflowIssueNotGivenBack' },
 	{ event: 'workflow.approval.requested', severity: 'warning', key: 'workflowApprovalRequested' },
 	{ event: 'workflow.approval.decided', severity: 'info', key: 'workflowApprovalDecided' },
 	{ event: 'workflow.notify', severity: 'info', key: 'workflowNotify' },

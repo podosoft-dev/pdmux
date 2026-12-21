@@ -115,6 +115,7 @@ export function dryTracker(client: IssueTrackerClient, options: DryRunOptions): 
     get: (key, read) => client.get(key, read),
     // Whose credentials they are, and who commented last, are reads too.
     account: () => client.account(),
+    ...(client.stageOf ? { stageOf: client.stageOf.bind(client) } : {}),
     lastComment: (issue, reads) => client.lastComment(issue, reads),
     // The issues a find looks through before it picks one are read the same way.
     candidates: (query, options) => client.candidates(query, options),

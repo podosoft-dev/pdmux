@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import { DataSource } from "typeorm";
 
 import { APP_ENTITIES } from "../database/entities";
+import type { IssueTrackerClient } from "../issue-trackers";
+import { IssueMoves } from "./issue-moves";
+import { WorkflowIssueMove } from "./issue-move.entity";
 import { AddWorkflowIssues1797401400000 } from "../migrations/1797401400000-AddWorkflowIssues";
 import { expireRuns } from "./issue-retention";
 import { AddWorkflowIssueMoves1797402000000 } from "../migrations/1797402000000-AddWorkflowIssueMoves";
@@ -75,6 +78,40 @@ afterAll(async () => {
 });
 
 describe.skipIf(!SERVER)("[TC-PDAUTO-657] two servers writing what is remembered of one issue", () => {
+  it("[TC-PDAUTO-665] two workflows compete for one issue across pools and send one change", async () => {
+    const key = "OPS-819";
+    const ids = await Promise.all([workflow(), workflow()]);
+    let sends = 0;
+    let readers = 0;
+    let both!: () => void;
+    const ready = new Promise<void>((resolve) => { both = resolve; });
+    const attempts = servers.map(async (db, index) => {
+      const run = { id: randomUUID(), organizationId: ORG, workflowId: ids[index]!, dryRun: false };
+      let stage = "next";
+      const client = {
+        async stageOf() {
+          if (++readers === 2) both();
+          await ready;
+          return { stage, updatedAt: null, url: null, assigneeId: null };
+        },
+        async moveStage() {
+          const other = servers[(index + 1) % 2]!;
+          expect(await other.manager.existsBy(WorkflowIssueMove, { runId: run.id, status: "sending", subjectKey: key })).toBe(true);
+          sends++;
+          stage = "work";
+          return { comment: null };
+        },
+      } as unknown as IssueTrackerClient;
+      const moves = new IssueMoves(db.manager, Date.now, run, [{ id: "next" }, { id: "work" }], client);
+      return moves.move({ key, nodeId: "take", stepId: randomUUID(), connection: "jira", from: ["next"], to: "work", assignee: null, comment: null, giveBack: true });
+    });
+    const results = await Promise.all(attempts);
+    expect(sends).toBe(1);
+    expect(results.filter((result) => result.reason === "claimed")).toHaveLength(1);
+    expect(results.filter((result) => result.moved === true)).toHaveLength(1);
+    for (const id of ids) await query('DELETE FROM "workflows" WHERE "id" = $1', [id]);
+  });
+
   it("[TC-PDAUTO-657] lose none of the names written at the same moment, on a new row and on one that is there", async () => {
     const id = await workflow();
     const names = Array.from({ length: 16 }, (_, index) => `n${index}`);

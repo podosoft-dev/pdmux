@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseWorkflow, WORKFLOW_SCHEMA } from '../src/index.js';
+import { parseWorkflow, traceWorkflow, WORKFLOW_SCHEMA } from '../src/index.js';
 
 const waiting = { id: 'waiting', label: 'Waiting', jira: { statuses: ['1', '2'] }, github: { state: 'open' } };
 const working = { id: 'working', label: 'Working', jira: { statuses: ['3'] }, github: { state: 'open', label: 'In Progress' } };
@@ -22,6 +22,14 @@ function errors(...args: Parameters<typeof read>) {
 }
 
 describe('workflow issue stages', () => {
+	it('[TC-PDAUTO-667] a trace never assumes that an issue moved', () => {
+		const result = read('issue.move', { issue: 'OPS-1', from: ['waiting'], to: 'working' });
+		if (!result.ok) throw new Error(JSON.stringify(result.issues));
+		const trace = traceWorkflow({ definition: result.definition });
+		expect(trace.undecided).toMatchObject([{ nodeId: 'step' }]);
+		expect(trace.visits.find((visit) => visit.nodeId === 'step')?.branch).toBeNull();
+	});
+
 	it('[TC-PDAUTO-661] keeps all stages next to remembered names, even in a long workflow', () => {
 		const extra = Array.from({ length: 55 }, (_, i) => ({ id: 'step-' + i, label: 'Step ' + i, jira: { statuses: [String(i + 100)] } }));
 		const entries = [...stages, ...extra];

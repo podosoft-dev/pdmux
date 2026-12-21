@@ -8,7 +8,7 @@
  * ⚠ A VALUE MAY BE A STRANGER'S TEXT: it is never logged, audited or put into an error.
  */
 import { changedState, ISSUE_STATE_LIMITS, issueStateValues, stateChange, stateConditions, stateFits, readsLastComment, type IssueStateCondition } from "@pdmux/core";
-import { LessThan, type EntityManager, type Repository } from "typeorm";
+import { IsNull, LessThan, type EntityManager, type Repository } from "typeorm";
 
 import { WELL_FORMED_JSON } from "../common/text-cut";
 import { WorkflowIssueRecord } from "./workflow.entity";
@@ -91,12 +91,14 @@ export class WorkflowIssueMemory {
     if ((await this.rows.count({ where: { workflowId } })) < ISSUE_STATE_LIMITS.issues) return;
     const select = { workflowId: true, subjectKey: true, revision: true } as const;
     const order = { updatedAt: "ASC" } as const;
-    const empty = await this.rows.createQueryBuilder("i").where(`i.workflowId = :workflowId AND i.tries IS NULL AND i.triesFrom IS NULL AND i.state = '{}'`, { workflowId }).orderBy("i.updatedAt", "ASC").limit(1).getOne();
-    const old = empty ?? (await this.rows.findOne({ where: { workflowId, updatedAt: LessThan(new Date(this.now() - ISSUE_STATE_LIMITS.idleDays * DAY_MS)) }, select, order }));
+    const empty = await this.rows.createQueryBuilder("i").where(`i.workflowId = :workflowId AND i.tries IS NULL AND i.triesFrom IS NULL AND i.state = '{}'`, { workflowId })
+      .andWhere("i.claimRunId IS NULL AND i.seenCommentAt IS NULL AND i.stageSeenAt IS NULL AND i.giveBackCode IS NULL")
+      .orderBy("i.updatedAt", "ASC").limit(1).getOne();
+    const old = empty ?? (await this.rows.findOne({ where: { workflowId, claimRunId: IsNull(), updatedAt: LessThan(new Date(this.now() - ISSUE_STATE_LIMITS.idleDays * DAY_MS)) }, select, order }));
     if (!old) {
       throw new IssueMemoryFailure("SUBJECT_STATE_FULL", `This workflow already remembers ${ISSUE_STATE_LIMITS.issues} issues and each was touched within a year. Forget some of them on the workflow's issues, then run the step again`);
     }
-    const removed = await this.rows.delete({ workflowId, subjectKey: old.subjectKey, revision: old.revision });
+    const removed = await this.rows.delete({ workflowId, subjectKey: old.subjectKey, revision: old.revision, claimRunId: IsNull() });
     if (!removed.affected) throw new IssueMemoryFailure("SUBJECT_STATE_BUSY", "The issue changed while making room. Try again");
   }
 }

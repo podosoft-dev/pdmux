@@ -104,7 +104,7 @@ export class QueueMemory {
     memory: readonly RunMemory[],
     private readonly rule: SkipRule,
     private readonly context: { workflowId: string; runId: string; ownKey: string | null; now: number; /** With `createdAfterEnabled`: when the workflow was switched on; null when it never was. */ createdAfter?: number | null },
-    private readonly stored = new Map<string, Pick<WorkflowIssueRecord, "tries" | "triesFrom">>(),
+    private readonly stored = new Map<string, Pick<WorkflowIssueRecord, "tries" | "triesFrom"> & Partial<Pick<WorkflowIssueRecord, "ownWriteAt">>>(),
   ) {
     this.add(memory);
   }
@@ -128,7 +128,7 @@ export class QueueMemory {
         if (!entry.counted && (rule.countStatuses as readonly string[]).includes(row.status)) entry.attempts += 1;
         const end = row.finishedAt?.getTime() ?? 0;
         entry.lastEnd = Math.max(entry.lastEnd, end);
-        entry.lastWrite = Math.max(entry.lastWrite, end, row.cleanupStatus === "none" ? 0 : row.updatedAt.getTime());
+        entry.lastWrite = Math.max(entry.lastWrite, end, prior?.ownWriteAt?.getTime() ?? 0, row.cleanupStatus === "none" ? 0 : row.updatedAt.getTime());
         if (row.cleanupStatus === "running") entry.cleaning = true;
       }
       if (own && row.subjectReset) entry.counted = true;
@@ -138,12 +138,13 @@ export class QueueMemory {
   /** Add only what has expired. A retained run that reset the counter ends the search. */
   finish(): void {
     if (!this.rule.remember) return;
-    for (const [key, { tries }] of this.stored) {
+    for (const [key, { tries, ownWriteAt }] of this.stored) {
       if (key === this.context.ownKey || !tries) continue;
       const entry = this.byKey.get(key) ?? { held: false, attempts: 0, counted: false, lastEnd: 0, lastWrite: 0, cleaning: false };
       if (!entry.counted) for (const status of this.rule.countStatuses) entry.attempts += tries[status];
       if (tries.lastEndAt) entry.lastEnd = Math.max(entry.lastEnd, Date.parse(tries.lastEndAt));
       if (tries.lastWriteAt) entry.lastWrite = Math.max(entry.lastWrite, Date.parse(tries.lastWriteAt));
+      if (ownWriteAt) entry.lastWrite = Math.max(entry.lastWrite, ownWriteAt.getTime());
       this.byKey.set(key, entry);
     }
   }

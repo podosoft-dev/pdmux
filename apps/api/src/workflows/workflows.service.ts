@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-named";
-import { And, In, Like, MoreThan, Not, type Repository } from "typeorm";
+import { And, In, IsNull, Like, MoreThan, Not, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
@@ -11,6 +11,8 @@ import { AppException } from "../common/app-exception";
 import { savedGraph } from "./saved-graph";
 import { assertTraceCaller, checkedSubjectState } from "./trace-input";
 import { checkIssueKey, IssueLedger, type Forgotten, type ForgetIssue, type IssueFilter, type IssuesPage } from "./issue-ledger";
+import { giveBackView, type GiveBackView } from "./issue-give-back";
+import { WorkflowIssueRecord } from "./workflow.entity";
 import { firstStartedAt, launchedAt, withoutTranscripts } from "./exec-attempts";
 import { pendingView, type PendingView } from "./exec-pending";
 import { ANSWERING_STEPS, answersCost, attemptCosts } from "./judge-attempts";
@@ -244,6 +246,7 @@ export interface ApprovalAnswerView {
 }
 
 export interface RunDetail extends RunView {
+  giveBack: GiveBackView | null;
   inputs: Record<string, string | number | boolean>;
   steps: StepView[];
   /** The run's own graph after expansion or an edit. Null means its version's. */
@@ -611,8 +614,11 @@ export class WorkflowsService {
   async remove(organizationId: string, id: string, actor: WorkflowActor): Promise<{ id: string; name: string }> {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
-    // A clean-up still running is open too: it may be acting on a host after its run ended.
+    // An open run can end and leave a pending return between these reads. Read the open runs first.
     const open = await this.repos.runs.findOne({ where: [{ workflowId: id, status: In([...OPEN_RUNS]) }, { workflowId: id, cleanupStatus: "running" }] });
+    if (await this.repos.runs.manager.getRepository(WorkflowIssueRecord).existsBy({ workflowId: id, giveBackDueAt: Not(IsNull()) })) {
+      throw new AppException("WORKFLOW_ISSUES_PENDING", "Wait for pending issue returns before deleting this workflow", 409);
+    }
     if (open) throw new AppException("WORKFLOW_RUNNING", "Cancel this workflow's open runs before deleting it", 409);
     await this.schedule({ ...workflow, enabled: false }, null);
     // The runs go with it, and with them what says where a dry run's files are.
@@ -922,6 +928,7 @@ export class WorkflowsService {
     const read = await this.readRun(run, steps);
     return {
       ...view,
+      giveBack: await giveBackView(this.repos.runs.manager, run),
       continuedFrom: view.continuedFrom ? { ...view.continuedFrom, createdAt: earlier?.createdAt.toISOString() ?? null } : null,
       inputs: read.inputs,
       steps: reader ? await this.withAnswers(organizationId, run, read.steps, reader) : read.steps,

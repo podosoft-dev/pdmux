@@ -410,7 +410,7 @@ function namesSubject(rest: readonly string[], names: readonly string[]): boolea
 }
 
 /** What a clean-up step reads as `{{ end.* }}`. After a hand-over `message` is what the hand-over step told the person. */
-export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId'] as const;
+export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId', 'giveBack'] as const;
 
 /**
  * The hand-over: a step that ends the run as `handed-over`, which is neither a success nor a

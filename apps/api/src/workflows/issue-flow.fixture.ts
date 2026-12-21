@@ -203,6 +203,8 @@ export class FakeJira {
 export interface IssueHarness {
   db: DataSource;
   engine: WorkflowEngine;
+  /** A worker starting with the same database, no in-memory state and the current authority. */
+  newEngine(overrides?: Partial<EngineDependencies>): WorkflowEngine;
   service: WorkflowsService;
   clock: { now: number };
   github: FakeGithub;
@@ -332,6 +334,7 @@ export async function issueHarness(options: { cloud?: boolean } = {}): Promise<I
   };
   const made: IssueHarness = {
     db, engine, service, clock, github, jira, notes,
+    newEngine: (overrides) => new WorkflowEngine({ ...deps, ...overrides }),
     async settle() {
       await drain();
       // A tracker's answer is written off the job; its wake is queued after it.
