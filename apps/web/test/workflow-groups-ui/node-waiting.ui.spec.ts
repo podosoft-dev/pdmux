@@ -5,7 +5,7 @@ import { clipped, shot } from "./looks";
 /** A command run again until it is ready, where a clean-up command runs, and what a trace is about: the boxes and their limits. */
 
 type Json = Record<string, unknown>;
-const catalogue = (lang: string) => JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as { workflows: { sheet: Record<string, string> & { pending: Record<string, string> }; trace: Record<string, string> } };
+const catalogue = (lang: string) => JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as { workflows: { nodeTypes: { "session.pick": { label: string } }; sheet: Record<string, string> & { pending: Record<string, string> }; trace: Record<string, string> } };
 const WORDS = { en: catalogue("en").workflows, ko: catalogue("ko").workflows } as const;
 const SIZES = [{ name: "1440", width: 1440, height: 900 }, { name: "768", width: 768, height: 1024 }, { name: "390", width: 390, height: 844 }, { name: "320", width: 320, height: 568 }] as const;
 const HOST = "11111111-1111-4111-8111-111111111111";
@@ -103,8 +103,9 @@ test("[TC-PDWEB-529] a clean-up command runs on a host or on a picked session's,
   };
   await expect(pick("session")).toContainText(sheet.cleanupSession!);
   await expect(pick("session").getByTestId("workflow-field-select")).toHaveText(sheet.unset!);
-  await choose("session", "pick-a-session");
-  await expect(pick("session").getByTestId("workflow-field-select")).toHaveText("pick-a-session");
+  const session = `${WORDS.en.nodeTypes["session.pick"].label} · ${sheet.anyHost}`;
+  await choose("session", session);
+  await expect(pick("session").getByTestId("workflow-field-select")).toHaveText(session);
   await expect(pick("hostId").getByTestId("workflow-field-select")).toHaveText(sheet.unset!);
   await choose("hostId", "build-agent-07.example.test");
   await expect(pick("hostId").getByTestId("workflow-field-select")).toHaveText("build-agent-07.example.test");

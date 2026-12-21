@@ -56,7 +56,7 @@ test("[TC-PDWEB-508][TC-PDWEB-505] the settings explain behind a hint, and keep 
 test("[TC-PDWEB-515] no group of the settings has more than three hints", async ({ page }) => {
   await open(page, "part=all-settings");
   const counts = await page.getByTestId("workflow-settings").locator("> section").evaluateAll((all) => all.map((one) => one.querySelectorAll("[data-testid=info-hint]").length));
-  expect(counts).toEqual([1, 1, 1, 1, 3, 3, 0]);
+  expect(counts).toEqual([1, 0, 0, 1, 1, 1, 3, 3, 0]);
 });
 
 test("[TC-PDWEB-512] a setting is read with what its hint explains and with what stays under it", async ({ page }) => {
