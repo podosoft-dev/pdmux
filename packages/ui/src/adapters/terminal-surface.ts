@@ -12,6 +12,7 @@ import type { HistoryColor, HistoryLine, HistorySpan } from '@pdmux/core';
 import type { TerminalPreferences } from '@pdmux/core';
 import { installFieldInput, type TerminalInputState } from './terminal-field-input.js';
 import { installFileLinks, type FileLinkOptions } from './terminal-file-links.js';
+import type { TerminalMouse } from './terminal-adapter.js';
 
 /**
  * What a pane can read back out of its terminal.
@@ -79,6 +80,11 @@ export interface TerminalSurface {
 	fitHeld?(rows: number): { cols: number; rows: number };
 	focus(): void;
 	onData(listener: (data: string, source?: 'wheel') => void): () => void;
+	/**
+	 * A mouse report for a program that asked for the mouse without SGR. xterm raises it apart from
+	 * `onData`, because its bytes are no text.
+	 */
+	onMouse?(listener: (report: TerminalMouse) => void): () => void;
 	/**
 	 * Send the character a phone's keyboard is still building (`terminal-field-input.ts`). A consumer
 	 * calls it before it sends anything of its own, and before it lets go of the session, so the
@@ -407,8 +413,15 @@ export function selectionCopier(term: SelectionSource, copy: (text: string) => v
 	};
 }
 
-/** A mouse report, in either encoding xterm sends as text. */
-const MOUSE_REPORT = /^\u001b\[(?:<|M)/;
+/** A mouse report xterm sends as text. The older encoding comes through `onBinary` (`parseMouseReport`). */
+const MOUSE_REPORT = /^\u001b\[</;
+
+/** Reads a report in the older encoding, one character per byte as xterm raises it; null for anything else. */
+export function parseMouseReport(data: string): TerminalMouse | null {
+	if (data.length !== 6 || !data.startsWith('\u001b[M')) return null;
+	const [button, x, y] = [3, 4, 5].map((index) => data.charCodeAt(index) - 32) as [number, number, number];
+	return button >= 0 && button <= 223 && x >= 1 && x <= 223 && y >= 1 && y <= 223 ? { button, x, y } : null;
+}
 
 function wheelLineDelta(event: WheelEvent, height: number, rows: number): number {
 	if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY;
@@ -1278,17 +1291,26 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		return false;
 	});
 
+	/** Sends what a person is still typing first, as typing and not as the wheel. */
+	const releaseTyping = (): void => {
+		const wheel = wheelInput;
+		wheelInput = false;
+		fieldInput.release();
+		wheelInput = wheel;
+	};
 	const sub = term.onData((data) => {
 		if (fieldInput.repeats(data)) return;
 		// A wheel or a tap the program asked to hear about is input too, and keeps its place in line.
 		// The terminal's own answers (a cursor report) are not: they end nothing a person is typing.
-		if (wheelInput || MOUSE_REPORT.test(data)) {
-			const wheel = wheelInput;
-			wheelInput = false;
-			fieldInput.release();
-			wheelInput = wheel;
-		}
+		if (wheelInput || MOUSE_REPORT.test(data)) releaseTyping();
 		emit(data);
+	});
+	const mouseListeners = new Set<(report: TerminalMouse) => void>();
+	const binary = term.onBinary((data) => {
+		const report = parseMouseReport(data);
+		if (!report) return;
+		releaseTyping();
+		for (const listener of mouseListeners) listener(report);
 	});
 	let removeFileLinks: (() => void) | null = null;
 
@@ -1420,6 +1442,10 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 			emitters.add(listener);
 			return () => emitters.delete(listener);
 		},
+		onMouse: (listener) => {
+			mouseListeners.add(listener);
+			return () => mouseListeners.delete(listener);
+		},
 		releaseInput: () => fieldInput.release(),
 		setInputState: (state) => fieldInput.setInput(state),
 		scrollPages: (delta) => spinWheel(delta < 0 ? -1 : 1, pageNotches()),
@@ -1474,6 +1500,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 			removeFileLinks = null;
 			gestureWatchers.clear();
 			sub.dispose();
+			binary.dispose();
 			selectionSub.dispose();
 			emitters.clear();
 			// The host OUTLIVES the surface — a pane is created once per slot and retargeting

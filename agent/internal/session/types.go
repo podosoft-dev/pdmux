@@ -137,7 +137,11 @@ type Request struct {
 	Data      string `json:"data,omitempty"`
 	X         int    `json:"x,omitempty"`
 	Y         int    `json:"y,omitempty"`
-	Follow    bool   `json:"follow,omitempty"`
+	// Button is, with X and Y from 1, a `mouse` action: one report in the older
+	// encoding, whose bytes Data cannot carry. ⚠ Only for an engine whose `ready`
+	// said Mouse: an older one answers with an error, which ends the pane.
+	Button int  `json:"button,omitempty"`
+	Follow bool `json:"follow,omitempty"`
 	// Restore marks an `ensure` made in place of a multiplexer session that is
 	// gone. A new session then starts in the directory recorded for a native
 	// session of the same name from an earlier boot, when there is one. Older
@@ -192,10 +196,13 @@ type SendGuard struct {
 const MaxSendBytes = 4096 - 2*len("\x1b[200~")
 
 type Reply struct {
-	Protocol int      `json:"protocol"`
-	Type     string   `json:"type"`
-	Error    string   `json:"error,omitempty"`
-	Version  string   `json:"version,omitempty"`
+	Protocol int    `json:"protocol"`
+	Type     string `json:"type"`
+	Error    string `json:"error,omitempty"`
+	Version  string `json:"version,omitempty"`
+	// Mouse in a `ready` says that this engine takes the `mouse` action. Engines
+	// outlive agent updates, so the agent asks the engine and not its own version.
+	Mouse    bool     `json:"mouse,omitempty"`
 	Info     *Info    `json:"info,omitempty"`
 	Sessions []Info   `json:"sessions,omitempty"`
 	Screen   *Screen  `json:"screen,omitempty"`

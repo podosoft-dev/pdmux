@@ -527,6 +527,15 @@
 			},
 			"type": "fsResolved"
 		},
+		"terminal-ready-mouse": {
+			"frame": {
+				"mouse": true,
+				"pid": 42,
+				"termId": "c:t",
+				"type": "ready"
+			},
+			"type": "terminal"
+		},
 		"terminal-size": {
 			"frame": {
 				"cols": 132,

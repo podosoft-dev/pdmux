@@ -70,6 +70,8 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     @ObservationIgnored var clipboard = TerminalClipboard()
     // Outlives `ssh`: the last copy of a host can arrive after its connection ended.
     @ObservationIgnored private var isDirect = false
+    /// Whether the server takes `mouse` frames for this terminal, by its last `ready`.
+    @ObservationIgnored private var takesMouse = false
     @ObservationIgnored private let network: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -328,6 +330,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
             if let value = frame.sessionId { target?.sessionId = value }
             if let value = frame.tmuxId { target?.tmuxId = value }
             if frame.backend == "native" { target?.kind = .native }
+            takesMouse = frame.mouse == true
             status = frame.restored?.reason == "reboot" ? .restored : .ready
         case "screen":
             if let incoming = frame.sequence, incoming > (sequence ?? -1), let data = frame.data {
@@ -400,6 +403,15 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         if let ssh {
             ssh.send(data)
             return
+        }
+        // A mouse report in the older encoding is no text from column 96 on, so it goes as three numbers.
+        // To a server that does not take them it stays what it was: lost where its bytes are no text.
+        if takesMouse, data.count == 6, data.starts(with: [0x1b, 0x5b, 0x4d]) {
+            let report = data.suffix(3).map { Int($0) - 32 }
+            if report[0] >= 0, report[1] > 0, report[2] > 0 {
+                send(type: "mouse", fields: ["button": report[0], "x": report[1], "y": report[2]])
+                return
+            }
         }
         guard let text = String(bytes: data, encoding: .utf8) else { return }
         #if DEBUG
@@ -538,6 +550,7 @@ private struct TerminalFrame: Decodable {
     let data: String?
     let text: String?
     let sequence: Int?
+    let mouse: Bool?
 }
 
 struct TerminalSurface: UIViewRepresentable {

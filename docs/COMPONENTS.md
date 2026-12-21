@@ -627,6 +627,7 @@ interface TerminalAdapter {
 }
 interface TerminalConnection {
   send(data: string): void;
+  mouse?(report: { button: number; x: number; y: number }): void;   // a mouse report that is no text; absent = dropped
   resize(cols: number, rows: number): void;
   onData(cb: (data: string) => void): () => void;   // the return value unsubscribes
   onExit(cb: (code: number | null) => void): () => void;

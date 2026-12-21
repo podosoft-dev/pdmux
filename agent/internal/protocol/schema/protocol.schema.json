@@ -5505,6 +5505,43 @@
         {
           "additionalProperties": true,
           "properties": {
+            "button": {
+              "maximum": 223,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "termId": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "mouse",
+              "type": "string"
+            },
+            "x": {
+              "maximum": 223,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "y": {
+              "maximum": 223,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "type",
+            "termId",
+            "button",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
             "cols": {
               "exclusiveMinimum": 0,
               "maximum": 1000,
@@ -5568,6 +5605,9 @@
                 "tmux"
               ],
               "type": "string"
+            },
+            "mouse": {
+              "type": "boolean"
             },
             "pid": {
               "anyOf": [

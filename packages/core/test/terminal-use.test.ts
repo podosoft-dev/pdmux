@@ -4,7 +4,7 @@
  * (`agent/internal/session`, `TestTypingLeavesTerminalAnswersOut` and `TestClipboardRecipient`).
  */
 import { describe, expect, it } from 'vitest';
-import { isTerminalUse } from '../src/terminal-use.js';
+import { isMouseUse, isTerminalUse } from '../src/terminal-use.js';
 
 describe('[TC-PDWEB-486] what counts as using a terminal', () => {
 	it.each([
@@ -44,5 +44,12 @@ describe('[TC-PDWEB-486] what counts as using a terminal', () => {
 		'\u001b[200~\u001b[?1;2c\u001b[201~', '\u001b[200~\u001b[<35;5;5M\u001b[201~', '\u001b[?1;2cx',
 	])('a key or a paste: %j', (data) => {
 		expect(isTerminalUse(data)).toBe(true);
+	});
+});
+
+describe('[TC-PDTERM-280] a mouse report that travels as numbers', () => {
+	it('[TC-PDTERM-280] counts as the same report does as text', () => {
+		for (let button = 0; button <= 95; button += 1) expect(isMouseUse(button), `button ${button}`).toBe(isTerminalUse(`\u001b[<${button};5;5M`));
+		expect([0, 3, 32, 64, 35].map(isMouseUse)).toEqual([true, true, true, false, false]);
 	});
 });

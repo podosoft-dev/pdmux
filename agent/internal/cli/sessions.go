@@ -212,13 +212,10 @@ func attachSession(ctx context.Context, client *session.Client, action, name str
 	control := ""
 	x, y := 0, 0
 	flush := func() {
-		end := len(control)
-		for end > 0 && !utf8.ValidString(control[:end]) && end > len(control)-4 {
-			end--
-		}
-		if end > 0 {
-			_ = attachment.Send(session.Request{Action: "input", Data: control[:end]})
-			control = control[end:]
+		var requests []session.Request
+		requests, control = typedRequests(control, attachment.Mouse)
+		for _, request := range requests {
+			_ = attachment.Send(request)
 		}
 	}
 	for {
@@ -323,6 +320,56 @@ func attachSession(ctx context.Context, client *session.Client, action, name str
 			}
 		}
 	}
+}
+
+// mouseReport starts a mouse report in the older encoding; its button, column and row
+// follow, one byte each.
+const mouseReport = "\x1b[M"
+
+// typedRequests is what the session engine is asked for the bytes read from the
+// terminal, and the bytes that wait for the rest of a character or a report.
+//
+// ⚠ AN INPUT FRAME CARRIES TEXT. From column 96 on, a report in the older encoding has
+// a byte that is no text, and JSON would put U+FFFD in its place: it goes as a `mouse`
+// action, and not at all to an engine that has none (mouse is false).
+func typedRequests(data string, mouse bool) (requests []session.Request, rest string) {
+	input := func(text string) {
+		if text != "" {
+			requests = append(requests, session.Request{Action: "input", Data: text})
+		}
+	}
+	start := 0
+	for from := 0; ; {
+		at := strings.Index(data[from:], mouseReport)
+		if at < 0 {
+			break
+		}
+		at += from
+		end := at + len(mouseReport) + 3
+		if end > len(data) {
+			input(data[start:at])
+			return requests, data[at:]
+		}
+		from = end
+		values := data[end-3 : end]
+		if values[0] < utf8.RuneSelf && values[1] < utf8.RuneSelf && values[2] < utf8.RuneSelf {
+			continue
+		}
+		input(data[start:at])
+		start = end
+		button, x, y := int(values[0])-32, int(values[1])-32, int(values[2])-32
+		if mouse && session.ValidMouse(button, x, y) {
+			requests = append(requests, session.Request{Action: "mouse", Button: button, X: x, Y: y})
+		}
+	}
+	end := len(data)
+	for end > start && !utf8.ValidString(data[start:end]) && end > len(data)-utf8.UTFMax {
+		end--
+	}
+	if end > start {
+		input(data[start:end])
+	}
+	return requests, data[end:]
 }
 
 // nativeShell starts a native session's shell. The session's UUID reaches the

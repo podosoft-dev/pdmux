@@ -131,6 +131,7 @@ var unionBranches = map[string]map[string]string{
 	},
 	"terminalClientFrame": {
 		"viewport":        "TerminalViewport",
+		"mouse":           "TerminalMouse",
 		"session-control": "TerminalSessionControl",
 		"open":            "TerminalOpen",
 		"input":           "TerminalInput",

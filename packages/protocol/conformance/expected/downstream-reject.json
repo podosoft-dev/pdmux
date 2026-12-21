@@ -20,6 +20,8 @@
 		"terminal-native-negative-viewport": "frame.x: Too small: expected number to be >=0",
 		"fs-resolve-nine-paths": "paths: Too big: expected array to have <=8 items",
 		"fs-resolve-no-session": "session: Too small: expected string to have >=1 characters",
+		"terminal-mouse-past-the-encoding": "frame.x: Too big: expected number to be <=223",
+		"terminal-mouse-column-zero": "frame.x: Too small: expected number to be >=1",
 		"terminal-resize-take-not-boolean": "frame.take: Invalid input: expected boolean, received string",
 		"local-result-without-code": "result.code: Invalid input: expected string, received undefined",
 		"local-result-grant-without-held": "result.grantCheck.held: Invalid input: expected boolean, received undefined",

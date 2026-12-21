@@ -275,6 +275,30 @@ describe("a view share reads only", () => {
     expect(socket.closed).toBeNull();
   });
 
+  it("[TC-PDTERM-280] a mouse report sent as numbers passes the check a click sent as text passes, and no other", async () => {
+    const report = { type: "mouse", termId: "a", button: 0, x: 223, y: 5 };
+    for (const [level, reaches] of [["view", ["open"]], ["operate", ["open", "mouse"]]] as const) {
+      const { agent, connect } = setUp({ shares: [hostShare(level)] });
+      const { socket, send } = await connect();
+      await send(attach("a", S1));
+      await send(report);
+      await send({ ...report, x: 224 });
+      expect(agent.terminal().map((frame) => frame.type)).toEqual([...reaches]);
+      if (level === "operate") expect(agent.terminal()[1]).toMatchObject({ button: 0, x: 223, y: 5 });
+      expect(socket.closed).toBeNull();
+    }
+  });
+
+  it("[TC-PDTERM-282] the browser is told that a pane takes mouse reports only where the agent says so", async () => {
+    const { relay, connect } = setUp({ shares: [hostShare("operate")] });
+    const { socket, send } = await connect();
+    await send(attach("a", S1));
+    const connectionId = (relay as unknown as { connections: Map<string, unknown> }).connections.keys().next().value as string;
+    relay.handleAgentFrame(HOST, { type: "ready", termId: `${connectionId}:a`, pid: 1, backend: "native", sessionId: S1 });
+    relay.handleAgentFrame(HOST, { type: "ready", termId: `${connectionId}:a`, pid: 1, backend: "native", sessionId: S1, mouse: true });
+    expect(socket.frames.filter((frame) => frame.type === "ready").map((frame) => frame.mouse)).toEqual([undefined, true]);
+  });
+
   it("[TC-PDTEAM-091] the agent opens it passive whatever the browser says", async () => {
     const { agent, connect } = setUp({ shares: [hostShare("view")] });
     const { send } = await connect();

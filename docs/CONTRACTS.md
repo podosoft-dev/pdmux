@@ -261,6 +261,7 @@ Previously it counted as "reporting" merely because a row had been drawn, and pa
 ```
 open(termId, target{kind,session,cols,rows}) → ready(pid) | error
 input(termId, data) / resize(termId, cols, rows) / close(termId)
+mouse(termId, button, x, y)                     only after ready(mouse: true)
                                    ← output(termId, data) … exit(code)
 ```
 
@@ -302,6 +303,22 @@ reused id after a restart from the saved session. A session reopened after a res
 answers `ready.restored: { reason: "reboot" }` (optional; older agents never send it and
 older servers strip it). `hello.bootId` (optional) is the host's boot identity.
 See [Native sessions](NATIVE-SESSIONS.md) for lifecycle, limits and the local CLI.
+
+`mouse(termId, button, x, y)` is one mouse report in the older encoding (`ESC [ M` and three
+bytes), for a program that asked for the mouse without SGR (mode 1006). `button` is 0 to 223,
+`x` and `y` are 1 to 223, counted in the viewer's terminal; the program reads each as one byte,
+32 above the value. From column 96 on such a byte is no text, so `input` cannot carry the report.
+
+- **Only for a pane whose `ready` said `mouse: true`.** The agent says so for a plain shell, and
+  for a native session whose engine takes the report: an engine outlives agent updates, so it may
+  be older than the agent that speaks for it. A pane of tmux never says it, because tmux asks its
+  viewer for SGR and writes the older encoding for its programs itself.
+- It passes every check the same report passes as `input`: a view-only pane sends none, and a
+  program that does not ask for the mouse gets none. It is never typing, it does not take the
+  size, and a button somebody presses counts as use of the pane.
+- A sender that was not told drops a report that is no text, and the connection stays. An older
+  agent drops the frame itself, an older server answers it with an `error` that names no pane,
+  and an older browser or app does not know the flag.
 
 ---
 

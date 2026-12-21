@@ -374,6 +374,21 @@
 			}
 		},
 		{
+			"id": "terminal-ready-mouse",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A pane says that it takes mouse frames; a browser sends none without it.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "ready",
+					"termId": "c:t",
+					"pid": 42,
+					"mouse": true
+				}
+			}
+		},
+		{
 			"id": "terminal-size",
 			"direction": "upstream",
 			"expect": "accept",

@@ -738,6 +738,7 @@
 			// soft keyboard's characters do not arrive as `keydown` on iOS — they only reach
 			// this callback. A latch that waited for a key event would never fire on a phone.
 			cleanups.push(created.onData((data, source) => { if (refuseInput()) return; opened.send(spendCtrl(data), source); }));
+			if (created.onMouse) cleanups.push(created.onMouse((report) => { if (!refuseInput()) opened.mouse?.(report); }));
 			// A real change of the box (the container, the font) states this pane's new size. It sizes
 			// the session only when this pane owns it.
 			const refit = (): void => {

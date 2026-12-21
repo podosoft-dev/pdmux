@@ -209,6 +209,38 @@
 			}
 		},
 		{
+			"id": "terminal-mouse-past-the-encoding",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "Column 224 plus 32 is no byte: the report cannot say it.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "mouse",
+					"termId": "native",
+					"button": 0,
+					"x": 224,
+					"y": 5
+				}
+			}
+		},
+		{
+			"id": "terminal-mouse-column-zero",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "Columns count from 1.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "mouse",
+					"termId": "native",
+					"button": 0,
+					"x": 0,
+					"y": 5
+				}
+			}
+		},
+		{
 			"id": "terminal-resize-take-not-boolean",
 			"direction": "downstream",
 			"expect": "reject",
