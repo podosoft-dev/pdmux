@@ -203,6 +203,8 @@
   let skipChosen = $state<number | null>(null);
   let skipRefused = $state<string | null>(null);
   let retryOpen = $state(false);
+  /** Kept above the buttons of the retry or skip sheet until the next attempt. */
+  let recoveryRefused = $state.raw<(ReturnType<typeof workflowErrorWords> & { runId: string | null }) | null>(null);
   /**
    * What a person typed into the run's sessions, as the open retry, skip or continue dialog says it. ⚠ The request
    * names this, not what a later read brought: the person answers for what they read.
@@ -369,7 +371,6 @@
     if (what === "retry") void askAgain(() => (retryOpen = true));
     else if (what === "skip") void askAgain(() => {
       askSkipWays();
-      skipRefused = null;
       skipOpen = true;
     });
     else if (what === "continue") void askContinue();
@@ -414,9 +415,10 @@
    * One change a person asked for. A refusal because the run moved on says so and reads
    * the run again, so the next try names the revision that is there now.
    */
-  async function change(action: () => Promise<unknown>, done: string, sent?: unknown, inDialog?: (cause: unknown) => Promise<boolean>): Promise<boolean> {
+  async function change(action: () => Promise<unknown>, done: string, sent?: unknown, recovery?: "retry" | "skip"): Promise<boolean> {
     if (busy) return false;
     busy = true;
+    if (recovery) clearRecoveryFailure();
     try {
       await action();
       toast.success(done);
@@ -430,11 +432,18 @@
         typedAgain = true;
         return false;
       }
-      if (inDialog && (await inDialog(cause))) return false;
+      if (recovery === "skip" && aboutTheWay(errorCode(cause))) {
+        // The graph may have changed since the dialog opened: ask again over the ways there are now.
+        await reload();
+        askSkipWays();
+        skipRefused = workflowError(cause, copy);
+        return false;
+      }
       // `sent` is the step the person typed: a refusal inside it names the step by its title and keeps the path as the muted line.
       const words = workflowErrorWords(cause, copy, "", sent);
       const blocking = runInTheWay(cause);
-      toast.error(words.text, {
+      if (recovery) recoveryRefused = { ...words, runId: blocking };
+      else toast.error(words.text, {
         ...(words.detail ? { description: words.detail } : {}),
         ...(blocking ? { action: { label: copy.runView.continueHeldRun, onClick: () => void goto(`/workflows/runs/${blocking}`) } } : {}),
       });
@@ -443,6 +452,12 @@
     } finally {
       busy = false;
     }
+  }
+
+  function clearRecoveryFailure(): void {
+    typedAgain = false;
+    skipRefused = null;
+    recoveryRefused = null;
   }
 
   /**
@@ -458,7 +473,7 @@
     }
     if (!focusRecoverable) return;
     typedSince = run.typedSinceEnd ?? [];
-    typedAgain = false;
+    clearRecoveryFailure();
     open();
   }
 
@@ -471,16 +486,8 @@
   async function skip(): Promise<boolean> {
     const step = focusRecoverable;
     if (!step) return false;
-    skipRefused = null;
     const branch = skipChosen === null ? null : (skipWaysAsked?.ways[skipChosen]?.branch ?? null);
-    return change(() => workflowsApi.skipStep(run.id, step.id, run.revision, branch, typedSince), copy.runView.skipped, undefined, async (cause) => {
-      if (!aboutTheWay(errorCode(cause))) return false;
-      // The graph may have changed since the dialog opened: it asks again over the ways there are now.
-      await reload();
-      askSkipWays();
-      skipRefused = workflowError(cause, copy);
-      return true;
-    });
+    return change(() => workflowsApi.skipStep(run.id, step.id, run.revision, branch, typedSince), copy.runView.skipped, undefined, "skip");
   }
 
   /** The typing that matters to a continue from the step in focus: a session picked again is chosen anew. */
@@ -538,7 +545,7 @@
     let outcome = "retried" as "retried" | "continued";
     const ok = await change(async () => {
       outcome = (await workflowsApi.retryStep(run.id, step.id, run.revision, typedSince)).outcome;
-    }, copy.runView.retried);
+    }, copy.runView.retried, undefined, "retry");
     if (ok && outcome === "continued") toast.success(copy.runView.continued);
     return ok;
   }
@@ -920,7 +927,7 @@
   roomy
   cannot={skipWaysAsked?.blocked ?? false}
   blocked={skipWaysAsked !== null && skipWaysAsked.required && skipChosen === null}
-  failure={typedAgain || skipRefused ? skipFailure : undefined}
+  failure={typedAgain || skipRefused || recoveryRefused ? recoveryFailure : undefined}
   onConfirm={skip}
 />
 
@@ -930,7 +937,21 @@
     {#if skipAsks && skipWaysAsked}<RunSkipWays question={skipWaysAsked} bind:chosen={skipChosen} />{/if}
   </div>
 {/snippet}
-{#snippet skipFailure()}{skipRefused ?? copy.runView.typedSinceEnd.again}{/snippet}
+{#snippet recoveryFailure()}
+  {#if recoveryRefused}
+    <p>{recoveryRefused.text}</p>
+    {#if recoveryRefused.detail}<p class="text-muted-foreground text-xs">{recoveryRefused.detail}</p>{/if}
+    {#if recoveryRefused.runId}
+      <a
+        class="inline-flex items-center font-medium underline underline-offset-4 pointer-coarse:min-h-11"
+        href={`/workflows/runs/${encodeURIComponent(recoveryRefused.runId)}`}
+        onclick={() => { retryOpen = false; skipOpen = false; }}
+      >{copy.runView.continueHeldRun}</a>
+    {/if}
+  {:else}
+    {skipRefused ?? copy.runView.typedSinceEnd.again}
+  {/if}
+{/snippet}
 
 <ConfirmDialog
   bind:open={continueOpen}
@@ -952,7 +973,6 @@
 {/snippet}
 
 {#snippet typedDetails()}<RunTypedSince typed={typedSince} />{/snippet}
-{#snippet typedFailure()}{copy.runView.typedSinceEnd.again}{/snippet}
 
 {#snippet continueDetails()}
   {#if typedSince.length > 0}<div class="mb-3">{@render typedDetails()}</div>{/if}
@@ -983,7 +1003,7 @@
   testId="workflow-step-retry-confirm"
   details={typedSince.length > 0 ? typedDetails : undefined}
   roomy
-  failure={typedAgain ? typedFailure : undefined}
+  failure={typedAgain || recoveryRefused ? recoveryFailure : undefined}
   onConfirm={retry}
 />
 
