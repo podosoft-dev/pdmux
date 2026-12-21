@@ -627,7 +627,7 @@ export class WorkflowIssueRecord {
   @Column({ type: "timestamptz", nullable: true })
   seenCommentAt!: Date | null;
 
-  @Column({ type: "varchar", length: 100, nullable: true })
+  @Column({ type: "varchar", length: 100, nullable: true, transformer: WELL_FORMED_TEXT })
   seenCommentId!: string | null;
 
   /** Null until a run about the issue was removed for its age. */

@@ -68,6 +68,12 @@ const EXCEPTIONS: Record<string, string> = {
 
 /** Every varchar (and string-typed) column that has no cleaning transformer, by the reason it needs none. A new one is not here, so the guard fails until somebody answers the question. */
 const VARCHAR_SAFE: Record<string, string[]> = {
+  "stage IDs validated by ISSUE_STAGE_ID on the workflow definition": [
+    "WorkflowIssueRecord.stage", "WorkflowIssueMove.fromStage", "WorkflowIssueMove.toStage",
+  ],
+  "a move outcome, kind or error code assigned by the issue engine": [
+    "WorkflowIssueMove.kind", "WorkflowIssueMove.status", "WorkflowIssueMove.code", "WorkflowIssueRecord.giveBackCode",
+  ],
   "an id the session or the server made": [
     "Host.organizationId", "AgentEnrollment.createdByUserId", "SessionAutomation.organizationId",
     "SessionAutomation.enabledById", "SessionAutomationChoice.organizationId", "SessionAutomationChoice.decidedById", "AutomationSlot.organizationId", "AutomationSlot.ownerId",
@@ -77,7 +83,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "DesktopLink.userId", "DesktopLink.deviceId", "DesktopLinkBlock.scopeId",
     "DesktopLinkBlock.userId", "DesktopConnection.userId", "Workflow.organizationId",
     "Workflow.ownerId", "WorkflowVersion.allowBypassSetById", "WorkflowVersion.createdById",
-    "WorkflowRun.organizationId", "WorkflowIssueRecord.organizationId", "WorkflowRun.ownerId", "WorkflowRun.deliveryId",
+    "WorkflowRun.organizationId", "WorkflowIssueRecord.organizationId", "WorkflowIssueMove.organizationId", "WorkflowRun.ownerId", "WorkflowRun.deliveryId",
     "WorkflowRun.startedById", "WorkflowRun.startedViaKeyId", "WorkflowRun.continuedFromNodeId", "WorkflowRun.onlyNodeId",
     "WorkflowStep.organizationId", "WorkflowStep.nodeId", "WorkClaim.organizationId",
     "AiProgram.organizationId", "AiProgram.programId", "UserHostPref.userId",
@@ -193,6 +199,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
 
 /** Varchar columns fed from outside (a host, a provider, a chat): each must carry the transformer. */
 const FED_VARCHARS = [
+  "WorkflowIssueRecord.seenCommentId", "WorkflowIssueMove.assigneeBefore", "WorkflowIssueMove.assigneeAfter", "WorkflowIssueMove.subjectKey",
   "HostVm.externalId", "HostVm.name", "HostVm.operationTask", "HostConnector.externalId", "HostConnector.name", "VmProvider.lastErrorCode",
   "SessionDispatch.folderTrustFolder", "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "WorkflowIssueRecord.subjectKey", "WorkflowIssueRecord.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",
 ];

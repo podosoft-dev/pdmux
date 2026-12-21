@@ -2025,6 +2025,14 @@ run list and the run's page show it, with a link to the tracker, and the runs ab
 listed with `GET /workflows/runs?subject=<key>` or the MCP tool `workflow_runs_list`. That list
 leaves dry runs out unless `includeDry=true` (`includeDry` on the tool) asks for them.
 
+**Count work from a different workflow.** Set `"peek": true, "count": true` on `issue.find`
+and filter by stage and, if needed, assignee. `count` is the number of matches. `claimedCount`
+is the subset currently held by a workflow in the same organization. A person moving an issue
+to the same stage does not claim it. The run takes no subject. Searches inspect up to 90
+GitHub candidates or 500 Jira candidates. Check `countMore` before acting on a zero count.
+Another workflow can still start between the count and your next step. Use a lock group
+(§5.8) when the next step must be exclusive.
+
 **Pick up replies before new work.** Set `reopen` on the same `issue.find` that picks up new
 issues. For example, with `waiting` and `review` defined in `issues.stages`, a scheduled workflow
 can use this configuration.

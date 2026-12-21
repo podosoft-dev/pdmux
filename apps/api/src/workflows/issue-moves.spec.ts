@@ -55,6 +55,22 @@ it("[TC-PDAUTO-677] a bounded count reports the rest as unknown", async () => {
   expect(await h.output(id, "find")).toMatchObject({ count: 90, countMore: true });
 });
 
+it("[TC-PDAUTO-707] another workflow counts claims separately from unassigned issues in the same stage", async () => {
+  const h = await issueHarness();
+  h.github.add(1, h.clock.now, { labels: ["in progress"] });
+  h.github.add(2, h.clock.now, { labels: ["in progress"] });
+  const take = await flow(h, [move({ issue: key, from: ["work"], giveBack: true }),
+    { id: "hold", type: "approval", config: { title: "Ready?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] } }]);
+  const taking = await h.start(take);
+  expect((await h.step(taking, "hold"))?.status).toBe("waiting");
+  const look = await flow(h, [find({ stage: ["work"], assignee: "@none", peek: true, count: true })]);
+  const watching = await h.start(look);
+  expect(await h.output(watching, "find")).toMatchObject({ count: 2, claimedCount: 1, countMore: false });
+  expect((await h.run(watching)).subjectKey).toBeNull();
+  await h.answer(taking, "yes");
+  expect(await h.output(await h.start(look), "find")).toMatchObject({ count: 2, claimedCount: 0 });
+});
+
 it("[TC-PDAUTO-665] a claim outlives an ended run until cleanup lets it go", async () => {
   const h = await issueHarness();
   h.github.add(1, h.clock.now - 100);
@@ -89,6 +105,29 @@ it("[TC-PDAUTO-666] after a stop between the write and its receipt, read the tra
   expect(await h.db.getRepository(WorkflowIssueMove).findOneBy({ id })).toMatchObject({ status: "done" });
   expect(await h.db.getRepository(WorkflowIssueRecord).findOneBy({ workflowId, subjectKey: key })).toMatchObject({ stage: "work", claimRunId: null });
   expect(h.github.sent.every((r) => r.method === "GET")).toBe(true);
+});
+
+it("[TC-PDAUTO-666] a lost read after a write leaves a receipt to reconcile and never replays the move", async () => {
+  const h = await issueHarness();
+  const issue = h.github.add(1, h.clock.now);
+  const answer = h.github.answer.bind(h.github);
+  let offline = false;
+  h.github.answer = (request) => {
+    if (request.method === "POST" && request.path.endsWith("/labels")) {
+      issue.labels = ["in progress"];
+      offline = true;
+      return { status: 200, json: issue.labels.map((name) => ({ name })) };
+    }
+    if (offline) return { status: 503, json: {} };
+    return answer(request);
+  };
+  const id = await h.start(await flow(h, [move({ issue: key })]));
+  expect((await h.step(id, "move"))?.code).toBe("ISSUE_UNCONFIRMED");
+  offline = false;
+  h.clock.now += 600_000;
+  await h.engine.sweep();
+  expect(await h.db.getRepository(WorkflowIssueMove).findBy({ runId: id })).toMatchObject([{ status: "done" }]);
+  expect(h.github.sent.filter((r) => r.method !== "GET")).toHaveLength(1);
 });
 
 it("[TC-PDAUTO-663] moving a run's subject records the before and after and a second move is a no-op", async () => {

@@ -2095,6 +2095,8 @@
       "SKIP_BRANCH_REQUIRED": "The step was not skipped. Choose the way the run goes on.",
       "SKIP_BRANCH_INVALID": "No line leaves the step for the way you chose. Choose another one.",
       "SKIP_DECIDES_APPROVAL": "Skipping cannot answer an approval for a person. Try the step again, then answer it.",
+      "ISSUE_GIVEN_BACK": "This run returned its issue. Continue from a step to take it again.",
+      "WORKFLOW_ISSUES_PENDING": "Wait for the workflow to finish returning its issues before deleting it.",
       "ISSUE_CLAIM_OPEN": "A run holds this issue now. Forget it once that run has ended.",
       "SUBJECT_STATE_BUSY": "The issue kept changing. Try again.",
       "ISSUE_MEMORY_NOT_FOUND": "Nothing is remembered about this issue any more."
@@ -3619,6 +3621,7 @@
         "STAGE_UNREACHABLE": "Choose a stage the tracker can reach from the current status.",
         "STAGE_NOT_IN_PROJECT": "Add the issue to the GitHub project before moving it.",
         "ISSUE_ELSEWHERE": "The issue is no longer available to move. Check its stage and assignee.",
+        "ISSUE_KEPT": "The run ended without returning the issue to its previous stage.",
         "ISSUE_TRANSITION_REFUSED": "The tracker refused the move. Check permissions and required fields.",
         "ISSUE_READ_TIMEOUT": "The tracker did not answer in time. Nothing was changed, and the step can be tried again.",
         "ISSUE_STEP_TIME_UP": "The step ran out of time before the next call to the tracker. Nothing more was sent.",

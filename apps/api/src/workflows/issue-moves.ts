@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { giveBackOn, type IssueStage } from "@pdmux/core";
-import { IsNull, LessThan, Not, type EntityManager } from "typeorm";
+import { In, IsNull, LessThan, Not, type EntityManager } from "typeorm";
 import { TrackerFailure, type IssueStageSnapshot, type IssueTrackerClient } from "../issue-trackers";
 import { WorkflowIssueMove, type IssueClaim } from "./issue-move.entity";
 import { subjectLockKey } from "./issue-queue";
@@ -47,6 +47,14 @@ export class IssueMoves {
 
   async held(key: string): Promise<boolean> {
     return this.db.existsBy(WorkflowIssueRecord, { organizationId: this.run.organizationId, subjectKey: key, claimRunId: Not(this.run.id) });
+  }
+
+  /** A transient reservation while sending a normal move is not a claim for work. */
+  async claimedCount(keys: string[]): Promise<number> {
+    if (keys.length === 0) return 0;
+    return this.db.countBy(WorkflowIssueRecord, {
+      organizationId: this.run.organizationId, subjectKey: In(keys), claimRunId: Not(IsNull()), claim: Not(IsNull()),
+    });
   }
 
   private async record(manager: EntityManager, key: string, snapshot: Snapshot): Promise<WorkflowIssueRecord> {
@@ -181,7 +189,10 @@ export class IssueMoves {
       if (code === "ISSUE_ELSEWHERE" && observed) return elsewhere(observed.stage !== source.id ? "stage" : "assignee", observed);
       throw new TrackerFailure(code, error instanceof TrackerFailure ? error.message : "The issue change was not confirmed", "never");
     }
-    const after = unchanged ? before : await this.read(key);
+    // Once the tracker accepted the write, only the receipt can be retried. The sweep reads it later.
+    const after = unchanged ? before : await this.read(key).catch(() => {
+      throw new TrackerFailure("ISSUE_UNCONFIRMED", "The tracker accepted the change but its new state could not be read", "never");
+    });
     if (!(await this.confirm(move, after, null, input.cleanup))) return elsewhere(after.stage !== to ? "stage" : "assignee", after);
     return answer(after, posted);
   }

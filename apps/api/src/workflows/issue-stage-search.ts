@@ -44,11 +44,17 @@ export class StageSearch {
 
   async count(query: IssueQuery, commented: Pick<CommentedIssues, "passOver" | "stopped"> | null, limit: number) {
     const search = this.wrap().candidates(query, { limit, passOver: (issue) => commented?.passOver(issue) ?? false });
-    let count = 0;
-    for await (const _issue of search.issues) {
-      if (++count > limit) return { count: limit, countMore: true, found: true };
+    const keys: string[] = [];
+    let more = false;
+    for await (const issue of search.issues) {
+      if (keys.length === limit) {
+        more = true;
+        break;
+      }
+      keys.push(issue.key);
     }
-    return { found: count > 0, count, countMore: search.bounded() || !!commented?.stopped };
+    const claimedCount = await this.moves.claimedCount(keys);
+    return { found: keys.length > 0, count: keys.length, claimedCount, countMore: more || search.bounded() || !!commented?.stopped };
   }
 
   async show(output: Record<string, unknown>): Promise<Record<string, unknown>> {
