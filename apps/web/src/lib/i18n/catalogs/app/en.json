@@ -3894,6 +3894,7 @@
         "busy": "{host} is too busy to start Claude now. It starts when there is room; if that takes longer than {limit}, this step fails.",
         "busyNoLimit": "{host} is too busy to start Claude now. It starts when there is room.",
         "place": "A host runs at most two such jobs at a time. This step starts when one of them has ended.",
+        "unsent": "{host} did not have this job yet when the pause began. Claude starts when the run goes on.",
         "sent": "Sent to {host}. It has not yet said that Claude started.",
         "working": "Claude has been working on {host} for {passed}, of at most {limit}.",
         "workingPlain": "Claude is working on {host}.",

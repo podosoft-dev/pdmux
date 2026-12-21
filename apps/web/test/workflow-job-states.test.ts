@@ -7,6 +7,7 @@ import { render } from "svelte/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
+import { agentRunDoing } from "../src/lib/workflows/agent-run-view";
 import RunNow from "../src/lib/workflows/components/run-now.svelte";
 import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
 import RunTimeline from "../src/lib/workflows/components/run-timeline.svelte";
@@ -143,6 +144,31 @@ describe("a command that runs as a job of its host, as the server writes its ste
     expect(step.code).toBe("JOB_STOP_UNCONFIRMED");
     expect(one("workflow-step-agent-run")).toBe(say(runView.agentRun.gone, { time: formatFlowDateTime(step.output!.goneAt as string, locale) }));
     expect(one("workflow-step-command-job")).toBeNull();
+  });
+
+  it.each(languages)("[TC-PDAUTO-384] a pause let go of Claude's job before its host had it: no job is waited for, and the mark is not shown (%s)", (locale, { workflows: { runView } }) => {
+    // As the engine leaves the step (`AgentRunJobs.stand`): no job but the mark, and it still waits for one.
+    const { step, one, text, above } = drawn("let go of, claude", locale);
+    expect([step.status, step.waitingFor, step.output]).toEqual(["waiting", "job", { unsent: true }]);
+    expect([agentRunDoing(step), jobDoing(step), stepShownStatus(step.status, step.nodeType, null, step)]).toEqual(["unsent", null, "waiting"]);
+    expect(one("workflow-step-agent-run")).toBe(say(runView.agentRun.unsent));
+    expect(one("workflow-step-waiting")).toBeNull();
+    expect(text).not.toContain("unsent");
+    expect(above).not.toContain(runView.waitingFor.job);
+    // The run goes on and its host is away: that is what it waits for then, with the mark still on it.
+    const away = drawn("let go of and away, claude", locale);
+    expect(away.step.output).toMatchObject({ unsent: true, heldFor: "offline" });
+    expect(agentRunDoing(away.step)).toBe("offline");
+    expect(away.one("workflow-step-agent-run")).toContain(say(runView.agentRun.offline).split("{")[0]);
+    expect(away.text).not.toContain("unsent");
+  });
+
+  it.each(languages)("[TC-PDWEB-537] a command a pause let go of is back in line: no job is spoken of, and nothing raw is listed (%s)", (locale, { workflows: { runView } }) => {
+    const { step, one, text, above } = drawn("let go of, command", locale);
+    expect([step.status, step.waitingFor, step.output?.job, step.output?.unsent]).toEqual(["queued", null, undefined, undefined]);
+    for (const said of ["workflow-step-command-job", "workflow-step-waiting", "workflow-step-message"]) expect(one(said), said).toBeNull();
+    expect(text).not.toMatch(/launchedAt|\d{4}-\d{2}-\d{2}T/);
+    expect(above).not.toContain(runView.waitingFor.job);
   });
 
   it.each(languages)("[TC-PDWEB-537] the exit code of its stop says that it is, and the command's own does not (%s)", (locale, { workflows: { runView } }) => {

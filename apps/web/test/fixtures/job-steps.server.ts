@@ -148,5 +148,20 @@ it("prints the steps", async () => {
     await h.later(5 * MINUTE);
     await keep("claude gone", h, runId, "plan");
   }
+  // A host that never had the job: a pause gives it up. After the pause its host is away.
+  for (const [name, definition, nodeId] of [["claude", both, "plan"], ["command", flow(), "suite"]] as const) {
+    const h = await made();
+    h.host.deaf = true;
+    const { runId } = await h.start(definition);
+    let run = await h.run(runId);
+    await h.engine.pause(run, run.revision, by);
+    await h.back();
+    await keep(`let go of, ${name}`, h, runId, nodeId);
+    h.host.ability = "away";
+    run = await h.run(runId);
+    await h.engine.resume(run, run.revision, by);
+    await h.hear();
+    await keep(`let go of and away, ${name}`, h, runId, nodeId);
+  }
   writeFileSync(process.env.JOB_STEPS_OUT!, JSON.stringify(said, null, 2));
 }, 120_000);

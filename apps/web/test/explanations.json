@@ -451,6 +451,7 @@
     "workflows.runView.agentRun.stoppingLate": "state",
     "workflows.runView.agentRun.stoppingRemoved": "state",
     "workflows.runView.agentRun.totalBelow": "state",
+    "workflows.runView.agentRun.unsent": "state",
     "workflows.runView.agentRun.working": "state",
     "workflows.runView.agentRun.workingPlain": "state",
     "workflows.runView.background.timedOut": "state",

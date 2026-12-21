@@ -19,7 +19,7 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 const UNDER_WAY: ReadonlySet<string> = new Set(["queued", "running", "waiting"]);
 
 /** What such a step is doing while it has not ended. */
-export type AgentRunDoing = "offline" | "earlier" | "busy" | "place" | JobDoing;
+export type AgentRunDoing = "offline" | "earlier" | "busy" | "place" | "unsent" | JobDoing;
 
 export function agentRunDoing(step: Step): AgentRunDoing | null {
   if (step.nodeType !== "agent.run" || !UNDER_WAY.has(step.status)) return null;
@@ -27,6 +27,8 @@ export function agentRunDoing(step: Step): AgentRunDoing | null {
   if (doing) return doing;
   if (step.waitingFor === "slot") return "place";
   const held = text(step.output?.heldFor);
+  // A pause let go of a job its host never had: none is there, and the next is made when the run goes on.
+  if (held === "" && step.status === "waiting" && step.output?.unsent === true) return "unsent";
   if (held === "" || step.status !== "waiting") return null;
   return held === "offline" || held === "earlier" ? held : "busy";
 }
@@ -94,5 +96,5 @@ export function liveConversation(stdout: readonly LivePart[]): Conversation | nu
 
 /** What the step's own parts say, and the engine's: never again as raw rows. */
 export const AGENT_RUN_SAID: readonly string[] = [
-  "answer", "answerCut", "turns", "costUsd", "totalCostUsd", "apiKeySource", "durationMs", "exitCode", "timedOut", "stderr", "previousAttempts", "goneAt", "jobId", "command", "startedAt", "endedAt", "conversationId", "transcriptPath", "cwd", "reportProblem",
+  "answer", "answerCut", "turns", "costUsd", "totalCostUsd", "apiKeySource", "durationMs", "exitCode", "timedOut", "stderr", "previousAttempts", "goneAt", "jobId", "command", "startedAt", "endedAt", "conversationId", "transcriptPath", "cwd", "reportProblem", "unsent",
 ];

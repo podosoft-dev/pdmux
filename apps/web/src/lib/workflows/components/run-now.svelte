@@ -48,8 +48,9 @@
   const waitsFor = $derived.by(() => {
     // Between two looks the step waits for the next one, which its facts say with the time.
     if (waitsToLookAgain(step)) return null;
-    // A Claude that has ended is not waited for: its row says that the step ends when the run goes on.
-    const reason = agentRunDoing(step) === "ended" ? null : stepWaitingFor(step);
+    // A Claude that has ended is not waited for, nor a job no host has: the step's row says what comes when the run goes on.
+    const doing = agentRunDoing(step);
+    const reason = doing === "ended" || doing === "unsent" ? null : stepWaitingFor(step);
     return backgroundWaitText(step, node, copy) ?? (reason === null ? null : ((copy.runView.waitingFor as Record<string, string>)[reason] ?? null));
   });
   const facts = $derived([
