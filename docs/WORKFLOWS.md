@@ -3276,7 +3276,8 @@ instead of changing a run that is no longer the one the person saw.
   branches. **A tmux session that may be another one by now is not taken**: after tmux restarts, a new session gets
   the number of one that ended. Where the host says when tmux made each session, the run keeps that time with the session it
   picked: one made at the same time is taken, also when it takes automated input only by the organization's default, and one
-  made at another time is refused with 409 `SESSION_MAY_BE_ANOTHER`. Where the time is not known on either side (an older
+  made at another time is refused with 409 `SESSION_MAY_BE_ANOTHER`. A host that says the time only from some report on, as
+  after an update of its agent, says it for a session a run already holds too. Where the time is not known on either side (an older
   agent, or a run that picked its session before the update), a session that is on only by the default is refused with the
   same code. If it is the same one, switch
   automated input off and on again in its pane's menu and try again; otherwise start a new run. One that somebody

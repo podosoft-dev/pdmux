@@ -126,7 +126,7 @@ import type { DispatchKey, ExecContext, ExecResult, FsDir, FsFile, MuxActivity, 
 
 import type { AuditEntry } from "../audit/audit-events";
 import { accountResource, type AutomationSlots } from "../automation/automation-slots";
-import type { DispatchAction, DispatchBackend, DispatchTarget, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
+import type { DispatchAction, DispatchBackend, DispatchTarget, LeaseTime, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
 import { agentConnecting, FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
 import { MAY_BE_ANOTHER, SESSION_NOT_FOUND, creationTime, sameSession } from "../automation/same-session";
 import { whyNotFree } from "../automation/session-pool";
@@ -186,7 +186,7 @@ import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
 import { skipBranch } from "./skip-branch";
 import { phaseOf } from "./step-phase";
-import { acknowledgedUpTo, heldNow, heldPicks, lastPick, leasesToRelease, passRowOf, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
+import { acknowledgedUpTo, heldNow, heldPicks, lastPick, leasesToRelease, passRowOf, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, workedInAnother, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { drainEndOf, drainRefusal, NEVER_DRAINED, NOT_DRAINING, type DrainState, type DrainSwitch } from "./drain-switch";
 import { leaveLines } from "./workflow-drain";
@@ -3905,7 +3905,7 @@ export class WorkflowEngine {
     // The same pick in another pass may have taken another session: what was waited for there is no turn of this one.
     const last = steps.find((step) => {
       const output = ofPick !== null && pickedBy(step) === ofPick ? pickRowOf(definition, picks, ofPick, step)?.output : null;
-      return output?.hostId === session.hostId && output.sessionKey === session.sessionKey && (step.hostId === null || step.hostId === session.hostId);
+      return output?.hostId === session.hostId && output.sessionKey === session.sessionKey && !workedInAnother(definition, picks, step, session) && (step.hostId === null || step.hostId === session.hostId);
     });
     if (!last?.finishedAt || last.carriedFromRunId) return null;
     const ended = last.nodeType === "agent.wait" ? last.branch === "idle" : last.nodeType === TASK_TYPE && last.output?.state === "idle" && !(TASK_WAIT_BRANCHES as readonly string[]).includes(last.branch ?? "");
@@ -4190,13 +4190,16 @@ export class WorkflowEngine {
    * is never before the dispatch completed. Per session, not per host: a run that holds
    * two sessions on one host must not wait on one for a prompt it sent to the other. A
    * step recorded before steps named their session counts for its host, as it did then.
+   * ⚠ NOR ON ONE SENT TO THE SESSION THAT HAD THE NUMBER BEFORE: an earlier pass may have worked in it (`workedInAnother`).
    * `types` narrows it to those steps: `agent.stop` asks for the run's prompts alone (`PROMPT_SENDS`).
    */
   private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession, types: readonly string[] = ["agent.start", "agent.prompt", "agent.answer", "agent.stop", TASK_TYPE]): Promise<TurnSend | null> {
     const steps = await this.repos.steps.find({ where: { runId: run.id, status: In([...SENDS_FROM]), nodeType: In([...types]) } });
+    const picks = await this.repos.steps.find({ where: { runId: run.id, nodeType: "session.pick" } });
     let latest: TurnSend | null = null;
     for (const step of steps) {
       if (step.hostId !== session.hostId || !definition.nodes.some((candidate) => candidate.id === step.nodeId)) continue;
+      if (workedInAnother(definition, picks, step, session)) continue;
       latest = laterSend(latest, stepSend(step, session.sessionKey, step.status === "succeeded" ? null : await this.mayHaveTyped(run, step)));
     }
     return latest;
@@ -7070,6 +7073,17 @@ export class WorkflowEngine {
     if (row.via !== "flow") return;
     const step = await this.repos.steps.findOne({ where: { dispatchId: row.id } });
     if (step) await this.wake(step.id);
+  }
+
+  /**
+   * A host said for the first time when the session a run holds was created, as after an update of its agent: the run's pick
+   * keeps it where it had none, and never another time over one. ⚠ ON THE PICK AND NOT ONLY ON THE LEASE: the lease goes with
+   * its session, and what the run looks at or takes back afterwards is told by its pick.
+   */
+  async noteLeaseTime({ leaseId, runId, createdAt }: LeaseTime): Promise<void> {
+    const pick = pickOfLease(await this.repos.steps.find({ where: { runId, nodeType: "session.pick" } }), leaseId);
+    if (!pick?.output || typeof pick.output.sessionCreatedAt === "number") return;
+    await this.repos.steps.update({ id: pick.id }, stepPatch({ output: { ...pick.output, sessionCreatedAt: createdAt }, updatedAt: this.date() }));
   }
 
   /**

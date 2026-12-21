@@ -39,6 +39,8 @@ export interface ClaimsHarness {
   /** Stores a host's last heartbeat, as the ingest does before the service hears it. */
   report(hostId: string, sessions: MuxSession[]): Promise<void>;
   rows(): Promise<WorkClaim[]>;
+  /** The service of a server that started again, over the same database. */
+  again(): ClaimsService;
   close(): Promise<void>;
 }
 
@@ -63,7 +65,7 @@ export async function claimsHarness(options: { notices?: boolean; compare?: Clai
   const clock = { now: Date.parse("2026-12-14T00:00:00Z") };
   const published: string[] = [];
   const notices: PdmuxNotice[] = [];
-  const service = new ClaimsService(
+  const make = (): ClaimsService => new ClaimsService(
     db.getRepository(WorkClaim),
     {
       async get(organizationId, hostId) {
@@ -83,7 +85,7 @@ export async function claimsHarness(options: { notices?: boolean; compare?: Clai
     options.compare,
   );
   return {
-    db, service, clock, published, notices,
+    db, service: make(), again: make, clock, published, notices,
     async report(hostId, sessions) {
       await hosts.update({ id: hostId }, { lastHeartbeat: { ts: Math.floor(clock.now / 1000), sessions } as never });
     },

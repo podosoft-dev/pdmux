@@ -100,7 +100,11 @@ carries the pattern pairs that meet, at most five.
     its lifetime. A host can run several engines after an update; when one of them does not
     answer the agent says so (`nativeListed: false`), and no native claim ends, whatever the
     others listed;
-  - a heartbeat at the protocol's limit of 256 sessions may have been cut, and ends nothing.
+  - a claim ends on the first heartbeat that shows its session's id on another session. After tmux or the machine
+    starts again a new session can have the number of an old one, and a native session comes back with a new shell;
+    the host says when each session was made, and another time is another session. An agent that does not say it
+    (0.1.54 and before) leaves the claim to the id, as before;
+  - a heartbeat at the protocol's limit of 256 sessions may have been cut, and what it leaves out ends nothing.
 - **It is released** by its session, or by an administrator (§5).
 - **Its host goes.** Deleting a host deletes its claims. A host moved to another organization
   ends its claims in the old one: a claim never leaves its organization.

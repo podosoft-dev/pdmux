@@ -192,6 +192,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
   dispatches.onIntervened((event) => stops.push(event));
   dispatches.onOutcome((row) => void happens("told").then(() => base.engine.noteDispatch(row)));
   dispatches.setRunLook((row) => base.engine.pauseHold(row));
+  dispatches.onLeaseTime((told) => base.engine.noteLeaseTime(told));
   for (const { tmuxId } of sessions()) await dispatches.setEnabled(ORG, HOST, options.native ? NATIVE_SESSION : { backend: "tmux", sessionKey: String(tmuxId) }, true, { id: "owner", name: "Owner", by: "person" });
 
   let answered = 0;

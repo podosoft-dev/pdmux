@@ -170,6 +170,13 @@ export type AcknowledgeAnswer =
   | { acknowledged: false; reason: "gone" }
   | { acknowledged: false; reason: "later"; intervenedAt: string; intervenedBy: InterventionBasis | null };
 
+/** When the session of the lease `leaseId` was created, as its host said it first while the run `runId` held it. */
+export interface LeaseTime {
+  leaseId: string;
+  runId: string;
+  createdAt: number;
+}
+
 /** What a session's card says about automation. */
 export interface SessionAutomationView {
   /** As it holds now: what somebody chose for the session, or the organization's default (`enabledFrom`). */
@@ -372,6 +379,7 @@ export class SessionDispatchService {
   private runChips: RunChipResolver | null = null;
   private noteLook: NoteLook | null = null;
   private runLook: RunLook | null = null;
+  private leaseTime: ((told: LeaseTime) => Promise<void>) | null = null;
   private readonly switchStore: SessionSwitches;
   /** The tmux sessions each host's last report listed, with when tmux made them (`creationTime`). Missing until the first one after a start. */
   private readonly tmuxListed = new Map<string, ReadonlyMap<string, number | null>>();
@@ -419,6 +427,11 @@ export class SessionDispatchService {
   /** Told when a person's input stops a lease that was taking dispatches: the audit trail. */
   onIntervened(listener: (event: LeaseIntervention) => void): void {
     this.interventions.push(listener);
+  }
+
+  /** Told when a host first says when the session of a run's lease was created, and waited for: what fails is told again with the next report. */
+  onLeaseTime(listener: (told: LeaseTime) => Promise<void>): void {
+    this.leaseTime = listener;
   }
 
   // ---------------------------------------------------------------- the two switches
@@ -806,7 +819,11 @@ export class SessionDispatchService {
       const createdAt = reportedCreatedAt({ lastHeartbeat: { sessions } }, parsed);
       const gone = parsed.backend === "tmux" ? endedFor(parsed.sessionKey, slot.sessionCreatedAt) : anotherSession(slot.sessionCreatedAt, createdAt);
       if (gone) leases.push(slot);
-      else if (slot.sessionCreatedAt === null && createdAt !== null) await this.slots.learnSession(slot.id, createdAt);
+      else if (slot.sessionCreatedAt === null && createdAt !== null) {
+        // ⚠ BEFORE THE LEASE HAS IT: the lease goes with its session, and its run still has to know then which one that was.
+        if (slot.runId !== null) await this.leaseTime?.({ leaseId: slot.holderId, runId: slot.runId, createdAt });
+        await this.slots.learnSession(slot.id, createdAt);
+      }
     }
     // Asked only when one ended, or may have: nothing is known of the reports before a restart.
     const ended = listed === undefined || [...listed.keys()].some(over);

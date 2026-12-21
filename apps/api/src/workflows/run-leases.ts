@@ -1,4 +1,4 @@
-import type { WorkflowDefinition } from "@pdmux/core";
+import { sessionNodeOf, type WorkflowDefinition } from "@pdmux/core";
 
 import type { MuxSession } from "@pdmux/protocol";
 
@@ -99,6 +99,17 @@ export function leasesToRelease(definition: Pick<WorkflowDefinition, "nodes">, r
   if (groupOf(pickId) === undefined || groupOf(pickId) === groupOf(step.nodeId)) return [own];
   const others = heldPicks(rows).filter((pick) => pick.nodeId === pickId && pick.output.leaseId !== own).sort((a, b) => b.pass - a.pass);
   return [own, ...others.map((pick) => pick.output.leaseId)];
+}
+
+/**
+ * Whether the step `step` of the run worked in another session than `held` is, by when the sessions were made: the picks of two
+ * passes, or two picks, can have taken two sessions with one key (`anotherSession`). `rows`: the picks of the run.
+ */
+export function workedInAnother(definition: Pick<WorkflowDefinition, "nodes" | "edges">, rows: readonly WorkflowStep[], step: Pick<WorkflowStep, "nodeId" | "pass">, held: { sessionCreatedAt: number | null }): boolean {
+  const node = definition.nodes.find(({ id }) => id === step.nodeId);
+  const pickId = node ? sessionNodeOf(definition, node) : null;
+  const madeAt = pickId ? pickRowOf(definition, rows, pickId, step)?.output?.sessionCreatedAt : null;
+  return typeof madeAt === "number" && anotherSession(madeAt, held.sessionCreatedAt);
 }
 
 /** The last pass's of `picks` that took a session. */

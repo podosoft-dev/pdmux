@@ -16,6 +16,7 @@ import { In, LessThanOrEqual, MoreThan, type Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { isUniqueViolation } from "../automation/automation-slots";
 import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
+import { anotherSession, creationTime } from "../automation/same-session";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { ProductLogger } from "../logging/product-logger";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
@@ -191,6 +192,18 @@ export function claimOwnerName(name: string): string {
   return cutText(dropUnsafeText(name, { lines: false }), 255);
 }
 
+/** A report's sessions by what a claim names them with. */
+function byKey(sessions: readonly MuxSession[]): Map<string, MuxSession> {
+  const found = new Map<string, MuxSession>();
+  for (const session of sessions) {
+    for (const backend of ["tmux", "native"] as const) {
+      const key = sessionKeyOf(session, backend);
+      if (key !== null) found.set(`${backend}/${key}`, session);
+    }
+  }
+  return found;
+}
+
 function ownerKeyOf(row: Pick<WorkClaim, "hostId" | "backend" | "sessionKey" | "runId">): string {
   return row.runId ? `run:${row.runId}` : `session:${row.hostId}/${row.backend}/${row.sessionKey}`;
 }
@@ -292,6 +305,15 @@ export class ClaimsService {
   private readonly listed = new Map<string, Map<string, ReturnType<ClaimCompare>>>();
 
   /**
+   * When the session that each claim of a host is of was made (`creationTime`), by the claim's id: what the report it was
+   * set by said, or the first one after that said it.
+   *
+   * ⚠ IN MEMORY, AND NOT THE ONLY RECORD: after a restart the report the host stored last says it (`noteHeartbeat`'s
+   * `before`). One API replica holds the agents' sockets (`docs/AUTOMATION.md` §4).
+   */
+  private readonly madeAt = new Map<string, Map<string, number>>();
+
+  /**
    * Sets the session's claim on a repository: creates it, or updates the one it has. Every
    * set refreshes the lifetime; only a change of issue, branch, paths or stage raises the
    * revision, and only a new or changed claim announces its overlaps.
@@ -334,8 +356,8 @@ export class ClaimsService {
     const ownerName = claimOwnerName(session.name);
     for (let attempt = 0; ; attempt += 1) {
       let existing = await this.claims.findOne({ where: { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, repoKey: value.repoKey } });
-      // Ended but not swept yet: a new claim, as far as anybody can tell.
-      if (existing && existing.expiresAt.getTime() <= now) {
+      // Ended but not swept yet: a new claim, as far as anybody can tell. So is one of the session that had the key before.
+      if (existing && (existing.expiresAt.getTime() <= now || anotherSession(this.madeAt.get(ref.hostId)?.get(existing.id), creationTime(session)))) {
         await this.claims.delete({ id: existing.id });
         existing = null;
       }
@@ -361,6 +383,7 @@ export class ClaimsService {
         if (isForeignKeyViolation(error)) throw new AppException("CLAIM_NO_LEASE", "The run's lease on this session ended, so it holds no claim for it.", 409);
         throw error;
       }
+      this.keepTime(ref.hostId, saved.id, creationTime(session));
       const others = await this.liveInRepo(organizationId, saved.repoKey, saved.id);
       const labels = await this.hosts.labels([saved.hostId, ...others.map((other) => other.hostId)].filter((id): id is string => id !== null));
       const overlaps = this.overlapsOf(saved, others, labels);
@@ -527,22 +550,28 @@ export class ClaimsService {
    *   list: one of the host's engines answered and another, which may hold the session, did not.
    * - a list at the protocol's cap (256) may have been cut, so it ends nothing.
    *
+   * ⚠ A SESSION THAT IS STILL LISTED CAN BE ANOTHER ONE: the machine or tmux started again while the agent was away, so no
+   * beat was without it. Another creation time under the key ends the claim too, native ones included (`anotherSession`).
+   * Where either time is not known, as of an agent that reports none, the key decides. `before`: the sessions of the
+   * report this one replaced, which say it for a claim this process did not see being set.
+   *
    * It also keeps the session's name current: a renamed session's claims show the new name.
    *
    * And a claim lives on while its session works (`renewedClaimEnd`). That is not the owner setting
    * it: `updatedAt` and `revision` stay, and no overlap is announced again. A claim a workflow run
    * holds still goes with the run's lease.
    */
-  async noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean): Promise<void> {
+  async noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean, before: readonly MuxSession[] = []): Promise<void> {
     const rows = await this.claims.find({ where: { hostId } });
-    if (rows.length === 0) return;
-    const live = new Map<string, MuxSession>();
-    for (const session of sessions) {
-      for (const backend of ["tmux", "native"] as const) {
-        const key = sessionKeyOf(session, backend);
-        if (key !== null) live.set(`${backend}/${key}`, session);
-      }
+    if (rows.length === 0) {
+      this.madeAt.delete(hostId);
+      return;
     }
+    const live = byKey(sessions);
+    const earlier = byKey(before);
+    const times = this.madeAt.get(hostId);
+    const there = new Set(rows.map((row) => row.id));
+    for (const id of [...(times?.keys() ?? [])]) if (!there.has(id)) times?.delete(id);
     const cut = sessions.length >= HEARTBEAT_SESSIONS_MAX;
     const nativeAnswered = nativeListed ?? sessions.some((session) => sessionKeyOf(session, "native") !== null);
     const ended: WorkClaim[] = [];
@@ -550,8 +579,16 @@ export class ClaimsService {
     const renewed: WorkClaim[] = [];
     const now = this.now();
     for (const row of rows) {
-      const session = live.get(`${row.backend}/${row.sessionKey}`);
+      const key = `${row.backend}/${row.sessionKey}`;
+      const session = live.get(key);
+      const was = earlier.get(key);
+      const madeAt = times?.get(row.id) ?? (was ? creationTime(was) : null);
+      if (session && anotherSession(madeAt, creationTime(session))) {
+        ended.push(row);
+        continue;
+      }
       if (session) {
+        this.keepTime(hostId, row.id, madeAt ?? creationTime(session));
         if (session.name && claimOwnerName(session.name) !== row.ownerName) renamed.push(Object.assign(row, { ownerName: claimOwnerName(session.name) }));
         const end = renewedClaimEnd(row, session.activity?.state, now);
         // ⚠ ONLY WHILE ITS END IS THE ONE READ: its owner may have set it, or released it, since.
@@ -562,11 +599,19 @@ export class ClaimsService {
       if (row.backend === "tmux" || (row.backend === "native" && nativeAnswered)) ended.push(row);
     }
     if (ended.length > 0) await this.claims.delete({ id: In(ended.map((row) => row.id)) });
+    for (const row of ended) this.madeAt.get(hostId)?.delete(row.id);
     // `update`, not `save`: a rename is not the owner setting the claim, so `updatedAt` stays.
     // The column's own value: the owner may have set it since it was read.
     for (const row of renamed) await this.claims.update({ id: row.id }, { ownerName: row.ownerName, updatedAt: () => '"updatedAt"' });
     if (ended.length > 0) this.logger.log(`Ended sessions lost their claims host=${hostId} claims=${ended.length}`);
     for (const scope of new Set([...ended, ...renamed, ...renewed].map((row) => row.organizationId))) this.events.publishClaimsChanged(scope);
+  }
+
+  /** Keeps when the session of a claim was made; a report that does not say it changes nothing. */
+  private keepTime(hostId: string, claimId: string, madeAt: number | null): void {
+    if (madeAt === null) return;
+    const times = this.madeAt.get(hostId) ?? new Map<string, number>();
+    this.madeAt.set(hostId, times.set(claimId, madeAt));
   }
 
   /** Removes the claims whose lifetime ended; returns how many. */

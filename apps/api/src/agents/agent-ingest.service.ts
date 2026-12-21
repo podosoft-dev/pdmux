@@ -34,8 +34,8 @@ export interface IngestDispatches {
 
 /** The work claims (`claims/claims.service.ts`): a claim ends with its session. */
 export interface IngestClaims {
-  /** `nativeListed` is the beat's own word: its list holds every native session, none included. */
-  noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean): Promise<void>;
+  /** `nativeListed` is the beat's own word: its list holds every native session, none included. `before`: the sessions of the report it replaced. */
+  noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean, before?: readonly MuxSession[]): Promise<void>;
 }
 
 /** What a waiting note does beside waiting: it calls a person (`notes/note-waiting.ts`), or wakes the session (`notes/note-wake.ts`). */
@@ -195,6 +195,8 @@ export class AgentIngestService {
           this.logger.warn(`Heartbeat for a host that no longer exists host=${hostId}`);
           return { ok: false, error: "unknown host" };
         }
+        // What this beat replaces: a session's number that both list can be two sessions' (`ClaimsService.noteHeartbeat`).
+        const before = host.lastHeartbeat?.sessions;
         // ⚠ THE TIME THE FRAME ARRIVED, NOT NOW. Frames are handled at once, so a beat
         // whose lookup above was slow could be stamped after a dispatch result that
         // arrived behind it, and a workflow's wait would take that beat's reading,
@@ -211,7 +213,7 @@ export class AgentIngestService {
           this.logger.warn(`Check leases failed host=${hostId}: ${String(error)}`);
         });
         // A claim ends with its session; the same rules as the automation above, and best effort too.
-        await this.claims?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], frame.heartbeat.nativeListed).catch((error: unknown) => {
+        await this.claims?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], frame.heartbeat.nativeListed, before).catch((error: unknown) => {
           this.logger.warn(`Check claims failed host=${hostId}: ${String(error)}`);
         });
         // A session's notes go with it; best effort, like the claims.

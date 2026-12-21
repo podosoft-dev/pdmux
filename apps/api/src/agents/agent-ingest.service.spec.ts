@@ -375,6 +375,21 @@ describe("[TC-PDCOORD-025] each heartbeat's sessions reach the work claims", () 
   });
 });
 
+describe("[TC-PDAUTO-638] the claims are told what the host reported before", () => {
+  it("[TC-PDAUTO-638] hands them the sessions of the report it replaced, also the one stored before a restart", async () => {
+    const ctx = build();
+    const host = await ctx.hosts.create(ORG, { label: "build-01" });
+    const before: unknown[] = [];
+    ctx.ingest.setClaims({ noteHeartbeat: async (_hostId, _sessions, _nativeListed, reportedBefore) => void before.push(reportedBefore) });
+    const listed = (createdAt: number) => [{ name: "api", tmuxId: "$3", attached: 0, windows: 1, createdAt }];
+    for (const [index, createdAt] of [1_797_000_000, 1_797_000_000, 1_797_000_500].entries()) {
+      const beat = { ...heartbeat(1_800_000_000 + index * 60, 5), sessions: listed(createdAt) };
+      expect(await ctx.ingest.handle(host.id, { type: "heartbeat", heartbeat: beat })).toMatchObject({ ok: true });
+    }
+    expect(before).toEqual([undefined, listed(1_797_000_000), listed(1_797_000_000)]);
+  });
+});
+
 describe("[TC-PDCOORD-033] a local request is handed to the answering service, and answered by name without one", () => {
   it("[TC-PDCOORD-033] routes the frame with the connection's host, and answers LOCAL_OP_UNSUPPORTED when nothing answers", async () => {
     const ctx = build();
