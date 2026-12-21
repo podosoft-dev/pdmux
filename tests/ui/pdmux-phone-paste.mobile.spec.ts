@@ -75,17 +75,19 @@ test.describe("pasting into a terminal on a phone", () => {
     await page.getByTestId("terminal-keys-cycle").tap();
     await page.getByTestId("terminal-key-paste").tap();
 
-    await expect.poll(screen, { timeout: 15_000 }).toContain(lines[2]);
-    for (const line of lines) expect(await screen()).toContain(line);
+    // A long working directory can wrap the first expression across two xterm rows.
+    // Compare the visible characters in order. The input frame below checks the exact line breaks.
+    const visibleText = async (): Promise<string> => (await screen()).replaceAll("\n", "");
+    await expect.poll(visibleText, { timeout: 15_000 }).toContain(lines.join(""));
     expect((await inputs()).slice(before), "one paste, its line ends inside it and no Enter after it").toEqual([`\u001b[200~${lines.join("\r")}\u001b[201~`]);
     await page.waitForTimeout(1500);
-    for (const at of [1, 2, 3]) expect(await screen(), `line ${at} ran`).not.toContain(`line${at} ${stamp + at}`);
+    for (const at of [1, 2, 3]) expect(await visibleText(), `line ${at} ran`).not.toContain(`line${at} ${stamp + at}`);
     if (process.env.PDMUX_SHOTS) await page.screenshot({ path: `${process.env.PDMUX_SHOTS}/real-pasted.png` });
 
     // It was the shell's input all along: one Enter by the person runs the three.
     await page.getByTestId("terminal-keys-cycle").tap();
     await page.getByTestId("terminal-keys-cycle").tap();
     await page.getByTestId("terminal-key-enter").tap();
-    for (const at of [1, 2, 3]) await expect.poll(screen, { timeout: 15_000 }).toContain(`line${at} ${stamp + at}`);
+    for (const at of [1, 2, 3]) await expect.poll(visibleText, { timeout: 15_000 }).toContain(`line${at} ${stamp + at}`);
   });
 });
