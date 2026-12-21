@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { hashPassword } from "better-auth/crypto";
 import { getMigrations } from "better-auth/db/migration";
+import { sql } from "kysely";
 import { sqliteAuthDatabase } from "./sqlite-auth-database";
 
 const PASSWORD = "password-0123456789";
@@ -132,5 +133,63 @@ describe("accounts on SQLite while the application writes to the same file", () 
     const auth = betterAuth(after);
     expect(await read(auth)).toEqual(stored);
     expect(await signIn(auth, "before@example.com")).toBe(id);
+  });
+
+  it("waits for the application's transaction, while session lookups go on", async () => {
+    const { file, handle } = await migrated();
+    const app = application(file);
+    const auth = betterAuth(options(sqliteAuthDatabase(handle)));
+    const context = await auth.$context;
+    app.connection.run("BEGIN IMMEDIATE");
+    app.write();
+    let signedUp = false;
+    const person = signUp(auth, "person@example.com").then((id) => {
+      signedUp = true;
+      return id;
+    });
+    // Long enough for the sign-up to hash the password and to meet the lock.
+    for (let waited = 0; waited < 400; waited += 20) {
+      await context.internalAdapter.findSession("nobody");
+      await Bun.sleep(20);
+    }
+    expect([signedUp, count(app.connection, "user")]).toEqual([false, 0]);
+    app.connection.run("COMMIT");
+    const id = await person;
+    expect(await signIn(auth, "person@example.com")).toBe(id);
+    expect([count(handle, "user"), count(handle, "note")]).toEqual([1, 1]);
+  });
+
+  it("keeps other statements out of a transaction opened on the same handle", async () => {
+    const { file, handle } = await migrated();
+    const app = application(file);
+    const { db } = sqliteAuthDatabase(handle);
+    const insert = (text: string) => sql`INSERT INTO note VALUES (${text})`;
+    app.connection.run("BEGIN IMMEDIATE");
+    setTimeout(() => app.connection.run("COMMIT"), 30);
+    let beside: Promise<unknown> | undefined;
+    const failed = await db.transaction().execute(async (trx) => {
+      await insert("rolled back").execute(trx);
+      beside = insert("beside").execute(db);
+      await Bun.sleep(10);
+      throw new Error("stop");
+    }).catch((error: Error) => error.message);
+    await beside;
+    await db.transaction().execute(async (trx) => { await insert("inside").execute(trx); });
+    const notes = app.connection.query<{ text: string }, []>("SELECT text FROM note").all().map((row) => row.text);
+    expect([failed, notes]).toEqual(["stop", ["beside", "inside"]]);
+  });
+
+  it("commits once nobody reads a file that is not in WAL mode", async () => {
+    const { file, handle } = await migrated();
+    handle.run("PRAGMA journal_mode = DELETE");
+    const app = application(file);
+    const { db } = sqliteAuthDatabase(handle);
+    await db.transaction().execute(async (trx) => {
+      await sql`INSERT INTO note VALUES ('stored')`.execute(trx);
+      app.connection.run("BEGIN");
+      expect(count(app.connection, "note")).toBe(0);
+      setTimeout(() => app.connection.run("COMMIT"), 30);
+    });
+    expect(count(app.connection, "note")).toBe(1);
   });
 });

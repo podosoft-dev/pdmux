@@ -13,7 +13,7 @@
 </script>
 
 {#if wrap}
-  <span class={["min-w-0 flex-1 break-words whitespace-normal", className]} title={text} data-select-name="item">{text}</span>
+  <span class={["min-w-0 flex-1 wrap-anywhere whitespace-normal", className]} title={text} data-select-name="item">{text}</span>
 {:else}
   <span class={["min-w-0 flex-1 truncate text-left", className]} data-select-name="trigger">{text}</span>
 {/if}

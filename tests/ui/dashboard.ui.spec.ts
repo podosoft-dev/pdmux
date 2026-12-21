@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { ADMIN } from "../helpers/accounts";
 import { ready } from "../helpers/hydration";
 import { paths } from "../helpers/paths";
+import { inEveryLanguage } from "../helpers/words";
 
 // admin storageState (project default)
 test("overview shows the signed-in admin @smoke", async ({ page }) => {
@@ -14,8 +15,8 @@ test("overview shows the signed-in admin @smoke", async ({ page }) => {
 test("landing shows language, theme, and signed-in account actions", async ({ page }) => {
   test.skip(paths.accountMenu === null, "no page renders the account menu (tests/helpers/app-paths.ts)");
   await ready(page, paths.accountMenu ?? "/");
-  const language = page.getByRole("button", { name: /^(Language|언어)$/ });
-  const theme = page.getByRole("button", { name: /^(Toggle theme|테마 전환)$/ });
+  const language = page.getByRole("button", { name: inEveryLanguage("language.label") });
+  const theme = page.getByRole("button", { name: inEveryLanguage("theme.toggle") });
   await expect(language).toBeVisible();
   await expect(language.locator("svg")).toBeVisible();
   await expect(theme).toBeVisible();

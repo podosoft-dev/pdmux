@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import InfoHint from "#lib/components/info-hint.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import MessageCircleIcon from "@lucide/svelte/icons/message-circle";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
@@ -102,8 +103,11 @@
 
 <Card.Root data-testid="notify-telegram-link">
   <Card.Header>
-    <Card.Title class="flex items-center gap-2"><LabelIcon icon={MessageCircleIcon} size="section" />{t.telegramTitle}</Card.Title>
-    <Card.Description>{t.telegramDescription}</Card.Description>
+    <div class="flex min-w-0 items-center gap-1">
+      <Card.Title class="flex items-center gap-2"><LabelIcon icon={MessageCircleIcon} size="section" />{t.telegramTitle}</Card.Title>
+      <InfoHint label={t.telegramTitle} text={t.telegramDescription} />
+    </div>
+    <Card.Description>{t.telegramAccess}</Card.Description>
   </Card.Header>
   <Card.Content class="flex flex-col gap-4">
     {#if !status}

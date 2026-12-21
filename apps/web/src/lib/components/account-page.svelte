@@ -1,6 +1,7 @@
 <script lang="ts">
   import PageHeader from "#lib/components/page-header.svelte";
   import StatusChip from "#lib/components/status-chip.svelte";
+  import InfoHint from "#lib/components/info-hint.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import IdCardIcon from "@lucide/svelte/icons/id-card";
   import ShieldIcon from "@lucide/svelte/icons/shield";
@@ -838,9 +839,9 @@
           {#if caps.twoFactor}
             <Card.Root>
               <Card.Header class="flex flex-row items-center justify-between gap-2">
-                <div>
+                <div class="flex min-w-0 items-center gap-1">
                   <Card.Title class="flex items-center gap-2"><LabelIcon icon={ShieldCheckIcon} size="section" />{i18n.t.account.twoFactorTitle}</Card.Title>
-                  <p class="text-muted-foreground mt-1 text-sm">{i18n.t.account.twoFactorDesc}</p>
+                  <InfoHint label={i18n.t.account.twoFactorTitle} text={i18n.t.account.twoFactorDesc} />
                 </div>
                 <StatusChip kind={twoFaOn ? "success" : "idle"} icon={twoFaOn ? CircleCheckIcon : CircleMinusIcon}>{twoFaOn ? i18n.t.account.twoFactorOn : i18n.t.account.twoFactorOff}</StatusChip>
               </Card.Header>
@@ -900,8 +901,10 @@
           {#if caps.passkey}
             <Card.Root>
               <Card.Header>
-                <Card.Title class="flex items-center gap-2"><LabelIcon icon={FingerprintIcon} size="section" />{i18n.t.passkeys.title}</Card.Title>
-                <Card.Description>{i18n.t.passkeys.subtitle}</Card.Description>
+                <div class="flex min-w-0 items-center gap-1">
+                  <Card.Title class="flex items-center gap-2"><LabelIcon icon={FingerprintIcon} size="section" />{i18n.t.passkeys.title}</Card.Title>
+                  <InfoHint label={i18n.t.passkeys.title} text={i18n.t.passkeys.subtitle} />
+                </div>
               </Card.Header>
               <Card.Content class="flex flex-col gap-4">
                 <form class="flex items-end gap-2" onsubmit={registerPasskey}>
@@ -936,8 +939,10 @@
       {:else if section === "connected"}
         <Card.Root>
           <Card.Header>
-            <Card.Title class="flex items-center gap-2"><LabelIcon icon={Link2Icon} size="section" />{i18n.t.account.connectedTitle}</Card.Title>
-            <p class="text-muted-foreground mt-1 text-sm">{i18n.t.account.connectedDesc}</p>
+            <div class="flex min-w-0 items-center gap-1">
+              <Card.Title class="flex items-center gap-2"><LabelIcon icon={Link2Icon} size="section" />{i18n.t.account.connectedTitle}</Card.Title>
+              <InfoHint label={i18n.t.account.connectedTitle} text={i18n.t.account.connectedDesc} />
+            </div>
           </Card.Header>
           <Card.Content class="flex flex-col gap-3">
             {#each caps.providers as provider (provider)}
@@ -1021,8 +1026,10 @@
       {:else if section === "apiKeys"}
         <Card.Root>
           <Card.Header>
-            <Card.Title class="flex items-center gap-2"><LabelIcon icon={KeyRoundIcon} size="section" />{i18n.t.apiKeys.title}</Card.Title>
-            <Card.Description>{i18n.t.apiKeys.subtitle}</Card.Description>
+            <div class="flex min-w-0 items-center gap-1">
+              <Card.Title class="flex items-center gap-2"><LabelIcon icon={KeyRoundIcon} size="section" />{i18n.t.apiKeys.title}</Card.Title>
+              <InfoHint label={i18n.t.apiKeys.title} text={i18n.t.apiKeys.subtitle} />
+            </div>
           </Card.Header>
           <Card.Content class="flex flex-col gap-4">
             <form class="flex flex-col gap-4" onsubmit={createApiKey} data-testid="api-key-form">
@@ -1092,7 +1099,7 @@
                   {/if}
                 </Table.Cell>
                 {#if caps.organization}
-                  <Table.Cell class="text-muted-foreground">{keyOrganizationLabel(k.organizationId)}</Table.Cell>
+                  <Table.Cell class="text-muted-foreground" data-testid="api-key-organization-cell" data-organization={k.organizationId ?? "any"}>{keyOrganizationLabel(k.organizationId)}</Table.Cell>
                 {/if}
                 <Table.Cell class="text-muted-foreground">{formatDateTime(k.createdAt)}</Table.Cell>
                 <Table.Cell>

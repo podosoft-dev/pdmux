@@ -19,7 +19,7 @@ describe("pending migrations readiness", () => {
       await expect(check()).rejects.toThrow();
       await sql`CREATE TABLE "migrations" ("id" integer PRIMARY KEY, "timestamp" bigint, "name" text)`;
       await sql`INSERT INTO "migrations" ("timestamp", "name") VALUES (1700000000001, 'First1700000000001')`;
-      await expect(check()).rejects.toThrow("1 migrations are pending; run migrate:all: Second1700000000002");
+      await expect(check()).rejects.toThrow("1 migration is pending; run migrate:all: Second1700000000002");
       await sql`INSERT INTO "migrations" ("timestamp", "name") VALUES (1700000000002, 'Second1700000000002')`;
       await expect(check()).resolves.toBeUndefined();
       await sql`DROP TABLE "migrations"`;

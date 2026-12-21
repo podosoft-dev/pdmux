@@ -1,6 +1,7 @@
 import { page } from "$app/state";
 import { site } from "#lib/site.svelte.js";
 import { resolveLocale, type Locale, type Messages } from "./messages";
+import { choosePlurals } from "./plural";
 
 export type I18nContext = { readonly t: Messages; readonly locale: Locale };
 
@@ -26,9 +27,16 @@ export function getI18n(): I18nContext {
   };
 }
 
+/**
+ * Fills a message: `{name}` with a value, and a count in ICU's plural form, such as
+ * `{count, plural, =1 {# team} other {# teams}}`, with the text for that number. `#` is
+ * the number. A text can be for one number (`=1`) or for a plural category of the
+ * language (`one`, `few`, `many`); `other` is for the rest.
+ */
 export function fmt(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
-    key in values ? String(values[key]) : match,
+  return choosePlurals(template, values, () => resolveLocale(data().locale)).replace(
+    /\{(\w+)\}/g,
+    (match, key: string) => (key in values ? String(values[key]) : match),
   );
 }
 

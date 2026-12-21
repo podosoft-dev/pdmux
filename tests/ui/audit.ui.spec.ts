@@ -58,7 +58,9 @@ test("admin pages through the audit log", async ({ page }) => {
   const table = page.getByRole("table", { name: "Audit log" });
   test.skip((await page.getByRole("link", { name: "Audit log" }).count()) === 0, "audit-log module not installed");
   await expect(table.getByRole("row").nth(1)).toBeVisible();
-  const next = table.getByRole("button", { name: /next/i });
+  // The pager is below the table, inside the same frame.
+  const frame = page.locator('[data-slot="data-table"]').filter({ has: table });
+  const next = frame.getByRole("button", { name: /next/i });
   test.skip(await next.isDisabled(), "a single page of audit entries");
 
   const firstPage = await table.locator("tbody tr").first().innerText();
@@ -69,6 +71,6 @@ test("admin pages through the audit log", async ({ page }) => {
   expect((await pageTwo).ok()).toBeTruthy();
   // The page button holds its translated name ("Page 2") in a visually hidden span,
   // so check the accessible name rather than the text content.
-  await expect(table.locator('[aria-current="page"]')).toHaveAccessibleName(/\b2\b/);
+  await expect(frame.locator('[aria-current="page"]')).toHaveAccessibleName(/\b2\b/);
   expect(await table.locator("tbody tr").first().innerText()).not.toBe(firstPage);
 });

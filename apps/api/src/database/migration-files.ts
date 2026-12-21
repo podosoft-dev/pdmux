@@ -114,6 +114,11 @@ export async function loadMigrations(set: MigrationSet): Promise<LoadedMigration
   return loaded;
 }
 
+/** "1 migration", "2 migrations": for the lines an operator reads. */
+export function migrationCount(count: number): string {
+  return `${count} ${count === 1 ? "migration" : "migrations"}`;
+}
+
 /**
  * Fails unless the migrations a runner loaded are the set: TypeORM loads
  * nothing, without an error, from a path that matches no file.
@@ -121,7 +126,7 @@ export async function loadMigrations(set: MigrationSet): Promise<LoadedMigration
 export function assertMigrationsLoaded(loaded: readonly MigrationInterface[], set: MigrationSet): void {
   if (loaded.length !== set.files.length) {
     throw new Error(
-      `Loaded ${loaded.length} of the ${set.files.length} migrations in ${set.directory}; ` +
+      `Loaded ${loaded.length} of ${migrationCount(set.files.length)} in ${set.directory}; ` +
         "each migration file must export exactly one migration class",
     );
   }
@@ -135,5 +140,5 @@ export function assertMigrationsLoaded(loaded: readonly MigrationInterface[], se
 
 /** Names the migrations a run applied, so deployment and development logs show them. */
 export function reportApplied(names: readonly string[]): void {
-  if (names.length > 0) process.stdout.write(`Applied ${names.length} migrations: ${names.join(", ")}\n`);
+  if (names.length > 0) process.stdout.write(`Applied ${migrationCount(names.length)}: ${names.join(", ")}\n`);
 }

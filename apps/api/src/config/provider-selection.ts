@@ -9,6 +9,7 @@ import {
   type ProviderSelections,
   type ServiceKey,
 } from "@podosoft/podokit-runtime";
+import { MODULE_PROVIDERS } from "./module-providers";
 
 /** The variable that replaces each capability's generated provider at startup. */
 export const PROVIDER_VARIABLES: Readonly<Record<ProviderCapability, string>> = {
@@ -47,6 +48,34 @@ export function providersFromEnvironment(
     selections[capability] = value;
   }
   return selections as unknown as ProviderSelections;
+}
+
+/** An installed module does not work with a selected provider. */
+export class UnsupportedProviderError extends Error {}
+
+/**
+ * Fails when an installed module does not work with a selected provider. `podo add`
+ * and `podo provider set` refuse the same, but a variable can select another
+ * provider later, such as SQLite for a module whose migrations need PostgreSQL.
+ */
+export function assertModulesSupportProviders(
+  providers: ProviderSelections,
+  modules: typeof MODULE_PROVIDERS = MODULE_PROVIDERS,
+  env: ProviderEnvironment = process.env,
+): void {
+  for (const [module, supportedProviders] of Object.entries(modules)) {
+    for (const capability of PROVIDER_CAPABILITIES) {
+      const supported = supportedProviders[capability];
+      if (!supported || supported.includes(providers[capability])) continue;
+      const wayOut = selectedFromEnvironment(env).includes(capability)
+        ? `Unset ${PROVIDER_VARIABLES[capability]}, or set it to ${supported.join(" or ")}.`
+        : `podo provider set ${capability} ${supported[0]} --apply switches the project without moving its data.`;
+      throw new UnsupportedProviderError(
+        `Module "${module}" does not work with this project's ${capability} provider "${providers[capability]}"; ` +
+          `it supports ${supported.join(" or ")} only. Nothing was written. ${wayOut}`,
+      );
+    }
+  }
 }
 
 // The service each provider module registers when its provider is selected.

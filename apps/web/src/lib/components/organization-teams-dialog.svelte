@@ -125,7 +125,6 @@
   <Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Users} /> {organization?.name} ({i18n.t.organizations.teams})</Dialog.Title>
-      <Dialog.Description>{i18n.t.organizations.teamsDesc}</Dialog.Description>
     </Dialog.Header>
 
     {#if currentAccess}

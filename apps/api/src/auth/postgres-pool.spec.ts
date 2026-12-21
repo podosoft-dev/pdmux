@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Socket } from "bun";
 import type { PoolClient } from "pg";
-import { AuthPostgresPool, type ConnectionLossReport } from "./postgres-pool";
+import { AuthPostgresPool, connectionLoss, type ConnectionLoss, type ConnectionLossReport } from "./postgres-pool";
 
 interface FakePostgres {
   port: number;
@@ -202,6 +202,45 @@ describe("AuthPostgresPool when PostgreSQL ends a connection", () => {
     } finally {
       await pool.end();
       server.stop();
+    }
+  });
+
+  it("reports a lost connection to the function an app set after building the pool", async () => {
+    const server = fakePostgres();
+    const first: string[] = [];
+    const second: string[] = [];
+    const losses: ConnectionLoss[] = [];
+    const pool = poolFor(server, (line) => first.push(line));
+    pool.setConnectionLossReport((line, loss) => {
+      second.push(line);
+      losses.push(loss);
+    });
+    try {
+      await pool.query("SELECT 1");
+      server.terminate();
+      await until(() => pool.totalCount === 0 && server.closed === 1);
+      expect(first).toEqual([]);
+      expect(second).toEqual([LINE]);
+      expect(losses).toEqual([
+        { code: "57P01", reason: "PostgreSQL is stopping, or an administrator ended the connection" },
+      ]);
+      expectNoDetails(losses.map((loss) => JSON.stringify(loss)), server);
+    } finally {
+      await pool.end();
+      server.stop();
+    }
+  });
+
+  it("gives a reason of its own for every code, and never the driver's text", () => {
+    const message = "connect to 10.0.0.1 failed";
+    expect(connectionLoss(Object.assign(new Error(message), { code: "53300" }))).toEqual({
+      code: "53300",
+      reason: "PostgreSQL ended the connection",
+    });
+    const closed = "the connection closed without a reason from PostgreSQL";
+    expect(connectionLoss(Object.assign(new Error(message), { code: "ECONNRESET" }))).toEqual({ code: "ECONNRESET", reason: closed });
+    for (const error of [new Error(message), { code: message }, null, "57P01"]) {
+      expect(connectionLoss(error)).toEqual({ code: undefined, reason: closed });
     }
   });
 });

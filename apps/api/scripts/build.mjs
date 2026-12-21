@@ -85,4 +85,4 @@ for (const file of files) {
   list.push({ file, name: new Migration().name || Migration.name });
 }
 writeFileSync("dist/migrations/migrations.json", `${JSON.stringify(list, null, 2)}\n`);
-process.stdout.write(`Built ${list.length} migrations\n`);
+process.stdout.write(`Built ${list.length} ${list.length === 1 ? "migration" : "migrations"}\n`);

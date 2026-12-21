@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { CACHE, type ProviderSelections, type ServiceKey } from "@podosoft/podokit-runtime";
 import {
+  assertModulesSupportProviders,
   assertSelectedProvidersInstalled,
   providersFromEnvironment,
   selectedFromEnvironment,
+  UnsupportedProviderError,
 } from "./provider-selection";
 
 const generated: ProviderSelections = {
@@ -49,5 +51,21 @@ describe("provider selection", () => {
     );
     expect(() => assertSelectedProvidersInstalled(registry([CACHE]), providers, env)).not.toThrow();
     expect(() => assertSelectedProvidersInstalled(registry([]), generated, {})).not.toThrow();
+  });
+
+  it("fails when an installed module does not support the selected provider", () => {
+    const modules = { widget: { cache: ["redis"] }, blog: { database: ["postgres"] } };
+    const env = { DATABASE_PROVIDER: "sqlite" };
+    const refused = () => assertModulesSupportProviders(providersFromEnvironment(generated, env), modules, env);
+    expect(refused).toThrow(UnsupportedProviderError);
+    expect(refused).toThrow(
+      'Module "blog" does not work with this project\'s database provider "sqlite"; it supports postgres only. ' +
+        "Nothing was written. Unset DATABASE_PROVIDER, or set it to postgres.",
+    );
+    expect(() => assertModulesSupportProviders({ ...generated, database: "sqlite" }, modules, {})).toThrow(
+      "podo provider set database postgres --apply",
+    );
+    expect(() => assertModulesSupportProviders(generated, modules, {})).not.toThrow();
+    expect(() => assertModulesSupportProviders({ ...generated, database: "sqlite" }, {}, env)).not.toThrow();
   });
 });

@@ -37,6 +37,9 @@ const podokitShape = {
   DATABASE_URL: z.string().optional(),
   // The SQLite file when DATABASE_URL is unset, relative to the API directory.
   SQLITE_PATH: z.string().trim().min(1).default("./data/podokit.sqlite"),
+  // "true" starts an app whose accounts are in the file that its DATABASE_URL named
+  // before, and does not name now, without them; see database/sqlite-file.ts.
+  SQLITE_IGNORE_FORMER_FILE: z.enum(["true", "false", ""]).optional(),
   POSTGRES_HOST: z.string().default("localhost"),
   POSTGRES_PORT: z.coerce.number().default(5432),
   POSTGRES_USER: z.string().default("podokit"),

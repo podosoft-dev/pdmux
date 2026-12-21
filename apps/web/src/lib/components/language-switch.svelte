@@ -33,7 +33,7 @@
 <DropdownMenu.Root>
   <DropdownMenu.Trigger>
     {#snippet child({ props })}
-      <Button {...props} variant="ghost" size="icon" aria-label={i18n.t.language.label}>
+      <Button {...props} variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={i18n.t.language.label}>
         <GlobeIcon class="size-4" />
       </Button>
     {/snippet}

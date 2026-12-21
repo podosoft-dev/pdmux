@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoHint from "#lib/components/info-hint.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import ListFilterIcon from "@lucide/svelte/icons/list-filter";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
@@ -155,9 +156,9 @@
 
 <div class="flex flex-col gap-3" data-testid="notify-rules">
   <div class="flex flex-wrap items-start justify-between gap-3">
-    <div>
+    <div class="flex min-w-0 items-center gap-1">
       <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={ListFilterIcon} size="section" />{t.rulesTitle}</h3>
-      <p class="text-muted-foreground text-sm">{t.rulesDescription}</p>
+      <InfoHint label={t.rulesTitle} text={t.rulesDescription} />
     </div>
     <Button size="sm" disabled={busy || targets.length === 0} onclick={openAdd}><Plus class="size-4" /> {t.ruleAdd}</Button>
   </div>
@@ -209,7 +210,6 @@
   <Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-lg">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={ListFilter} /> {editing ? t.ruleEdit : t.ruleAdd}</Dialog.Title>
-      <Dialog.Description>{t.rulesDescription}</Dialog.Description>
     </Dialog.Header>
     <form class="flex min-w-0 flex-col gap-3" onsubmit={save} data-testid="notify-rule-form">
       <div class="flex flex-col gap-1.5">
@@ -241,11 +241,14 @@
           </Select.Root>
         </div>
         <div class="flex flex-col gap-1.5">
-          <Label for="notify-rule-throttle">{t.ruleThrottle}</Label>
-          <Input id="notify-rule-throttle" type="number" min={0} max={86400} step={1} bind:value={throttle} />
+          <div class="flex items-center gap-1">
+            <Label for="notify-rule-throttle">{t.ruleThrottle}</Label>
+            <InfoHint label={t.ruleThrottle} text={t.ruleThrottleHelp} descriptionId="notify-rule-throttle-help" />
+          </div>
+          <Input id="notify-rule-throttle" aria-describedby="notify-rule-throttle-help notify-rule-throttle-hint" type="number" min={0} max={86400} step={1} bind:value={throttle} />
+          <p id="notify-rule-throttle-hint" class="text-muted-foreground text-xs">{t.ruleThrottleHint}</p>
         </div>
       </div>
-      <p class="text-muted-foreground text-xs">{t.ruleThrottleHint}</p>
       <div class="flex items-center justify-between gap-3">
         <Label for="notify-rule-enabled">{t.ruleEnabled}</Label>
         <Switch id="notify-rule-enabled" bind:checked={enabled} />

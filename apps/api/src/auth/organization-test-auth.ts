@@ -9,6 +9,7 @@ import { organization, type OrganizationOptions } from "better-auth/plugins";
 import type { QueryRunner } from "typeorm";
 import { CreateTeamManager1797400100000 } from "../migrations/1797400100000-CreateTeamManager";
 import { UniqueOrganizationMembers1797400200000 } from "../migrations/1797400200000-UniqueOrganizationMembers";
+import { waitingSqlite } from "../database/sqlite-wait";
 import { orgAc, orgRoles } from "./org-permissions";
 import { sqliteAuthDatabase } from "./sqlite-auth-database";
 
@@ -77,9 +78,11 @@ export async function startOrganizationAuth(
   const path = join(directory, "auth.sqlite");
   const database = new SqliteDatabase(path, { create: true, strict: true });
   database.run("PRAGMA journal_mode = WAL");
-  database.run("PRAGMA busy_timeout = 5000");
-  const sql = new SQL(`sqlite://${path}`);
-  await sql`PRAGMA busy_timeout = 5000`;
+  // As the app opens them: a busy timeout of 0, and a write waits on a timer.
+  database.run("PRAGMA busy_timeout = 0");
+  const open = (): SQL => new SQL(`sqlite://${path}`);
+  const sql = waitingSqlite(open(), open);
+  await sql`PRAGMA busy_timeout = 0`;
   await sql`PRAGMA foreign_keys = ON`;
   const auth = createAuth(database, setup(sql));
   await (await getMigrations(auth.options)).runMigrations();

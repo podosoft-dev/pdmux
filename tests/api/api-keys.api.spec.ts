@@ -1,10 +1,16 @@
 import type { APIRequestContext } from "@playwright/test";
 import { ADMIN } from "../helpers/accounts";
 import { expect, test } from "../helpers/disposable-users";
+import { paths } from "../helpers/paths";
 
 const base = process.env.E2E_BASE_URL ?? "http://localhost:5001";
 const origin = { origin: base };
 const PASSWORD = "Podokit3e-Str0ng!pw";
+// An app that closes its auth router to API keys (`authRouterOpenToKeys: false` in app-paths.ts)
+// refuses every key on it, whatever the path: the checks of what a key may do there become
+// checks that it is refused, with whatever reason the app's boundary gives.
+const closedToKeys = !paths.authRouterOpenToKeys;
+const refusedByRouter = { status: 403, code: "API_KEY_FORBIDDEN" };
 
 type Playwright = { request: { newContext: (options: object) => Promise<APIRequestContext> } };
 
@@ -57,7 +63,7 @@ test.describe("personal API keys", () => {
     expect(await refusal(await client.put("/api/account/locale", { data: { locale: "en" } })))
       .toEqual({ status: 403, code: "API_KEY_FORBIDDEN", reason: "read-only" });
     expect(await refusal(await client.post("/api/auth/update-user", { data: { name: "Changed" } })))
-      .toMatchObject({ status: 403, code: "API_KEY_FORBIDDEN", reason: "read-only" });
+      .toMatchObject(closedToKeys ? refusedByRouter : { status: 403, code: "API_KEY_FORBIDDEN", reason: "read-only" });
 
     await Promise.all([client.dispose(), owner.dispose()]);
   });
@@ -183,12 +189,14 @@ test.describe("personal API keys", () => {
       const refused = { status: 403, code: "API_KEY_FORBIDDEN", reason: "organization" };
 
       expect(await refusal(await client.post("/api/account/org-member", { data: { organizationId: other, userId: guestId, role: "member" } }))).toEqual(refused);
-      expect(await refusal(await client.post("/api/auth/organization/update", { data: { organizationId: other, data: { name: "Taken" } } }))).toMatchObject(refused);
-      expect(await refusal(await client.get(`/api/auth/organization/get-full-organization?organizationSlug=other-${stamp}`))).toMatchObject(refused);
-      expect(await refusal(await client.get("/api/auth/organization/get-full-organization?organizationId=missing"))).toMatchObject(refused);
+      const authRefusal = closedToKeys ? refusedByRouter : refused;
+      expect(await refusal(await client.post("/api/auth/organization/update", { data: { organizationId: other, data: { name: "Taken" } } }))).toMatchObject(authRefusal);
+      expect(await refusal(await client.get(`/api/auth/organization/get-full-organization?organizationSlug=other-${stamp}`))).toMatchObject(authRefusal);
+      expect(await refusal(await client.get("/api/auth/organization/get-full-organization?organizationId=missing"))).toMatchObject(authRefusal);
       const listed = async (ctx: APIRequestContext): Promise<string[]> =>
         ((await (await ctx.get("/api/auth/organization/list")).json()) as Array<{ id: string }>).map(({ id }) => id).sort();
-      expect(await listed(client)).toEqual([own]);
+      if (closedToKeys) expect(await refusal(await client.get("/api/auth/organization/list"))).toMatchObject(refusedByRouter);
+      else expect(await listed(client)).toEqual([own]);
       expect(await listed(owner)).toEqual([...organizations].sort());
 
       const invited = await owner.post("/api/auth/organization/invite-member", {
@@ -196,17 +204,26 @@ test.describe("personal API keys", () => {
       });
       expect(invited.ok(), await invited.text()).toBeTruthy();
       const invitationId = (await invited.json()).id as string;
-      expect(await refusal(await client.get(`/api/auth/organization/get-invitation?id=${invitationId}`))).toMatchObject(refused);
-      expect(await refusal(await client.post("/api/auth/organization/cancel-invitation", { data: { invitationId } }))).toMatchObject(refused);
-      expect(await refusal(await client.get(`/api/auth/api-key/list?organizationId=${other}`))).toMatchObject(refused);
+      expect(await refusal(await client.get(`/api/auth/organization/get-invitation?id=${invitationId}`))).toMatchObject(authRefusal);
+      expect(await refusal(await client.post("/api/auth/organization/cancel-invitation", { data: { invitationId } }))).toMatchObject(authRefusal);
+      expect(await refusal(await client.get(`/api/auth/api-key/list?organizationId=${other}`))).toMatchObject(authRefusal);
       const keyNames = async (ctx: APIRequestContext): Promise<string[]> =>
         ((await (await ctx.get("/api/account/api-keys")).json()) as Array<{ name: string }>).map(({ name }) => name).sort();
       expect(await keyNames(client)).toEqual(["in-own"]);
       expect(await keyNames(owner)).toEqual(["anywhere", "in-own"]);
 
-      // In its own organization the key does what its user may do.
-      expect((await client.post("/api/account/org-member", { data: { organizationId: own, userId: guestId, role: "member" } })).status()).toBe(201);
-      expect((await client.get("/api/auth/organization/get-full-organization")).status()).toBe(200);
+      const denials = paths.memberAddDenials;
+      const addMember = { data: { organizationId: own, userId: guestId, role: "member" } };
+      const added = await client.post("/api/account/org-member", addMember);
+      if (denials) {
+        expect(await refusal(added)).toStrictEqual({ status: 403, code: "API_KEY_FORBIDDEN", reason: denials.organization });
+        expect((await owner.post("/api/account/org-member", addMember)).status()).toBe(201);
+      } else {
+        expect(added.status()).toBe(201);
+      }
+      const ownFull = await client.get("/api/auth/organization/get-full-organization");
+      if (closedToKeys) expect(await refusal(ownFull)).toMatchObject(refusedByRouter);
+      else expect(ownFull.status()).toBe(200);
 
       if (caps.teams) {
         const teamIds: string[] = [];
@@ -219,15 +236,29 @@ test.describe("personal API keys", () => {
         expect([...new Set(teams.map(({ organizationId }) => organizationId))]).toEqual([own]);
         const [ownTeam, otherTeam] = teamIds as [string, string];
         expect(await refusal(await client.get(`/api/account/team-members?organizationId=${other}&teamId=${otherTeam}`))).toEqual(refused);
-        expect(await refusal(await client.post("/api/account/team-member", { data: { teamId: otherTeam, userId: guestId } }))).toEqual(refused);
-        expect((await client.post("/api/account/team-member", { data: { teamId: ownTeam, userId: guestId } })).status()).toBe(201);
+        const teamDenial = denials ? { status: 403, code: "API_KEY_FORBIDDEN", reason: denials.team } : refused;
+        expect(await refusal(await client.post("/api/account/team-member", { data: { teamId: otherTeam, userId: guestId } }))).toStrictEqual(teamDenial);
+        const addToTeam = { data: { teamId: ownTeam, userId: guestId } };
+        const joined = await client.post("/api/account/team-member", addToTeam);
+        if (denials) {
+          expect(await refusal(joined)).toStrictEqual(teamDenial);
+          expect((await owner.post("/api/account/team-member", addToTeam)).status()).toBe(201);
+        } else {
+          expect(joined.status()).toBe(201);
+        }
       }
 
       // A key made before any organization was active is judged by its user's role everywhere.
       const unbound = await keyClient(playwright, anywhere.key);
       expect(anywhere.organizationId).toBeNull();
-      expect(await listed(unbound)).toEqual([...organizations].sort());
-      expect((await unbound.get(`/api/auth/organization/get-full-organization?organizationId=${other}`)).status()).toBe(200);
+      const otherFull = await unbound.get(`/api/auth/organization/get-full-organization?organizationId=${other}`);
+      if (closedToKeys) {
+        expect(await refusal(await unbound.get("/api/auth/organization/list"))).toMatchObject(refusedByRouter);
+        expect(await refusal(otherFull)).toMatchObject(refusedByRouter);
+      } else {
+        expect(await listed(unbound)).toEqual([...organizations].sort());
+        expect(otherFull.status()).toBe(200);
+      }
       await Promise.all([client.dispose(), unbound.dispose()]);
     } finally {
       for (const organizationId of organizations) await owner.post("/api/auth/organization/delete", { data: { organizationId } });

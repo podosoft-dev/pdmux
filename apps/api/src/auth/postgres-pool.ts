@@ -2,20 +2,43 @@ import { Pool, type PoolClient, type PoolConfig } from "pg";
 
 type ConnectCallback = Parameters<Pool["connect"]>[0];
 
-/** Receives one line when a connection is lost. */
-export type ConnectionLossReport = (line: string) => void;
+/** Why a connection was lost, for a log with fields. */
+export interface ConnectionLoss {
+  /** The SQLSTATE or socket code; undefined when the driver gave none. */
+  code: string | undefined;
+  /** A fixed text for the code, never the driver's message. */
+  reason: string;
+}
+
+/** Receives a finished line when a connection is lost, and what the line is about. */
+export type ConnectionLossReport = (line: string, loss: ConnectionLoss) => void;
 
 const ERROR_CODE = /^[A-Z0-9_]{2,40}$/;
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+const REASONS: Readonly<Record<string, string>> = {
+  "57P01": "PostgreSQL is stopping, or an administrator ended the connection",
+  "57P02": "PostgreSQL ended every connection because one of its processes crashed",
+  "57P05": "the connection was idle for longer than idle_session_timeout allows",
+  "25P03": "a transaction was idle for longer than idle_in_transaction_session_timeout allows",
+};
 
 /**
- * The line logged for a lost connection: the SQLSTATE or socket code and nothing
+ * What may be logged of a lost connection: the SQLSTATE or socket code and nothing
  * else of the error. The driver's message can name the server, and the error
  * carries the client with its connection settings, password included.
  */
+export function connectionLoss(error: unknown): ConnectionLoss {
+  const given = typeof error === "object" && error !== null ? Reflect.get(error, "code") : undefined;
+  const code = typeof given === "string" && ERROR_CODE.test(given) ? given : undefined;
+  const reason = code !== undefined && SQLSTATE.test(code)
+    ? REASONS[code] ?? "PostgreSQL ended the connection"
+    : "the connection closed without a reason from PostgreSQL";
+  return { code, reason };
+}
+
+/** The line logged for a lost connection. */
 export function connectionLossLine(error: unknown): string {
-  const code = typeof error === "object" && error !== null ? Reflect.get(error, "code") : undefined;
-  const shown = typeof code === "string" && ERROR_CODE.test(code) ? code : "no code";
-  return `[auth] PostgreSQL closed a database connection (${shown}); the next query opens a new one`;
+  return `[auth] PostgreSQL closed a database connection (${connectionLoss(error).code ?? "no code"}); the next query opens a new one`;
 }
 
 /** Whether `client` still waits for the reply to a query; pg sets `readyForQuery` once the server is ready for the next one. */
@@ -38,9 +61,14 @@ function awaitingReply(client: PoolClient): boolean {
  * event nobody listens to ends the process, and the crash output prints the
  * client with its password. This pool listens to both and logs one line per lost
  * connection; pg has dropped the connection, so the next query opens a new one.
+ *
+ * An app that logs a lost connection in its own way calls `setConnectionLossReport`
+ * on `postgresPool` (from `./db`): its function replaces the default line, and a
+ * function that does nothing silences the pool, so a loss is logged once. It gets
+ * the line, and the code and the reason for a log that keeps them as fields.
  */
 export class AuthPostgresPool extends Pool {
-  private readonly report: ConnectionLossReport;
+  private report: ConnectionLossReport;
   private readonly held = new WeakSet<PoolClient>();
   private readonly watched = new WeakSet<PoolClient>();
   private readonly lost = new WeakSet<PoolClient>();
@@ -49,6 +77,11 @@ export class AuthPostgresPool extends Pool {
     super(config);
     this.report = report;
     this.on("error", (error, client) => this.lose(error, client));
+  }
+
+  /** Replaces what is done with the one line per lost connection; the default is `console.warn`. */
+  setConnectionLossReport(report: ConnectionLossReport): void {
+    this.report = report;
   }
 
   override connect(): Promise<PoolClient>;
@@ -86,6 +119,6 @@ export class AuthPostgresPool extends Pool {
   private lose(error: unknown, client: PoolClient): void {
     if (this.lost.has(client)) return;
     this.lost.add(client);
-    this.report(connectionLossLine(error));
+    this.report(connectionLossLine(error), connectionLoss(error));
   }
 }

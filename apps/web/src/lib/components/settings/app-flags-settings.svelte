@@ -41,7 +41,7 @@
     {#each cards as card (card.flag)}
       <Card.Root class="flex min-h-[8.5rem] flex-col gap-2 p-4" data-app-flag={card.flag}>
         <div class="flex items-start justify-between gap-3">
-          <span class="font-medium break-words">{card.name}</span>
+          <span class="min-w-0 font-medium wrap-anywhere">{card.name}</span>
           <Switch
             aria-label={card.name}
             checked={card.on}

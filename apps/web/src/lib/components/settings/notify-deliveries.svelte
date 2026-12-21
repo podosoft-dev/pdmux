@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoHint from "#lib/components/info-hint.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import SendIcon from "@lucide/svelte/icons/send";
   import HourglassIcon from "@lucide/svelte/icons/hourglass";
@@ -98,7 +99,10 @@
 <div class="flex flex-col gap-3" data-testid="notify-deliveries">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
-      <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={SendIcon} size="section" />{t.deliveriesTitle}</h3>
+      <div class="flex min-w-0 items-center gap-1">
+        <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={SendIcon} size="section" />{t.deliveriesTitle}</h3>
+        <InfoHint label={t.deliveriesTitle} text={t.deliveriesRetryHelp} />
+      </div>
       <p class="text-muted-foreground text-sm">{t.deliveriesDescription}</p>
     </div>
     <div class="flex items-end gap-2">

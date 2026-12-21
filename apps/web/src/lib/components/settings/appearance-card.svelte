@@ -148,10 +148,7 @@
 
   <Card.Content class="flex flex-col gap-8 pt-6">
     <section class="flex flex-col gap-3" aria-labelledby="featured-themes-heading">
-      <div>
-        <h3 id="featured-themes-heading" class="text-sm font-medium">{t.featuredThemes}</h3>
-        <p class="text-muted-foreground mt-0.5 text-xs">{t.themePreset}</p>
-      </div>
+      <h3 id="featured-themes-heading" class="text-sm font-medium">{t.featuredThemes}</h3>
       <div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {#each featuredPresets as item (item.key)}
           {@render presetButton(item)}

@@ -2,6 +2,7 @@
   import { invalidateAll } from "$app/navigation";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
+  import InfoHint from "#lib/components/info-hint.svelte";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import { getI18n } from "#lib/i18n/index.js";
@@ -44,9 +45,12 @@
 </script>
 
 <div class="flex max-w-md flex-col gap-2" data-testid="account-language">
-  <Label for="account-language">{i18n.t.account.language}</Label>
+  <div class="flex items-center gap-1">
+    <Label for="account-language">{i18n.t.account.language}</Label>
+    <InfoHint label={i18n.t.account.language} text={i18n.t.account.languageHint} descriptionId="account-language-help" />
+  </div>
   <Select.Root type="single" value={selected} onValueChange={(next) => next && next !== selected && save(next)} disabled={saving}>
-    <Select.Trigger id="account-language" class="w-full">{label(selected)}</Select.Trigger>
+    <Select.Trigger id="account-language" class="w-full" aria-describedby="account-language-help">{label(selected)}</Select.Trigger>
     <Select.Content>
       <Select.Item value={SITE_DEFAULT} label={label(SITE_DEFAULT)}>{label(SITE_DEFAULT)}</Select.Item>
       {#each LOCALES as locale (locale)}
@@ -54,5 +58,4 @@
       {/each}
     </Select.Content>
   </Select.Root>
-  <p class="text-muted-foreground text-xs">{i18n.t.account.languageHint}</p>
 </div>

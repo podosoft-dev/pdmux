@@ -3,6 +3,7 @@ import { ready } from "../helpers/hydration";
 import { objectStorageProblem } from "../helpers/object-storage";
 import { ADMIN, userState } from "../helpers/accounts";
 import { paths } from "../helpers/paths";
+import { inEveryLanguage } from "../helpers/words";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADAQMAAACDJEzCAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGUExURWYzmf///129H+IAAAABYktHRAH/Ai3eAAAAB3RJTUUH6gcVCSUTzXBDTwAAACV0RVh0ZGF0ZTpjcmVhdGUAMjAyNi0wNy0yMVQwOTozNzoxOSswMDowMOuehLIAAAAldEVYdGRhdGU6bW9kaWZ5ADIwMjYtMDctMjFUMDk6Mzc6MTkrMDA6MDCawzwOAAAAKHRFWHRkYXRlOnRpbWVzdGFtcAAyMDI2LTA3LTIxVDA5OjM3OjE5KzAwOjAwzdYd0QAAAAtJREFUCNdjYAABAAAGAAFm9MlsAAAAAElFTkSuQmCC",
@@ -49,7 +50,7 @@ test("account displays profile image limits and updates every avatar", { tag: "@
     mimeType: "image/png",
     buffer: PNG,
   });
-  await expect(page.getByText(/Profile image updated|프로필 이미지를 변경했습니다/)).toBeVisible();
+  await expect(page.getByText(inEveryLanguage("account.profileImageUpdated"))).toBeVisible();
   await expect(page.getByTestId("profile-image-preview").locator("img")).toBeVisible();
 
   if (paths.accountMenu !== null) {
@@ -60,10 +61,10 @@ test("account displays profile image limits and updates every avatar", { tag: "@
   await expect(page.getByTestId("sidebar-user-menu").locator("img")).toBeVisible();
 
   await ready(page, "/account");
-  await page.getByRole("button", { name: /Remove image|이미지 제거/ }).click();
-  await expect(page.getByText(/Profile image removed|프로필 이미지를 제거했습니다/)).toBeVisible();
+  await page.getByRole("button", { name: inEveryLanguage("account.profileImageRemove") }).click();
+  await expect(page.getByText(inEveryLanguage("account.profileImageRemoved"))).toBeVisible();
   await expect(page.getByTestId("profile-image-preview").locator("img")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Upload image|이미지 업로드/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: inEveryLanguage("account.profileImageUpload") })).toBeVisible();
 });
 
 // The profile image picker is a visually hidden file input opened by a button.
@@ -103,14 +104,14 @@ test("account rejects invalid profile images before upload", async ({ page }) =>
     mimeType: "text/plain",
     buffer: Buffer.from("not an image"),
   });
-  await expect(page.getByText(/Choose a valid PNG, JPEG, or WebP image|올바른 PNG, JPEG 또는 WebP 이미지를 선택해 주세요/)).toBeVisible();
+  await expect(page.getByText(inEveryLanguage("account.profileImageTypeInvalid"))).toBeVisible();
 
   await page.locator("#profile-image").setInputFiles({
     name: "wide.png",
     mimeType: "image/png",
     buffer: TOO_WIDE_PNG,
   });
-  await expect(page.getByText(/The image must not exceed 2048 × 2048 px|이미지는 2048 × 2048px를 초과할 수 없습니다/)).toBeVisible();
+  await expect(page.getByText(inEveryLanguage("account.profileImageDimensionsInvalid"))).toBeVisible();
 });
 
 test("account exposes a change-email action when the address is edited", async ({ page }) => {
@@ -183,7 +184,10 @@ test("account shows which organization an API key is limited to", async ({ brows
   // No active organization: no limit, and nothing is said about one.
   await openKeys();
   await createKey("anywhere");
-  await expect(page.getByRole("row", { name: /anywhere/ }).getByRole("cell", { name: "Any", exact: true })).toBeVisible();
+  // The cell is found by its data attribute: an app may rename "Any" in its catalogue.
+  const anywhere = page.getByRole("row", { name: /anywhere/ }).getByTestId("api-key-organization-cell");
+  await expect(anywhere).toHaveAttribute("data-organization", "any");
+  await expect(anywhere, "the cell says so in words").toHaveText(/\S/);
   await expect(page.getByTestId("api-key-organization")).toHaveCount(0);
 
   const name = `Keys ${Date.now()}`;
@@ -194,7 +198,9 @@ test("account shows which organization an API key is limited to", async ({ brows
     await openKeys();
     await expect(page.getByTestId("api-key-organization")).toHaveText(`This key will work only in ${name}.`);
     await createKey("confined");
-    await expect(page.getByRole("row", { name: /confined/ }).getByRole("cell", { name, exact: true })).toBeVisible();
+    const confined = page.getByRole("row", { name: /confined/ }).getByTestId("api-key-organization-cell");
+    await expect(confined).toHaveAttribute("data-organization", organizationId);
+    await expect(confined).toHaveText(name);
   } finally {
     await context.request.post("/api/auth/organization/delete", { data: { organizationId }, headers });
     await context.close();

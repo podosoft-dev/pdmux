@@ -1,7 +1,24 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { SQL } from "bun";
-import type { BackoffOptions, JobReference } from "@podosoft/podokit-runtime";
-import { LocalJobQueue, nextScheduledTime, retryDelayMs, STALLED_JOB_ERROR, type ScheduleTimer } from "./local-job.queue";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JOBS, type BackoffOptions, type JobReference } from "@podosoft/podokit-runtime";
+import {
+  LocalJobQueue,
+  nextScheduledTime,
+  retryDelayMs,
+  STALLED_JOB_ERROR,
+  type ScheduleTimer,
+  UNSTORED_JOB_ERROR,
+} from "./local-job.queue";
+import { jobsLocalModule } from "./jobs-local.module";
+import { validateEnv } from "../config/env.validation";
+import { PROVIDERS } from "../config/providers";
+import { DATABASE, ServiceRegistry } from "../core/services";
+import { databaseUrl, type Database as AppDatabase } from "../database/database";
+import { waitingSqlite } from "../database/sqlite-wait";
 
 let sql: SQL | undefined;
 
@@ -64,6 +81,523 @@ describe("local job queue", () => {
       attempts: 2,
       error: "expected failure",
     });
+    queue.close();
+  });
+});
+
+describe("local job queue beside another connection of the same process", () => {
+  it("stores and runs each job once while that connection keeps transactions open", async () => {
+    const root = mkdtempSync(join(tmpdir(), "local-job-queue-"));
+    const file = join(root, "app.sqlite");
+    const other = new Database(file, { create: true, strict: true });
+    // As `Database` opens it on SQLite.
+    const open = (): SQL => new SQL(`sqlite://${file}`, { adapter: "sqlite" });
+    sql = waitingSqlite(open(), open);
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    try {
+      other.run("PRAGMA journal_mode = WAL");
+      other.run("CREATE TABLE note (text TEXT NOT NULL)");
+      const ran: string[] = [];
+      await queue.process("demo", (_payload, job) => { ran.push(job.id); }, { concurrency: 4 });
+      await queue.start();
+      const transactions = (async () => {
+        for (let index = 0; index < 6; index += 1) {
+          for (;;) {
+            try {
+              other.run("BEGIN IMMEDIATE");
+              break;
+            } catch {
+              await Bun.sleep(1);
+            }
+          }
+          other.run("INSERT INTO note VALUES ('held')");
+          await Bun.sleep(20);
+          other.run("COMMIT");
+          await Bun.sleep(5);
+        }
+      })();
+      const added: Array<Promise<JobReference>> = [];
+      for (let index = 0; index < 40; index += 1) {
+        added.push(queue.enqueue("demo", { index }));
+        await Bun.sleep(2);
+      }
+      const ids = (await Promise.all(added)).map((job) => job.id);
+      await transactions;
+      for (let waited = 0; ran.length < ids.length && waited < 2_000; waited += 10) await Bun.sleep(10);
+      expect([...ran].sort()).toEqual([...ids].sort());
+    } finally {
+      queue.close();
+      other.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("local job queue while a transaction of the same `database.sql` is open", () => {
+  async function queueOnFile(): Promise<{ sql: SQL; queue: LocalJobQueue; remove: () => void }> {
+    const root = mkdtempSync(join(tmpdir(), "local-job-queue-"));
+    const open = (): SQL => new SQL(`sqlite://${join(root, "app.sqlite")}`, { adapter: "sqlite" });
+    sql = waitingSqlite(open(), open);
+    await sql`PRAGMA journal_mode = WAL`;
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    await queue.initialize();
+    return { sql, queue, remove: () => rmSync(root, { recursive: true, force: true }) };
+  }
+
+  it("keeps a job added meanwhile when that transaction is rolled back", async () => {
+    const { sql: database, queue, remove } = await queueOnFile();
+    try {
+      const transaction = database.begin(async () => {
+        await Bun.sleep(30);
+        throw new Error("rolled back");
+      }).catch((error: Error) => error.message);
+      await Bun.sleep(5);
+      const job = await queue.enqueue("demo", {});
+      expect(await transaction).toBe("rolled back");
+      await expect(queue.get(job.id)).resolves.toMatchObject({ status: "waiting" });
+    } finally {
+      queue.close();
+      remove();
+    }
+  });
+
+  it("starts a job that the transaction itself adds after the commit, and never after a rollback", async () => {
+    const { sql: database, queue, remove } = await queueOnFile();
+    const ran: unknown[] = [];
+    try {
+      await queue.process("demo", (payload) => { ran.push(payload); });
+      await queue.start();
+      const add = (payload: string, fails: boolean): Promise<JobReference> => database.begin(async () => {
+        const job = await queue.enqueue("demo", payload);
+        await expect(queue.get(job.id)).resolves.toMatchObject({ status: "waiting" });
+        // Several turns of the poll loop.
+        await Bun.sleep(50);
+        expect(ran).toEqual([]);
+        if (fails) throw new Error("rolled back");
+        return job;
+      });
+      const started = performance.now();
+      await expect(add("gone", true)).rejects.toThrow("rolled back");
+      const job = await add("stored", false);
+      expect(performance.now() - started).toBeLessThan(2_000);
+      for (let waited = 0; ran.length === 0 && waited < 2_000; waited += 10) await Bun.sleep(10);
+      await Bun.sleep(30);
+      expect(ran).toEqual(["stored"]);
+      await expect(queue.get(job.id)).resolves.toMatchObject({ status: "completed" });
+    } finally {
+      queue.close();
+      remove();
+    }
+  });
+});
+
+describe("local job queue that closes while a claim waits for the database", () => {
+  /** A queue whose claim of a new job waits for another connection's transaction, and is then closed. */
+  async function closedDuringClaim(wrap: (database: SQL) => SQL = (database) => database, closes = "queue"): Promise<{
+    database: SQL;
+    job: JobReference;
+    ran: () => number;
+    settle: () => Promise<void>;
+    remove: () => void;
+  }> {
+    const root = mkdtempSync(join(tmpdir(), "local-job-queue-"));
+    const file = join(root, "app.sqlite");
+    const other = new Database(file, { create: true, strict: true });
+    other.run("PRAGMA journal_mode = WAL");
+    const open = (): SQL => new SQL(`sqlite://${file}`, { adapter: "sqlite" });
+    const database = waitingSqlite(open(), open);
+    sql = database;
+    const queue = new LocalJobQueue(wrap(database), { pollIntervalMs: 10 });
+    let runs = 0;
+    const stop = await queue.process("demo", () => { runs += 1; });
+    await queue.start();
+    await Bun.sleep(5);
+    const job = await queue.enqueue("demo", {});
+    other.run("BEGIN IMMEDIATE");
+    await Bun.sleep(40);
+    if (closes === "queue") queue.close();
+    else await stop();
+    other.run("COMMIT");
+    other.close();
+    return {
+      database,
+      job,
+      ran: () => runs,
+      settle: async () => {
+        await Bun.sleep(60);
+        queue.close();
+      },
+      remove: () => rmSync(root, { recursive: true, force: true }),
+    };
+  }
+
+  // A module removes its handler at shutdown, some time before the queue closes.
+  it.each(["queue", "handler"])("leaves the job to the next process, without counting an attempt (%s)", async (closes) => {
+    const { database, job, ran, settle, remove } = await closedDuringClaim(undefined, closes);
+    try {
+      await settle();
+      expect(ran()).toBe(0);
+      const next = new LocalJobQueue(database, { pollIntervalMs: 10 });
+      await expect(next.get(job.id)).resolves.toMatchObject({ status: "waiting", attempts: 0 });
+      let runs = 0;
+      await next.process("demo", () => { runs += 1; });
+      expect(await next.runOnce()).toBe(true);
+      expect(runs).toBe(1);
+      await expect(next.get(job.id)).resolves.toMatchObject({ status: "completed", attempts: 1 });
+      next.close();
+    } finally {
+      remove();
+    }
+  });
+
+  it("leaves it as a stopped process does when it cannot be given back", async () => {
+    const { database, job, ran, settle, remove } = await closedDuringClaim((database) =>
+      refusing(database, (text) => text.includes('"attempts" - 1')));
+    try {
+      await settle();
+      expect(ran()).toBe(0);
+      const next = new LocalJobQueue(database, { pollIntervalMs: 10, now: () => Date.now() + 61_000 });
+      let runs = 0;
+      await next.process("demo", () => { runs += 1; });
+      expect(await next.runOnce()).toBe(true);
+      expect(runs).toBe(1);
+      await expect(next.get(job.id)).resolves.toMatchObject({ status: "completed" });
+      next.close();
+    } finally {
+      remove();
+    }
+  });
+
+  it("claims nothing once it is closed", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    const job = await queue.enqueue("demo", {});
+    queue.close();
+    expect(await queue.runOnce()).toBe(false);
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "waiting", attempts: 0 });
+  });
+});
+
+/** Passes statements on, except the ones `refuse` picks by their text and values. */
+function refusing(database: SQL, refuse: (text: string, values: unknown[]) => boolean): SQL {
+  return new Proxy(database, {
+    apply: (target, thisArg, args: unknown[]) =>
+      Array.isArray(args[0]) && "raw" in args[0] && refuse(args[0].join("?"), args.slice(1))
+        ? Promise.reject(new Error("the write was refused"))
+        : Reflect.apply(target, thisArg, args),
+  });
+}
+
+describe("local job queue whose handler was removed", () => {
+  it("leaves its jobs in the queue, and still fails one that never had a handler", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    const runs: string[] = [];
+    const stops = [
+      await queue.process("shared", () => void runs.push("shared")),
+      await queue.process("own", () => void runs.push("own"), { concurrency: 1 }),
+    ];
+    await queue.start();
+    for (const stop of stops) await stop();
+    const jobs = [await queue.enqueue("shared", {}), await queue.enqueue("own", {}), await queue.enqueue("unknown", {})];
+    await Bun.sleep(60);
+    expect(await Promise.all(jobs.map(({ id }) => queue.get(id)))).toMatchObject([
+      { status: "waiting", attempts: 0 },
+      { status: "waiting", attempts: 0 },
+      { status: "failed", error: "No handler is registered for job unknown" },
+    ]);
+
+    // A new handler runs them, and the first one's stop does not remove it.
+    await queue.process("shared", () => void runs.push("shared again"));
+    await queue.process("own", () => void runs.push("own again"), { concurrency: 1 });
+    for (const stop of stops) await stop();
+    for (let waited = 0; runs.length < 2 && waited < 500; waited += 10) await Bun.sleep(10);
+    expect(runs.sort()).toEqual(["own again", "shared again"]);
+    queue.close();
+  });
+});
+
+describe("local job queue while the app starts", () => {
+  const waitFor = async (done: () => boolean): Promise<void> => {
+    for (let waited = 0; !done() && waited < 2_000; waited += 5) await Bun.sleep(5);
+  };
+
+  it("leaves a job waiting until its handler is registered, and fails one without a handler after that", async () => {
+    sql = new SQL(":memory:");
+    let startupDone = (): void => undefined;
+    const startup = new Promise<void>((resolve) => { startupDone = resolve; });
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10, handlersRegistered: () => startup });
+    const runs: string[] = [];
+    await queue.process("early", () => void runs.push("early"));
+    const jobs = [await queue.enqueue("shared", {}), await queue.enqueue("own", {}), await queue.enqueue("unknown", {})];
+    await queue.start();
+
+    // A start hook may add a job and need it done: one whose handler is there runs.
+    const early = await queue.enqueue("early", {});
+    await waitFor(() => runs.length > 0);
+    expect(runs).toEqual(["early"]);
+    await Bun.sleep(60);
+    expect(await queue.get(early.id)).toMatchObject({ status: "completed" });
+    const waiting = { status: "waiting", attempts: 0 };
+    expect(await Promise.all(jobs.map(({ id }) => queue.get(id)))).toMatchObject([waiting, waiting, waiting]);
+
+    // A handler that is registered later in the start gets its jobs at once, whichever slot it uses.
+    await queue.process("shared", () => void runs.push("shared"));
+    await queue.process("own", () => void runs.push("own"), { concurrency: 1 });
+    await waitFor(() => runs.length === 3);
+    expect(runs.sort()).toEqual(["early", "own", "shared"]);
+    expect(await queue.get(jobs[2]?.id ?? "")).toMatchObject(waiting);
+
+    startupDone();
+    await Bun.sleep(60);
+    expect(await queue.get(jobs[2]?.id ?? "")).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      error: "No handler is registered for job unknown",
+    });
+    // As without a start to wait for: registered afterwards, a handler gets the jobs added from then on.
+    await queue.process("unknown", () => void runs.push("late"));
+    await queue.enqueue("unknown", {});
+    await waitFor(() => runs.length === 4);
+    expect(runs).toContain("late");
+    queue.close();
+  });
+
+  it("fails no job when the app does not start", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, {
+      pollIntervalMs: 10,
+      handlersRegistered: () => Promise.reject(new Error("a start hook failed")),
+    });
+    const job = await queue.enqueue("demo", {});
+    await queue.start();
+    await Bun.sleep(60);
+    expect(await queue.get(job.id)).toMatchObject({ status: "waiting", attempts: 0 });
+    queue.close();
+  });
+
+  it.skipIf(PROVIDERS.jobs !== "local")("waits for a slow start hook before the one that registers the handler", async () => {
+    sql = new SQL(":memory:");
+    const services = new ServiceRegistry();
+    services.register(DATABASE, { sql } as AppDatabase);
+    jobsLocalModule.configure?.(validateEnv({ NODE_ENV: "test" }), services);
+    const jobs = services.resolve(JOBS);
+    const runs: unknown[] = [];
+    services.onStart(() => Bun.sleep(400));
+    services.onStart(async () => { await jobs.process("report", (payload) => void runs.push(payload)); });
+    const left = await jobs.enqueue("report", "left by the last process");
+    const unknown = await jobs.enqueue("unknown", {});
+
+    await services.start();
+    await waitFor(() => runs.length > 0);
+    expect(runs).toEqual(["left by the last process"]);
+    await Bun.sleep(300);
+    expect(await jobs.get(left.id)).toMatchObject({ status: "completed", attempts: 1 });
+    expect(await jobs.get(unknown.id)).toMatchObject({ status: "failed" });
+    await services.close();
+  });
+});
+
+describe("local job queue when the end of a job cannot be recorded", () => {
+  it("records a finished job again instead of running it again", async () => {
+    sql = new SQL(":memory:");
+    let refusals = 2;
+    const flaky = refusing(sql, (text) => text.includes("'completed'") && refusals-- > 0);
+    const queue = new LocalJobQueue(flaky, { pollIntervalMs: 10 });
+    let runs = 0;
+    await queue.process("demo", () => { runs += 1; });
+    const job = await queue.enqueue("demo", {}, { attempts: 3 });
+    expect(await queue.runOnce()).toBe(true);
+    await Bun.sleep(15);
+    expect(await queue.runOnce()).toBe(false);
+    expect(runs).toBe(1);
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "completed", attempts: 1 });
+    queue.close();
+  });
+
+  it("does not run a finished job again because older ones could not be removed", async () => {
+    sql = new SQL(":memory:");
+    let refusals = 1;
+    const flaky = refusing(sql, (text) => text.includes("DELETE") && refusals-- > 0);
+    const queue = new LocalJobQueue(flaky, { pollIntervalMs: 10 });
+    let runs = 0;
+    await queue.process("demo", () => { runs += 1; });
+    const job = await queue.enqueue("demo", {}, { attempts: 2, keepCompleted: 0 });
+    expect(await queue.runOnce()).toBe(true);
+    await Bun.sleep(15);
+    expect(await queue.runOnce()).toBe(false);
+    expect(runs).toBe(1);
+    await expect(queue.get(job.id)).resolves.toBeNull();
+    queue.close();
+  });
+
+  it("records a failed job again, so its last attempt is not followed by another", async () => {
+    sql = new SQL(":memory:");
+    let refusals = 1;
+    const flaky = refusing(sql, (text) => text.includes('SET "status" = ?') && refusals-- > 0);
+    let now = 1_000;
+    const queue = new LocalJobQueue(flaky, { pollIntervalMs: 10, now: () => now });
+    let runs = 0;
+    await queue.process("demo", () => { runs += 1; throw new Error("expected failure"); });
+    const job = await queue.enqueue("demo", {});
+    await queue.runOnce().catch(() => undefined);
+    now += 61_000;
+    await queue.runOnce();
+    expect(runs).toBe(1);
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "failed", attempts: 1, error: "expected failure" });
+    queue.close();
+  });
+
+  it("leaves a job alone that was claimed again after a record whose answer was lost", async () => {
+    sql = new SQL(":memory:");
+    let lost = false;
+    const flaky = new Proxy(sql, {
+      apply: (target, thisArg, args: unknown[]) => {
+        const stored: unknown = Reflect.apply(target, thisArg, args);
+        if (lost || !Array.isArray(args[0]) || !args[0].join("?").includes('SET "status" = ?')) return stored;
+        lost = true;
+        return (stored as Promise<unknown>).then(() => { throw new Error("the connection was lost"); });
+      },
+    });
+    const queue = new LocalJobQueue(flaky, { pollIntervalMs: 50 });
+    let runs = 0;
+    await queue.process("demo", () => {
+      runs += 1;
+      if (runs === 1) throw new Error("expected failure");
+    }, { concurrency: 2 });
+    const job = await queue.enqueue("demo", {}, { attempts: 3, backoff: { type: "fixed", delayMs: 0 } });
+    const first = queue.runOnce();
+    for (let waited = 0; !lost && waited < 1_000; waited += 1) await Bun.sleep(1);
+    expect(await queue.runOnce()).toBe(true);
+    expect(await first).toBe(true);
+    expect(await queue.runOnce()).toBe(false);
+    expect(runs).toBe(2);
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "completed", attempts: 2 });
+    queue.close();
+  });
+
+  it("does not take its own finished job for stalled once the database answers again", async () => {
+    sql = new SQL(":memory:");
+    const time = manualTime(1_000);
+    let refused = false;
+    const flaky = refusing(sql, (text) => refused && text.includes("UPDATE"));
+    const queue = new LocalJobQueue(flaky, { pollIntervalMs: 10, now: time.now, timer: time.timer });
+    let runs = 0;
+    await queue.process("demo", () => { runs += 1; refused = true; }, { concurrency: 2 });
+    const job = await queue.enqueue("demo", {});
+    const running = queue.runOnce();
+    for (let waited = 0; runs === 0 && waited < 1_000; waited += 5) await Bun.sleep(5);
+    // Longer than the 60 seconds after which a job without a heartbeat is taken for stalled.
+    for (let at = 5_000; at <= 80_000; at += 5_000) {
+      time.advance(at);
+      await Bun.sleep(1);
+    }
+    refused = false;
+    expect(await queue.runOnce()).toBe(false);
+    time.advance(95_000);
+    expect(await running).toBe(true);
+    expect(runs).toBe(1);
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "completed", attempts: 1 });
+    expect(time.waiting()).toBe(0);
+    queue.close();
+  });
+
+  it("leaves a job whose end could not be recorded to the next process once the queue closes", async () => {
+    sql = new SQL(":memory:");
+    const flaky = refusing(sql, (text) => text.includes("'completed'"));
+    const queue = new LocalJobQueue(flaky, { pollIntervalMs: 10 });
+    await queue.process("demo", () => undefined);
+    const job = await queue.enqueue("demo", {});
+    const running = queue.runOnce().then(() => "recorded", (error: Error) => error.message);
+    await Bun.sleep(15);
+    queue.close();
+    expect(await running).toBe("the write was refused");
+
+    const next = new LocalJobQueue(sql, { pollIntervalMs: 10, now: () => Date.now() + 61_000 });
+    let runs = 0;
+    await next.process("demo", () => { runs += 1; });
+    expect(await next.runOnce()).toBe(true);
+    expect(runs).toBe(1);
+    await expect(next.get(job.id)).resolves.toMatchObject({ status: "completed", attempts: 2 });
+    next.close();
+  });
+});
+
+describe("local job queue when the database does not accept an error's text", () => {
+  /** Refuses a text value that holds `part`, as PostgreSQL refuses a NUL. */
+  const refusesText = (database: SQL, part: string): SQL =>
+    refusing(database, (_text, values) => values.some((value) => typeof value === "string" && value.includes(part)));
+
+  it("records a failure whose message quotes a NUL, and goes on with the other jobs", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(refusesText(sql, "\0"), { pollIntervalMs: 10 });
+    let others = 0;
+    await queue.process("parse", () => { JSON.parse("\0"); });
+    await queue.process("other", () => { others += 1; });
+    const job = await queue.enqueue("parse", {});
+    await queue.enqueue("other", {});
+    await queue.start();
+    for (let waited = 0; others === 0 && waited < 500; waited += 10) await Bun.sleep(10);
+    expect(others).toBe(1);
+    const stored = await queue.get(job.id);
+    expect(stored).toMatchObject({ status: "failed", attempts: 1 });
+    expect(stored?.error).toMatch(/^JSON Parse error: /);
+    queue.close();
+  });
+
+  it("cuts a long message between two characters", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    await queue.process("demo", () => { throw new Error(`${"x".repeat(1_999)}\u{1F600}`); });
+    const job = await queue.enqueue("demo", {});
+    await queue.runOnce();
+    expect((await queue.get(job.id))?.error).toBe("x".repeat(1_999));
+    queue.close();
+  });
+
+  it("records a fixed text in the end when it refuses the message for another reason", async () => {
+    sql = new SQL(":memory:");
+    // As a PostgreSQL database that is not in UTF-8 refuses a character it does not know.
+    const queue = new LocalJobQueue(refusesText(sql, "\u{1F600}"), { pollIntervalMs: 10 });
+    await queue.process("demo", () => { throw new Error("no \u{1F600}"); });
+    const job = await queue.enqueue("demo", {});
+    await Promise.race([queue.runOnce(), Bun.sleep(1_000)]);
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "failed", error: UNSTORED_JOB_ERROR });
+    queue.close();
+  });
+
+  it("keeps the message through a longer outage", async () => {
+    sql = new SQL(":memory:");
+    let refusals = 0;
+    const flaky = refusing(sql, (text) => text.includes('SET "status" = ?') && (refusals += 1) <= 7);
+    const queue = new LocalJobQueue(flaky, { pollIntervalMs: 10, heartbeatMs: 20, stalledAfterMs: 1_000 });
+    await queue.process("demo", () => { throw new Error("expected failure"); });
+    const job = await queue.enqueue("demo", {});
+    expect(await queue.runOnce()).toBe(true);
+    expect(refusals).toBe(8);
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "failed", error: "expected failure" });
+    queue.close();
+  });
+});
+
+const postgres = PROVIDERS.database === "postgres" && Boolean(process.env.DATABASE_URL || process.env.POSTGRES_HOST);
+
+// Runs against the PostgreSQL the app's environment names; skipped when neither is
+// set. Its table is a temporary one, so the app's own jobs are not touched.
+describe.skipIf(!postgres)("local job queue in PostgreSQL", () => {
+  it("records failures whose messages PostgreSQL does not accept as they are", async () => {
+    sql = new SQL(databaseUrl(validateEnv(process.env)), { max: 1 });
+    await sql`SET search_path TO pg_temp`;
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    const errors = ["a\0b", "a\uD83D b", `${"x".repeat(1_999)}\u{1F600}`];
+    await queue.process("demo", (payload) => { throw new Error(errors[payload as number]); });
+    const stored: unknown[] = [];
+    for (const index of errors.keys()) {
+      const job = await queue.enqueue("demo", index);
+      await Promise.race([queue.runOnce(), Bun.sleep(1_000)]);
+      stored.push((await queue.get(job.id))?.error);
+    }
+    expect(stored).toEqual(["ab", "a\uFFFD b", "x".repeat(1_999)]);
     queue.close();
   });
 });

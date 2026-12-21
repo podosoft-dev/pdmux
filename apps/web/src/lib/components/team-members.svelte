@@ -197,8 +197,8 @@
                      only when it alone is wider than the list. -->
                 <span class="min-w-0 flex-1">
                   <span class="flex min-w-0 flex-1 flex-col whitespace-normal">
-                    <span class="min-w-0 break-words" data-select-name="item">{nameOf(candidate)}</span>
-                    {#if candidate.name}<span class="text-muted-foreground min-w-0 text-xs break-words" data-select-email="item">{candidate.email}</span>{/if}
+                    <span class="min-w-0 wrap-anywhere" data-select-name="item">{nameOf(candidate)}</span>
+                    {#if candidate.name}<span class="text-muted-foreground min-w-0 text-xs wrap-anywhere" data-select-email="item">{candidate.email}</span>{/if}
                   </span>
                 </span>
               </Select.Item>

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 4,
-  "podokitVersion": "1.16.1",
+  "podokitVersion": "1.17.0",
   "template": "fullstack",
   "toolchain": {
     "runtime": "bun",
@@ -155,6 +155,7 @@
     "apps/web/vite.extensions.ts",
     "apps/web/src/env.ts",
     "apps/web/src/app.extensions.css",
+    "apps/web/src/lib/cn.extensions.ts",
     "apps/web/design-rules.json",
     "apps/web/src/error.html",
     "AGENTS.md",

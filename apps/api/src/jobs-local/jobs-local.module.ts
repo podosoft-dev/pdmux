@@ -33,6 +33,9 @@ export const jobsLocalModule: PodokitModule = {
     if (PROVIDERS.jobs !== "local") return;
     const queue = new LocalJobQueue(services.resolve(DATABASE).sql, {
       pollIntervalMs: Number(process.env.LOCAL_JOBS_POLL_INTERVAL_MS ?? 250),
+      // Supervised services start before the start hooks, where modules register their
+      // handlers. This is the promise of the start that is already under way.
+      handlersRegistered: () => services.start(),
     });
     void queue.process("demo", () => undefined);
     services.register(JOBS, queue, () => queue.close());

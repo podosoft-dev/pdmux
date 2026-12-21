@@ -232,14 +232,16 @@ export function bodyLimitFor(pathname: string, limits: readonly PathRule<BodyLim
   return entryFor(pathname, limits)?.maxBytes;
 }
 
-/** Read a request body, or return null as soon as it exceeds maxBytes. The rest
- *  of an oversized body is never buffered. */
+/**
+ * Read a request body, or return null as soon as it exceeds maxBytes. The rest
+ * of an oversized body is never buffered: the web server discards what is left
+ * of a body once its response is sent. Do not cancel it here. The dev server
+ * passes a cancel on to the connection and closes it, and the browser got an
+ * empty answer instead of the refusal.
+ */
 async function readLimitedBody(request: Request, maxBytes: number): Promise<ArrayBuffer | null> {
   const declared = request.headers.get("content-length");
-  if (declared !== null && Number(declared) > maxBytes) {
-    request.body?.cancel().catch(() => undefined);
-    return null;
-  }
+  if (declared !== null && Number(declared) > maxBytes) return null;
   if (!request.body) return new ArrayBuffer(0);
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -248,10 +250,7 @@ async function readLimitedBody(request: Request, maxBytes: number): Promise<Arra
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > maxBytes) {
-      reader.cancel().catch(() => undefined);
-      return null;
-    }
+    if (size > maxBytes) return null;
     chunks.push(value);
   }
   const body = new Uint8Array(size);
@@ -669,10 +668,8 @@ export async function proxyRequest(
   setForwardedOrigin(headers, requestUrl);
 
   const { pathname } = requestUrl;
-  if (!backendReachable()) {
-    request.body?.cancel().catch(() => undefined);
-    return backendFailure(pathname, 503);
-  }
+  // The body stays unread, and is not cancelled either (see readLimitedBody).
+  if (!backendReachable()) return backendFailure(pathname, 503);
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   let body: ArrayBuffer | undefined;
   if (hasBody) {

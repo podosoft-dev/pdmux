@@ -196,5 +196,34 @@
   backdrop-filter: none;
 }
 
+/* What a finger presses in an open list is at least 44px high (docs/DESIGN.md, "Touch"). The
+ * items of shadcn-svelte's selects and menus are 28px; the rule is here for the same reason. */
+@media (pointer: coarse) {
+  [data-slot="select-item"],
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-sub-trigger"] {
+    min-height: 2.75rem;
+  }
+
+  /* A table clips what reaches over its edge, so the head row makes room for a hint's 44px. */
+  [data-slot="table-head"]:has([data-info-hint]) {
+    height: 2.75rem;
+  }
+}
+
+/* A dialog is a grid, and a grid item is at least as wide as its longest line: a title kept
+ * on one line pushed the header out of the dialog on a narrow phone instead of being cut. */
+[data-slot="dialog-header"] {
+  min-width: 0;
+}
+
+/* The same beside the sidebar: the page area was never narrower than its content, so a wide
+ * table or a long page name made the whole page scroll sideways. */
+[data-slot="sidebar-inset"] {
+  min-width: 0;
+}
+
 /* Application styles: @source paths, theme overrides, and base styles. */
 @import "./app.extensions.css";

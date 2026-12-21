@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoHint from "#lib/components/info-hint.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import BellIcon from "@lucide/svelte/icons/bell";
   import RadioIcon from "@lucide/svelte/icons/radio";
@@ -131,9 +132,9 @@
 </script>
 
 <section class="flex flex-col gap-4" data-testid="notifier-settings">
-  <div>
+  <div class="flex min-w-0 items-center gap-1">
     <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={BellIcon} size="section" />{t.title}</h2>
-    <p class="text-muted-foreground text-sm">{t.subtitle}</p>
+    <InfoHint label={t.title} text={[t.subtitle, t.secretHelp]} />
   </div>
 
   <Tabs.Root bind:value={tab}>
@@ -149,9 +150,9 @@
         <Card.Root data-channel="pushover">
           <Card.Header>
             <div class="flex items-start justify-between gap-3">
-              <div>
+              <div class="flex min-w-0 items-center gap-1">
                 <Card.Title class="flex items-center gap-2"><LabelIcon icon={SmartphoneIcon} size="section" />{t.pushoverTitle}</Card.Title>
-                <Card.Description>{t.pushoverDescription}</Card.Description>
+                <InfoHint label={t.pushoverTitle} text={t.pushoverDescription} />
               </div>
               <Switch aria-label={t.pushoverTitle} bind:checked={pushoverEnabled} disabled={busy || !config} />
             </div>
@@ -207,9 +208,9 @@
         <Card.Root data-channel="webhook">
           <Card.Header>
             <div class="flex items-start justify-between gap-3">
-              <div>
+              <div class="flex min-w-0 items-center gap-1">
                 <Card.Title class="flex items-center gap-2"><LabelIcon icon={WebhookIcon} size="section" />{t.webhookTitle}</Card.Title>
-                <Card.Description>{t.webhookDescription}</Card.Description>
+                <InfoHint label={t.webhookTitle} text={t.webhookDescription} />
               </div>
               <Switch aria-label={t.webhookTitle} bind:checked={webhookEnabled} disabled={busy || !config} />
             </div>
@@ -227,7 +228,7 @@
         </Card.Root>
       </div>
 
-      <p class="text-muted-foreground text-sm">{t.secretHelp}</p>
+      <p class="text-muted-foreground text-sm">{t.emptyFieldsHint}</p>
 
       <div class="flex flex-wrap justify-end gap-2">
         <Button variant="outline" disabled={busy || !config} onclick={sendTest}>{t.sendTest}</Button>

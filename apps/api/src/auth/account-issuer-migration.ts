@@ -21,9 +21,19 @@ function readCount(rows: readonly MigrationRow[]): number {
   throw new Error("Cannot read account identity collision count");
 }
 
+/** Finds the accounts that share a pair which has to be unique. */
+const COLLISIONS = `SELECT "id", "userId", "providerId", "accountId", "createdAt" FROM "account"
+  WHERE ("providerId", "accountId") IN (
+    SELECT "providerId", "accountId" FROM "account" GROUP BY "providerId", "accountId" HAVING COUNT(*) > 1
+  ) ORDER BY "providerId", "accountId"`;
+
 function assertNoCollisions(count: number): void {
   if (count > 0) {
-    throw new Error("Cannot upgrade Better Auth: duplicate providerId and accountId identities require manual resolution");
+    throw new Error(
+      `Cannot upgrade Better Auth: the table "account" has ${count} pair(s) of "providerId" and "accountId" in more than one row, ` +
+        `and each may be there once. Nothing was changed. This query shows the rows:\n\n  ${COLLISIONS};\n\n` +
+        "Delete all but one of each pair, and keep the one whose userId is the right user. Then run the migration again.",
+    );
   }
 }
 
@@ -40,6 +50,19 @@ export function postgresAccountIssuerMigrationDatabase(pool: Pool): AccountIssue
       };
     },
   };
+}
+
+/**
+ * Runs the account migration and then Better Auth's own. In a new database the latter creates the
+ * table, so the account migration, which adds the unique index, runs once more after it.
+ */
+export async function migrateAccounts(
+  migrateIdentities: () => Promise<AccountIssuerMigrationResult>,
+  migrateAuthSchema: () => Promise<void>,
+): Promise<void> {
+  const result = await migrateIdentities();
+  await migrateAuthSchema();
+  if (result === "absent") await migrateIdentities();
 }
 
 /** Relax the obsolete 1.7.0-1.7.2 issuer schema for Better Auth 1.7.3 and later. */

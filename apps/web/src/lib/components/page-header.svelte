@@ -30,9 +30,9 @@
 </script>
 
 <header data-slot="page-header" class={cn("flex flex-col gap-3", className)}>
-  <div class="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2">
+  <div class="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2 pointer-coarse:min-h-11">
     {#if back}
-      <Button variant="ghost" href={back.href} class="text-ui -ml-2.5">
+      <Button variant="ghost" href={back.href} class="text-ui -ml-2.5 pointer-coarse:h-11 pointer-coarse:min-w-11">
         <ArrowLeftIcon />{back.label}
       </Button>
       <span aria-hidden="true" class="bg-border h-4 w-px"></span>

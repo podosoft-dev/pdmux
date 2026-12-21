@@ -1,5 +1,5 @@
 import { API_KEY_FORBIDDEN, AppException } from "@podosoft/podokit-contracts";
-import { AUDIT_RECORDER, JOBS, type Unsubscribe } from "@podosoft/podokit-runtime";
+import { AUDIT_RECORDER, JOBS, type JobQueue, type Unsubscribe } from "@podosoft/podokit-runtime";
 import { Elysia, t } from "elysia";
 import {
   DATABASE,
@@ -362,6 +362,31 @@ function isRequest(payload: unknown): payload is NotifyRequest {
     typeof (payload as { message?: unknown }).message === "string";
 }
 
+/**
+ * Registers the notifier's job handlers and the sweep schedule.
+ *
+ * ⚠ A handler without `concurrency` shares one slot with every other such
+ * handler on the local queue (jobs-local runs one of them at a time), so a job
+ * that waits a long time holds all the others. The Telegram update reader waits
+ * on a long poll for about 8 of every 10 seconds, and a delivery to an
+ * unreachable target waits for its timeout, so each has a slot of its own.
+ * Each handler's `stop` is added to `stops` as soon as it is registered, so a
+ * failure part way still leaves the earlier ones to be stopped.
+ */
+export async function registerNotifierJobs(jobs: JobQueue, service: NotifyService, telegram: TelegramUpdates, stops: Unsubscribe[]): Promise<void> {
+  stops.push(await jobs.process(DELIVER_JOB, async (payload) => {
+    const id = (payload as { id?: unknown } | null)?.id;
+    if (typeof id === "string") await service.deliver(id);
+  }, { concurrency: 1 }));
+  // Notifications the BullMQ worker process hands over (it has no database).
+  stops.push(await jobs.process(NOTIFY_JOB, async (payload) => {
+    if (isRequest(payload)) await service.notify(payload);
+  }));
+  stops.push(await jobs.process(SWEEP_JOB, () => service.sweep()));
+  await jobs.schedule(SWEEP_JOB, SWEEP_JOB, {}, { everyMs: 10 * 60_000 }, { keepCompleted: 0, keepFailed: 10 });
+  stops.push(await jobs.process(TELEGRAM_POLL_JOB, () => telegram.pollOnce(), { concurrency: 1 }));
+}
+
 export const notifierModule: PodokitModule = {
   name: "notifier",
   configure: (_env, services): void => {
@@ -423,17 +448,7 @@ export const notifierModule: PodokitModule = {
     services.onStart(async () => {
       const jobs = services.tryResolve(JOBS);
       if (!jobs) return;
-      stops.push(await jobs.process(DELIVER_JOB, async (payload) => {
-        const id = (payload as { id?: unknown } | null)?.id;
-        if (typeof id === "string") await service.deliver(id);
-      }));
-      // Notifications the BullMQ worker process hands over (it has no database).
-      stops.push(await jobs.process(NOTIFY_JOB, async (payload) => {
-        if (isRequest(payload)) await service.notify(payload);
-      }));
-      stops.push(await jobs.process(SWEEP_JOB, () => service.sweep()));
-      await jobs.schedule(SWEEP_JOB, SWEEP_JOB, {}, { everyMs: 10 * 60_000 }, { keepCompleted: 0, keepFailed: 10 });
-      stops.push(await jobs.process(TELEGRAM_POLL_JOB, () => telegram.pollOnce()));
+      await registerNotifierJobs(jobs, service, telegram, stops);
       await syncTelegramQuietly();
     });
     services.register(Symbol("notify-jobs") as ServiceKey<Unsubscribe[]>, stops, async () => {

@@ -35,7 +35,7 @@ test("sessions tab shows the current session and signs out every other one past 
 
     await page.getByRole("button", { name: "Sign out other sessions" }).click();
     await expect(page.getByText("Signed out other sessions")).toBeVisible();
-    await expect(page.getByText("1 sessions", { exact: true })).toBeVisible();
+    await expect(page.getByText("1 session", { exact: true })).toBeVisible();
     await expect(page.getByText("Current", { exact: true })).toBeVisible();
     const left = (await (await signIn.get("/api/account/sessions?limit=100")).json()) as { total: number };
     expect(left.total).toBe(1);

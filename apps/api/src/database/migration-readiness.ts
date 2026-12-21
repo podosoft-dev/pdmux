@@ -1,6 +1,6 @@
 import type { SQL } from "bun";
 import type { ReadinessCheck } from "../health/readiness.service";
-import type { MigrationSet } from "./migration-files";
+import { migrationCount, type MigrationSet } from "./migration-files";
 
 /** Reported down while the database lacks a migration of this build. */
 export const MIGRATIONS_READINESS_CHECK = "migrations";
@@ -18,7 +18,7 @@ export function pendingMigrationsCheck(sql: () => SQL, set: MigrationSet): Readi
     const done = new Set(rows.map((row) => row.name));
     const pending = expected.filter((name) => !done.has(name));
     if (pending.length > 0) {
-      throw new Error(`${pending.length} migrations are pending; run migrate:all: ${pending.join(", ")}`);
+      throw new Error(`${migrationCount(pending.length)} ${pending.length === 1 ? "is" : "are"} pending; run migrate:all: ${pending.join(", ")}`);
     }
     applied = true;
   };

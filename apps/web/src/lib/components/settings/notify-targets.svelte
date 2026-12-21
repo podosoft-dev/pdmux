@@ -19,6 +19,7 @@
 
 <script lang="ts">
   import MousePointerClickIcon from "@lucide/svelte/icons/mouse-pointer-click";
+  import InfoHint from "#lib/components/info-hint.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import BellRingIcon from "@lucide/svelte/icons/bell-ring";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
@@ -198,9 +199,9 @@
 
 <div class="flex flex-col gap-3" data-testid="notify-targets">
   <div class="flex flex-wrap items-start justify-between gap-3">
-    <div>
+    <div class="flex min-w-0 items-center gap-1">
       <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={BellRingIcon} size="section" />{t.targetsTitle}</h3>
-      <p class="text-muted-foreground text-sm">{t.targetsDescription}</p>
+      <InfoHint label={t.targetsTitle} text={t.targetsDescription} />
     </div>
     <Button size="sm" disabled={busy || !loaded} onclick={openAdd}><Plus class="size-4" /> {t.targetAdd}</Button>
   </div>
@@ -280,15 +281,21 @@
         {#if field.kind === "switch"}
           <div class="flex flex-col gap-1.5" data-testid={`notify-field-${field.key}`}>
             <div class="flex items-center justify-between gap-3">
-              <Label for={`notify-field-${field.key}`}>{fieldLabel(channel, field.key)}</Label>
+              <div class="flex items-center gap-1">
+                <Label for={`notify-field-${field.key}`}>{fieldLabel(channel, field.key)}</Label>
+                {#if field.key === "interactive"}
+                  <InfoHint label={fieldLabel(channel, field.key)} text={t.interactiveHelp} descriptionId="notify-interactive-help" />
+                {/if}
+              </div>
               <Switch
                 id={`notify-field-${field.key}`}
+                aria-describedby={field.key === "interactive" ? "notify-interactive-help notify-interactive-note" : undefined}
                 checked={values[field.key] === "true"}
                 onCheckedChange={(checked) => (values[field.key] = checked ? "true" : "")}
               />
             </div>
             {#if field.key === "interactive"}
-              <p class="text-muted-foreground text-xs">{t.interactiveHelp}</p>
+              <p id="notify-interactive-note" class="text-muted-foreground text-xs">{t.interactiveNote}</p>
               {#if values.interactive === "true" && editing?.interactive}
                 {@const status = editing.interactive}
                 <p class="text-xs" data-testid="notify-interactive-status">
@@ -333,9 +340,12 @@
         {/if}
       {/each}
       <div class="flex flex-col gap-1.5">
-        <Label for="notify-target-locale">{t.targetLocale}</Label>
+        <div class="flex items-center gap-1">
+          <Label for="notify-target-locale">{t.targetLocale}</Label>
+          <InfoHint label={t.targetLocale} text={t.targetLocaleHelp} descriptionId="notify-target-locale-help" />
+        </div>
         <Select.Root type="single" bind:value={locale}>
-          <Select.Trigger id="notify-target-locale" class="w-full">{localeName(locale)}</Select.Trigger>
+          <Select.Trigger id="notify-target-locale" class="w-full" aria-describedby="notify-target-locale-help">{localeName(locale)}</Select.Trigger>
           <Select.Content>
             <Select.Item value={AUTO_LOCALE} label={localeName(AUTO_LOCALE)}>{localeName(AUTO_LOCALE)}</Select.Item>
             {#each [...new Set([...LOCALES, ...(locale === AUTO_LOCALE ? [] : [locale])])] as code (code)}
@@ -343,15 +353,11 @@
             {/each}
           </Select.Content>
         </Select.Root>
-        <p class="text-muted-foreground text-xs">{t.targetLocaleHelp}</p>
       </div>
       <div class="flex items-center justify-between gap-3">
         <Label for="notify-target-enabled">{t.targetEnabled}</Label>
         <Switch id="notify-target-enabled" bind:checked={enabled} />
       </div>
-      {#if fields.some((field) => field.kind === "secret")}
-        <p class="text-muted-foreground text-xs">{t.targetSecretHelp}</p>
-      {/if}
       <Dialog.Footer>
         <Button type="button" variant="outline" onclick={() => (dialogOpen = false)}>{t.cancel}</Button>
         <Button type="submit" disabled={busy || !name.trim()}>{t.save}</Button>

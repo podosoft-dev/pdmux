@@ -7,6 +7,7 @@ import {
   assertMigrationsLoaded,
   loadMigrations,
   MIGRATION_LIST,
+  migrationCount,
   migrationPaths,
   migrationSet,
 } from "./migration-files";
@@ -89,7 +90,7 @@ describe("migration files", () => {
       "src/migrations/1700000000002-Second.ts": migrationSource("Second1700000000002"),
     });
     const set = migrationSet({ root, production: false });
-    expect(() => assertMigrationsLoaded([], set)).toThrow("Loaded 0 of the 2 migrations");
+    expect(() => assertMigrationsLoaded([], set)).toThrow("Loaded 0 of 2 migrations");
     expect(() => assertMigrationsLoaded(loaded("First1700000000001", "Second1700000000002"), set)).not.toThrow();
   });
 
@@ -100,6 +101,10 @@ describe("migration files", () => {
       files: [{ file: "1700000000001-First.js", name: "First1700000000001" }],
     };
     expect(() => assertMigrationsLoaded(loaded("Other1700000000001"), set)).toThrow("did not load: First1700000000001");
+  });
+
+  it("counts one migration in the singular", () => {
+    expect([0, 1, 2].map(migrationCount)).toEqual(["0 migrations", "1 migration", "2 migrations"]);
   });
 
   it("loads one migration class from each file", async () => {

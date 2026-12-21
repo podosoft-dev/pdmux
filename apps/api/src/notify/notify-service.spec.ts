@@ -5,6 +5,7 @@ import type { QueryRunner } from "typeorm";
 import { InitNotifyTargets1792200000000 } from "../migrations/1792200000000-InitNotifyTargets";
 import { NotifyTelegramButtons1792300000000 } from "../migrations/1792300000000-NotifyTelegramButtons";
 import { NotifyActionLocales1792400000000 } from "../migrations/1792400000000-NotifyActionLocales";
+import { waitingSqlite } from "../database/sqlite-wait";
 import { NotifyChannelError } from "./notifier";
 import type { Outgoing, TargetChannel, TargetSettings } from "./notify-channels";
 import {
@@ -62,11 +63,11 @@ let failure: (() => Error | undefined) | undefined;
 let audits: AuditNote[];
 let handlers: Map<string, NotifyActionHandler>;
 
-function service(options: { jobs?: JobQueue } = {}): NotifyService {
+function service(options: { jobs?: JobQueue; sql?: SQL } = {}): NotifyService {
   // Webhook and telegram are real channels; tests use "webhook" as the type a
   // target is stored with and swap its implementation for a recording one.
   return new NotifyService({
-    sql,
+    sql: options.sql ?? sql,
     provider: "sqlite",
     jobs: () => options.jobs ?? null,
     env: { NOTIFY_LINK_ORIGIN: "https://app.example.com" },
@@ -235,7 +236,7 @@ describe("delivery through the queue", () => {
         attempts: DELIVERY_ATTEMPTS,
         backoff: { type: "exponential", delayMs: 5_000 },
         keepCompleted: 0,
-        keepFailed: 100,
+        keepFailed: 0,
         deduplicationKey: `${DELIVER_JOB}:${id}`,
       },
     }]);
@@ -252,6 +253,25 @@ describe("delivery through the queue", () => {
     // A duplicate job for a finished delivery does nothing.
     await notifier.deliver(id as string);
     expect(sent).toHaveLength(1);
+  });
+
+  test("is part of the SQLite transaction that awaits it", async () => {
+    // As `Database` opens it.
+    const database = waitingSqlite(sql);
+    const enqueued: Enqueued[] = [];
+    const notifier = service({ jobs: fakeJobs(enqueued), sql: database });
+    await targetWithRule(notifier, "orders", { event: "*" });
+    const send = (title: string, fails: boolean): Promise<string | undefined> => database.begin(async () => {
+      const { deliveryIds: [id] } = await notifier.notify({ event: "x", title, message: "m" });
+      if (fails) throw new Error("rolled back");
+      return id;
+    });
+    const started = performance.now();
+    await expect(send("gone", true)).rejects.toThrow("rolled back");
+    const id = await send("stored", false);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect((await notifier.listDeliveries()).map((delivery) => [delivery.id, delivery.title])).toEqual([[id as string, "stored"]]);
+    expect(enqueued).toHaveLength(2);
   });
 
   test("fails at once on a refused request and after the last attempt", async () => {
@@ -282,6 +302,47 @@ describe("delivery through the queue", () => {
     expect(delivery?.lastError).toBe("ECONNREFUSED");
   });
 
+  describe("when the database refuses to store that a notification was sent", () => {
+    /** The test database, which refuses that statement for as long as `refuses` says so. */
+    function refusing(refuses: () => boolean): SQL {
+      return new Proxy(sql, {
+        apply: (target, thisArg, args: unknown[]) =>
+          Array.isArray(args[0]) && args[0].join("?").includes('"sentAt" = ?') && refuses()
+            ? Promise.reject(Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }))
+            : Reflect.apply(target, thisArg, args),
+      });
+    }
+
+    test("stores it again and does not send twice", async () => {
+      let refusals = 1;
+      const notifier = service({ jobs: fakeJobs([]), sql: refusing(() => refusals-- > 0) });
+      await targetWithRule(notifier, "orders", { event: "*" });
+      const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+      // The queue makes another attempt when this throws.
+      await notifier.deliver(id as string).catch(() => notifier.deliver(id as string));
+      for (let waited = 0; (await notifier.listDeliveries())[0]?.status !== "sent" && waited < 1_000; waited += 10) await Bun.sleep(10);
+      expect(sent).toHaveLength(1);
+      expect((await notifier.listDeliveries())[0]).toMatchObject({ status: "sent", attempts: 1, lastError: null });
+    });
+
+    test("ends the job meanwhile, and leaves the delivery alone until it is stored", async () => {
+      let refuses = true;
+      const notifier = service({ jobs: fakeJobs([]), sql: refusing(() => refuses) });
+      await targetWithRule(notifier, "orders", { event: "*" });
+      const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+      const sentAt = new Date(now).toISOString();
+      await notifier.deliver(id as string);
+      expect((await notifier.listDeliveries())[0]?.status).toBe("queued");
+      now += STALE_DELIVERY_MS + 1;
+      await notifier.sweep();
+      await notifier.deliver(id as string);
+      refuses = false;
+      for (let waited = 0; (await notifier.listDeliveries())[0]?.status !== "sent" && waited < 2_000; waited += 10) await Bun.sleep(10);
+      expect((await notifier.listDeliveries())[0]).toMatchObject({ status: "sent", attempts: 1, sentAt });
+      expect(sent).toHaveLength(1);
+    });
+  });
+
   test("a disabled or removed target fails the delivery instead of sending", async () => {
     const notifier = service({ jobs: fakeJobs([]) });
     const targetId = await targetWithRule(notifier, "orders", { event: "*" });
@@ -290,6 +351,82 @@ describe("delivery through the queue", () => {
     await notifier.deliver(id as string);
     expect((await notifier.listDeliveries())[0]).toMatchObject({ status: "failed", lastError: "target disabled" });
     expect(sent).toEqual([]);
+  });
+
+  describe("when the database refuses one of several deliveries", () => {
+    /** Two targets, and a table that refuses a second delivery until `accept` is called. */
+    async function refusingTheSecond(notifier: NotifyService): Promise<() => Promise<unknown>> {
+      await targetWithRule(notifier, "first", { event: "*" });
+      await targetWithRule(notifier, "second", { event: "*" });
+      await sql.unsafe(`
+        CREATE TRIGGER "refuse_second" BEFORE INSERT ON "notify_deliveries"
+        WHEN (SELECT count(*) FROM "notify_deliveries") = 1 BEGIN SELECT RAISE(ABORT, 'refused'); END
+      `);
+      return () => sql.unsafe('DROP TRIGGER "refuse_second"');
+    }
+
+    test("stores none, so a caller that tries again reaches every target once", async () => {
+      const enqueued: Enqueued[] = [];
+      const notifier = service({ jobs: fakeJobs(enqueued) });
+      handlers.set("approve", { run: () => "ok" });
+      const accept = await refusingTheSecond(notifier);
+      const request = { event: "x", title: "t", message: "m", actions: [{ label: "Approve", handler: "approve" }] };
+      await expect(notifier.notify(request)).rejects.toThrow("refused");
+      expect(await notifier.listDeliveries()).toEqual([]);
+      expect(await sql`SELECT "id" FROM "notify_actions"`).toHaveLength(0);
+      expect(enqueued).toEqual([]);
+
+      await accept();
+      const { deliveryIds } = await notifier.notify(request);
+      now += STALE_DELIVERY_MS + 1;
+      await notifier.sweep();
+      // The queue may run a delivery's job more than once; it is sent once.
+      for (const { payload } of enqueued) await notifier.deliver((payload as { id: string }).id);
+      expect(deliveryIds).toHaveLength(2);
+      expect(sent.map(({ outgoing }) => outgoing.deliveryId).sort()).toEqual([...deliveryIds].sort());
+    });
+  });
+
+  test("the sweep sends what a process that stopped after storing had not queued", async () => {
+    const stops = { enqueue: () => new Promise(() => {}) } as unknown as JobQueue;
+    const before = service({ jobs: stops });
+    await targetWithRule(before, "first", { event: "*" });
+    await targetWithRule(before, "second", { event: "*" });
+    void before.notify({ event: "x", title: "t", message: "m" });
+    await settle();
+    const enqueued: Enqueued[] = [];
+    const next = service({ jobs: fakeJobs(enqueued) });
+    expect((await next.listDeliveries()).map(({ status }) => status)).toEqual(["queued", "queued"]);
+    await next.sweep();
+    expect(enqueued).toEqual([]);
+    now += STALE_DELIVERY_MS + 1;
+    await next.sweep();
+    for (const { payload } of enqueued) await next.deliver((payload as { id: string }).id);
+    expect(sent).toHaveLength(2);
+    expect((await next.listDeliveries()).map(({ status }) => status)).toEqual(["sent", "sent"]);
+  });
+
+  test("the sweep queues a delivery again whose job failed for good", async () => {
+    // As the local queue: no second job while one with the same key is kept, and a
+    // job that failed for the last time is kept unless its limit is 0.
+    const kept = new Map<string, { payload: { id: string }; keepFailed?: number }>();
+    const jobs = {
+      enqueue: async (name: string, payload: { id: string }, options: { deduplicationKey: string; keepFailed?: number }) => {
+        if (!kept.has(options.deduplicationKey)) kept.set(options.deduplicationKey, { payload, keepFailed: options.keepFailed });
+        return { id: options.deduplicationKey, name };
+      },
+    } as unknown as JobQueue;
+    const notifier = service({ jobs });
+    await targetWithRule(notifier, "orders", { event: "*" });
+    const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+    const [[key, job] = []] = kept;
+    if (job?.keepFailed === 0) kept.delete(key as string);
+    now += STALE_DELIVERY_MS + 1;
+    let added = 0;
+    const set = kept.set.bind(kept);
+    kept.set = (...entry) => { added += 1; return set(...entry); };
+    await notifier.sweep();
+    expect([added, [...kept.values()].map(({ payload }) => payload.id)]).toEqual([1, [id as string]]);
   });
 
   test("the sweep queues stalled deliveries again and removes old rows", async () => {

@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { getRequest, setResponse } from "@sveltejs/kit/node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   backendReachable,
@@ -24,6 +25,42 @@ import {
   upstreamFetchOptions,
   withAppHeaders,
 } from "./backend-proxy";
+
+/**
+ * Post a body to `handle` behind SvelteKit's node:http adapter, which is how the
+ * dev server runs it. There, unlike in the built server, a cancelled request
+ * body closes the connection before the response is sent.
+ */
+async function postThroughDevServer(
+  body: string,
+  handle: (request: Request) => Promise<Response>,
+): Promise<{ status?: number; code: unknown }> {
+  const server = createServer((request, response) => {
+    void handle(getRequest({ request, response, base: "http://app.localhost" })).then((answer) =>
+      setResponse(response, answer),
+    );
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  try {
+    return await new Promise((resolve, reject) => {
+      const { port } = server.address() as AddressInfo;
+      const request = httpRequest({ host: "127.0.0.1", port, path: "/api/feedback", method: "POST" }, (response) => {
+        let text = "";
+        response.setEncoding("utf8").on("data", (chunk: string) => (text += chunk));
+        response.on("error", reject);
+        response.on("end", () => {
+          const envelope = text ? (JSON.parse(text) as { error: { code: string } }) : undefined;
+          resolve({ status: response.statusCode, code: envelope?.error.code });
+        });
+      });
+      request.on("error", reject);
+      request.end(body);
+    });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
 
 describe("backend proxy client address handling", () => {
   afterEach(() => {
@@ -574,6 +611,14 @@ describe("backend proxy application body limits", () => {
     expect(pulled()).toBeLessThan(10);
   });
 
+  it("delivers the refusal of a body above the limit in the dev server", async () => {
+    const proxy = await proxyWithBodyLimits([{ pathPrefix: "/api/feedback", maxBytes: 8 }]);
+
+    const answer = await postThroughDevServer("0123456789", (request) => proxy(request, "http://api:5002/feedback"));
+
+    expect(answer).toEqual({ status: 413, code: "PAYLOAD_TOO_LARGE" });
+  });
+
   it("forwards a body within the limit byte-for-byte", async () => {
     const proxy = await proxyWithBodyLimits([{ pathPrefix: "/api/feedback/", maxBytes: 12 }]);
     const record = recordingFetch();
@@ -809,6 +854,14 @@ describe("backend proxy outages", () => {
 
     expect(response.status).toBe(503);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("delivers that answer to a request with a body in the dev server", async () => {
+    await takeApiDown();
+
+    const answer = await postThroughDevServer("{}", (request) => proxyRequest(request, "http://api:5002/feedback"));
+
+    expect(answer).toEqual({ status: 503, code: "BACKEND_UNAVAILABLE" });
   });
 
   it("checks the API again after the retry interval and recovers on any HTTP answer", async () => {

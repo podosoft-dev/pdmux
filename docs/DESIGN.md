@@ -178,6 +178,51 @@ Rules for all of them:
 - The row's own cells wrap on a phone, anywhere if they must, so a long address
   in the first column cannot widen the table.
 
+## Explanations
+
+A sentence under a control costs room every day and helps once. Before you write one,
+ask in this order:
+
+1. Does it only repeat the name? Leave it out.
+2. Would a better name make it unnecessary? Change the name.
+3. Does somebody who does not know it make a mistake or get stuck? It **stays on the
+   page**: a state, an error, the values and the limits a field accepts, what an empty
+   field means, a warning, why something is unavailable, what to do about an empty list,
+   the one line people choose by in a list of choices.
+4. Everything else (what a thing is, why it is there, background) goes **behind the
+   circled i**, `#lib/components/info-hint.svelte` (with `admin-dashboard`).
+
+A text that does both is two messages, one for each half. A hint has at most three
+sentences and no link or button, and one card, field group or menu has at most three
+hints. On a screen people pass once (sign-in, first setup), keep the text on the page.
+
+```svelte
+<div class="flex min-w-0 items-center gap-1">
+  <h2 class="min-w-0 truncate text-base font-semibold">{t.title}</h2>
+  <InfoHint label={t.title} text={t.help} />
+</div>
+```
+
+- `label` is the words it stands beside: the button is called "Help: …". Put it next to
+  the heading or the `Label`, never inside.
+- `text` is one text or a list of paragraphs.
+- A field keeps its description: give the hint a `descriptionId` and name that id in the
+  field's `aria-describedby`, together with what stays on the page.
+- A label's line does not grow: the hint has a negative margin, and on touch its 44px
+  pressable area lies over the line.
+- A dialog or sheet with a hint beside its title takes `onOpenAutoFocus={focusPastHint}`
+  (exported by the same file). Otherwise it opens with the hint's text over it.
+- In a menu use `#lib/components/info-hint-menu-row.svelte`. The circled i is a menu item
+  of its own there, so the arrow keys reach it:
+
+```svelte
+<InfoHintMenuRow label={t.wake} text={t.wakeHelp}>
+  {#snippet children(descriptionId)}
+    <DropdownMenu.CheckboxItem aria-describedby={descriptionId} {checked}>{t.wake}</DropdownMenu.CheckboxItem>
+  {/snippet}
+</InfoHintMenuRow>
+```
+
 ## Empty, loading and error
 
 One look each, everywhere:

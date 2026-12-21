@@ -1,8 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { expect, test, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
 import { ADMIN, anonState } from "../helpers/accounts";
 import { ready } from "../helpers/hydration";
+import { LOCALES, messages } from "../helpers/words";
 
 // A person's preferred language is stored on their account (PUT /api/account/locale),
 // so it follows them to any browser: after signing in, pages render in it and the
@@ -16,20 +15,10 @@ const PW = "Podokit3e-Str0ng!pw";
 
 // The expected words come from the app's own catalogs and locale list, so the
 // spec holds for any site default language and for edited translations.
-type Json = Record<string, unknown>;
 type Words = { account: { title: string; language: string; languageSiteDefault: string } };
-const I18N = join(__dirname, "../../apps/web/src/lib/i18n");
 
-function readJson(path: string): Json {
-  return JSON.parse(readFileSync(path, "utf8")) as Json;
-}
-
-const LOCALES = readdirSync(join(I18N, "locales"))
-  .filter((file) => file.endsWith(".json"))
-  .map((file) => readJson(join(I18N, "locales", file)) as { code: string; name: string; enabled: boolean })
-  .filter((definition) => definition.enabled);
-
-const KOREAN = LOCALES.find((definition) => definition.code === "ko")?.name ?? "한국어";
+// The name of the Korean locale is what the menus show for it.
+const KOREAN = LOCALES.find((definition) => definition.code === "ko")?.name ?? "";
 
 /** The enabled locale `value` names, else English (resolveLocale in messages.ts). */
 function resolveLocale(value: string | null | undefined): string {
@@ -37,29 +26,9 @@ function resolveLocale(value: string | null | undefined): string {
   return LOCALES.find((definition) => definition.code.toLowerCase() === wanted)?.code ?? "en";
 }
 
-function merge(target: Json, source: Json): Json {
-  const result: Json = { ...target };
-  for (const [key, value] of Object.entries(source)) {
-    const previous = result[key];
-    const nested = (item: unknown): item is Json => typeof item === "object" && item !== null && !Array.isArray(item);
-    result[key] = nested(previous) && nested(value) ? merge(previous, value) : value;
-  }
-  return result;
-}
-
-/** The messages a page in `selected` shows on a site whose default is `site` (loadMessages). */
+/** The messages a page in `selected` shows on a site whose default is `site`. */
 function words(selected: string, site: string): Words {
-  const chain = ["en", site, selected].filter((code, index, all) => all.lastIndexOf(code) === index);
-  const modules = readdirSync(join(I18N, "catalogs")).sort((left, right) =>
-    Number(left === "app") - Number(right === "app") || left.localeCompare(right));
-  let messages: Json = {};
-  for (const code of chain) {
-    for (const module of modules) {
-      const file = join(I18N, "catalogs", module, `${code}.json`);
-      if (existsSync(file)) messages = merge(messages, readJson(file));
-    }
-  }
-  return messages as Words;
+  return messages(["en", site, selected].filter((code, index, all) => all.lastIndexOf(code) === index)) as Words;
 }
 
 /** The site default language as pages resolve it. */

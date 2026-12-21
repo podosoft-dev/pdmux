@@ -75,7 +75,7 @@
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
 
   // The one table used across the admin console: sortable headers + a shared
-  // pagination footer. Two modes:
+  // pagination footer, which stays in view when the columns scroll sideways. Two modes:
   //  - client (default): pass all `rows`; sorting + paging happen here.
   //  - manual (server): set manualSort/manualPagination, pass `total`, and refetch
   //    in `onChange` using the emitted sort + page.
@@ -160,19 +160,19 @@
   const count = $derived(total ?? rows.length);
 </script>
 
-<div class="overflow-hidden rounded-lg border">
+<div data-slot="data-table" class={cn("overflow-hidden rounded-lg border", view.length === 0 && "@container")}>
   <Table.Root aria-label={ariaLabel}>
     <Table.Header class="bg-surface">
       <Table.Row class="hover:bg-transparent">
         {#each columns as col (col.key)}
           <Table.Head
-            class={cn("text-muted-foreground h-9 text-xs font-medium", getDataTableColumnClass(col))}
+            class={cn("text-muted-foreground h-9 text-xs font-medium", col.sortable && !col.head && "pointer-coarse:h-11", getDataTableColumnClass(col))}
             aria-sort={sort?.key === col.key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
           >
             {#if col.head}
               {@render col.head()}
             {:else if col.sortable}
-              <Button variant="ghost" size="sm" class="-mx-2 h-auto gap-1 px-2 py-1 text-xs font-medium" onclick={() => toggle(col)}>
+              <Button variant="ghost" size="sm" class="-mx-2 h-auto gap-1 px-2 py-1 text-xs font-medium pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => toggle(col)}>
                 {#if col.icon}<LabelIcon icon={col.icon} class={COLUMN_ICON_CLASS} />{/if}
                 {col.label}
                 {#if sort?.key === col.key}
@@ -209,26 +209,27 @@
         {/if}
       {:else}
         <Table.Row>
-          <Table.Cell colspan={columns.length} class="text-muted-foreground text-ui py-8 text-center">{empty}</Table.Cell>
+          <!-- ⚠ As wide as the frame, not as the table, and it stays there (100cqw is the
+               frame's width): on a phone a sentence on one line, or the headers alone, made
+               the table wider than the screen, which cut a message centred on the table. -->
+          <Table.Cell colspan={columns.length} class="p-0">
+            <div class="text-muted-foreground text-ui sticky left-0 w-[100cqw] px-2 py-8 text-center whitespace-normal wrap-anywhere">{empty}</div>
+          </Table.Cell>
         </Table.Row>
       {/each}
     </Table.Body>
-    <!-- Pagination lives in the table footer so every DataTable is consistent
-         top-to-bottom (sortable header, rows, footer pager). -->
-    {#if perPage}
-      <Table.Footer class="bg-transparent">
-        <Table.Row class="hover:bg-transparent">
-          <Table.Cell colspan={columns.length} class="py-2">
-            <TablePagination
-              {count}
-              {perPage}
-              bind:page
-              {label}
-              onPageChange={manualPagination ? (p) => onChange?.({ sort, page: p }) : undefined}
-            />
-          </Table.Cell>
-        </Table.Row>
-      </Table.Footer>
-    {/if}
   </Table.Root>
+  <!-- Every DataTable ends with its pager, inside the same frame. ⚠ Not in a `tfoot`: that
+       scrolls sideways with the columns, and on a phone the page buttons were out of view. -->
+  {#if perPage}
+    <div data-slot="data-table-pager" class="border-t p-2">
+      <TablePagination
+        {count}
+        {perPage}
+        bind:page
+        {label}
+        onPageChange={manualPagination ? (p) => onChange?.({ sort, page: p }) : undefined}
+      />
+    </div>
+  {/if}
 </div>

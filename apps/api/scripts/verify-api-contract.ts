@@ -35,7 +35,7 @@ try {
   assertApplicationRoutes(document, app.routes, APP_DOCUMENTED_ROUTES);
   process.stdout.write(
     `Verified ${documentedApiRoutes(document).size} documented API operations for ${manifest.template}, ` +
-      `including ${APP_DOCUMENTED_ROUTES.length} application operations.\n`,
+      `including ${APP_DOCUMENTED_ROUTES.length} application ${APP_DOCUMENTED_ROUTES.length === 1 ? "operation" : "operations"}.\n`,
   );
 } finally {
   await services.close();

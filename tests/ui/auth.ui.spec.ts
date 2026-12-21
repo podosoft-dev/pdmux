@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { safeAuthRedirect, withAuthRedirect } from "../../apps/web/src/lib/auth-redirect";
 import { anonState, ADMIN } from "../helpers/accounts";
 import { ready } from "../helpers/hydration";
+import { inEveryLanguage } from "../helpers/words";
 
 test.use({ storageState: anonState });
 
@@ -61,7 +62,7 @@ test("pending approval errors show the approval status page", async ({ page }) =
 test("closed social registration errors explain that existing users may sign in", async ({ page }) => {
   await page.goto("/login?error=PUBLIC_SIGNUP_DISABLED");
   await expect(page.getByTestId("auth-error")).toContainText(
-    /Public sign-up is closed|공개 가입이 닫혀 있습니다/,
+    inEveryLanguage("auth.publicSignupDisabled"),
   );
 });
 

@@ -22,7 +22,7 @@ test("settings has General and Authentication tabs", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Authentication" })).toBeVisible();
   // General is the default tab: the site name field is shown.
-  await expect(page.getByLabel("Site name")).toBeVisible();
+  await expect(page.getByLabel("Site name", { exact: true })).toBeVisible();
 });
 
 test("general settings: shows the favicon uploader", async ({ page }) => {
@@ -42,7 +42,7 @@ test("general settings: shows the favicon uploader", async ({ page }) => {
 
 test("general settings: edit the site name, save, and apply live", { tag: "@exclusive" }, async ({ page }) => {
   await ready(page, "/admin/settings");
-  const name = page.getByLabel("Site name");
+  const name = page.getByLabel("Site name", { exact: true });
   const original = await name.inputValue();
   await name.fill("PodoKit Test Site");
   await saveGeneral(page);

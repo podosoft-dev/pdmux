@@ -23,6 +23,9 @@ The full guide is `docs/DESIGN.md`. Work through this list for every UI change.
   badge. Counts that only count stay `text-muted-foreground`.
 - **Lists**: the shared `DataTable` (see the podokit-data-table skill when the
   admin-dashboard module is installed); never a list inside a popup.
+- **Explanations**: leave out a sentence that repeats the name. What somebody needs in
+  order not to make a mistake or get stuck stays on the page; the rest goes behind
+  `#lib/components/info-hint.svelte` (with the admin-dashboard module).
 - **Type**: `text-2xs` 11, `text-xs` 12, `text-ui` 13 (default), `text-sm` 14,
   `text-base` 16, `text-xl` 20 (page title). `font-medium` for emphasis,
   `font-semibold` for titles.

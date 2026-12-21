@@ -5,15 +5,18 @@ import { dirname, resolve } from "node:path";
 import type { AppEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
 import { answersOnNewConnection, PoolGuard } from "./pool-guard";
-
-function isSqliteUrl(url: string): boolean {
-  return url === ":memory:" || /^(?:sqlite|file):/.test(url);
-}
+import { assertNoFormerSqliteFile, isSqliteUrl, sqliteFile } from "./sqlite-file";
+import { waitingSqlite } from "./sqlite-wait";
 
 function selectedDatabaseProvider(): DatabaseProviderName {
   return PROVIDERS.database;
 }
 
+/**
+ * The URL of the app's database. Everything that opens the database asks for it
+ * here first, so this is also where a SQLite URL whose accounts are in the file it
+ * named before is refused; see `assertNoFormerSqliteFile`.
+ */
 export function databaseUrl(env: AppEnv, provider: DatabaseProviderName = selectedDatabaseProvider()): string {
   if (env.DATABASE_URL) {
     if (provider === "sqlite" && !isSqliteUrl(env.DATABASE_URL)) {
@@ -22,6 +25,7 @@ export function databaseUrl(env: AppEnv, provider: DatabaseProviderName = select
     if (provider === "postgres" && isSqliteUrl(env.DATABASE_URL)) {
       throw new Error("DATABASE_URL must use postgres: for the PostgreSQL provider");
     }
+    if (provider === "sqlite" && env.SQLITE_IGNORE_FORMER_FILE !== "true") assertNoFormerSqliteFile(env.DATABASE_URL);
     return env.DATABASE_URL;
   }
   if (provider === "sqlite") {
@@ -35,15 +39,14 @@ export function databaseUrl(env: AppEnv, provider: DatabaseProviderName = select
   return `postgres://${username}:${password}@${env.POSTGRES_HOST}:${env.POSTGRES_PORT}/${database}`;
 }
 
+/**
+ * The file a SQLite URL names, read as Bun's `SQL` reads the URL, so that the
+ * migrations and the authentication database use the file that the API opens.
+ * Creates the folder it is in.
+ */
 export function sqliteDatabasePath(url: string): string {
-  if (url === ":memory:" || url === "sqlite://:memory:") return ":memory:";
-  const path = url.startsWith("sqlite://")
-    ? url.slice("sqlite://".length)
-    : url.startsWith("file:")
-      ? decodeURIComponent(new URL(url).pathname)
-      : undefined;
-  if (!path) throw new Error("SQLite database URL must use sqlite:, file:, or :memory:");
-  mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 });
+  const path = sqliteFile(url);
+  if (path !== ":memory:") mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 });
   return path;
 }
 
@@ -270,7 +273,10 @@ export class Database {
     }
     const url = databaseUrl(env);
     if (this.provider === "sqlite") {
-      this.sql = new SQL(url, { adapter: "sqlite", create: true, readwrite: true, strict: true });
+      const open = (): SQL => new SQL(url, { adapter: "sqlite", create: true, readwrite: true, strict: true });
+      const sql = open();
+      // As Bun read the URL: it gives every form of an in-memory database this name.
+      this.sql = waitingSqlite(sql, (sql.options as { filename?: unknown }).filename === ":memory:" ? undefined : open);
       return;
     }
     this.guard = new PoolGuard(() => new SQL(url, postgresPoolOptions(env)), {
@@ -314,7 +320,8 @@ export class Database {
     if (this.provider === "sqlite") {
       await this.sql`PRAGMA journal_mode = WAL`;
       await this.sql`PRAGMA foreign_keys = ON`;
-      await this.sql`PRAGMA busy_timeout = 5000`;
+      // SQLite would wait by sleeping on the server's only thread; see sqlite-wait.ts.
+      await this.sql`PRAGMA busy_timeout = 0`;
     }
     await this.sql`SELECT 1`;
   }

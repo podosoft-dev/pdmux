@@ -1,3 +1,5 @@
+// Keep this first: the modules that ./app imports open the database.
+import "./database/check-database";
 import { createApp } from "./app";
 import { validateEnv } from "./config/env.validation";
 import { serveApi } from "./core/serve";

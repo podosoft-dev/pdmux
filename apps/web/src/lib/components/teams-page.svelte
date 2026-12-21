@@ -31,7 +31,7 @@
   ]);
 </script>
 
-<PageHeader title={i18n.t.teams.title} description={i18n.t.teams.subtitle} />
+<PageHeader title={i18n.t.teams.title} />
 
 <DataTable
   {columns}

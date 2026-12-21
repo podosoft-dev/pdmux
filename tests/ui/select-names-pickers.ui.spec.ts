@@ -19,23 +19,28 @@ async function setTeams(page: Page, on: boolean): Promise<void> {
     .toBe(on);
 }
 
-for (const width of WIDTHS) {
-  test(`the team member picker shows a long name and address in full at ${width}px`, { tag: "@exclusive" }, async ({ page, disposableUsers }) => {
+// "words" wraps at its spaces. "word" is one 120-character name without a space: the list is as wide as
+// its content allows, and a name that cannot break there must break inside the word and not run out of it.
+const NAME_KINDS = ["words", "word"] as const;
+for (const kind of NAME_KINDS) for (const width of WIDTHS) {
+  test(`the team member picker shows a long ${kind === "word" ? "name without spaces" : "name"} and address in full at ${width}px`, { tag: "@exclusive" }, async ({ page, disposableUsers }) => {
     test.slow();
     const caps = await (await page.request.get("/api/account/capabilities")).json();
     test.skip(!caps?.organization, "organizations not enabled");
     const initial = caps.teams === true;
     const person = {
       // Words that each fit a line, and an address that is one long word.
-      name: `Research and development shared infrastructure staging environment operations lead for the second quarter ${stamp}`,
-      email: `a-rather-long-mailbox-name-without-any-break-${stamp}-${width}@a-long-domain-name-for-a-select.example.com`,
+      name: kind === "word"
+        ? "abcdefghij".repeat(12)
+        : `Research and development shared infrastructure staging environment operations lead for the second quarter ${stamp}`,
+      email: `a-rather-long-mailbox-name-without-any-break-${stamp}-${kind}-${width}@a-long-domain-name-for-a-select.example.com`,
     };
     const userId = await disposableUsers.create({ ...person, password: "Podokit3e-Str0ng!pw" });
     let organizationId: string | undefined;
     try {
       await setTeams(page, true);
-      const orgName = `Picker ${width} ${stamp}`;
-      const created = await page.request.post("/api/auth/organization/create", { data: { name: orgName, slug: `picker-${width}-${stamp}` }, headers });
+      const orgName = `Picker ${kind} ${width} ${stamp}`;
+      const created = await page.request.post("/api/auth/organization/create", { data: { name: orgName, slug: `picker-${kind}-${width}-${stamp}` }, headers });
       expect(created.ok(), await created.text()).toBeTruthy();
       organizationId = ((await created.json()) as { id: string }).id;
       const joined = await page.request.post("/api/account/org-member", { data: { organizationId, userId, role: "member" }, headers });
@@ -58,7 +63,7 @@ for (const width of WIDTHS) {
       await trigger.click();
       const option = page.getByRole("option", { name: new RegExp(person.email.replace(/[.+]/g, "\\$&")) });
       await expect(option).toBeVisible();
-      await page.screenshot({ path: test.info().outputPath(`picker-${width}-open.png`) });
+      await page.screenshot({ path: test.info().outputPath(`picker-${kind}-${width}-open.png`) });
       await expectOptionWhole(option, width);
       expect(await splitWords(option), "a word that fits is not broken").toEqual([]);
       // The name and the address are on lines of their own, not side by side.
@@ -73,7 +78,7 @@ for (const width of WIDTHS) {
       await expect(trigger).toHaveAttribute("title", person.name);
       await expectTriggerText(trigger, true);
       for (const box of [await dialog.boundingBox(), await add.boundingBox()]) expect(box!.x + box!.width, "still on the screen with the name chosen").toBeLessThanOrEqual(width);
-      await page.screenshot({ path: test.info().outputPath(`picker-${width}-closed.png`) });
+      await page.screenshot({ path: test.info().outputPath(`picker-${kind}-${width}-closed.png`) });
     } finally {
       if (organizationId) await page.request.post("/api/auth/organization/delete", { data: { organizationId }, headers });
       await setTeams(page, initial);

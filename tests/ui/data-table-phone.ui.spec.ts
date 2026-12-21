@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { ready } from "../helpers/hydration";
 import { NOT_PORTED, usesSharedDesign } from "../helpers/admin-design";
 
@@ -98,14 +98,17 @@ test.describe("a pager with many pages on a phone", () => {
       await route.fulfill({ response, json: { ...body, total: 180 } });
     });
     await ready(page, "/admin/users");
-    const frame = page.locator('main [data-slot="table-container"]').first();
+    test.skip(!(await usesSharedDesign(page)), NOT_PORTED);
+    const frame = page.locator('main [data-slot="data-table"]').first();
     const pager = frame.getByRole("navigation", { name: "Pagination" });
     const last = pager.getByRole("button", { name: "Page 12", exact: true });
     await expect(last).toBeVisible();
     const fits = async (where: string): Promise<void> => {
-      const size = await frame.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
-      expect(size.scroll, `${where}: the table is ${size.scroll}px wide in a ${size.client}px frame`)
-        .toBeLessThanOrEqual(size.client);
+      // The pager, not the columns: which ones a phone shows is the page's choice, and the page is the app's own.
+      const [outer, inner] = [await frame.boundingBox(), await pager.boundingBox()];
+      expect(inner!.x, `${where}: the page buttons start in the table's frame`).toBeGreaterThanOrEqual(outer!.x);
+      expect(inner!.x + inner!.width, `${where}: the page buttons end in the table's frame`).toBeLessThanOrEqual(outer!.x + outer!.width);
+      expect(await pager.evaluate((el) => el.scrollWidth - el.clientWidth), `${where}: no page button is cut`).toBeLessThanOrEqual(0);
       await expect(pager.locator('[aria-current="page"]')).toBeVisible();
     };
     const next = pager.getByRole("button", { name: "Go to next page" });
@@ -118,6 +121,114 @@ test.describe("a pager with many pages on a phone", () => {
     await last.click();
     await fits("page 12");
   });
+});
+
+test.describe("a table that is wider than a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 844 } });
+
+  test("keeps its page buttons in view while the columns scroll sideways", async ({ page }) => {
+    await page.route(/\/api\/auth\/organization\/list/, (route) => route.fulfill({
+      json: Array.from({ length: 100 }, (_, index) => ({
+        id: `org-${index}`,
+        name: `An organization with a rather long name, number ${index}`,
+        slug: `organization-with-a-long-address-${index}`,
+        parentOrganizationId: null,
+        createdAt: "2026-12-01T09:00:00.000Z",
+      })),
+    }));
+    await ready(page, "/admin/organizations");
+    test.skip(!(await usesSharedDesign(page)), NOT_PORTED);
+    // The page is the app's own and may have made its columns fit.
+    await page.addStyleTag({ content: 'main [data-slot="table"] { min-width: 900px }' });
+    const frame = page.locator('main [data-slot="data-table"]').first();
+    const scroller = frame.locator('[data-slot="table-container"]');
+    await expect(frame.locator("tbody tr").nth(1)).toBeVisible();
+    await expect.poll(() => scroller.evaluate((el) => el.scrollWidth - el.clientWidth), "this table scrolls sideways").toBeGreaterThan(0);
+    // Where each page button is in the frame, which clips what is outside it.
+    const places = (): Promise<{ left: number; right: number }[]> => frame.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [...el.querySelectorAll<HTMLElement>('nav button, [role="navigation"] button')]
+        .filter((button) => button.offsetWidth > 0)
+        .map((button) => button.getBoundingClientRect())
+        .map(({ left, right }) => ({ left: Math.round(left - box.left), right: Math.round(box.right - right) }));
+    });
+    const before = await places();
+    expect(before.length, "previous, first, last and next").toBeGreaterThanOrEqual(4);
+    for (const place of before) expect(Math.min(place.left, place.right), "a page button is cut").toBeGreaterThanOrEqual(0);
+    await scroller.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    expect(await places(), "the page buttons moved with the columns").toEqual(before);
+    const last = frame.getByRole("button", { name: /^Page \d+$/ }).last();
+    const name = (await last.getAttribute("aria-label")) ?? "";
+    await last.click();
+    await expect(frame.locator('[aria-current="page"]')).toHaveAccessibleName(name);
+  });
+});
+
+test.describe("an empty table on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  /** How far the words of the only cell are inside the table's frame, at each side. */
+  async function margins(list: Locator): Promise<{ words: string; left: number; right: number }> {
+    const cell = list.locator("tbody td");
+    await expect(cell).toHaveCount(1);
+    return cell.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const words = [...range.getClientRects()].filter((box) => box.width > 0);
+      const frame = (el.closest('[data-slot="data-table"]') ?? el).getBoundingClientRect();
+      return {
+        words: el.textContent?.trim() ?? "",
+        left: Math.min(...words.map((box) => box.left)) - frame.left,
+        right: frame.right - Math.max(...words.map((box) => box.right)),
+      };
+    });
+  }
+
+  async function expectWhole(list: Locator): Promise<void> {
+    const { words, left, right } = await margins(list);
+    expect(left, `"${words}" starts inside the table`).toBeGreaterThanOrEqual(0);
+    expect(right, `"${words}" ends inside the table`).toBeGreaterThanOrEqual(0);
+  }
+
+  for (const width of [390, 320]) {
+    for (const locale of ["en", "ko"] as const) {
+      test.describe(`${width}px in ${locale}`, () => {
+        test.beforeEach(async ({ page, context, baseURL }) => {
+          await page.setViewportSize({ width, height: 844 });
+          await context.addCookies([{ name: "locale", value: locale, url: baseURL ?? "http://localhost:5001" }]);
+        });
+
+        // Five columns that a phone does not hide: the headers alone are wider than it.
+        test("shows its whole message under headers that are wider than the screen", async ({ page }) => {
+          await page.route(/\/api\/auth\/organization\/list/, (route) => route.fulfill({ json: [] }));
+          await ready(page, "/admin/organizations");
+          test.skip(!(await usesSharedDesign(page)), NOT_PORTED);
+          const table = page.locator('main [data-slot="data-table"]').first();
+          await expectWhole(table);
+          await table.locator('[data-slot="table-container"]').evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+          await expectWhole(table);
+        });
+
+        // The longest messages are the notifier's; its tab is there only with that module.
+        test("wraps a long message", async ({ page }) => {
+          await page.route(/\/api\/admin\/notifier\/(rules|targets|deliveries)/, (route) =>
+            route.fulfill({ json: { rules: [], targets: [], deliveries: [] } }));
+          await ready(page, "/admin/settings");
+          const tab = page.locator('[role="tab"][data-value="notifications"]');
+          test.skip((await tab.count()) === 0, "The notifier module is not installed");
+          await tab.click();
+          const inner = page.getByTestId("notifier-settings").getByRole("tab");
+          for (const list of ["notify-targets", "notify-rules", "notify-deliveries"]) {
+            for (const choice of await inner.all()) {
+              await choice.click();
+              if (await page.getByTestId(list).isVisible()) break;
+            }
+            await expectWhole(page.getByTestId(list));
+          }
+        });
+      });
+    }
+  }
 });
 
 test("row details stay hidden where the columns show", async ({ page }) => {
