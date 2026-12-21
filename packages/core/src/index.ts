@@ -63,6 +63,7 @@ export * from './picture-paste.js';
 export * from './workflow-concurrency.js';
 export * from './workflow-pause-on.js';
 export * from './workflow-definition.js';
+export { workflowBlockStepId, EXPANDED_WORKFLOW_LIMITS, type WorkflowBlock } from './workflow-blocks.js';
 export * from './approval-facts.js';
 export * from './workflow-layout.js';
 export * from './workflow-layout-kept.js';

@@ -374,9 +374,10 @@ function placeGraph(definition: WorkflowDefinition): Map<string, Point> {
 export const cardRect = (node: Pick<WorkflowNode, 'position'>): Rect => ({ x: node.position.x, y: node.position.y, width: NODE_WIDTH, height: NODE_HEIGHT });
 
 /** A definition with no `position` on any node and nothing else left out, as `positions=omit` reads it. */
-export function withoutPositions<T extends { nodes: readonly object[] }>(definition: T): T {
+export function withoutPositions<T extends { nodes: readonly object[]; blocks?: readonly { nodes: readonly object[] }[] }>(definition: T): T {
 	return {
 		...definition,
+		...(definition.blocks ? { blocks: definition.blocks.map(withoutPositions) } : {}),
 		nodes: definition.nodes.map((node) => Object.fromEntries(Object.entries(node).filter(([key]) => key !== 'position'))),
 	};
 }

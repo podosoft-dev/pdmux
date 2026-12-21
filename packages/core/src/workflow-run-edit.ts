@@ -259,7 +259,7 @@ export function applyRunEdit(definition: WorkflowDefinition, edit: RunEdit, star
 		}
 	}
 
-	const parsed = parseWorkflow(next);
+	const parsed = parseWorkflow(next, { expanded: true });
 	if (!parsed.ok) {
 		const turned = edit.action === 'update' ? next.nodes.find((node) => node.id === target.id && judgeTurns(target, node)) : undefined;
 		const message = (turned && linesLeft(next, turned, parsed.issues)) ?? 'The run would have problems; see details';

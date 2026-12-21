@@ -10,6 +10,7 @@
  * field this one does not know must say so: silently dropping `allowBypass: false` or an
  * edge condition changes what the workflow does.
  */
+import { compileBlocks, EXPANDED_WORKFLOW_LIMITS, type WorkflowBlock } from './workflow-blocks.js';
 import { WAIT_BACKGROUND } from './background-work.js';
 import { JUDGE_VOTES_MAX } from './judge-votes.js';
 import { JUDGE_HOST_BRANCH, LOOK_BRANCHES, LOOK_CLOSE_PCT, LOOK_UNCLEAR, PICK_PREFER_MAX } from './workflow-host-choice.js';
@@ -116,6 +117,8 @@ export interface WorkflowEdge {
 }
 
 export interface WorkflowDefinition {
+	/** Present on the editable definition only. */
+	blocks?: WorkflowBlock[];
 	schema: typeof WORKFLOW_SCHEMA;
 	name: string;
 	description?: string;
@@ -183,7 +186,7 @@ export interface WorkflowIssue {
 	over?: { count: number; limit: number };
 }
 
-export type WorkflowParseResult = { ok: true; definition: WorkflowDefinition } | { ok: false; issues: WorkflowIssue[] };
+export type WorkflowParseResult = { ok: true; definition: WorkflowDefinition; source?: WorkflowDefinition } | { ok: false; issues: WorkflowIssue[] };
 
 // ---------------------------------------------------------------- node types
 
@@ -961,7 +964,11 @@ export function jsonStrings(value: unknown): string[] {
  * steps may end with, which it takes on when they leave them unhandled; given the graph, those
  * are added.
  */
-export function edgeConditions(node: Pick<WorkflowNode, 'type' | 'config'> & { id?: string }, graph?: { readonly nodes: readonly WorkflowNode[] }): string[] {
+export function edgeConditions(node: Pick<WorkflowNode, 'type' | 'config'> & { id?: string }, graph?: { readonly nodes: readonly WorkflowNode[]; readonly blocks?: readonly WorkflowBlock[] }): string[] {
+	if (node.type === 'block.call') {
+		const block = graph?.blocks?.find((b) => b.id === node.config.block);
+		return [...new Set([...(block?.exits.map((e) => e.result) ?? ['done']), 'failure'])];
+	}
 	const spec = WORKFLOW_NODE_TYPES[node.type];
 	if (!spec || node.type === HANDOFF_TYPE) return [];
 	if (spec.trigger || node.type === CLEANUP_ENTRY_TYPE) return ['success'];
@@ -1373,8 +1380,7 @@ class Issues {
 }
 
 /** Refuses a definition that holds more than a limit allows, and says how many it has and how many are too many. */
-function overLimit(issues: Issues, path: 'nodes' | 'edges' | 'description', code: string, count: number, what: string): void {
-	const limit = WORKFLOW_LIMITS[path];
+function overLimit(issues: Issues, path: 'nodes' | 'edges' | 'description', code: string, count: number, what: string, limit: number = WORKFLOW_LIMITS[path]): void {
 	if (count > limit) issues.add(path, code, `A workflow has at most ${limit} ${path === 'description' ? 'characters of description' : what}; this one has ${count}, ${count - limit} too many`, { over: { count, limit } });
 }
 
@@ -2788,12 +2794,20 @@ function parseDefaults(value: unknown, issues: Issues): WorkflowDefaults | undef
  * `placed`: the nodes of the version this one replaces. A definition without positions then keeps
  * theirs, by node id, and only its new nodes are placed (`placeNewNodes`).
  */
-export function parseWorkflow(value: unknown, options: { stored?: boolean; placed?: readonly WorkflowNode[] } = {}): WorkflowParseResult {
+export function parseWorkflow(value: unknown, options: { stored?: boolean; placed?: readonly WorkflowNode[]; placedBlocks?: readonly WorkflowBlock[]; expanded?: boolean } = {}): WorkflowParseResult {
 	const issues = new Issues();
 	// ⚠ A SAVE CHECK MAY GET STRICTER ONLY TOGETHER WITH A WAY FOR WHAT WAS SAVED TO LOAD AND RUN. A stored version is
 	// read without the pattern guard; the step that would run a pattern the guard refuses fails with a sentence.
 	issues.stored = options.stored === true;
 	if (!isRecord(value)) return { ok: false, issues: [{ path: '', code: 'FIELD_INVALID', message: 'A workflow is an object' }] };
+	if (value.blocks !== undefined) {
+		return compileBlocks(value, options, parseWorkflow, (node, path) => {
+			parseNode(node, 0, issues, new Set());
+			const issue = issues.list[0];
+			return issue && { ...issue, path: path + '.' + issue.path };
+		});
+	}
+	const limits = options.expanded ? EXPANDED_WORKFLOW_LIMITS : WORKFLOW_LIMITS;
 	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel', 'pauseOn', 'defaults', 'layout'], '', issues);
 	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);
 	const name = typeof value.name === 'string' ? value.name.trim() : '';
@@ -2803,16 +2817,16 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean; place
 	const inputs = parseInputs(value.inputs, issues);
 	const rawNodes = Array.isArray(value.nodes) ? value.nodes : [];
 	const rawEdges = value.edges === undefined ? [] : Array.isArray(value.edges) ? value.edges : null;
-	if (!Array.isArray(value.nodes)) issues.add('nodes', 'FIELD_INVALID', `nodes is a list of at most ${WORKFLOW_LIMITS.nodes}`);
-	if (rawEdges === null) issues.add('edges', 'FIELD_INVALID', `edges is a list of at most ${WORKFLOW_LIMITS.edges}`);
-	overLimit(issues, 'nodes', 'TOO_MANY_NODES', rawNodes.length, 'nodes');
-	overLimit(issues, 'edges', 'TOO_MANY_EDGES', rawEdges?.length ?? 0, 'edges');
+	if (!Array.isArray(value.nodes)) issues.add('nodes', 'FIELD_INVALID', `nodes is a list of at most ${limits.nodes}`);
+	if (rawEdges === null) issues.add('edges', 'FIELD_INVALID', `edges is a list of at most ${limits.edges}`);
+	overLimit(issues, 'nodes', 'TOO_MANY_NODES', rawNodes.length, 'nodes', limits.nodes);
+	overLimit(issues, 'edges', 'TOO_MANY_EDGES', rawEdges?.length ?? 0, 'edges', limits.edges);
 	const unplaced = new Set<WorkflowNode>();
-	const nodes = rawNodes.slice(0, WORKFLOW_LIMITS.nodes).flatMap((node, index) => {
+	const nodes = rawNodes.slice(0, limits.nodes).flatMap((node, index) => {
 		const parsed = parseNode(node, index, issues, unplaced);
 		return parsed ? [parsed] : [];
 	});
-	const edges = (rawEdges ?? []).slice(0, WORKFLOW_LIMITS.edges).flatMap((edge, index) => {
+	const edges = (rawEdges ?? []).slice(0, limits.edges).flatMap((edge, index) => {
 		const parsed = parseEdge(edge, index, issues);
 		return parsed ? [parsed] : [];
 	});
