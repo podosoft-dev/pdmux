@@ -9,6 +9,7 @@ import { AddSessionNotes1792860000000 } from "../migrations/1792860000000-AddSes
 import { KeepSessionNotes1797400600000 } from "../migrations/1797400600000-KeepSessionNotes";
 import { WakeOnSessionNotes1797400900000 } from "../migrations/1797400900000-WakeOnSessionNotes";
 import { AutomatedInputByDefault1797401000000 } from "../migrations/1797401000000-AutomatedInputByDefault";
+import { KeepNoteSessionTimes1797402100000 } from "../migrations/1797402100000-KeepNoteSessionTimes";
 import { SessionNote, SessionNoteMute } from "./session-note.entity";
 import type { NoteSender } from "./session-notes.service";
 import { notesHarness, ref, type NotesHarness } from "./testing/notes-harness";
@@ -66,8 +67,9 @@ describe("[TC-PDCOORD-064] the migration builds the tables the entities declare"
     await new KeepSessionNotes1797400600000().up(runner);
     await new WakeOnSessionNotes1797400900000().up(runner);
     await new AutomatedInputByDefault1797401000000().up(runner);
+    await new KeepNoteSessionTimes1797402100000().up(runner);
     const sql = queries.join("\n");
-    const added = [...queries.filter((query) => query.includes(`ALTER TABLE "session_notes"`)).join("\n").matchAll(/ADD COLUMN "(\w+)"/g)].map((match) => match[1] ?? "");
+    const added = (table: string): string[] => [...queries.filter((query) => query.includes(`ALTER TABLE "${table}"`)).join("\n").matchAll(/ADD COLUMN "(\w+)"/g)].map((match) => match[1] ?? "");
     const created = [...sql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1] ?? "").sort();
     const declared = getMetadataArgsStorage().indices.filter((index) => index.target === SessionNote).map((index) => index.name ?? "").sort();
     expect(created).toEqual(declared);
@@ -84,7 +86,7 @@ describe("[TC-PDCOORD-064] the migration builds the tables the entities declare"
       "hostId", "backend", "sessionKey", "organizationId", "createdAt",
     ]);
     // The entity's columns are the migration's, so SQLite (built from the entity) and PostgreSQL agree.
-    for (const [target, from, to, later] of [[SessionNote, 0, 14, added], [SessionNoteMute, 14, 19, []]] as const) {
+    for (const [target, from, to, later] of [[SessionNote, 0, 14, added("session_notes")], [SessionNoteMute, 14, 19, added("session_note_mutes")]] as const) {
       const entity = getMetadataArgsStorage().columns.filter((column) => column.target === target).map((column) => column.propertyName).sort();
       expect(entity).toEqual([...columns.slice(from, to).map(String), ...later].sort());
     }

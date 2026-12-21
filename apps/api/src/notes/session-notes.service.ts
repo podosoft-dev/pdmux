@@ -1,13 +1,13 @@
 import { NOTE_LIMITS, cleanNoteText, cutText, noteTextProblem, type NoteKind, type NoteSenderKind } from "@pdmux/core";
 import type { LocalNoteReceiver, MuxSession } from "@pdmux/protocol";
 import { createHash } from "node:crypto";
-import { And, In, IsNull, LessThanOrEqual, Like, MoreThan, Not, type FindOptionsWhere, type Repository } from "typeorm";
+import { And, Equal, In, IsNull, LessThanOrEqual, Like, MoreThan, Not, Or, type FindOptionsWhere, type Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
 import { wellFormed } from "../common/text-cut";
-import { isUniqueViolation } from "../automation/automation-slots";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
+import { anotherSession, creationTime } from "../automation/same-session";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLocale } from "../notifications/notice-copy";
 import { endedSince, readExchange, readExchanges, type ExchangePage, type ExchangesPage } from "./note-exchange";
@@ -26,6 +26,7 @@ export interface NoteSender {
   name: string;
   /** A session's own name, without the host that `name` adds. */
   sessionName?: string;
+  sessionCreatedAt?: number | null;
   /** A session its host's last report does not name: it is newer than that report. */
   unreported?: boolean;
 }
@@ -97,6 +98,20 @@ export function noteLockKey(organizationId: string, ref: NoteSessionRef): string
 /** A name on one line, cleaned like a note's text, at most as long as its column; empty when nothing is left. */
 function nameLine(name: string): string {
   return cutText(cleanNoteText(name).replace(/\n/g, " "), 255);
+}
+
+/** Only tmux reuses an id. An older agent knows just the id. */
+function tmuxTime(session: MuxSession | undefined): number | null {
+  return session && session.backend !== "native" ? creationTime(session) : null;
+}
+
+function reportedSession(host: NoteHost, ref: NoteSessionRef): MuxSession | undefined {
+  return host.lastHeartbeat?.sessions?.find((session) => sessionKeyOf(session, ref.backend) === ref.sessionKey);
+}
+
+/** The stored report is visible before noteHeartbeat has finished closing the old exchange. */
+function sameTime(time: number | null, side: "sessionCreatedAt" | "senderSessionCreatedAt" = "sessionCreatedAt"): FindOptionsWhere<SessionNote> {
+  return time === null ? {} : { [side]: Or(IsNull(), Equal(time)) };
 }
 
 /**
@@ -205,7 +220,8 @@ export class SessionNotesService {
     const problem = noteTextProblem(text);
     if (problem) throw new AppException(problem.code, problem.message, 400);
     const textKo = options.textKo ? cutText(cleanNoteText(options.textKo), NOTE_LIMITS.text) : null;
-    const target = this.receiver(await this.hosts.get(organizationId, to.hostId), to, await this.isMuted(to));
+    const host = await this.hosts.get(organizationId, to.hostId);
+    const target = this.receiver(host, to, await this.isMuted(to, host));
     if (target instanceof AppException) throw target;
     // Read before the lock: inside it, every send would hold two database connections.
     const days = await this.retentionDays(organizationId);
@@ -213,28 +229,36 @@ export class SessionNotesService {
     const dedupeKey = options.about !== undefined && options.dedupeKey !== undefined ? `${aboutTag(options.about)}${options.dedupeKey}` : (options.dedupeKey ?? null);
     const outcome = await this.serial(key, () => this.locked(key, async (notes): Promise<{ row: SessionNote; changed: boolean }> => {
       const now = this.now();
+      const sessionCreatedAt = tmuxTime(target);
       if (from.key !== null) {
         const recent = await notes.count({
-          where: { ...this.ofRunning(to), senderKey: from.key, createdAt: MoreThan(new Date(now - NOTE_LIMITS.windowSec * 1000)) },
+          where: {
+            ...this.ofRunning(to), ...sameTime(sessionCreatedAt), senderKey: from.key,
+            ...sameTime(from.sessionCreatedAt ?? null, "senderSessionCreatedAt"),
+            createdAt: MoreThan(new Date(now - NOTE_LIMITS.windowSec * 1000)),
+          },
         });
         if (recent >= NOTE_LIMITS.perSender) {
           throw new AppException("NOTE_RATE_LIMITED", `One sender may leave at most ${NOTE_LIMITS.perSender} notes for a session in ${NOTE_LIMITS.windowSec / 60} minutes.`, 429);
         }
       }
       const fresh = { text, textKo, dedupeKey, createdAt: new Date(now), readAt: null, readBy: null, expiresAt: new Date(now + NOTE_LIMITS.ttlSec * 1000) };
+      const live = { ...this.received(to, now), ...sameTime(sessionCreatedAt) };
       if (options.about !== undefined && from.kind === "pdmux") {
-        const updated = await this.overlap(notes, to, options.about, fresh, now, days);
+        const updated = await this.overlap(notes, to, live, options.about, fresh, now, days);
         if (updated) return updated;
       }
-      const replaced = from.kind === "person" ? await this.personPlace(notes, to, from, now) : null;
+      const replaced = from.kind === "person" ? await this.personPlace(notes, live, from) : null;
       const row = notes.create({
         organizationId,
         ...to,
         sessionName: nameLine(target.name) || null,
+        sessionCreatedAt,
         senderKind: from.kind,
         senderKey: from.key,
         senderName: nameLine(from.name) || "?",
         senderSessionName: nameLine(from.sessionName ?? "") || null,
+        senderSessionCreatedAt: from.sessionCreatedAt ?? null,
         senderUnreported: from.unreported ? true : null,
         kind: options.kind ?? "text",
         wakesByDefault: true,
@@ -242,7 +266,7 @@ export class SessionNotesService {
       });
       const stored = await notes.save(row);
       if (replaced) await this.pushOut(notes, [replaced], now, days);
-      else await this.keepRoom(notes, to, from, now, stored.id, days);
+      else await this.keepRoom(notes, live, from, now, stored.id, days);
       return { row: stored, changed: true };
     }));
     if (outcome.changed) this.events.publishNotesChanged(organizationId);
@@ -259,7 +283,18 @@ export class SessionNotesService {
 
   /** The notes a session can still receive. ⚠ EVERY QUERY OF WHAT IT HOLDS STARTS HERE, and so does every count. */
   private received(ref: NoteSessionRef, now: number): FindOptionsWhere<SessionNote> {
-    return { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, ...deliverableAt(now) };
+    return { ...this.ofRunning(ref), ...deliverableAt(now) };
+  }
+
+  /** Preserve the empty result for a session outside the caller's organization. */
+  private async current(organizationId: string, ref: NoteSessionRef, side?: "senderSessionCreatedAt"): Promise<FindOptionsWhere<SessionNote>> {
+    if (ref.backend !== "tmux") return {};
+    try {
+      return sameTime(tmuxTime(reportedSession(await this.hosts.get(organizationId, ref.hostId), ref)), side);
+    } catch (error) {
+      if (error instanceof AppException && error.code === "HOST_NOT_FOUND") return { hostId: In([]) };
+      throw error;
+    }
   }
 
   /** Runs `work` after every earlier `serial` call with the same key in this process has settled. */
@@ -311,7 +346,7 @@ export class SessionNotesService {
    */
   async list(organizationId: string, ref: NoteSessionRef, options: { unreadOnly?: boolean; limit?: number; newest?: boolean } = {}): Promise<NoteListResult> {
     const limit = Math.min(Math.max(options.limit ?? NOTE_LIMITS.list, 0), NOTE_LIMITS.list);
-    const live = { organizationId, ...this.received(ref, this.now()) };
+    const live = { organizationId, ...this.received(ref, this.now()), ...await this.current(organizationId, ref) };
     // One read for the count and the newest one's time (a session holds at most the rooms' fifty): read apart, a
     // note between the two gives a time with no count, and the hook would take it for one it has told.
     const waiting = await this.notes.find({ where: { ...live, readAt: IsNull() }, select: { id: true, createdAt: true }, order: { createdAt: "DESC" } });
@@ -327,9 +362,9 @@ export class SessionNotesService {
 
   /** What a person sees of a session of the organization: its notes and whether it takes new ones. */
   async read(organizationId: string, ref: NoteSessionRef, options: { unreadOnly?: boolean; newest?: boolean } = {}): Promise<Omit<NoteListResult, "newestAt"> & { accepting: boolean }> {
-    await this.hosts.get(organizationId, ref.hostId);
+    const host = await this.hosts.get(organizationId, ref.hostId);
     const { notes, unread, more } = await this.list(organizationId, ref, options);
-    return { notes, unread, more, accepting: !(await this.isMuted(ref)) };
+    return { notes, unread, more, accepting: !(await this.isMuted(ref, host)) };
   }
 
   /**
@@ -341,7 +376,7 @@ export class SessionNotesService {
    */
   async ack(organizationId: string, ref: NoteSessionRef, ids: readonly string[], by: NoteReader = "person"): Promise<number> {
     if (ids.length === 0) return 0;
-    const result = await this.notes.update({ organizationId, ...this.ofRunning(ref), id: In([...ids]), readAt: IsNull() }, { readAt: new Date(this.now()), readBy: by });
+    const result = await this.notes.update({ organizationId, ...this.ofRunning(ref), ...await this.current(organizationId, ref), id: In([...ids]), readAt: IsNull() }, { readAt: new Date(this.now()), readBy: by });
     const marked = result.affected ?? 0;
     if (marked > 0) this.events.publishNotesChanged(organizationId);
     return marked;
@@ -350,7 +385,7 @@ export class SessionNotesService {
   /** A person marks every unread live note of a session read, the ones a list did not show included. */
   async ackAll(organizationId: string, ref: NoteSessionRef): Promise<number> {
     const now = this.now();
-    const result = await this.notes.update({ organizationId, ...this.received(ref, now), readAt: IsNull() }, { readAt: new Date(now), readBy: "person" });
+    const result = await this.notes.update({ organizationId, ...this.received(ref, now), ...await this.current(organizationId, ref), readAt: IsNull() }, { readAt: new Date(now), readBy: "person" });
     const marked = result.affected ?? 0;
     if (marked > 0) this.events.publishNotesChanged(organizationId);
     return marked;
@@ -358,16 +393,12 @@ export class SessionNotesService {
 
   /** Turns a session's notes on or off. Off keeps the notes it has and refuses new ones. */
   async setAccepting(organizationId: string, ref: NoteSessionRef, accepting: boolean): Promise<void> {
-    await this.hosts.get(organizationId, ref.hostId);
+    const host = await this.hosts.get(organizationId, ref.hostId);
     if (accepting) {
       await this.mutes.delete({ ...ref });
     } else {
-      try {
-        await this.mutes.insert({ ...ref, organizationId, createdAt: new Date(this.now()) });
-      } catch (error) {
-        // Already off.
-        if (!isUniqueViolation(error)) throw error;
-      }
+      const sessionCreatedAt = tmuxTime(reportedSession(host, ref));
+      await this.mutes.upsert({ ...ref, organizationId, createdAt: new Date(this.now()), sessionCreatedAt }, ["hostId", "backend", "sessionKey"]);
     }
     this.events.publishNotesChanged(organizationId);
   }
@@ -397,14 +428,15 @@ export class SessionNotesService {
   /** Who a session is when it sends: its name in its host's last report, and the host. */
   async sessionSender(organizationId: string, ref: NoteSessionRef): Promise<NoteSender> {
     const host = await this.hosts.get(organizationId, ref.hostId);
-    const session = (host.lastHeartbeat?.sessions ?? []).find((candidate) => sessionKeyOf(candidate, ref.backend) === ref.sessionKey);
+    const session = reportedSession(host, ref);
     const name = session?.name || ref.sessionKey;
-    return { kind: "session", key: sessionSenderKey(ref), name: `${name} (${host.label})`, sessionName: name, ...(session ? {} : { unreported: true }) };
+    return { kind: "session", key: sessionSenderKey(ref), name: `${name} (${host.label})`, sessionName: name, ...(session ? { sessionCreatedAt: tmuxTime(session) } : { unreported: true }) };
   }
 
   /** Whether a person turned the session's notes off. */
-  async isMuted(ref: NoteSessionRef): Promise<boolean> {
-    return (await this.mutes.count({ where: { ...ref } })) > 0;
+  async isMuted(ref: NoteSessionRef, host?: NoteHost): Promise<boolean> {
+    const mute = await this.mutes.findOneBy({ ...ref });
+    return mute !== null && (!host || !anotherSession(mute.sessionCreatedAt, tmuxTime(reportedSession(host, ref))));
   }
 
   /**
@@ -425,20 +457,21 @@ export class SessionNotesService {
    */
   async receiverNow(organizationId: string, to: NoteSessionRef, connected: (hostId: string) => boolean): Promise<LocalNoteReceiver | null> {
     const host = await this.hosts.get(organizationId, to.hostId);
-    const session = this.receiver(host, to, await this.isMuted(to));
+    const session = this.receiver(host, to, await this.isMuted(to, host));
     if (session instanceof AppException) return null;
     return receiverOf(host, session, { name: nameLine(session.name) || to.sessionKey, hostLabel: nameLine(host.label) }, connected(host.id));
   }
 
   /** What became of the notes a running session sent, the newest first or the ones `ids` names. Never another sender's. */
   async sent(organizationId: string, sender: NoteSessionRef, ids: readonly string[] | undefined, limit: number): Promise<{ notes: SentNote[]; more: number }> {
-    const found = await readSent(this.notes, { organizationId, now: this.now() }, sender, ids, limit);
+    const found = await readSent(this.notes, { organizationId, now: this.now() }, sender, ids, limit, await this.current(organizationId, sender, "senderSessionCreatedAt"));
     return { ...found, notes: found.notes.map((note) => ({ ...note, toName: nameLine(note.toName) || "?", toHost: nameLine(note.toHost) })) };
   }
 
   /** The running session that left `noteId` for `receiver`, for a reply; refused when there is none. */
   async replyTarget(organizationId: string, receiver: NoteSessionRef, noteId: string): Promise<NoteSessionRef> {
-    return replyTo(this.notes, organizationId, receiver, noteId);
+    return replyTo(this.notes, organizationId, receiver, noteId, async (ref) =>
+      tmuxTime(reportedSession(await this.hosts.get(organizationId, ref.hostId), ref)));
   }
 
   /** The organization's exchanges for people, one entry for each pair of ends, the latest first. */
@@ -448,8 +481,8 @@ export class SessionNotesService {
 
   /**
    * A host reported its sessions: the delivery of an ended session's notes and its switch end, by
-   * the same reading of a heartbeat as claims (`ClaimsService.noteHeartbeat`): a list at the
-   * protocol's cap ends nothing, and native sessions end only when the list names any or the report
+   * the same reading of a heartbeat as claims (`ClaimsService.noteHeartbeat`): absence from a list
+   * at the protocol's cap proves nothing. Native sessions end only when the list names any or the report
    * says that the session engine answered (`nativeListed`; an older agent never says so). The notes
    * an ended session sent are marked too, and a running session's notes follow its name.
    *
@@ -460,59 +493,86 @@ export class SessionNotesService {
    * one and ended between two reports never say that it ended. A receiver needs no such rule: only
    * a session of the last report is left a note (`receiver`).
    */
-  async noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean): Promise<void> {
-    if (sessions.length >= HEARTBEAT_SESSIONS_MAX) return;
+  async noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean, before: readonly MuxSession[] = []): Promise<void> {
+    const cut = sessions.length >= HEARTBEAT_SESSIONS_MAX;
     const at = this.now();
+    // Raw bigint columns are strings on PostgreSQL and numbers on SQLite.
+    type Time = string | number | null;
     const [received, sent, muted] = await Promise.all([
       this.notes.createQueryBuilder("note").distinct(true)
         .select("note.organizationId", "organizationId").addSelect("note.backend", "backend").addSelect("note.sessionKey", "sessionKey").addSelect("note.sessionName", "sessionName")
+        .addSelect("note.sessionCreatedAt", "made")
         .where("note.hostId = :hostId AND note.sessionEndedAt IS NULL", { hostId })
-        .getRawMany<{ organizationId: string; backend: "native" | "tmux"; sessionKey: string; sessionName: string | null }>(),
+        .getRawMany<{ organizationId: string; backend: "native" | "tmux"; sessionKey: string; sessionName: string | null; made: Time }>(),
       this.notes.createQueryBuilder("note").distinct(true)
         .select("note.organizationId", "organizationId").addSelect("note.senderKey", "senderKey").addSelect("note.senderUnreported", "unreported")
+        .addSelect("note.senderSessionCreatedAt", "made")
         .where("note.senderKind = 'session' AND note.senderEndedAt IS NULL AND note.senderKey LIKE :sender", { sender: `session:${hostId}/%` })
-        .getRawMany<{ organizationId: string; senderKey: string; unreported: boolean | number | null }>(),
+        .getRawMany<{ organizationId: string; senderKey: string; unreported: boolean | number | null; made: Time }>(),
       this.mutes.find({ where: { hostId } }),
     ]);
-    const live = new Map<string, string>();
+    const live = new Map<string, MuxSession>();
     for (const session of sessions) {
       for (const backend of ["tmux", "native"] as const) {
         const key = sessionKeyOf(session, backend);
-        if (key !== null) live.set(`${backend}/${key}`, nameLine(session.name));
+        if (key !== null) live.set(`${backend}/${key}`, session);
       }
     }
     const nativeAnswered = nativeListed ?? sessions.some((session) => sessionKeyOf(session, "native") !== null);
-    const nameOf = (row: { backend: string; sessionKey: string }): string | undefined => live.get(`${row.backend}/${row.sessionKey}`);
-    const ended = (row: { backend: string; sessionKey: string }): boolean => nameOf(row) === undefined && (row.backend === "tmux" || nativeAnswered);
+    // On upgrade, a row has no time yet. The report the agent just replaced can still identify it.
+    const previous = new Map(before.map((session) => [sessionKeyOf(session, "tmux"), tmuxTime(session)]));
+    const check = (ref: NoteSessionRef, made: Time): { name?: string; time: number | null; ended: boolean } => {
+      const session = live.get(`${ref.backend}/${ref.sessionKey}`);
+      if (!session) return { time: null, ended: !cut && (ref.backend === "tmux" || nativeAnswered) };
+      const time = tmuxTime(session);
+      const was = made === null ? previous.get(ref.sessionKey) : Number(made);
+      return { name: nameLine(session.name), time, ended: anotherSession(was, time) };
+    };
     /** The ended sessions, each once, whichever end of their notes named them. */
-    const ends = new Map<string, { organizationId: string; ref: NoteSessionRef }>();
+    const ends = new Map<string, { organizationId: string; ref: NoteSessionRef; time: number | null }>();
     const changed = new Set<string>();
-    const end = (organizationId: string, ref: NoteSessionRef): void => void ends.set(`${organizationId} ${sessionSenderKey(ref)}`, { organizationId, ref });
+    const end = (organizationId: string, ref: NoteSessionRef, time: number | null): void => void ends.set(`${organizationId} ${sessionSenderKey(ref)}`, { organizationId, ref, time });
     for (const row of received) {
       const ref = { hostId, backend: row.backend, sessionKey: row.sessionKey };
-      const name = nameOf(ref);
-      if (ended(ref)) end(row.organizationId, ref);
-      else if (name && name !== row.sessionName) await this.notes.update({ organizationId: row.organizationId, ...this.ofRunning(ref) }, { sessionName: name });
+      const { name, time, ended } = check(ref, row.made);
+      if (ended) end(row.organizationId, ref, time);
+      else if ((name && name !== row.sessionName) || (row.made === null && time !== null)) {
+        await this.notes.update(
+          { organizationId: row.organizationId, ...this.ofRunning(ref), sessionCreatedAt: row.made === null ? IsNull() : Number(row.made) },
+          { ...(name ? { sessionName: name } : {}), ...(time !== null ? { sessionCreatedAt: time } : {}) },
+        );
+      }
     }
     for (const row of sent) {
       const ref = sessionOfSenderKey(row.senderKey);
       if (!ref) continue;
-      const name = nameOf(ref);
+      const { name, time, ended } = check(ref, row.made);
+      const where = { organizationId: row.organizationId, senderKey: row.senderKey, senderEndedAt: IsNull() };
       if (!row.unreported) {
-        if (ended(ref)) end(row.organizationId, ref);
+        if (ended) end(row.organizationId, ref, time);
+        else if (row.made === null && time !== null) {
+          await this.notes.update({ ...where, senderUnreported: IsNull(), senderSessionCreatedAt: IsNull() }, { senderSessionCreatedAt: time });
+        }
       } else if (name !== undefined) {
         await this.notes.update(
-          { organizationId: row.organizationId, senderKey: row.senderKey, senderEndedAt: IsNull(), senderUnreported: true },
-          { senderUnreported: null, ...(name ? { senderSessionName: name } : {}) },
+          { ...where, senderUnreported: true },
+          { senderUnreported: null, senderSessionCreatedAt: time, ...(name ? { senderSessionName: name } : {}) },
         );
         changed.add(row.organizationId);
       }
     }
-    for (const { organizationId, ref } of ends.values()) {
-      await this.endSession(organizationId, ref, at, await this.retentionDays(organizationId));
+    for (const { organizationId, ref, time } of ends.values()) {
+      await this.endSession(organizationId, ref, at, await this.retentionDays(organizationId), time);
       changed.add(organizationId);
     }
-    for (const row of muted.filter(ended)) await this.mutes.delete({ hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey });
+    for (const row of muted) {
+      const { time, ended } = check(row, row.sessionCreatedAt);
+      const where = { hostId, backend: row.backend, sessionKey: row.sessionKey, sessionCreatedAt: row.sessionCreatedAt ?? IsNull() };
+      if (ended) {
+        await this.mutes.delete(where);
+        changed.add(row.organizationId);
+      } else if (row.sessionCreatedAt === null && time !== null) await this.mutes.update(where, { sessionCreatedAt: time });
+    }
     for (const scope of changed) this.events.publishNotesChanged(scope);
   }
 
@@ -524,10 +584,14 @@ export class SessionNotesService {
    * ⚠ ONE STATEMENT, SO BOTH ENDS CARRY ONE TIME, whatever fails: the time is what tells apart the
    * sessions that had the same tmux id (`note-exchange.ts`), and two times would be two sessions.
    */
-  private async endSession(organizationId: string, ref: NoteSessionRef, at: number, days: number): Promise<void> {
-    if (days === 0) await this.notes.delete({ organizationId, ...this.ofRunning(ref), createdAt: LessThanOrEqual(new Date(at)) });
-    const received = `"hostId" = :hostId AND "backend" = :backend AND "sessionKey" = :sessionKey AND "sessionEndedAt" IS NULL`;
-    const sent = `"senderKey" = :senderKey AND "senderEndedAt" IS NULL AND "senderUnreported" IS NULL`;
+  private async endSession(organizationId: string, ref: NoteSessionRef, at: number, days: number, current: number | null): Promise<void> {
+    // A new session may already have sent and received notes since the report was stored.
+    const older = (column: string): string => current === null ? "" : ` AND ("${column}" IS NULL OR "${column}" <> :current)`;
+    if (days === 0) {
+      await this.notes.delete({ organizationId, ...this.ofRunning(ref), createdAt: LessThanOrEqual(new Date(at)), ...(current === null ? {} : { sessionCreatedAt: Or(IsNull(), Not(current)) }) });
+    }
+    const received = `"hostId" = :hostId AND "backend" = :backend AND "sessionKey" = :sessionKey AND "sessionEndedAt" IS NULL${older("sessionCreatedAt")}`;
+    const sent = `"senderKey" = :senderKey AND "senderEndedAt" IS NULL AND "senderUnreported" IS NULL${older("senderSessionCreatedAt")}`;
     const marks = [
       ...Object.entries({ ...endDelivery(at), sessionEndedAt: new Date(at) }).map(([column, value]) => ({ column, value, which: received })),
       { column: "senderEndedAt", value: new Date(at), which: sent },
@@ -535,7 +599,7 @@ export class SessionNotesService {
     await this.notes.createQueryBuilder().update()
       .set(Object.fromEntries(marks.map(({ column, which }) => [column, () => `CASE WHEN ${which} THEN :${column} ELSE "${column}" END`])))
       .where(`"organizationId" = :organizationId AND "createdAt" <= :at AND ((${received}) OR (${sent}))`)
-      .setParameters({ organizationId, ...ref, senderKey: sessionSenderKey(ref), at: new Date(at), ...Object.fromEntries(marks.map(({ column, value }) => [column, value])) })
+      .setParameters({ organizationId, ...ref, current, senderKey: sessionSenderKey(ref), at: new Date(at), ...Object.fromEntries(marks.map(({ column, value }) => [column, value])) })
       .execute();
   }
 
@@ -590,7 +654,7 @@ export class SessionNotesService {
   async targets(organizationId: string, first: string, filter: { name?: string; hostLabel?: string }, limit: number): Promise<{ targets: NoteTarget[]; more: number }> {
     // PostgreSQL refuses a NUL in a text parameter, and the label is a caller's.
     const hosts = await this.hosts.reported(organizationId, filter.hostLabel === undefined ? undefined : wellFormed(filter.hostLabel));
-    const off = new Set((await this.mutes.find({ where: { hostId: In(hosts.map((host) => host.id)) } })).map(sessionSenderKey));
+    const off = new Map((await this.mutes.find({ where: { hostId: In(hosts.map((host) => host.id)) } })).map((mute) => [sessionSenderKey(mute), mute]));
     const name = filter.name === undefined ? undefined : nameLine(filter.name);
     const found = [...hosts.filter((host) => host.id === first), ...hosts.filter((host) => host.id !== first)].flatMap((host) =>
       (host.lastHeartbeat?.sessions ?? []).flatMap((session): NoteTarget[] => {
@@ -598,7 +662,8 @@ export class SessionNotesService {
         const sessionKey = sessionKeyOf(session, backend);
         if (sessionKey === null) return [];
         const ref: NoteSessionRef = { hostId: host.id, backend, sessionKey };
-        if (this.receiver(host, ref, off.has(sessionSenderKey(ref))) !== session) return [];
+        const mute = off.get(sessionSenderKey(ref));
+        if (this.receiver(host, ref, !!mute && !anotherSession(mute.sessionCreatedAt, tmuxTime(session))) !== session) return [];
         const shown = nameLine(session.name) || sessionKey;
         return name === undefined || name === shown ? [{ ...ref, name: shown, hostLabel: nameLine(host.label) }] : [];
       }));
@@ -610,7 +675,7 @@ export class SessionNotesService {
    * `send` and for `targets`: a session told it can leave a note must not be refused by a second one.
    */
   private receiver(host: NoteHost, ref: NoteSessionRef, muted: boolean): MuxSession | AppException {
-    const running = (host.lastHeartbeat?.sessions ?? []).find((session) => sessionKeyOf(session, ref.backend) === ref.sessionKey);
+    const running = reportedSession(host, ref);
     if (!running) return new AppException("NOTE_SESSION_NOT_FOUND", "The session is not in its host's last report. A note is left for a running session.", 404);
     if (muted) return new AppException("NOTE_TARGET_OFF", "Notes are turned off for this session.", 409);
     return running;
@@ -627,13 +692,14 @@ export class SessionNotesService {
   private async overlap(
     notes: Repository<SessionNote>,
     ref: NoteSessionRef,
+    live: FindOptionsWhere<SessionNote>,
     about: string,
     fresh: { text: string; textKo: string | null; dedupeKey: string | null; createdAt: Date; readAt: null; readBy: null; expiresAt: Date },
     now: number,
     days: number,
   ): Promise<{ row: SessionNote; changed: boolean } | null> {
     const theirs = { senderKind: "pdmux" as const, senderKey: IsNull(), dedupeKey: Like(`${aboutTag(about)}%`) };
-    const current = await notes.findOne({ where: { ...this.received(ref, now), ...theirs } });
+    const current = await notes.findOne({ where: { ...live, ...theirs } });
     if (!current) {
       // One that ran out still holds its key in the dedupe index: it lets go, and the overlap leaves a new note.
       await this.retire(notes, { ...ref, ...theirs }, now, days);
@@ -657,8 +723,8 @@ export class SessionNotesService {
    * other person was refused for a day. A person with `perPerson` live notes, or with any when the
    * room is full, replaces their own oldest; a person with none in a full room is refused.
    */
-  private async personPlace(notes: Repository<SessionNote>, ref: NoteSessionRef, from: NoteSender, now: number): Promise<SessionNote | null> {
-    const live = { ...this.received(ref, now), senderKind: "person" as const };
+  private async personPlace(notes: Repository<SessionNote>, received: FindOptionsWhere<SessionNote>, from: NoteSender): Promise<SessionNote | null> {
+    const live = { ...received, senderKind: "person" as const };
     const mine = from.key === null ? [] : await notes.find({ where: { ...live, senderKey: from.key }, order: { createdAt: "ASC", id: "ASC" } });
     const full = (await notes.count({ where: live })) >= NOTE_LIMITS.fromPeople;
     if (mine.length >= NOTE_LIMITS.perPerson || (full && mine.length > 0)) return mine[0] ?? null;
@@ -677,15 +743,15 @@ export class SessionNotesService {
    * kept for people would push out live ones. Among sessions and runs a sender keeps its newest
    * `NOTE_LIMITS.perSender` first; the room of 30 is shared, so others can push out a sender's.
    */
-  private async keepRoom(notes: Repository<SessionNote>, ref: NoteSessionRef, from: NoteSender, now: number, sent: string, days: number): Promise<void> {
+  private async keepRoom(notes: Repository<SessionNote>, received: FindOptionsWhere<SessionNote>, from: NoteSender, now: number, sent: string, days: number): Promise<void> {
     const room = NOTE_ROOMS.find((entry) => entry.kinds.includes(from.kind));
     if (!room) return;
     const oldestFirst = { createdAt: "ASC", id: "ASC" } as const;
-    const live = { ...this.received(ref, now), id: Not(sent) };
+    const live = { ...received, id: Not(sent) };
     const gone: SessionNote[] = [];
     if (room.perSender) {
       const own = from.key !== null ? { senderKey: from.key } : { senderKey: IsNull(), senderKind: from.kind };
-      const mine = await notes.find({ where: { ...live, ...own }, order: oldestFirst });
+      const mine = await notes.find({ where: { ...live, ...own, ...sameTime(from.sessionCreatedAt ?? null, "senderSessionCreatedAt") }, order: oldestFirst });
       gone.push(...mine.slice(0, Math.max(mine.length + 1 - NOTE_LIMITS.perSender, 0)));
     }
     const kind = await notes.find({ where: { ...live, senderKind: In([...room.kinds]) }, order: oldestFirst });

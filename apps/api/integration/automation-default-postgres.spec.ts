@@ -270,7 +270,8 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
     await db.getRepository(Host).insert(only);
     const migration = new KeepSessionCreationTime1797401100000();
     const runner = db.createQueryRunner();
-    const columnsOf = async (): Promise<unknown[]> => runner.query(`SELECT table_name, data_type, is_nullable FROM information_schema.columns WHERE column_name = 'sessionCreatedAt' ORDER BY table_name`);
+    const columnsOf = async (): Promise<unknown[]> => runner.query(`SELECT table_name, data_type, is_nullable FROM information_schema.columns
+      WHERE column_name = 'sessionCreatedAt' AND table_name IN ('automation_slots', 'session_automation_choices') ORDER BY table_name`);
     try {
       const added = [{ table_name: "automation_slots", data_type: "bigint", is_nullable: "YES" }, { table_name: "session_automation_choices", data_type: "bigint", is_nullable: "YES" }];
       expect(await columnsOf()).toEqual(added);

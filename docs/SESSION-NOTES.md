@@ -52,8 +52,14 @@ no native session ends on it. Claims follow the same rule.
 It is an organization setting, changed by whoever changes the other retention settings (the fleet's
 administrator), and no agent is told about it. A new value takes effect at the next cleanup, which
 runs once a minute; a shorter one deletes what is then too old, and a longer one brings nothing
-back. **A tmux id is used again, and a kept note never reaches the next session that has it.** An
-overlap note rewritten in place stays one note: its earlier words are not kept.
+back. An overlap note rewritten in place stays one note. Its earlier words are not kept.
+
+**When tmux restarts it can issue the same id again.** A different creation time in the host's
+report closes the previous session's exchange and clears its mute, even if both reports show the
+same name and number. The sender sees `ended` for an unread note while it is kept. Renaming a
+session leaves its notes in place. Until an agent reports creation times, pdmux relies on the id
+and a report that no longer lists it. tmux reports whole seconds, so sessions created in the
+same second with the same id can look alike.
 
 **A host that is removed, or moved to another organization, takes the notes its sessions received
 with it at once, whatever the setting.** The notes its sessions sent stay with the sessions that

@@ -139,7 +139,7 @@ describe("[TC-PDAUTO-573] a wake is for the session the report showed idle", () 
     expect([h.typed.length, (await codes(h)).at(-1)]).toEqual([1, ["done", "ok"]]);
   });
 
-  it("[TC-PDAUTO-573] the next session with the number is woken for what still waits, and starts with no wake of its own", async () => {
+  it("[TC-PDAUTO-573] the next session with the number starts with no wake of its own and wakes only for a new note", async () => {
     const { h } = await harness();
     for (let round = 0; round < WAKE_LIMITS.untilTyped; round += 1) {
       await note(h, `round ${round}`);
@@ -155,6 +155,10 @@ describe("[TC-PDAUTO-573] a wake is for the session the report showed idle", () 
     // Its host was away when tmux was replaced: no report was without the number.
     await idle(h, T2);
     await h.drain();
+    expect(h.typed).toHaveLength(WAKE_LIMITS.untilTyped);
+    await note(h, "for the new session");
+    await idle(h, T2);
+    await h.drain();
     expect([h.typed.length, (await h.wakes()).at(-1)?.request?.sessionCreatedAt]).toEqual([WAKE_LIMITS.untilTyped + 1, T2]);
   });
 
@@ -168,7 +172,7 @@ describe("[TC-PDAUTO-573] a wake is for the session the report showed idle", () 
     expect((await h.wakes()).map((row) => row.request?.sessionCreatedAt)).toEqual([T1]);
   });
 
-  it("[TC-PDAUTO-573] also for the very note the former one was woken for", async () => {
+  it("[TC-PDAUTO-573] a note that woke the former session cannot wake its replacement", async () => {
     const { h } = await harness();
     await note(h, "left unread");
     await idle(h, T1);
@@ -177,7 +181,7 @@ describe("[TC-PDAUTO-573] a wake is for the session the report showed idle", () 
     expect(await codes(h)).toEqual([["done", "ok"]]);
     await idle(h, T2);
     await h.drain();
-    expect([h.typed.length, await codes(h)]).toEqual([2, [["done", "ok"], ["done", "ok"]]]);
+    expect([h.typed.length, await codes(h)]).toEqual([1, [["done", "ok"]]]);
   });
 
   it("[TC-PDAUTO-573] one id for a note and a session, and the one it had before where the host does not say the time", () => {

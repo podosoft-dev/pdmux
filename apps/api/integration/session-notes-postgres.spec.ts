@@ -6,6 +6,7 @@ import { DataSource, type DataSourceOptions, type Logger } from "typeorm";
 
 import { createAppDataSource, createDataSourceOptions } from "../src/database/app-data-source";
 import { Host } from "../src/hosts/host.entity";
+import { KeepNoteSessionTimes1797402100000 } from "../src/migrations/1797402100000-KeepNoteSessionTimes";
 import { SessionNote, SessionNoteMute } from "../src/notes/session-note.entity";
 import { SessionNotesService } from "../src/notes/session-notes.service";
 
@@ -175,6 +176,55 @@ describe("[TC-PDCOORD-146] a host's report and the minute's cleanup read few of 
     expect(gone).toBeLessThan(250);
     expect(sent.length).toBeGreaterThan(10);
     await readsFew(sent, CLEANUP);
+  });
+});
+
+describe("[TC-PDCOORD-214] tmux session creation times on PostgreSQL", () => {
+  it("[TC-PDCOORD-214] keeps the earlier notes and mutes on upgrade and rollback", async () => {
+    const runner = db.createQueryRunner();
+    const migration = new KeepNoteSessionTimes1797402100000();
+    const columns = async (): Promise<unknown[]> => runner.query(`SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns
+      WHERE table_name IN ('session_notes', 'session_note_mutes') AND column_name IN ('sessionCreatedAt', 'senderSessionCreatedAt') ORDER BY table_name, column_name`);
+    try {
+      await runner.startTransaction();
+      const host = hosts[0]!;
+      const ref = { hostId: host.id, backend: "tmux" as const, sessionKey: "$802" };
+      await runner.manager.getRepository(SessionNoteMute).insert({ ...ref, organizationId: host.organizationId });
+      await migration.down(runner);
+      expect(await columns()).toEqual([]);
+      await migration.up(runner);
+      expect(await columns()).toEqual([
+        { table_name: "session_note_mutes", column_name: "sessionCreatedAt", data_type: "bigint", is_nullable: "YES" },
+        { table_name: "session_notes", column_name: "senderSessionCreatedAt", data_type: "bigint", is_nullable: "YES" },
+        { table_name: "session_notes", column_name: "sessionCreatedAt", data_type: "bigint", is_nullable: "YES" },
+      ]);
+      expect(await runner.manager.getRepository(SessionNote).count()).toBeGreaterThan(0);
+      expect((await runner.manager.getRepository(SessionNoteMute).findOneByOrFail(ref)).sessionCreatedAt).toBeNull();
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
+  it("[TC-PDCOORD-214] distinguishes tmux sessions on PostgreSQL, where bigint creation times are returned as text", async () => {
+    const [here, there] = [hosts[0]!, hosts[4]!];
+    const org = here.organizationId;
+    const from = { hostId: here.id, backend: "tmux" as const, sessionKey: "$800" };
+    const to = { ...from, hostId: there.id };
+    const made = { ...report([800])[0]!, createdAt: 1_797_000_000 };
+    for (const { hostId } of [from, to]) {
+      await db.getRepository(Host).update({ id: hostId }, { lastHeartbeat: { sessions: [made] } as Host["lastHeartbeat"] });
+    }
+    const notes = service();
+    const old = await notes.send(org, to, await notes.sessionSender(org, from), "question");
+    await notes.send(org, from, await notes.sessionSender(org, to), "answer");
+    await notes.setAccepting(org, to, false);
+    await notes.noteHeartbeat(to.hostId, [made]);
+    expect(await notes.read(org, to)).toMatchObject({ unread: 1, accepting: false });
+    await notes.noteHeartbeat(to.hostId, [{ ...made, createdAt: made.createdAt + 1 }]);
+    expect(await notes.read(org, to)).toMatchObject({ unread: 0, accepting: true });
+    expect((await notes.sent(org, from, [old.id], 20)).notes[0]?.fate).toBe("ended");
+    expect((await notes.sent(org, to, undefined, 20)).notes).toEqual([]);
   });
 });
 

@@ -1,6 +1,7 @@
 import type { NoteKind, NoteSenderKind } from "@pdmux/core";
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn } from "typeorm";
 
+import { EPOCH_SECONDS } from "../automation/same-session";
 import { WELL_FORMED_TEXT } from "../common/text-cut";
 import { Host } from "../hosts/host.entity";
 
@@ -58,6 +59,10 @@ export class SessionNote {
   @Column({ type: "varchar", length: 255, nullable: true, transformer: WELL_FORMED_TEXT })
   sessionName!: string | null;
 
+  /** Creation times are the host's epoch seconds, null when tmux or the agent did not report one. */
+  @Column(EPOCH_SECONDS)
+  sessionCreatedAt!: number | null;
+
   /**
    * When the session this note was left for ended, by its host's report. ⚠ A LATER SESSION WITH
    * THE SAME TMUX ID IS ANOTHER SESSION: its own notes are the rows where this is null.
@@ -79,6 +84,9 @@ export class SessionNote {
   /** A sending session's own name when it sent this, without the host that `senderName` adds. */
   @Column({ type: "varchar", length: 255, nullable: true, transformer: WELL_FORMED_TEXT })
   senderSessionName!: string | null;
+
+  @Column(EPOCH_SECONDS)
+  senderSessionCreatedAt!: number | null;
 
   /** When the sending session ended, by its host's report. */
   @Column({ type: "timestamptz", nullable: true })
@@ -155,6 +163,9 @@ export class SessionNoteMute {
 
   @PrimaryColumn({ type: "varchar", length: 64 })
   sessionKey!: string;
+
+  @Column(EPOCH_SECONDS)
+  sessionCreatedAt!: number | null;
 
   @Column({ type: "varchar", length: 128 })
   organizationId!: string;

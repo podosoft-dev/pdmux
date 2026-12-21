@@ -2,6 +2,7 @@ import { NOTE_LIMITS, cutText, hookReadings, versionAtLeast } from "@pdmux/core"
 import type { LocalNoteReceiver, MuxSession } from "@pdmux/protocol";
 import { In, IsNull, type FindOptionsWhere, type Repository } from "typeorm";
 
+import { anotherSession } from "../automation/same-session";
 import { AppException } from "../common/app-exception";
 import { isDeliverable } from "./note-lifetime";
 import { sessionOfSenderKey, sessionSenderKey, type NoteSessionRef } from "./note-session";
@@ -85,8 +86,10 @@ export async function readSent(
   sender: NoteSessionRef,
   ids: readonly string[] | undefined,
   limit: number,
+  current: FindOptionsWhere<SessionNote>,
 ): Promise<{ notes: SentNote[]; more: number }> {
   const where: FindOptionsWhere<SessionNote> = {
+    ...current,
     organizationId: reading.organizationId, senderKind: "session", senderKey: sessionSenderKey(sender), senderEndedAt: IsNull(),
     ...(ids ? { id: In([...ids]) } : {}),
   };
@@ -127,11 +130,18 @@ const NOT_A_SESSION = {
  * nobody, and a name never decides. `receiver` is the session that runs under its id now: a note an
  * earlier one received is not this one's to answer.
  */
-export async function replyTo(notes: Repository<SessionNote>, organizationId: string, receiver: NoteSessionRef, noteId: string): Promise<NoteSessionRef> {
+export async function replyTo(
+  notes: Repository<SessionNote>, organizationId: string, receiver: NoteSessionRef, noteId: string,
+  timeOf: (ref: NoteSessionRef) => Promise<number | null>,
+): Promise<NoteSessionRef> {
   const row = await notes.findOne({ where: { id: noteId, organizationId, hostId: receiver.hostId, backend: receiver.backend, sessionKey: receiver.sessionKey, sessionEndedAt: IsNull() } });
-  if (!row) throw new AppException("NOTE_NOT_FOUND", "This session received no note with that id, or it is no longer kept.", 404);
+  if (!row || (row.sessionCreatedAt !== null && anotherSession(row.sessionCreatedAt, await timeOf(receiver)))) {
+    throw new AppException("NOTE_NOT_FOUND", "This session received no note with that id, or it is no longer kept.", 404);
+  }
   if (row.senderKind !== "session") throw new AppException("NOTE_REPLY_NOT_SESSION", NOT_A_SESSION[row.senderKind], 409);
   const sender = sessionOfSenderKey(row.senderKey);
-  if (!sender || row.senderEndedAt) throw new AppException("NOTE_SESSION_NOT_FOUND", "The session that left that note has ended; nothing was sent.", 404);
+  if (!sender || row.senderEndedAt || (row.senderSessionCreatedAt !== null && anotherSession(row.senderSessionCreatedAt, await timeOf(sender)))) {
+    throw new AppException("NOTE_SESSION_NOT_FOUND", "The session that left that note has ended; nothing was sent.", 404);
+  }
   return sender;
 }

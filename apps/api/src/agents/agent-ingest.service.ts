@@ -217,7 +217,7 @@ export class AgentIngestService {
           this.logger.warn(`Check claims failed host=${hostId}: ${String(error)}`);
         });
         // A session's notes go with it; best effort, like the claims.
-        await this.notes?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], frame.heartbeat.nativeListed).catch((error: unknown) => {
+        await this.notes?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], frame.heartbeat.nativeListed, before).catch((error: unknown) => {
           this.logger.warn(`Check notes failed host=${hostId}: ${error instanceof Error ? error.name : "unknown"}`);
         });
         // After the line above: a session that ended has no note waiting any more.
