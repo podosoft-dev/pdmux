@@ -4756,6 +4756,9 @@
           ],
           "type": "string"
         },
+        "createdAt": {
+          "$ref": "#/$defs/epochSeconds"
+        },
         "name": {
           "maxLength": 128,
           "minLength": 1,

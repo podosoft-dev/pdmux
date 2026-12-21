@@ -924,6 +924,44 @@
 				"usage": []
 			},
 			"type": "heartbeat"
+		},
+		"heartbeat-tmux-session-created": {
+			"heartbeat": {
+				"cloudflared": {
+					"errorCode": null,
+					"state": "off",
+					"version": null
+				},
+				"diagnostics": [],
+				"resource": {
+					"cpuPct": null,
+					"diskPct": null,
+					"diskTotalBytes": null,
+					"diskUsedBytes": null,
+					"load1": null,
+					"memPct": null,
+					"memTotalBytes": null,
+					"memUsedBytes": null,
+					"swapPct": null,
+					"swapTotalBytes": null,
+					"swapUsedBytes": null,
+					"uptimeSec": null
+				},
+				"services": [],
+				"sessions": [
+					{
+						"attached": 1,
+						"backend": "tmux",
+						"createdAt": 1797218304,
+						"name": "main",
+						"tmuxId": "$0",
+						"windows": 1
+					}
+				],
+				"ts": 1797218400,
+				"usage": []
+			},
+			"type": "heartbeat"
 		}
 	},
 	"rejected": {}

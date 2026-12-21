@@ -276,6 +276,13 @@ export const muxSessionSchema = z.object({
 	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
 	attached: z.number().int().nonnegative().default(0),
 	windows: z.number().int().nonnegative().default(0),
+	/**
+	 * When a tmux session was created, in seconds. tmux numbers its sessions from `$0` again when
+	 * its server starts again, so a `tmuxId` alone can come to name another session; the two
+	 * together do not. Absent for a native session, which `sessionId` names for good, from an
+	 * older agent, and where tmux does not say.
+	 */
+	createdAt: epochSeconds.optional(),
 	activity: muxActivitySchema.optional(),
 });
 export type MuxSession = z.infer<typeof muxSessionSchema>;
