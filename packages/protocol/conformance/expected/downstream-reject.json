@@ -32,6 +32,8 @@
 		"job-check-nothing": "jobIds: Too small: expected array to have >=1 items",
 		"job-stop-id-not-a-guid": "jobId: Invalid GUID",
 		"local-result-note-targets-without-list": "result.noteTargets.targets: Invalid input: expected array, received undefined",
-		"local-result-note-sent-silent": "result.noteSent.notes: Invalid input: expected array, received undefined"
+		"local-result-note-sent-silent": "result.noteSent.notes: Invalid input: expected array, received undefined",
+		"exec-cause-not-a-word": "exec.context.cause: Invalid string: must match pattern /^[a-z][a-z0-9-]{0,31}$/",
+		"exec-attempt-zero": "exec.context.attempt: Too small: expected number to be >=1"
 	}
 }

@@ -393,6 +393,56 @@
 					"noteSent": {}
 				}
 			}
+		},
+		{
+			"id": "exec-cause-not-a-word",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "A cause is one word, not text that a command reads as something else.",
+			"frame": {
+				"type": "exec",
+				"exec": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"command": "make",
+					"args": [
+						"deploy"
+					],
+					"cwd": null,
+					"timeoutMs": 60000,
+					"context": {
+						"runId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"workflowId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"nodeId": "fix",
+						"attempt": 1,
+						"cause": "first\nretry"
+					}
+				}
+			}
+		},
+		{
+			"id": "exec-attempt-zero",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "Attempts count from 1.",
+			"frame": {
+				"type": "exec",
+				"exec": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"command": "make",
+					"args": [
+						"deploy"
+					],
+					"cwd": null,
+					"timeoutMs": 60000,
+					"context": {
+						"runId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"workflowId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"nodeId": "fix",
+						"attempt": 0,
+						"cause": "first"
+					}
+				}
+			}
 		}
 	]
 }

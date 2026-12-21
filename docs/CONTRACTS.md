@@ -439,7 +439,8 @@ rather than in the agent's good intentions.
 
 ```
 server -> agent   { type: 'exec', exec: { commandId, command, args[], cwd|null, timeoutMs, stdin?,
-                                         context?: { runId, workflowId, nodeId }, stream? } }
+                                         context?: { runId, workflowId, nodeId, attempt?, cause? },
+                                         stream? } }
 agent  -> server  { type: 'execResult', result: { commandId, exitCode, stdout, stderr,
                                                   truncated, timedOut, code|null, message } }
 ```
@@ -459,11 +460,28 @@ input still finishes; the agent stops writing when the process exits or the time
 
 `context`, when present, is the workflow run the command is for: two GUIDs and a node id of 1 to
 64 characters. The agent gives them to the command as `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and
-`PDMUX_NODE_ID`. It removes those three names from what the command would inherit whether or not
-there is a context, so a command asked for by a person or through MCP has none of them. ⚠ **The
-names are fixed and the frame carries no others**: a frame with an environment of its own could set
-the loader's or the shell's variables. An agent older than 0.1.51 ignores `context` and runs the
-command as before, without the variables.
+`PDMUX_NODE_ID`. Two optional fields say which attempt of the step this is: `attempt`, from 1, and
+`cause`, why it was sent. The command gets them as `PDMUX_ATTEMPT` and `PDMUX_ATTEMPT_CAUSE`, and
+neither where the server does not say. The agent removes those five names from what the command would
+inherit whether or not there is a context, so a command asked for by a person or through MCP has none
+of them. ⚠ **The names are fixed and the frame carries no others**: a frame with an environment of its
+own could set the loader's or the shell's variables. An agent older than 0.1.51 ignores `context` and
+runs the command as before, without the variables; one older than `attempt` and `cause` gives the
+first three. `jobStart` carries the same `context`.
+
+| `cause` | The attempt runs because |
+|---|---|
+| `first` | nothing ran for this step before |
+| `retry` | the attempt before failed, and the step is set to try again |
+| `lost` | the command was sent and no answer came, so it may have run, in part or whole |
+| `not-sent` | the attempt before never reached the host |
+| `manual` | a person ran the step again |
+| `pending` | the command said that it is not finished yet, and is called again to look |
+
+⚠ **`cause` is a word, not an enum** (`[a-z][a-z0-9-]*`, at most 32 characters; the words above are
+`EXEC_CAUSES`). An agent drops a frame it cannot validate and the server gets no answer, so a closed
+list would keep every installed agent from running a command whose cause was added later. The agent
+hands an unknown word on, and a script treats one it does not know as `lost`, the careful reading.
 
 A command does not inherit the variables that configure the agent itself (the list is in
 [`AGENT_GO.md`](AGENT_GO.md), "What a terminal inherits"). Everything else of the agent's

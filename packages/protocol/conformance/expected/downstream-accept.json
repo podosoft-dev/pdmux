@@ -548,6 +548,44 @@
 				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 			},
 			"type": "localResult"
+		},
+		"exec-attempt": {
+			"exec": {
+				"args": [
+					"deploy"
+				],
+				"command": "make",
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"context": {
+					"attempt": 2,
+					"cause": "lost",
+					"nodeId": "fix",
+					"runId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"workflowId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+				},
+				"cwd": null,
+				"timeoutMs": 60000
+			},
+			"type": "exec"
+		},
+		"exec-attempt-later-cause": {
+			"exec": {
+				"args": [
+					"deploy"
+				],
+				"command": "make",
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"context": {
+					"attempt": 3,
+					"cause": "a-later-word",
+					"nodeId": "fix",
+					"runId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"workflowId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+				},
+				"cwd": null,
+				"timeoutMs": 60000
+			},
+			"type": "exec"
 		}
 	},
 	"rejected": {}
