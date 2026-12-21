@@ -13,6 +13,7 @@
   import VmProvidersCard from "../../src/lib/vm/vm-providers-card.svelte";
   import { provideVmPower, VmPowerController } from "../../src/lib/vm/power-controller.svelte";
   import HostDetail from "../../src/lib/hosts/host-detail.svelte";
+  import AdminControls from "./AdminControls.svelte";
   import HostsPage from "../../src/lib/hosts/hosts-page.svelte";
   import HostEditPanel from "../../src/lib/hosts/host-edit-panel.svelte";
   import { provideHostRows, type ShellHostRow } from "../../src/lib/dashboard/host-rows.svelte";
@@ -84,6 +85,8 @@
   <main class="bg-background text-foreground min-h-dvh min-w-0" data-testid="part">
     {#if part === "settings"}
       <SettingsDialog data={shellData} />
+    {:else if part === "controls"}
+      <AdminControls />
     {:else if part === "program"}
       <AiProgramDialog bind:open initial={blankSpec("")} rowId={null} onSaved={none} />
     {:else if part === "connection"}
