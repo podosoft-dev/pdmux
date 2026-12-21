@@ -9,7 +9,7 @@ import RunCosts from "../src/lib/workflows/components/run-costs.svelte";
 import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
 import { WorkflowEditor } from "../src/lib/workflows/editor-state.svelte";
 import { execAttempts } from "../src/lib/workflows/exec-attempts";
-import { estimateOf, judgeSignIn, reportedOf } from "../src/lib/workflows/run-costs";
+import { estimateOf, judgeSignIn, reportedOf, reportProblemText } from "../src/lib/workflows/run-costs";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
 
 const page = vi.hoisted(() => ({ data: { locale: "en", messages: {} as unknown } }));
@@ -182,6 +182,27 @@ describe("what the AI of a run is said to have cost", () => {
     expect(text).toContain(`${cost.command.replace("{cost}", "$3.41")} ${cost.ofAttempts.replace("{count}", "4")} ${cost.transcript}`);
     expect(text).toContain("projects/shop/7c1e.jsonl");
     expect(detail(step("host.exec", { exitCode: 0, stdout: "", stderr: "", reportProblem: { code: "REPORT_COST_INVALID", message: "x" } }))).toContain(korean.workflows.runView.cost.problems.REPORT_COST_INVALID);
+  });
+
+  it.each(languages)("[TC-PDWEB-538] a conversation's total that was not taken as it was is said in a sentence of its own, with what to print instead (%s)", (locale, catalogue) => {
+    speak(locale);
+    const copy = catalogue.workflows.runView;
+    const said = ["REPORT_CONVERSATION_INVALID", "REPORT_TOTAL_INVALID", "REPORT_TOTAL_ALONE", "REPORT_CONVERSATION_CHANGED", "REPORT_TOTAL_BELOW"].map((code) => {
+      const text = reportProblemText({ code, message: "English from the server" }, copy as never);
+      expect(detail(step("host.exec", { exitCode: 0, stdout: "", stderr: "", reportProblem: { code, message: "English from the server" } })), code).toContain(text);
+      return text;
+    });
+    expect(new Set(said).size).toBe(5);
+    for (const one of said) {
+      expect(one).toMatch(/[.] \S.*[.]$/u);
+      expect(one).toMatch(/conversationId|totalCostUsd/u);
+      expect(one).not.toContain("English from the server");
+    }
+  });
+
+  it.each(languages)("[TC-PDWEB-538] the help and the sentence about an unknown name know all four values (%s)", (_locale, catalogue) => {
+    const { fieldRules, runView } = catalogue.workflows;
+    for (const name of ["costUsd", "transcriptPath", "conversationId", "totalCostUsd"]) for (const text of [fieldRules.report, runView.cost.problems.REPORT_KEY_UNKNOWN]) expect(text, name).toContain(name);
   });
 
   it("[TC-PDAUTO-370] the editor's switch says what line to print, and that the command's output is trusted for it", () => {

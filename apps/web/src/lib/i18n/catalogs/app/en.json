@@ -2427,7 +2427,7 @@
       "facts": "Each value is filled from earlier steps when the approval opens, and shown as one line under the message. A value that names nothing shows as “Not given”."
     },
     "fieldRules": {
-      "report": "The script prints a line like this to its standard output: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. On another attempt, report only what is new. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know.",
+      "report": "The script prints a line like this to its standard output: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. On another attempt, report only what is new, or the conversation's total so far as totalCostUsd with its conversationId. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know.",
       "retryLost": "When on, the command may run twice: turn it on only for one that may.",
       "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee.",
       "comments": "Empty reads 10; the most is 50, oldest first. A comment is cut at 8,000 characters and all of them together at 64,000.",
@@ -3736,9 +3736,14 @@
         "problems": {
           "REPORT_COST_INVALID": "The command reported a cost that is not a number from 0 to 10,000, so that value was not used.",
           "REPORT_PATH_INVALID": "The command reported a conversation record that is not an absolute path ending in .jsonl, so that value was not used.",
-          "REPORT_KEY_UNKNOWN": "The command reported something other than costUsd and transcriptPath, and that part was not used.",
+          "REPORT_KEY_UNKNOWN": "The command reported something other than costUsd, transcriptPath, conversationId and totalCostUsd, and that part was not used.",
           "REPORT_NOT_JSON": "The command printed a pdmux-report line that is not one JSON object, so the line was not used.",
-          "REPORT_LINE_TOO_LONG": "The command printed a pdmux-report line longer than 4,096 characters, so the line was not used."
+          "REPORT_LINE_TOO_LONG": "The command printed a pdmux-report line longer than 4,096 characters, so the line was not used.",
+          "REPORT_CONVERSATION_INVALID": "The command reported a conversationId that is not a conversation's ID, so its total was not used. Print the ID as the AI gave it.",
+          "REPORT_TOTAL_INVALID": "The command reported a totalCostUsd that is not a number from 0 to 10,000, so that value was not used. Print what the conversation has cost so far, in US dollars.",
+          "REPORT_TOTAL_ALONE": "The command reported totalCostUsd without a conversationId, so that value was not used. Print both.",
+          "REPORT_CONVERSATION_CHANGED": "The command reported the totals of more than one conversation, so only the last one was counted. Let one command report one conversationId, or add them up as costUsd.",
+          "REPORT_TOTAL_BELOW": "The command reported a lower total for this conversation than before, so nothing was added for it. Print the total so far as totalCostUsd, or only what is new as costUsd."
         },
         "agentRun": "Estimated Claude runs {cost} (at API prices)",
         "agentRunHint": "What the steps that run Claude used, counted apart from the other figures.",

@@ -2427,7 +2427,7 @@
       "facts": "값은 승인을 열 때 앞 단계의 결과로 채워지고, 메시지 아래에 한 줄로 보입니다. 아무것도 가리키지 않는 값은 「값 없음」으로 보입니다."
     },
     "fieldRules": {
-      "report": "스크립트가 표준 출력에 다음과 같은 줄을 출력합니다: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. 다시 시도할 때는 새로 든 비용만 알리세요. pdmux는 이 값을 명령의 출력 그대로 믿습니다. 로그나 이슈의 글이라도 이런 줄이 있으면 값이 바뀌니, 출력을 아는 명령에만 켜세요.",
+      "report": "스크립트가 표준 출력에 다음과 같은 줄을 출력합니다: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. 다시 시도할 때는 새로 든 비용만 알리거나, 그 대화에 지금까지 든 비용을 conversationId와 totalCostUsd로 알리세요. pdmux는 이 값을 명령의 출력 그대로 믿습니다. 로그나 이슈의 글이라도 이런 줄이 있으면 값이 바뀌니, 출력을 아는 명령에만 켜세요.",
       "retryLost": "켜면 명령이 두 번 실행될 수 있으니 두 번 실행해도 되는 명령에만 켜세요.",
       "assignee": "지금 담당자는 이 사람으로 바뀝니다. GitHub은 로그인 이름, Jira Cloud는 계정 ID, Jira Data Center는 사용자 이름을 씁니다. @me는 연결이 로그인하는 계정입니다. @none은 담당자를 비웁니다.",
       "comments": "비우면 10개이고 가장 많게는 50개이며, 오래된 것부터 줍니다. 댓글 하나는 8,000자, 전체는 64,000자에서 잘립니다.",
@@ -3736,9 +3736,14 @@
         "problems": {
           "REPORT_COST_INVALID": "명령이 알린 비용이 0부터 10,000까지의 수가 아니어서 그 값을 쓰지 않았습니다.",
           "REPORT_PATH_INVALID": "명령이 알린 대화 기록이 .jsonl로 끝나는 절대 경로가 아니어서 그 값을 쓰지 않았습니다.",
-          "REPORT_KEY_UNKNOWN": "명령이 costUsd와 transcriptPath가 아닌 것을 알려서 그 부분을 쓰지 않았습니다.",
+          "REPORT_KEY_UNKNOWN": "명령이 costUsd, transcriptPath, conversationId, totalCostUsd가 아닌 것을 알려서 그 부분을 쓰지 않았습니다.",
           "REPORT_NOT_JSON": "명령이 출력한 pdmux-report 줄이 JSON 객체 하나가 아니어서 그 줄을 쓰지 않았습니다.",
-          "REPORT_LINE_TOO_LONG": "명령이 출력한 pdmux-report 줄이 4,096자보다 길어서 그 줄을 쓰지 않았습니다."
+          "REPORT_LINE_TOO_LONG": "명령이 출력한 pdmux-report 줄이 4,096자보다 길어서 그 줄을 쓰지 않았습니다.",
+          "REPORT_CONVERSATION_INVALID": "명령이 알린 conversationId가 대화 번호가 아니어서 누적 비용을 쓰지 않았습니다. AI가 알려 준 번호를 그대로 출력하세요.",
+          "REPORT_TOTAL_INVALID": "명령이 알린 totalCostUsd가 0부터 10,000까지의 수가 아니어서 그 값을 쓰지 않았습니다. 그 대화에 지금까지 든 비용을 달러로 출력하세요.",
+          "REPORT_TOTAL_ALONE": "명령이 conversationId 없이 totalCostUsd만 알려서 그 값을 쓰지 않았습니다. 둘을 함께 출력하세요.",
+          "REPORT_CONVERSATION_CHANGED": "명령이 둘 이상의 대화의 누적 비용을 알려서 마지막 것만 셌습니다. 명령 하나는 conversationId 하나만 알리게 하거나, 더한 값을 costUsd로 알리세요.",
+          "REPORT_TOTAL_BELOW": "명령이 알린 누적 비용이 이 대화의 이전 값보다 적어서 비용을 더하지 않았습니다. totalCostUsd에는 지금까지의 합을, costUsd에는 새로 든 비용만 출력하세요."
         },
         "agentRun": "Claude 실행 추정 {cost} (API 단가 환산)",
         "agentRunHint": "Claude를 실행한 단계만 더한 값이고, 다른 값과 따로 셉니다.",
