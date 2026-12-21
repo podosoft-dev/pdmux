@@ -126,7 +126,7 @@ import type { DispatchKey, ExecContext, ExecResult, FsDir, FsFile, MuxActivity, 
 import type { AuditEntry } from "../audit/audit-events";
 import { accountResource, type AutomationSlots } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
-import { FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
+import { agentConnecting, FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
 import { MAY_BE_ANOTHER, SESSION_NOT_FOUND, creationTime, sameSession } from "../automation/same-session";
 import { whyNotFree } from "../automation/session-pool";
 import { interventionBasis } from "../automation/intervention";
@@ -277,6 +277,8 @@ const HELD_WOKEN = 100;
 const TAKE_BACK_MS = 60_000;
 const AUTO_RETRY_ATTEMPTS = 3;
 const AUTO_RETRY_DELAY_MS = 5_000;
+/** How soon a step looks again at a host whose agent has connected and not yet said what it can do. */
+const CONNECTING_RECHECK_MS = 1_000;
 /** What a step keeps of a command's output, from the end. */
 const OUTPUT_TAIL = 16 * 1024;
 const SCREEN_LINES = 200;
@@ -938,16 +940,6 @@ export function startedModeOutput(asked: string | undefined, activity: { state?:
     ...(asked === "auto" && shown !== undefined && shown !== "auto" && ready ? { autoModeOff: true as const } : {}),
     ...((asked === undefined || asked === "default" || asked === "cli") && shown === "auto" && ready ? { autoModeByDefault: true as const } : {}),
   };
-}
-
-/**
- * The failure for a dispatch the host's agent is too old to parse, or null. Checked before
- * sending: an older agent drops the frame, and the step would only run out its time.
- */
-function agentTooOld(view: Pick<HostView, "agentVersion">, action: string, request: { permissionMode?: string }): StepResult | null {
-  const floor = dispatchFloor(action, request);
-  if (!floor || agentAtLeast(view.agentVersion, floor)) return null;
-  return fail(AGENT_TOO_OLD, agentTooOldMessage(floor));
 }
 
 function tail(text: string): string {
@@ -3565,7 +3557,7 @@ export class WorkflowEngine {
       return fail("BYPASS_NOT_ALLOWED", "Starting a CLI that asks before nothing needs a fleet administrator's allowBypass");
     }
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-    const tooOld = agentTooOld(view, "start", { permissionMode: mode });
+    const tooOld = this.dispatchTooOld(view, "start", { permissionMode: mode });
     if (tooOld) return tooOld;
     const held = aiStartBlocked({
       load1: view.resource?.load1 ?? null,
@@ -3632,7 +3624,7 @@ export class WorkflowEngine {
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     if (step.dispatchId) return this.awaitDispatch(run, step, session, "keys");
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-    const tooOld = agentTooOld(view, "keys", {});
+    const tooOld = this.dispatchTooOld(view, "keys", {});
     if (tooOld) return tooOld;
     const filled = await this.fields(run, node);
     if (!filled.ok) return filled.result;
@@ -3652,6 +3644,27 @@ export class WorkflowEngine {
     const asked = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey)?.activity?.ask?.id;
     const sent = await this.send(run, step, session, "keys", request);
     return sent.kind === "wait" && asked ? { ...sent, output: { ...(step.output ?? {}), answeredAsk: asked } } : sent;
+  }
+
+  /**
+   * The failure of a step whose host's agent is too old for it.
+   *
+   * ⚠ NOT WHILE NO AGENT HAS SAID WHAT IT IS. The host's row keeps the version of the agent that was there before, and an
+   * agent comes back from its update as another one. Until then the host is away, and the step tries again.
+   */
+  private tooOld(hostId: string, message: string): StepResult {
+    if (this.deps.jobs?.ability(hostId) === "away") return fail("HOST_OFFLINE", "This host's agent is not connected", "auto");
+    return fail(AGENT_TOO_OLD, message);
+  }
+
+  /**
+   * The failure for a dispatch the host's agent is too old to parse, or null. Checked before
+   * sending: an older agent drops the frame, and the step would only run out its time.
+   */
+  private dispatchTooOld(view: Pick<HostView, "id" | "agentVersion">, action: string, request: { permissionMode?: string }): StepResult | null {
+    const floor = dispatchFloor(action, request);
+    if (!floor || agentAtLeast(view.agentVersion, floor)) return null;
+    return this.tooOld(view.id, agentTooOldMessage(floor));
   }
 
   private async sendToSession(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, action: DispatchAction, request: DispatchRequest): Promise<StepResult> {
@@ -3688,6 +3701,8 @@ export class WorkflowEngine {
       await this.repos.steps.update({ id: step.id, dispatchId: id }, { dispatchId: null, updatedAt: this.date() });
       // The automation was paused since this look began: the step looks again at once, and stands.
       if (error.code === "AUTOMATION_PAUSED") return { kind: "wait", wakeKind: "dispatch", wakeKey: null, hostId: session.hostId, wakeAt: this.date() };
+      // ⚠ NO ATTEMPT IS USED UP: the host is back, and a step that asks for no retries would end on a moment's wait.
+      if (agentConnecting(error)) return { kind: "wait", wakeKind: "dispatch", wakeKey: null, hostId: session.hostId, wakeAt: this.date(CONNECTING_RECHECK_MS) };
       return fail(error.code, error.message, RETRYABLE.has(error.code) ? "auto" : "never");
     }
     return { kind: "wait", wakeKind: "dispatch", wakeKey: id, hostId: session.hostId };
@@ -4820,7 +4835,7 @@ export class WorkflowEngine {
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
     const floor = checkFloor(checkRules(node.config));
-    if (!agentAtLeast(view.agentVersion, floor)) return fail(AGENT_TOO_OLD, agentTooOldMessage(floor));
+    if (!agentAtLeast(view.agentVersion, floor)) return this.tooOld(view.id, agentTooOldMessage(floor));
     let since: string | undefined;
     if (typeof node.config.since === "string") {
       since = (await this.sentBy(run, node.config.since)) ?? undefined;
@@ -5042,7 +5057,7 @@ export class WorkflowEngine {
     if ("result" in target) return target.result;
     const { hostId } = target;
     const host = await this.deps.hosts.getView(run.organizationId, hostId);
-    if (!agentAtLeast(host.agentVersion, "execStdin")) return fail(AGENT_TOO_OLD, agentTooOldMessage("execStdin"));
+    if (!agentAtLeast(host.agentVersion, "execStdin")) return this.tooOld(host.id, agentTooOldMessage("execStdin"));
     const choices = (Array.isArray(node.config.choices) ? node.config.choices : []) as JudgeChoice[];
     const ids = choices.map((choice) => choice.id);
     const filled = await this.fields(run, node);
@@ -5469,9 +5484,9 @@ export class WorkflowEngine {
     if (named !== null && !hostInWorkflowScope(view, definition.hostScope)) return { result: fail("HOST_OUT_OF_SCOPE", "This host is outside the workflow's host scope") };
     if (!view.enabled) return { result: fail("HOST_DISABLED", "The host this step saves to is disabled") };
     if (named !== null && !view.online) return { result: fail("HOST_OFFLINE", "The host this step saves to is not connected", "auto") };
-    if (!view.capabilities.includes(FILE_TRANSFER_CAPABILITY)) return { result: fail(AGENT_TOO_OLD, "This host's agent is too old to receive files. Update the agent from the Hosts screen.") };
+    if (!view.capabilities.includes(FILE_TRANSFER_CAPABILITY)) return { result: this.tooOld(view.id, "This host's agent is too old to receive files. Update the agent from the Hosts screen.") };
     // ⚠ NOTHING IS WRITTEN THAT COULD NOT BE REMOVED AGAIN.
-    if (run.dryRunFiles && !view.capabilities.includes("files")) return { result: fail(AGENT_TOO_OLD, "This host's agent is too old to remove files, so the dry run saves none there. Update the agent from the Hosts screen.") };
+    if (run.dryRunFiles && !view.capabilities.includes("files")) return { result: this.tooOld(view.id, "This host's agent is too old to remove files, so the dry run saves none there. Update the agent from the Hosts screen.") };
     // The default folder is the attempt's own: two runs, or two attempts, never write to the same place.
     let folder = `pdmux-issues/${requestId}`;
     if (typeof block.folder === "string") {

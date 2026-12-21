@@ -80,6 +80,7 @@ async function harness(): Promise<Harness> {
     { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
     {
       isConnected: () => true,
+      isReady: () => true,
       terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }) as AgentTerminalAbility,
       sendToHost: (_hostId, frame) => {
         frames.push(frame);

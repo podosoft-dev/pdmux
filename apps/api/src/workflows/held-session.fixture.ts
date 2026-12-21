@@ -5,7 +5,7 @@ import { AutomationSlots } from "../automation/automation-slots";
 import { SessionAutomationChoice } from "../automation/session-automation-choice.entity";
 import { SessionAutomation } from "../automation/session-automation.entity";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
-import { SessionDispatchService, type DispatchTarget, type LeaseIntervention } from "../automation/session-dispatch.service";
+import { SessionDispatchService, type DispatchTarget, type DispatchTransport, type LeaseIntervention } from "../automation/session-dispatch.service";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import { clockBehind, viewClock } from "../hosts/host-clock";
 import { Host } from "../hosts/host.entity";
@@ -109,8 +109,9 @@ export function stopHeldSessions(): void {
  * `shells`: the host has this many plain shells (`$1`, `$2`) in place of its one idle CLI. `hostBehindMs`: how far the host's
  * clock is behind the server's; every time the host reports is by it. `tmux`: when tmux made its sessions; without it the
  * host's agent is an older one, which does not say it. `native`: its one session is pdmux's own (`NATIVE_SESSION`).
+ * `transport`: whether its agent is connected and what it can do, in place of `host.online` and an agent that takes input.
  */
-export async function heldSession(extra: Partial<EngineDependencies> = {}, { hostBehindMs = 0, ...options }: { shells?: number; hostBehindMs?: number; tmux?: TmuxMade; native?: boolean } = {}): Promise<HeldSession> {
+export async function heldSession(extra: Partial<EngineDependencies> = {}, { hostBehindMs = 0, ...options }: { shells?: number; hostBehindMs?: number; tmux?: TmuxMade; native?: boolean; transport?: Pick<DispatchTransport, "isConnected" | "isReady" | "terminalAbility"> } = {}): Promise<HeldSession> {
   const at = Date.parse("2026-12-16T00:00:00Z") / 1000;
   const hostSec = (serverMs: number): number => Math.floor((serverMs - hostBehindMs) / 1000);
   let activity = (options.shells ? { state: "shell", source: "process" } : { state: "idle", source: "hook", profile: "claude", since: hostSec(at * 1000) - 60 }) as MuxActivity;
@@ -175,8 +176,9 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
     },
     settings,
     {
-      isConnected: () => host.online,
-      terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }) as AgentTerminalAbility,
+      isConnected: (hostId) => options.transport?.isConnected(hostId) ?? host.online,
+      isReady: (hostId) => options.transport?.isReady(hostId) ?? host.online,
+      terminalAbility: (hostId) => options.transport?.terminalAbility(hostId) ?? ({ nativeSessions: true, screenProtocol: 1, dispatch: true }) as AgentTerminalAbility,
       sendToHost: (_hostId: string, frame: AgentDownstream) => {
         frames.push((frame as unknown as { dispatch: (typeof frames)[number] }).dispatch);
         return true;

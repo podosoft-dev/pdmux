@@ -189,8 +189,18 @@ export interface DispatchQueue {
 
 export interface DispatchTransport {
   isConnected(hostId: string): boolean;
+  /** Whether what the connected agent can do is known (`AgentRegistryService.isReady`). */
+  isReady(hostId: string): boolean;
   terminalAbility(hostId: string): AgentTerminalAbility;
   sendToHost(hostId: string, frame: AgentDownstream): boolean;
+}
+
+/**
+ * Whether a refusal is of a host whose agent has just connected and not yet said what it can do. `HOST_OFFLINE` like any
+ * host that is away, and over within a moment: a workflow step looks again instead of counting an attempt.
+ */
+export function agentConnecting(error: AppException): boolean {
+  return error.code === "HOST_OFFLINE" && (error.details as { connecting?: unknown } | undefined)?.connecting === true;
 }
 
 export interface DispatchHosts {
@@ -1153,6 +1163,10 @@ export class SessionDispatchService {
     }
     if (!this.transport.isConnected(hostId)) {
       return new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);
+    }
+    // ⚠ BEFORE WHAT IT CAN DO IS READ: until its hello is handled an agent that can looks like one that is too old.
+    if (!this.transport.isReady(hostId)) {
+      return new AppException("HOST_OFFLINE", "This host's agent has just connected and has not said yet what it can do", 409, { connecting: true });
     }
     const ability = this.transport.terminalAbility(hostId);
     if (ability.dispatch === undefined) {

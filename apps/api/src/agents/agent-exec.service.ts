@@ -86,6 +86,8 @@ export class AgentExecService {
     // answer that was never coming. Refusing immediately, with a code, is the
     // difference between "update your agent" and "pdmux is broken".
     if (!host.capabilities?.includes("exec")) {
+      // The row is written from the hello: without one there is nothing to be too old for.
+      if (!this.registry.isReady(hostId)) throw new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);
       throw new AppException(
         "HOST_EXEC_UNSUPPORTED",
         "This host's agent is too old to run commands. Update it from the dashboard.",

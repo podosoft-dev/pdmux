@@ -128,7 +128,7 @@ export async function conversationHost(): Promise<ConversationHost> {
       host.files.settle(fsTransferResultSchema.parse({ ...given, error: error instanceof Refused ? error.code : OTHERWISE }));
     }
   };
-  const registry = { sendToHost: (_hostId: string, frame: AgentDownstream) => (host.online ? (queueMicrotask(() => void answer(frame)), true) : false) } as unknown as AgentRegistryService;
+  const registry = { isReady: () => host.online, sendToHost: (_hostId: string, frame: AgentDownstream) => (host.online ? (queueMicrotask(() => void answer(frame)), true) : false) } as unknown as AgentRegistryService;
   const hosts = {
     get: async (scope: string, id: string) => {
       if (scope !== host.scope) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);

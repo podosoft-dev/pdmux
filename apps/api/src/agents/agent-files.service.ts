@@ -111,6 +111,7 @@ export class AgentFilesService {
   async transfer(organizationId: string, hostId: string, input: Omit<Partial<FsTransferRequest>, "requestId"> & Pick<FsTransferRequest, "transferId" | "entryId" | "action" | "path">): Promise<FsTransferResult> {
     const host = await this.hosts.get(organizationId, hostId);
     if (!host.capabilities?.includes(FILE_TRANSFER_CAPABILITY)) {
+      this.assertReady(hostId);
       throw new AppException("HOST_FILES_TRANSFER_UNSUPPORTED", "Update the agent to transfer folders", 409);
     }
     const result = await this.ask<FsTransferResult>(
@@ -268,6 +269,11 @@ export class AgentFilesService {
     );
   }
 
+  /** Before an agent is called too old: the host's row is written from its hello, so without one that is not known. */
+  private assertReady(hostId: string): void {
+    if (!this.registry.isReady(hostId)) throw new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);
+  }
+
   private async ask<T extends FsAnswer>(
     organizationId: string,
     hostId: string,
@@ -288,6 +294,7 @@ export class AgentFilesService {
      * than an empty directory.
      */
     if (!host.capabilities?.includes("files")) {
+      this.assertReady(hostId);
       throw new AppException(
         "HOST_FILES_UNSUPPORTED",
         "This host's agent cannot browse files yet. Update it from the dashboard.",
@@ -295,6 +302,7 @@ export class AgentFilesService {
       );
     }
     if (minAgentVersion !== undefined && (compareVersionStrings(host.agentVersion ?? "", minAgentVersion) ?? -1) < 0) {
+      this.assertReady(hostId);
       throw new AppException(
         "HOST_FILES_UNSUPPORTED",
         "This host's agent cannot do this yet. Update it from the dashboard.",

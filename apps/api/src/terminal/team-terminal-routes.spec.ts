@@ -28,6 +28,7 @@ function controller(shares: { target: ShareTarget; level: ShareLevel }[]) {
   });
   let listener: ((hostId: string, frame: Record<string, unknown>) => void) | null = null;
   const registry = {
+    isReady: () => true,
     terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, renameSessions: true }),
     onTerminalFrame: (next: typeof listener) => { listener = next; return () => { listener = null; }; },
     sendToHost: (hostId: string, frame: { type: string; frame?: { termId: string; name?: string } }) => {

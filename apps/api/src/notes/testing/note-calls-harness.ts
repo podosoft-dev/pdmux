@@ -125,6 +125,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
       },
       {
         isConnected: () => state.connected,
+        isReady: () => state.connected,
         terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: state.takesInput }) as AgentTerminalAbility,
         sendToHost: (hostId, frame) => {
           frames.push(frame);

@@ -5,6 +5,7 @@ import { agentDownstreamSchema, type AgentExec } from "@pdmux/protocol";
 import type { HostsService } from "../hosts/hosts.service";
 import { AgentExecService } from "./agent-exec.service";
 import type { AgentRegistryService } from "./agent-registry.service";
+import { ReconnectingAgent } from "./reconnecting-agent.fixture";
 
 const HOST = "11111111-1111-4111-8111-111111111111";
 
@@ -109,5 +110,24 @@ describe("a command is answered by the host it was sent to", () => {
     service.settle(said(commandId, "deployed"), HOST);
     await answered;
     expect(answer).toBe("deployed");
+  });
+
+  it("[TC-PDAUTO-621] calls an agent too old only once its hello is in the host's row", async () => {
+    const row: { capabilities: readonly string[] } = { capabilities: [] };
+    const agent = new ReconnectingAgent(HOST, (_version, capabilities) => { row.capabilities = capabilities; });
+    const service = new AgentExecService(agent.registry, { get: async () => ({ id: HOST, enabled: true, ...row }) } as unknown as HostsService);
+    const run = (): Promise<unknown> => service.run("org", HOST, { command: "deploy" });
+    await expect(run()).rejects.toMatchObject({ code: "HOST_OFFLINE" });
+    agent.connect();
+    await agent.welcome();
+    await agent.hello({ capabilities: ["exec"] });
+    await expect(run()).rejects.toMatchObject({ code: "HOST_OFFLINE" });
+    await agent.row();
+    void run();
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    expect(agent.received.at(-1)).toMatchObject({ type: "exec", exec: { command: "deploy" } });
+    await agent.back({ capabilities: [] });
+    await expect(run()).rejects.toMatchObject({ code: "HOST_EXEC_UNSUPPORTED" });
+    agent.close();
   });
 });

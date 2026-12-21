@@ -8,7 +8,8 @@ import { AppException } from "../common/app-exception";
 import { MuxCopyModeDto, MuxHistoryDto, MuxRenameDto } from "./dto/terminal-mux.dto";
 import { TerminalMuxController } from "./terminal-mux.controller";
 import type { SessionRenamedEvent } from "./session-renames";
-import { AgentRegistryService } from "../agents/agent-registry.service";
+import { AgentRegistryService, type AgentSocket } from "../agents/agent-registry.service";
+import { ReconnectingAgent, type Says } from "../agents/reconnecting-agent.fixture";
 import type { HostsService } from "../hosts/hosts.service";
 import type { AgentDownstream } from "@pdmux/protocol";
 
@@ -16,11 +17,18 @@ const HOST = "11111111-2222-3333-4444-555555555555";
 const SESSION = { user: { id: "u1" }, session: { activeOrganizationId: "org-a" } } as AuthSession;
 const NATIVE_ID = "11111111-2222-4333-8444-555555555555";
 
+/** A connected agent whose hello was handled and whose welcome went out. */
+async function ready(registry: AgentRegistryService, socket: AgentSocket): Promise<void> {
+  registry.register(HOST, socket, "token");
+  registry.noteWelcomed(HOST, socket);
+  await registry.storeHello(HOST, async () => undefined);
+}
+
 describe("[TC-PDTERM-136] native history and termination use the selected engine", () => {
   it("authorizes the host scope and addresses the native UUID without executing tmux", async () => {
     const registry = new AgentRegistryService();
     const sent: AgentDownstream[] = [];
-    registry.register(HOST, {
+    await ready(registry, {
       send: (data: string): void => {
         const frame = JSON.parse(data) as AgentDownstream;
         sent.push(frame);
@@ -30,7 +38,7 @@ describe("[TC-PDTERM-136] native history and termination use the selected engine
         registry.emitTerminalFrame("other-host", { type: "session-result", termId, lines: ["wrong host"], screenOnly: false, error: "" });
         registry.emitTerminalFrame(HOST, { type: "session-result", termId, lines: ["native history"], screenOnly: false, error: "" });
       }, close: (): void => {},
-    }, "token");
+    });
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
     const get = mock(async () => ({ enabled: true }));
     const exec = { run: mock(async () => { throw new Error("native request executed tmux"); }) } as unknown as AgentExecService;
@@ -47,7 +55,7 @@ describe("[TC-PDTERM-136] native history and termination use the selected engine
   it("refuses unsupported agents and inaccessible hosts before sending controls", async () => {
     const registry = new AgentRegistryService();
     const send = mock(() => {});
-    registry.register(HOST, { send, close: (): void => {} }, "token");
+    await ready(registry, { send, close: (): void => {} });
     const exec = {} as AgentExecService;
     const dto = { session: "same", backend: "native" as const, sessionId: NATIVE_ID };
     const allowed = new TerminalMuxController(exec, registry, { get: async () => ({ enabled: true }) } as unknown as HostsService);
@@ -56,6 +64,36 @@ describe("[TC-PDTERM-136] native history and termination use the selected engine
     const denied = new TerminalMuxController(exec, registry, { get: async () => { throw new AppException("HOST_NOT_FOUND", "Host not found", 404); } } as unknown as HostsService);
     await expect(denied.terminate(SESSION, HOST, dto)).rejects.toThrow("Host not found");
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["one that has them", undefined, "SESSION_TIMEOUT"],
+    ["one that does not", { version: "0.1.30" }, "NATIVE_SESSIONS_UNSUPPORTED"],
+  ] as Array<[string, Says | undefined, string]>)("[TC-PDAUTO-621] does not tell a host that is away or just connected to update: %s", async (_name, says, after) => {
+    const agent = new ReconnectingAgent(HOST);
+    const controller = new TerminalMuxController({} as AgentExecService, agent.registry, { get: async () => ({ enabled: true }) } as unknown as HostsService);
+    const dto = { session: "same", backend: "native" as const, sessionId: NATIVE_ID };
+    const refused = { code: "HOST_OFFLINE", statusCode: 409 };
+    await expect(controller.terminate(SESSION, HOST, dto)).rejects.toMatchObject(refused);
+    agent.connect();
+    await expect(controller.terminate(SESSION, HOST, dto)).rejects.toMatchObject(refused);
+    await agent.hello(says);
+    await agent.row();
+    // ⚠ STILL: an agent that has not read its welcome refuses every native frame as one that cannot.
+    await expect(controller.terminate(SESSION, HOST, dto)).rejects.toMatchObject(refused);
+    await agent.welcome();
+    expect(agent.received.map((frame) => frame.type)).toEqual(["welcome"]);
+    const asked = controller.terminate(SESSION, HOST, dto).then(() => "answered", (error: AppException) => error.code);
+    if (after === "SESSION_TIMEOUT") {
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+      const frame = agent.received.at(-1)!;
+      expect(frame).toMatchObject({ type: "terminal", frame: { type: "session-control", action: "terminate" } });
+      if (frame.type === "terminal") agent.registry.emitTerminalFrame(HOST, { type: "session-result", termId: frame.frame.termId, lines: [], screenOnly: false, error: "" });
+      expect(await asked).toBe("answered");
+    } else {
+      expect(await asked).toBe(after);
+    }
+    agent.close();
   });
 });
 
@@ -306,14 +344,14 @@ describe('[TC-PDUI-237] native session rename', () => {
   const registry = new AgentRegistryService();
   let error = ''; let name: string | undefined = 'new-name';
   const sent: AgentDownstream[] = [];
-  registry.register(HOST, { send(data: string): void {
+  await ready(registry, { send(data: string): void {
    const envelope = JSON.parse(data) as AgentDownstream; sent.push(envelope);
    if (envelope.type === 'terminal' && envelope.frame.type === 'session-control') {
     expect(envelope.frame).toMatchObject({ action: 'rename', sessionId: NATIVE_ID, name: 'new-name' });
     registry.emitTerminalFrame('other-host', { type: 'session-result', termId: envelope.frame.termId, lines: [], screenOnly: false, error: '', name: 'wrong' });
     registry.emitTerminalFrame(HOST, { type: 'session-result', termId: envelope.frame.termId, lines: [], screenOnly: false, error, name });
    }
-  }, close(): void {} }, 'token');
+  }, close(): void {} });
   const get = mock(async () => ({ enabled: true }));
   const exec = { run: mock(() => { throw new Error('Must not run tmux'); }) } as unknown as AgentExecService;
   const controller = new TerminalMuxController(exec, registry, { get } as unknown as HostsService);

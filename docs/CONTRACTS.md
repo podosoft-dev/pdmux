@@ -912,6 +912,11 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - An agent that can run dispatches says so with `hello.terminal.dispatch: true`; `false` means
   its config turned automated input off. A server sends nothing to an agent that does not
   advertise it (`HOST_DISPATCH_UNSUPPORTED`).
+- ⚠ **A connection is not yet a hello.** Until the hello of the present connection is handled and
+  its `welcome` went out, what the agent can do is not known. A request in that moment is refused
+  with `HOST_OFFLINE`, as for a host that is away, and never as one whose agent is too old. A
+  workflow step looks again every second and goes on by itself. An agent whose hello does not come
+  within 30 s, or cannot be read, is judged by what is known of it.
 - `hello.terminal.startClearsLine: true` says that a `start` on this agent empties the shell's line
   before it types the CLI's command, and answers `NOT_SHELL` with nothing typed where it cannot be
   sure the line is empty (`AUTOMATION.md` §2). ⚠ An agent that does not say so types after whatever

@@ -124,6 +124,8 @@ export class TerminalMuxController {
     const host = await this.hosts.get(scope, hostId);
     if (!host.enabled) throw new AppException("HOST_DISABLED", "This host is disabled", 409);
     const registry = this.registry;
+    // Away, or just connected: what its agent can do is not known, so it is not told to update.
+    if (!registry.isReady(hostId)) throw new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);
     const ability = registry.terminalAbility(hostId);
     if (!ability.nativeSessions || ability.screenProtocol !== 1) {
       throw new AppException("NATIVE_SESSIONS_UNSUPPORTED", "Update the host agent to use native sessions", 409);

@@ -24,6 +24,12 @@ export type HostConnectHandler = (hostId: string) => void;
 // with another program rather than this file's business. Import them from there.
 
 /**
+ * How long a new connection may go without its hello before what is known of it stands: an agent whose hello this server
+ * cannot read is then as old as it looks (`isReady`). The hello is the first frame an agent sends.
+ */
+export const HELLO_WAIT_MS = 30_000;
+
+/**
  * A live agent connection and the credential it was accepted with.
  *
  * WHY THE TOKEN ID IS HERE: authorization is checked once, at the upgrade. When a
@@ -37,6 +43,8 @@ interface AgentConnection {
   tokenId: string;
   /** The `welcome` went out on this socket. */
   welcomed: boolean;
+  /** What this agent said in its hello is in the host's row too, or the database refused it (`storeHello`). */
+  helloStored: boolean;
   /** When this socket was registered, on the server's clock (`connectedSince`). */
   since: number;
 }
@@ -95,7 +103,7 @@ export class AgentRegistryService {
       // panes are dead even though the host is "connected" again.
       this.emitDisconnect(hostId, "replaced");
     }
-    this.connections.set(hostId, { socket, tokenId, welcomed: false, since: Date.now() });
+    this.connections.set(hostId, { socket, tokenId, welcomed: false, helloStored: false, since: Date.now() });
   }
 
   /**
@@ -115,6 +123,34 @@ export class AgentRegistryService {
 
   isWelcomed(hostId: string): boolean {
     return this.connections.get(hostId)?.welcomed ?? false;
+  }
+
+  /**
+   * Stores what the agent connected now said in its hello. Until that is done the host's row (its version, its
+   * capabilities) describes the agent of the connection before. One the database refuses is done too: nobody sends it again.
+   */
+  async storeHello(hostId: string, store: () => Promise<void>): Promise<void> {
+    const connection = this.connections.get(hostId);
+    try {
+      await store();
+    } finally {
+      // The connection it came over: a newer one has still to say its own.
+      if (connection) connection.helloStored = true;
+    }
+  }
+
+  /**
+   * Whether the server knows what the agent connected now can do, and that agent takes it: its hello was handled and the
+   * welcome went out (`noteWelcomed`).
+   *
+   * ⚠ ASK THIS BEFORE SAYING THAT AN AGENT IS TOO OLD. A connection is here (`isConnected`) before its hello is, and what
+   * is missing in between is not missing from the agent. ⚠ AND `isConnected` STAYS TRUE THEN: a configuration changed in
+   * that moment is sent to the connection, or the agent never gets it.
+   */
+  isReady(hostId: string, now = Date.now()): boolean {
+    const connection = this.connections.get(hostId);
+    if (!connection) return false;
+    return (connection.welcomed && connection.helloStored) || now - connection.since >= HELLO_WAIT_MS;
   }
 
   /** Ignores a stale unregister so a slow close cannot evict the newer socket. */

@@ -86,6 +86,7 @@ async function harness(): Promise<Harness> {
     { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: state.paused, automatedInputDefault: state.openByDefault, wakeOnNotesDefault: state.openByDefault }) },
     {
       isConnected: () => state.connected,
+      isReady: () => state.connected,
       terminalAbility: () => state.ability,
       sendToHost: (_hostId, frame) => {
         if (!state.connected) return false;

@@ -3,6 +3,7 @@ import { fsTransferResultSchema, type AgentDownstream, type FsDir } from "@pdmux
 
 import { AgentFilesService } from "./agent-files.service";
 import { AgentRegistryService } from "./agent-registry.service";
+import { ReconnectingAgent } from "./reconnecting-agent.fixture";
 import { HostsService } from "../hosts/hosts.service";
 
 const HOST = "11111111-2222-3333-4444-555555555555";
@@ -18,6 +19,7 @@ const flush = async (): Promise<void> => {
 function build(options: { capabilities?: string[]; enabled?: boolean; online?: boolean; agentVersion?: string | null } = {}) {
   const sent: AgentDownstream[] = [];
   const registry = {
+    isReady: () => true,
     sendToHost: mock((_hostId: string, frame: AgentDownstream) => {
       sent.push(frame);
       return options.online ?? true;
@@ -255,5 +257,30 @@ describe("[TC-PDFILE-037] which printed paths are files, asked of the host", () 
   it("[TC-PDFILE-039] refuses a disabled or disconnected host like the other files requests", async () => {
     await expect(build({ enabled: false }).service.resolve(ORG, HOST, "$3", ["a"])).rejects.toMatchObject({ code: "HOST_DISABLED" });
     await expect(build({ online: false }).service.resolve(ORG, HOST, "$3", ["a"])).rejects.toMatchObject({ code: "HOST_OFFLINE" });
+  });
+
+  it("[TC-PDAUTO-621] calls an agent too old only once its hello is in the host's row", async () => {
+    const row: { agentVersion: string | null; capabilities: readonly string[] } = { agentVersion: null, capabilities: [] };
+    const agent = new ReconnectingAgent(HOST, (agentVersion, capabilities) => { Object.assign(row, { agentVersion, capabilities }); });
+    const service = new AgentFilesService(agent.registry, { get: async () => ({ id: HOST, enabled: true, ...row }) } as unknown as HostsService);
+    const transfer = { transferId: "11111111-1111-4111-8111-111111111111", entryId: "22222222-2222-4222-8222-222222222222", action: "stat" as const, path: "a" };
+    const every = async (): Promise<string[]> => Promise.all([
+      service.list(ORG, HOST, ""), service.resolve(ORG, HOST, "$3", ["a.ts"]), service.transfer(ORG, HOST, transfer),
+    ].map((asked) => asked.then(() => "answered", (error: { code: string }) => error.code)));
+    const away = ["HOST_OFFLINE", "HOST_OFFLINE", "HOST_OFFLINE"];
+    expect(await every()).toEqual(away);
+    agent.connect();
+    await agent.welcome();
+    await agent.hello({ version: "0.1.40", capabilities: ["files"] });
+    expect(await every()).toEqual(away);
+    // One whose version alone is too old, while the agent that replaces it has not said its own.
+    await agent.row();
+    agent.connect();
+    await expect(service.resolve(ORG, HOST, "$3", ["a.ts"])).rejects.toMatchObject({ code: "HOST_OFFLINE" });
+    await agent.welcome();
+    await agent.hello({ version: "0.1.40", capabilities: [] });
+    await agent.row();
+    expect(await every()).toEqual(["HOST_FILES_UNSUPPORTED", "HOST_FILES_UNSUPPORTED", "HOST_FILES_TRANSFER_UNSUPPORTED"]);
+    agent.close();
   });
 });

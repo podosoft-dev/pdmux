@@ -75,7 +75,7 @@ async function harness(): Promise<Harness> {
     new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now, () => undefined),
     { async get(_organizationId, id) { return { id, organizationId: ORG, enabled: true, agentVersion: "0.1.50" } as Host; } },
     { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS }) },
-    { isConnected: () => true, terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }) as AgentTerminalAbility, sendToHost: () => true },
+    { isConnected: () => true, isReady: () => true, terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }) as AgentTerminalAbility, sendToHost: () => true },
     { async enqueue() { return undefined; } },
     async () => true,
     () => clock.now,

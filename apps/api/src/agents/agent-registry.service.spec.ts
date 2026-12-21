@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import { AgentRegistryService, type AgentSocket } from "./agent-registry.service";
+import { AgentRegistryService, HELLO_WAIT_MS, type AgentSocket } from "./agent-registry.service";
 
 class RecordingSocket implements AgentSocket {
   readonly sent: string[] = [];
@@ -68,5 +68,31 @@ describe("AgentRegistryService", () => {
     unsubscribe();
     registry.emitTerminalFrame("host-1", { type: "exit", termId: "t1", code: 0 });
     expect(seen).toEqual(["host-1:output"]);
+  });
+
+  it("[TC-PDAUTO-621] knows what an agent can do once its hello was handled and its welcome went out, and gives up on the hello in time", async () => {
+    const first = new RecordingSocket();
+    expect(registry.isReady("host-1")).toBe(false);
+    registry.register("host-1", first, "token-1");
+    const since = registry.connectedSince("host-1")!;
+    expect([registry.isConnected("host-1"), registry.isReady("host-1", since)]).toEqual([true, false]);
+    // A hello this server cannot read never gets handled: such an agent is then as old as it looks.
+    expect([registry.isReady("host-1", since + HELLO_WAIT_MS - 1), registry.isReady("host-1", since + HELLO_WAIT_MS)]).toEqual([false, true]);
+
+    // The host's row of the first connection is written after the second one came: it says nothing of that one.
+    let written = (): void => undefined;
+    const late = registry.storeHello("host-1", () => new Promise((resolve) => { written = resolve; }));
+    const second = new RecordingSocket();
+    registry.register("host-1", second, "token-1");
+    registry.noteWelcomed("host-1", second);
+    written();
+    await late;
+    expect(registry.isReady("host-1")).toBe(false);
+
+    // Nobody sends a hello again that the database refused, so the host does not stay away for it.
+    await expect(registry.storeHello("host-1", async () => { throw new Error("the database is away"); })).rejects.toThrow("the database is away");
+    expect(registry.isReady("host-1")).toBe(true);
+    registry.unregister("host-1", second);
+    expect(registry.isReady("host-1")).toBe(false);
   });
 });

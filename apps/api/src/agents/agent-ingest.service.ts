@@ -175,7 +175,7 @@ export class AgentIngestService {
       case "hello":
 		this.registry.setCommandAbility(hostId, frame.hello.commands);
 		this.registry.setTerminalAbility(hostId, frame.hello.terminal, frame.hello.agentVersion);
-        await this.hosts.applyHello(hostId, frame.hello);
+        await this.registry.storeHello(hostId, () => this.hosts.applyHello(hostId, frame.hello));
         this.events.publish({ type: "host.hello", hostId });
         return { ok: true, type: "hello" };
 

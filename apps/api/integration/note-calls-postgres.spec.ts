@@ -90,7 +90,7 @@ describe("[TC-PDCOORD-194] two processes wake a session once for one note, on Po
           { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
           new AutomationSlots(db, db.getRepository(AutomationSlot), () => NOW), hosts,
           { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
-          { isConnected: () => true, terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }), sendToHost: () => true },
+          { isConnected: () => true, isReady: () => true, terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }), sendToHost: () => true },
           { enqueue: async () => undefined }, async () => true, () => NOW,
         );
         return new NoteWake(
