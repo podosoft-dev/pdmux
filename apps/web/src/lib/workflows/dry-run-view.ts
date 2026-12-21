@@ -6,7 +6,7 @@
  * `wouldSend` (the engine's `dry-run.ts`). Every field is checked for its shape before it is
  * read, as for any output: a step that does not have this shape is drawn as it always was.
  */
-import { humanSize, ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, parseWorkflow, type IssueSaveSkipReason, type WorkflowDefinition } from "@pdmux/core";
+import { stateValueEntries, humanSize, ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, parseWorkflow, type IssueSaveSkipReason, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { WorkflowRunView } from "./types";
@@ -15,6 +15,8 @@ type Copy = Messages["workflows"];
 
 /** What a held-back step would have sent, as the engine keeps it. */
 export type WouldSendView =
+  | { kind: "subject-state"; values: [string, string][]; truncated: boolean }
+  | { kind: "issue-move"; key: string; from: string | null; to: string; assignee: string | null; comment: string | null; truncated: boolean }
   | { kind: "http"; method: string; path: string; body: string | null; truncated: boolean }
   | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; assignee: string | null; status: string | null; comment: string | null; truncated: boolean }
   | { kind: "notify"; title: string; message: string; level: string; truncated: boolean }
@@ -71,6 +73,13 @@ export function wouldSendOf(output: Record<string, unknown> | null): WouldSendVi
   const kept = output.wouldSend as Record<string, unknown>;
   const truncated = kept.truncated === true;
   switch (kept.kind) {
+    case "subject-state":
+      return { kind: "subject-state", values: stateValueEntries(kept.values), truncated };
+    case "issue-move": {
+      const key = text(kept.key);
+      const to = text(kept.to);
+      return key && to ? { kind: "issue-move", key, from: text(kept.from), to, assignee: text(kept.assignee), comment: text(kept.comment), truncated } : null;
+    }
     case "http": {
       const method = text(kept.method);
       const path = text(kept.path);
@@ -129,6 +138,7 @@ export function shownHeldBackKey(key: string, kind: WouldSendView["kind"]): bool
 
 /** The sentence and the heading of a held-back step: a save would have written to a host, a claim step would have set or released, the rest would have sent. */
 export function heldBackWords(view: WouldSendView, copy: Copy): { sentence: string; heading: string } {
+  if (view.kind === "subject-state") return { sentence: copy.issueEditor.notStored, heading: copy.fields.values };
   if (view.kind === "save") return { sentence: view.temporary ? copy.dryRun.savedForNow : copy.dryRun.notSaved, heading: copy.dryRun.wouldSave };
   if (view.kind === "tags") return { sentence: copy.dryRun.notTagged, heading: copy.dryRun.wouldTag };
   if (view.kind === "agent-run") return { sentence: copy.dryRun.notStarted, heading: copy.dryRun.wouldStart };
@@ -164,6 +174,16 @@ export function wouldSendRows(view: WouldSendView, copy: Copy, locale = "en"): W
     if (value) rows.push({ key, label, text: value, block: block || value.includes("\n") });
   };
   switch (view.kind) {
+    case "subject-state":
+      for (const [name, value] of view.values) add(name, name, value || copy.issueEditor.clear);
+      break;
+    case "issue-move":
+      add("issue", words.issue, view.key);
+      add("from", copy.fields.from, view.from);
+      add("to", copy.fields.to, view.to);
+      add("assignee", words.assignee, view.assignee === ISSUE_ASSIGNEE_NONE ? copy.dryRun.clearsAssignee : view.assignee);
+      add("comment", words.comment, view.comment, true);
+      break;
     case "http":
       add("request", words.request, `${view.method} ${view.path}`);
       add("body", words.body, view.body === null ? null : readableBody(view.body), true);

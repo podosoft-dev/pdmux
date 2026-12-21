@@ -138,6 +138,7 @@ const BODIES: Readonly<Record<string, object>> = {
   "PUT /workflows/:workflowId": { definition: {} },
   "PATCH /workflows/:workflowId": { enabled: false },
   "POST /workflows/:workflowId/trace": { version: 1 },
+  "POST /workflows/:workflowId/issues/forget": { subject: "OPS-7" },
   "POST /workflows/:workflowId/node-runs": { nodeId: "ask" },
 };
 

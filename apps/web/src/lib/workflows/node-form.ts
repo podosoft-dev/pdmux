@@ -63,7 +63,7 @@ import { issueField, type NodeWords } from "./graph";
 import { assigneeSummary } from "./queue-text";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "runEnds" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions" | "resume" | "detached";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "runEnds" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions" | "resume" | "detached" | "issueMemory" | "issueStage";
 
 export interface FieldSpec {
   name: string;
@@ -106,7 +106,12 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "resume" && type === "agent.run") return "resume";
   // The switch brings its time limit with it (`DRAWN_WITH`).
   if (name === "detached" && type === "host.exec") return "detached";
+  if (type === "issue.find" && (name === "stage" || name === "reopen")) return "issueStage";
+  if (type === "issue.move" && ["from", "to", "giveBack"].includes(name)) return "issueStage";
   switch (field.kind) {
+    case "stateValues":
+    case "stateFilter":
+      return "issueMemory";
     case "sessionRef":
       return "session";
     case "enum":
@@ -189,10 +194,10 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
   if (type === "host.exec" && name === "execTimeoutMs") return config.detached === true;
   if (type === "host.exec" && name === "timeLimitMinutes") return config.detached !== true;
   // `skip` chooses an issue to take, and a find that only looks takes none; "lately" is asked only of such a look.
-  if (type === "issue.find" && name === "skip") return findOnlyLooks(config);
-  if (type === "issue.find" && name === "recentMinutes") return !findOnlyLooks(config);
+  if (type === "issue.find" && (name === "skip" || name === "reopen")) return findOnlyLooks(config);
+  if (type === "issue.find" && (name === "recentMinutes" || name === "count")) return !findOnlyLooks(config);
   // Asking what is new reads no comment, and the definition is refused with both.
-  if (type === "issue.find" && (name === "lastCommentBy" || name === "quietMinutes")) return config.recentMinutes !== undefined;
+  if (type === "issue.find" && (name === "lastCommentBy" || name === "quietMinutes" || name === "state")) return config.recentMinutes !== undefined;
   // Where an issue is saved to means nothing to a node that does not save, and a host that is named is the whole answer.
   if (type === "issue.get" && (name === "session" || name === "hostId") && config.save === undefined) return true;
   if (type === "issue.get" && name === "session" && config.hostId !== undefined) return true;
@@ -200,7 +205,7 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
 }
 
 /** Fields drawn before another one of the spec's: a choice that says what the fields after it are about. */
-const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" }, "agent.run": { resume: "session" }, "host.exec": { detached: "execTimeoutMs" } };
+const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "issue.find": { order: "state", reopen: "peek", count: "recentMinutes" }, "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" }, "agent.run": { resume: "session" }, "host.exec": { detached: "execTimeoutMs" } };
 
 function inOrder(type: string, names: readonly string[]): string[] {
   const order = [...names];
@@ -884,7 +889,11 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     case "http.request":
       return [text(config.method), `${text(config.connection)}${text(config.path)}`].filter(Boolean).join(" ");
     case "issue.find":
-      return [findOnlyLooks(config) ? copy.sheet.findLooks : "", text(config.connection), text(config.project), labelList(config.labels)].filter(Boolean).join(" · ");
+      return [config.count === true ? copy.fields.count : findOnlyLooks(config) ? copy.sheet.findLooks : "", text(config.connection), text(config.project), labelList(config.labels)].filter(Boolean).join(" · ");
+    case "subject.set":
+      return Object.keys(record(config.values)).join(", ");
+    case "issue.move":
+      return [text(config.connection), text(config.to), assigneeSummary(text(config.assignee), copy)].filter(Boolean).join(" · ");
     case "issue.get":
       return [text(config.connection), text(config.issue)].filter(Boolean).join(" · ");
     case "issue.update":
@@ -911,7 +920,7 @@ function labelList(value: unknown, mark = ""): string {
 export function paletteGroup(type: string): "triggers" | "session" | "agent" | "host" | "issues" | "claims" | "flow" | "cleanup" {
   if (type.startsWith("trigger.")) return "triggers";
   if (type === CLEANUP_ENTRY_TYPE) return "cleanup";
-  if (type.startsWith("issue.")) return "issues";
+  if (type.startsWith("issue.") || type === "subject.set") return "issues";
   if (type.startsWith("claim.")) return "claims";
   if (type.startsWith("agent.")) return "agent";
   if (type === "session.look" || type === "session.pick" || type === "session.screen" || type === "session.check" || type === "session.tag" || type === "lease.release") return "session";

@@ -35,6 +35,8 @@ const HINTS: Record<string, readonly (readonly [string, ...string[]])[]> = {
   "issue.find+look": [about("issue.find"), ["fields/fromMembers", "fieldHints/fromMembers"], ["fields/recentMinutes", "fieldHints/recentMinutes"]],
   "issue.get": [about("issue.get"), VARIABLES, ["fields/attachments", "fieldHints/attachments"]],
   "issue.update": [about("issue.update"), [...VARIABLES, "sheet/valueNotRunComment"], ["fields/assignee", "fieldHints/assignee"]],
+  "issue.move": [about("issue.move"), VARIABLES, ["fields/assignee", "fieldHints/assignee"]],
+  "subject.set": [about("subject.set"), VARIABLES],
   "claim.set": [about("claim.set"), VARIABLES],
   "claim.check": [about("claim.check"), VARIABLES],
   "claim.release": [about("claim.release"), VARIABLES],

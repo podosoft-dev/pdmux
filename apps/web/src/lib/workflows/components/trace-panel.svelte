@@ -3,7 +3,7 @@
    * The trace beside the graph: pick a past run (or none), give outputs by hand if wanted, and read where the
    * workflow would go and what each step would send.
    *
-   * ⚠ NOTHING IS SENT. The one request is `workflowsApi.trace`, a read. The banner says so first, in plain words,
+   * ⚠ NOTHING IS SENT. The trace and any saved history of the issue are reads. The banner says so first, in plain words,
    * and what could not be filled in comes before the path, because that is what a person came to fix.
    *
    * Docked beside the canvas at wide widths and a sheet over its lower part on a phone, as the node panel is: a
@@ -31,6 +31,7 @@
   import { formatFlowDateTime } from "../time";
   import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, refusedInputs, unfilledFirst, traceRequestFrom, unfilledNotes, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
   import StepStatus from "./step-status.svelte";
+  import TraceIssue from "./trace-issue.svelte";
 
   let {
     workflowId,
@@ -64,6 +65,8 @@
   let triggerText = $state("");
   let inputsText = $state("");
   let subject = $state("");
+  let tracedIssue = $state.raw<{ key: string; workflowId: string } | null>(null);
+  let subjectRevision = 0;
   let subjectUrl = $state("");
   let patterns = $state(false);
   let nextKey = 0;
@@ -96,15 +99,32 @@
     void workflowsApi.runs(workflowId, 30).then((page) => (runs = page.runs), () => (runs = []));
   });
 
+  function subjectChanged(): void {
+    subjectRevision++;
+    tracedIssue = null;
+    failure = null;
+    if (result) {
+      result = null;
+      onResult(null);
+    }
+  }
+
   async function trace(): Promise<void> {
     if (busy || !requestParsed.ok) return;
     busy = true;
     failure = null;
+    const revision = subjectRevision;
+    const { request } = requestParsed;
+    const id = workflowId;
+    tracedIssue = request.subject ? { key: request.subject, workflowId: id } : null;
     try {
-      result = await workflowsApi.trace(workflowId, requestParsed.request);
+      const answer = await workflowsApi.trace(id, request);
+      if (revision !== subjectRevision || id !== workflowId) return;
+      result = answer;
       open = new Set();
       onResult(result);
     } catch (error) {
+      if (revision !== subjectRevision || id !== workflowId) return;
       failure = refusedInputs(error, copy) ?? (workflowError(error, copy) || words.failed);
       result = null;
       onResult(null);
@@ -240,7 +260,7 @@
     <div class="grid gap-3" role="group" aria-describedby="workflow-trace-subject-empty" aria-label={words.subjectGroup} data-testid="workflow-trace-subject">
       <div class="grid gap-1">
         <Label for="workflow-trace-subject-text" class="text-xs font-normal">{words.subjectLabel}</Label>
-        <Input id="workflow-trace-subject-text" class="tap-target" autocapitalize="none" autocomplete="off" placeholder="OPS-123" bind:value={subject} aria-invalid={badWhy === "subject" || undefined} aria-describedby="workflow-trace-subject-rule" data-testid="workflow-trace-subject-text" />
+        <Input id="workflow-trace-subject-text" class="tap-target" autocapitalize="none" autocomplete="off" placeholder="OPS-123" bind:value={subject} oninput={subjectChanged} aria-invalid={badWhy === "subject" || undefined} aria-describedby="workflow-trace-subject-rule" data-testid="workflow-trace-subject-text" />
         <p id="workflow-trace-subject-rule" class={["text-xs", badWhy === "subject" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-trace-subject-rule">{fmt(copy.sheet.constraintText, { max: RUN_SUBJECT_KEY_MAX })}</p>
       </div>
       <div class="grid gap-1">
@@ -267,6 +287,11 @@
     </div>
 
     {#if failure}<p class="text-status-danger text-xs" role="alert" data-testid="workflow-trace-failure">{failure}</p>{/if}
+    {#if tracedIssue && tracedIssue.workflowId === workflowId}
+      {#key tracedIssue}
+        <TraceIssue {workflowId} issueKey={tracedIssue.key} {definition} />
+      {/key}
+    {/if}
 
     {#if result}
       <section class="grid gap-2" aria-labelledby="workflow-trace-unfilled-title" data-testid="workflow-trace-unfilled" data-count={unfilled.length}>

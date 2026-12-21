@@ -8,6 +8,7 @@
 import { cutText } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
 import type { Messages } from "#lib/i18n/messages.js";
+import type { workflowsApi } from "./api";
 import type { IssueMove, IssuePage, IssueRecord, IssueStageDefinition } from "./workflow-issues-contract";
 
 type Copy = Messages["workflows"]["issueMemory"];
@@ -96,6 +97,23 @@ export async function findIssue(read: (cursor: string | null) => Promise<IssuePa
     cursor = answer.cursor;
   }
   return { state: "unknown" };
+}
+
+/** The same two stored records on a run and in a trace. Neither read contacts a tracker. */
+export async function readIssueHistory(
+  api: Pick<typeof workflowsApi, "issues" | "issueMoves">,
+  workflowId: string,
+  key: string,
+): Promise<{ found: Awaited<ReturnType<typeof findIssue>>; moves: IssueMove[] | null }> {
+  const [found, moves] = await Promise.all([
+    findIssue((cursor) => api.issues(workflowId, { search: key, cursor }), key),
+    api.issueMoves(workflowId, key).catch((cause: unknown) => {
+      // Older servers can answer the issue search without keeping moves yet.
+      if (readProblem(cause) === "unsupported") return null;
+      throw cause;
+    }),
+  ]);
+  return { found, moves };
 }
 
 /** A reason by its code, as a sentence; null when there is no code to tell. A code without a sentence is said to be unknown, never shown. */

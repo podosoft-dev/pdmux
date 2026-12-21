@@ -12,7 +12,7 @@
   import { untrack } from "svelte";
   import { agoText } from "../ago";
   import { workflowsApi } from "../api";
-  import { findIssue, issuesAddress, issueReadKey, moveLines, readProblem, stageName, stagesOf } from "../issue-memory";
+  import { issuesAddress, issueReadKey, moveLines, readIssueHistory, readProblem, stageName, stagesOf } from "../issue-memory";
   import type { WorkflowRunDetail } from "../types";
   import type { IssueMove, IssueRecord } from "../workflow-issues-contract";
   import IssueMoves from "./issue-moves.svelte";
@@ -32,14 +32,7 @@
   async function load(workflowId: string, key: string): Promise<void> {
     const mine = ++asked;
     try {
-      const [found, record] = await Promise.all([
-        findIssue((cursor) => workflowsApi.issues(workflowId, { search: key, cursor }), key),
-        // A server can know the issues and keep no record of moves yet: that is no failure.
-        workflowsApi.issueMoves(workflowId, key).catch((cause: unknown) => {
-          if (readProblem(cause) === "unsupported") return null;
-          throw cause;
-        }),
-      ]);
+      const { found, moves: record } = await readIssueHistory(workflowsApi, workflowId, key);
       if (mine !== asked) return;
       issue = found.state === "found" ? found.issue : null;
       moves = record;

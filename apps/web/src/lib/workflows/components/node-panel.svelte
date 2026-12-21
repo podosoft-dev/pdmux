@@ -92,6 +92,8 @@
   import ExecJobField from "./exec-job-field.svelte";
   import ExecOutcomesField from "./exec-outcomes-field.svelte";
   import IssueAgeField from "./issue-age-field.svelte";
+  import IssueMemoryField from "./issue-memory-field.svelte";
+  import IssueStageField from "./issue-stage-field.svelte";
   import IssueTriesField from "./issue-tries-field.svelte";
   import OutcomeLabelsField from "./outcome-labels-field.svelte";
   import ModelPicker from "./model-picker.svelte";
@@ -194,7 +196,7 @@
    * field that takes them. As a sentence under every such field they repeated twice in one
    * screen of an approval and ran to the panel's edge (2026-12 review).
    */
-  const variablesAt = $derived(fields.find((spec) => spec.field.kind === "template" || spec.field.kind === "templates")?.name);
+  const variablesAt = $derived(fields.find((spec) => spec.field.kind === "template" || spec.field.kind === "templates" || spec.field.kind === "stateValues")?.name);
   /** Types whose name and fields already say what their description would: nothing to explain beside the title. */
   const NAMED_ENOUGH = new Set(["trigger.manual", "trigger.schedule", "session.pick", "agent.prompt", "session.screen", "lease.release", "host.exec", "approval", "condition", "delay"]);
   const about = $derived(node && !NAMED_ENOUGH.has(node.type) ? ((copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? "") : "");
@@ -265,7 +267,7 @@
   }
 
   /** Widgets of several controls: their label names the group, and the description is the group's. */
-  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "runEnds", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached"]);
+  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "runEnds", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached", "issueMemory", "issueStage"]);
 
   function update(next: WorkflowNode): void {
     if (!node || !editable) return;
@@ -955,6 +957,14 @@
         </div>
       {/if}
     </div>
+  {:else if spec.widget === "issueMemory"}
+    <IssueMemoryField {id} {editable} {value} names={editor.draft.issues?.state ?? []} filter={spec.field.kind === "stateFilter"}
+      onChange={(next) => setField(spec.name, next)} />
+  {:else if spec.widget === "issueStage"}
+    {@const skip = skipOf(current.config.skip)}
+    <IssueStageField {id} {editable} {value} name={spec.name} stages={editor.draft.issues?.stages ?? []}
+      held={!!skip && skip.held !== "off"} cleanup={cleanupNodeIds(editor.draft).has(current.id)}
+      onChange={(next) => setField(spec.name, next)} />
   {:else if spec.widget === "skip"}
     <!--
       The issue queue's memory: which issues `issue.find` passes over. Off is a node that looks at every issue
@@ -987,6 +997,11 @@
           <Label for={`${id}-cooldown`}>{copy.sheet.skipCooldown}</Label>
           <Input class="tap-target" id={`${id}-cooldown`} type="number" inputmode="numeric" min={ISSUE_SKIP_LIMITS.cooldownMinutes.min} max={ISSUE_SKIP_LIMITS.cooldownMinutes.max} value={rule.cooldownMinutes === undefined ? "" : String(rule.cooldownMinutes)} disabled={!editable}
             oninput={(event) => setField(spec.name, withSkip(rule, "cooldownMinutes", numberOf(event.currentTarget.value)))} data-testid="workflow-skip-cooldown" />
+        </div>
+        <div class="flex items-center gap-3">
+          <Switch id={`${id}-remember`} class="tap-area" checked={rule.remember === "always"} disabled={!editable}
+            onCheckedChange={(on) => setField(spec.name, withField({ ...rule }, "remember", on ? "always" : undefined))} />
+          <Label for={`${id}-remember`}>{copy.issueEditor.remember}</Label>
         </div>
         <IssueAgeField {id} {rule} {editable} {enabledAt} onChange={(next) => setField(spec.name, next)} />
       {:else}

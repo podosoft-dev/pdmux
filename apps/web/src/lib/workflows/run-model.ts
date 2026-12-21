@@ -211,7 +211,7 @@ export function hiddenOutputKeys(nodeType: string): readonly string[] {
   // A check's verdicts are said as one sentence per rule (`checkLines`), not as raw JSON.
   if (nodeType === "session.check") return ["verdicts", "passed"];
   // Said as a sentence (`issueStepSentence`).
-  if (nodeType === "issue.find") return ["attemptsReset", "enabledAt", "recentMinutes"];
+  if (nodeType === "issue.find") return ["attemptsReset", "enabledAt", "recentMinutes", "reopened", "newComments", "newCommentCount", "count", "countMore"];
   if (nodeType === "issue.update") return ["unassigned"];
   // Why a judge gave no usable answer, its answers when it asks several times, and its earlier attempts have their own part (`judge-attempts.svelte`).
   if (nodeType === "agent.judge") return ["failure", "previousAttempts", "votes", "unanswered"];

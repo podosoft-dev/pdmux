@@ -22,7 +22,7 @@
   import { lastAttempt, NO_OFFER, rowStart, type StepAct, type StepOffer } from "../run-rows";
   import { noticeHoldSentence } from "../notice-hold";
   import { heldBackWords, shownHeldBackKey, temporaryWords, wouldSendCut, wouldSendOf, wouldSendRows, type FilesRun } from "../dry-run-view";
-  import { issueStepSentence, savedOf, savedSentence } from "../queue-text";
+  import { issueResult, issueStepSentence, savedOf, savedSentence } from "../queue-text";
   import { engineOutputKey } from "../engine-output-keys";
   import { stopLines } from "../stop-view";
   import type { LiveStepView } from "../live-output";
@@ -204,6 +204,7 @@
   const verdicts = $derived(step?.nodeType === "session.check" ? checkLines(node?.config ?? {}, step.output ?? null, copy) : []);
   /** What an issue step did besides its issue, in a sentence: what it passed over (the keys are in the output below), an assignee cleared. */
   const passedOver = $derived(issueStepSentence(step?.output ?? null, copy, formatDateTime));
+  const found = $derived(step ? issueResult(step.nodeType, step.output, copy) : null);
   /** What `issue.get` saved to the host, in a sentence; the folder is the run's, the names are in the output below. */
   const savedWords = $derived.by(() => {
     const saved = savedOf(step?.output ?? null);
@@ -306,6 +307,18 @@
         <AgentRunResult {step} />
         <StepCosts {step} />
         {#if askOutput}<AgentRunLive {step} ask={askOutput} />{/if}
+      {/if}
+      {#if found}
+        <div class="grid min-w-0 gap-2 wrap-anywhere" data-testid="workflow-issue-result">
+          <p class="font-medium">{found.summary}</p>
+          {#each found.comments as comment, index (index)}
+            <div class="min-w-0 rounded-md border p-2" data-testid="workflow-new-comment">
+              <p class="text-muted-foreground text-xs"><bdi>{comment.author}</bdi> {comment.createdAt ? formatDateTime(comment.createdAt) : ""}</p>
+              <p class="whitespace-pre-wrap" dir="auto">{comment.body}</p>
+              {#if comment.cut}<p class="text-muted-foreground text-xs">{copy.issueEditor.cut}</p>{/if}
+            </div>
+          {/each}
+        </div>
       {/if}
       {#if passedOver}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-skipped">{passedOver}</p>{/if}
       {#if savedWords}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-saved">{savedWords}</p>{/if}

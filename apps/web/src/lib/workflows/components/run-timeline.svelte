@@ -39,6 +39,7 @@
   import { decisionAct, shortReason } from "../run-end";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { pendingShort } from "../step-pending";
+  import { issueResult } from "../queue-text";
   import { stopLines } from "../stop-view";
   import { formatFlowClock, formatFlowDateTime } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
@@ -239,6 +240,7 @@
         {@const timed = step.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null}
         {@const stopped = stopLines(step, copy.stopRun)}
         {@const claimed = claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage, TIMELINE_OVERLAPS)}
+        {@const found = issueResult(step.nodeType, step.output, copy)}
         {@const isOpen = detail !== undefined && open === step.id}
         {@const title = node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}
         {@const tries = attemptsMade(step)}
@@ -338,6 +340,9 @@
               <PowerIcon class={["mt-px size-3.5 shrink-0", index > 0 && "invisible"]} aria-hidden="true" /><span class="min-w-0">{line}</span>
             </p>
           {/each}
+          {#if found}
+            <p class="text-muted-foreground ps-[calc(4.5rem+1px)] pe-2 pb-1 text-xs wrap-anywhere" data-testid="workflow-issue-summary">{found.summary}</p>
+          {/if}
           {#each claimed as line, index (index)}
             <p class="text-muted-foreground flex items-start gap-1.5 ps-[calc(4.5rem+1px)] pe-2 pb-1 text-xs break-words" data-testid="workflow-timeline-claim" data-node-id={step.nodeId}>
               <FlagIcon class={["mt-px size-3.5 shrink-0", index > 0 && "invisible"]} aria-hidden="true" /><span class="min-w-0">{line}</span>

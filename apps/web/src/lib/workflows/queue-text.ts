@@ -10,6 +10,27 @@ import type { WorkflowSummary } from "./types";
 
 type Copy = Messages["workflows"];
 
+interface IssueComment { author: string; createdAt: string; body: string; cut: boolean }
+
+/** Only the finding step can start a run again. Read stored output defensively, keeping comment bodies as text. */
+export function issueResult(type: string, output: Record<string, unknown> | null, copy: Copy): { summary: string; comments: IssueComment[] } | null {
+  if (type !== "issue.find" || !output) return null;
+  if (typeof output.count === "number") {
+    return { summary: fmt(output.countMore === true ? copy.issueEditor.atLeast : copy.issueEditor.total, { count: output.count }), comments: [] };
+  }
+  if (output.reopened !== true) return null;
+  const comments = (Array.isArray(output.newComments) ? output.newComments : []).flatMap((item: unknown): IssueComment[] => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    if (typeof row.body !== "string") return [];
+    const author = typeof row.author === "string" ? row.author : "";
+    const createdAt = typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)) ? row.createdAt : "";
+    return [{ author, createdAt, body: row.body, cut: row.bodyTruncated === true }];
+  });
+  const count = typeof output.newCommentCount === "number" ? output.newCommentCount : comments.length;
+  return { summary: fmt(copy.issueEditor.reopened, { count }), comments };
+}
+
 /** The `skipped` an `issue.find` step's output carries, read defensively: it is stored data, not a type. */
 export function skippedOf(output: Record<string, unknown> | null): IssueSkipped | null {
   const raw = output?.skipped;

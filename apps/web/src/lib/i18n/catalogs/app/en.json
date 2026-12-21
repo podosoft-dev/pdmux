@@ -1902,6 +1902,31 @@
   },
   "workflows": {
     "issueEditor": {
+      "notStored": "Values not saved",
+      "clear": "Clear value",
+      "cut": "Only part of this comment is shown.",
+      "needNames": "Add value names in workflow settings.",
+      "compare": "Comparison",
+      "is": "Equals",
+      "isNot": "Does not equal",
+      "useLast": "Compare with the latest comment ID",
+      "literal": "Compare with this text",
+      "template": "Value or template",
+      "quiet": "Wait after the latest comment (minutes)",
+      "needHeld": "Skip held issues to reopen after comments.",
+      "noCleanup": "A cleanup step cannot take an issue.",
+      "needStages": "Add issue stages in workflow settings.",
+      "needMovable": "Allow automatic moves for a stage in workflow settings.",
+      "chooseStage": "Choose a stage",
+      "remember": "Keep counting tries after run history expires",
+      "ends": {
+        "failed": "Run failed",
+        "cancelled": "Run cancelled",
+        "handed-over": "Handed to a person"
+      },
+      "reopened": "Reopened after new comments ({count})",
+      "total": "Matching issues ({count})",
+      "atLeast": "At least {count} issues match. The search stopped before counting all of them.",
       "names": "Values to remember for each issue",
       "name": "Value name",
       "nameFormat": "Up to {count} unique names. Start with a lowercase letter and use up to 32 letters, digits or underscores.",
@@ -2071,6 +2096,7 @@
       "SKIP_BRANCH_INVALID": "No line leaves the step for the way you chose. Choose another one.",
       "SKIP_DECIDES_APPROVAL": "Skipping cannot answer an approval for a person. Try the step again, then answer it.",
       "ISSUE_CLAIM_OPEN": "A run holds this issue now. Forget it once that run has ended.",
+      "SUBJECT_STATE_BUSY": "The issue kept changing. Try again.",
       "ISSUE_MEMORY_NOT_FOUND": "Nothing is remembered about this issue any more."
     },
     "gallery": {
@@ -2370,7 +2396,7 @@
       "constraintNumber": "A whole number from {min} to {max}",
       "constraintText": "Up to {max} characters",
       "constraintChoice": "One of the listed choices",
-      "templateHint": "Fields that take text can use values from the run:\n{{ inputs.name }} — an input\n{{ trigger.body.field }} — the webhook body\n{{ trigger.event.field }} — the event\n{{ nodes.ID.output.field }} — an earlier step\n{{ run.id }} — this run's id\n{{ run.workflowId }} — this workflow's id\n{{ run.dryRun }} — true in a dry run, false otherwise\n{{ run.continuedFromRunId }} — the id of the run this one continues, empty otherwise",
+      "templateHint": "{{ subject.state.name }} — a saved issue value\n{{ subject.reopened }} — whether a comment reopened the issue\n{{ subject.newCommentCount }} — number of new comments\n{{ subject.newComments }} — new comments\nFields that take text can use values from the run:\n{{ inputs.name }} — an input\n{{ trigger.body.field }} — the webhook body\n{{ trigger.event.field }} — the event\n{{ nodes.ID.output.field }} — an earlier step\n{{ run.id }} — this run's id\n{{ run.workflowId }} — this workflow's id\n{{ run.dryRun }} — true in a dry run, false otherwise\n{{ run.continuedFromRunId }} — the id of the run this one continues, empty otherwise",
       "programPlaceholder": "Choose a program",
       "programSearch": "Search, or type a new program id",
       "programDefine": "Define “{program}” as a new program…",
@@ -2564,6 +2590,13 @@
       "waitBackground": "“Commands too” may never end: with a dev server left on, it waits until the step's time limit."
     },
     "fields": {
+      "state": "Remembered values to match",
+      "count": "Count matching issues",
+      "reopen": "Reopen after new comments in these stages",
+      "values": "Values to remember",
+      "from": "Move from",
+      "to": "Move to",
+      "giveBack": "Return to the previous stage when",
       "waitBackground": "Background work",
       "questions": "When the CLI asks",
       "cron": "Schedule (cron)",
@@ -2739,6 +2772,10 @@
       }
     },
     "typeFields": {
+      "issue.find": {
+        "assignee": "Assigned to",
+        "stage": "Stages to include"
+      },
       "session.pick": {
         "order": "Host to try first"
       },
@@ -2803,6 +2840,8 @@
       }
     },
     "conditions": {
+      "moved": "On reaching the stage",
+      "elsewhere": "If the issue is elsewhere",
       "success": "On success",
       "failure": "On failure",
       "idle": "When idle",
@@ -2868,6 +2907,14 @@
       "block.call": {
         "label": "Call a block",
         "description": "Run this workflow’s block with the values given here."
+      },
+      "issue.move": {
+        "label": "Move issue",
+        "description": "Moves an issue to a stage. Select when to return it to take responsibility for the issue until the next move."
+      },
+      "subject.set": {
+        "label": "Remember issue values",
+        "description": "Saves values for later runs of this workflow. Read one with {{ subject.state.name }}."
       },
       "trigger.manual": {
         "label": "Manual start",
@@ -3003,6 +3050,11 @@
       }
     },
     "issues": {
+      "SUBJECT_STATE_UNKNOWN": "Declare this value name in workflow settings or remove it here.",
+      "TEMPLATE_UNKNOWN_SUBJECT": "Check the issue field or the value names declared in workflow settings.",
+      "STAGE_UNKNOWN": "Choose a stage from workflow settings.",
+      "STAGE_PEOPLE_ONLY": "Only people can move issues into or out of this stage.",
+      "GIVE_BACK_NO_LIMIT": "Set a limit on tries before returning issues.",
       "SUBJECT_STATE_NAME": "Choose a unique name starting with a lowercase letter.",
       "STAGES_OVERLAP": "Each stage ID and tracker value must belong to a single stage.",
       "FIELD_REQUIRED": "Required.",
@@ -3558,6 +3610,16 @@
         "host": "Open the host's hooks"
       },
       "codes": {
+        "SUBJECT_MISSING": "Find an issue to take before saving its values.",
+        "SUBJECT_VALUE_TOO_LONG": "Shorten the value to 500 characters or fewer.",
+        "SUBJECT_STATE_FULL": "There is no room for more issues. Forget unused values on the Issues tab.",
+        "SUBJECT_STATE_BUSY": "Another run changed the values. Try again.",
+        "STAGE_PEOPLE_ONLY": "Only people can move issues into or out of this stage.",
+        "STAGE_NOT_MAPPED": "Link a tracker value to this stage in workflow settings.",
+        "STAGE_UNREACHABLE": "Choose a stage the tracker can reach from the current status.",
+        "STAGE_NOT_IN_PROJECT": "Add the issue to the GitHub project before moving it.",
+        "ISSUE_ELSEWHERE": "The issue is no longer available to move. Check its stage and assignee.",
+        "ISSUE_TRANSITION_REFUSED": "The tracker refused the move. Check permissions and required fields.",
         "ISSUE_READ_TIMEOUT": "The tracker did not answer in time. Nothing was changed, and the step can be tried again.",
         "ISSUE_STEP_TIME_UP": "The step ran out of time before the next call to the tracker. Nothing more was sent.",
         "ISSUE_RESULT_UNSTORABLE": "The tracker's answer could not be stored, so the step stopped.",
@@ -4751,6 +4813,18 @@
       }
     },
     "typeFieldRules": {
+      "issue.find": {
+        "assignee": "Use @none for unassigned issues, @me for the connection’s account or an account name or ID.",
+        "state": "Compare with up to 500 characters of plain text. An unset value is empty.",
+        "count": "Read the number in {{ nodes.ID.output.count }}. If countMore is true, there may be more."
+      },
+      "subject.set": {
+        "values": "A value can contain up to 500 characters after filling in the template. Leave it empty to clear it."
+      },
+      "issue.move": {
+        "issue": "Leave empty for the issue this run is about.",
+        "from": "Leave empty for any stage that allows automatic moves."
+      },
       "agent.stop": {
         "interrupt": "On, it cuts off what the CLI is doing. While the CLI asks something, the step fails."
       },
@@ -4922,6 +4996,7 @@
       "sessionRestarted": "A session came back under a new engine id: the shell and what ran in it were restarted.",
       "usageThreshold": "A coding CLI's usage window crossed the alert percentage (90% unless the server sets PDMUX_NOTIFY_USAGE_PCT). Once per window until it resets.",
       "hostOffline": "A host has sent nothing for 5 minutes by default (PDMUX_NOTIFY_OFFLINE_AFTER_SEC). Once per outage.",
+      "workflowIssueNotGivenBack": "A workflow could not return an issue to its previous stage. Check the issue and move it by hand if needed.",
       "workflowRunStarted": "A workflow run began to act: its first step that changes something or asks someone. A run that only looked (no issue found, a GET, a condition, a wait) sends neither this nor its success.",
       "workflowRunSucceeded": "A workflow run that acted finished.",
       "workflowRunFailed": "A workflow run failed.",
@@ -5272,6 +5347,7 @@
     }
   },
   "auditActions": {
+    "workflow_issue_forgotten": "A workflow forgot issue values",
     "agent_collect": "Collected host diagnostics",
     "agent_enrollment_create": "Created an install code",
     "agent_enrollment_revoke": "Revoked an install code",
