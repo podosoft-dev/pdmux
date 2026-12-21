@@ -23,6 +23,7 @@ export { default as TerminalGrid } from './components/TerminalGrid.svelte';
 export { default as TerminalPane } from './components/TerminalPane.svelte';
 export { default as TerminalKeyBar } from './components/TerminalKeyBar.svelte';
 export { default as TerminalPaste } from './components/TerminalPaste.svelte';
+export { default as TerminalPicture } from './components/TerminalPicture.svelte';
 export { default as TerminalHistory } from './components/TerminalHistory.svelte';
 export { default as TerminalTargetPicker } from './components/TerminalTargetPicker.svelte';
 export { default as EmptyCell } from './components/EmptyCell.svelte';
@@ -75,6 +76,8 @@ export type {
 	HostPowerMark,
 	HostUpdateKind,
 	HostUpdateMark,
+	PictureAnswer,
+	PictureSending,
 	TerminalPaneActionContext,
 	PickerHost,
 	PickerTarget,

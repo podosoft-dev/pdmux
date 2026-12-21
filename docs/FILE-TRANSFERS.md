@@ -148,6 +148,12 @@ pictures until it is back. Only regular files whose name has exactly this form a
 link stay. The folder holds 200 pictures or 500 MiB. When it is full, those over a day old go first, the oldest
 before the others, and if that is not enough the picture is refused.
 
+**From the browser.** The terminal's pane takes a picture from the clipboard, a drop or a file picker and pastes the
+answered path ([COMPONENTS.md](COMPONENTS.md#terminalpicture-a-picture-into-a-terminal)). Before it is sent
+(`apps/web/src/lib/dashboard/picture-prepare.ts`) a PNG or a WebP keeps its bytes. A photo (JPEG, and HEIC where the browser
+reads it, which Safari does) is drawn again as a JPEG at most 2,576 px long: upright, and without the place and the camera in
+it. A PNG or a WebP over 10 MiB is drawn again at that size, and refused before it is sent if it is still over.
+
 **Who can read it.** Everybody who can read files as that account: whoever the host is shared with to operate, in a terminal
 or in the file explorer, and whoever has one session of it to operate, through that session's shell.
 

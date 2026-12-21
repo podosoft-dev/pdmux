@@ -33,7 +33,9 @@
 		describeActivity,
 		hostNow,
 		joinIsolated,
+		runsAiProgram,
 		sessionRun,
+		showsElsewhere,
 	} from '@pdmux/core';
 	import ReplaceIcon from '@lucide/svelte/icons/replace';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
@@ -48,14 +50,16 @@
 	import FocusIcon from '@lucide/svelte/icons/focus';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import FullscreenIcon from '@lucide/svelte/icons/fullscreen';
+	import ImagePlusIcon from '@lucide/svelte/icons/image-plus';
 	import ActivityIcon from './ActivityIcon.svelte';
 	import { fitPaneHead, type PaneHeadFit, type PaneHeadMeasure } from '../pane-tags.js';
 	import { activityMeta as metaOf, activityWord as wordOf } from '../activity.js';
 	import { type Translate, translator } from '../i18n.js';
-	import type { TerminalPaneActionContext } from '../types.js';
+	import type { PictureAnswer, PictureSending, TerminalPaneActionContext } from '../types.js';
 	import { writeClipboard } from '../adapters/terminal-surface.js';
 	import TerminalKeyBar from './TerminalKeyBar.svelte';
 	import TerminalPaste from './TerminalPaste.svelte';
+	import TerminalPicture from './TerminalPicture.svelte';
 	import TerminalHistory from './TerminalHistory.svelte';
 	import type { TerminalAdapter, TerminalConnection, TerminalSize } from '../adapters/terminal-adapter.js';
 	import { sizeOffer, sizeText } from '../pane-size.js';
@@ -213,6 +217,14 @@
 		/** A confirmed file link was clicked or tapped. The app shows the file. */
 		onOpenFile?: (slot: TerminalSlot, target: FileLinkTarget) => void;
 		/**
+		 * Store a picture on the host of this pane's session and answer its path there, which the pane pastes
+		 * (`TerminalPicture`). The slot carries the session the pane is attached to.
+		 *
+		 * ⚠ ABSENT = THE PANE TAKES NO PICTURES: no drop, no picker, and a paste goes on as it came. The same
+		 * holds for a pane to view, by the rule that decides typing (`viewOnly`).
+		 */
+		onPicture?: (slot: TerminalSlot, picture: Blob, sending: PictureSending) => Promise<PictureAnswer>;
+		/**
 		 * What the transport is doing: `open` while frames can reach the host, anything else
 		 * while they cannot.
 		 *
@@ -307,6 +319,7 @@
 		onReadHistory,
 		resolveFiles,
 		onOpenFile,
+		onPicture,
 		diagnostics = false,
 		transport = 'open',
 		connectionLost = false,
@@ -484,6 +497,10 @@
 	/** Bumped when a surface is created, so the file-link effect below follows it. */
 	let surfaceTick = $state(0);
 	let connection = $state.raw<TerminalConnection | null>(null);
+	/** Counts the times the host reopened this session as a new shell. */
+	let restores = $state(0);
+	/** The terminal a paste or a picture is for (`sameTerminal`): another one after a retarget, and after a restart of the host. */
+	const terminal = $derived(connection ? { connection, restores } : null);
 	$effect(() => { if (sessionTmuxId) connection?.resolveTmuxSession?.(sessionTmuxId, sessionName ?? undefined); });
 	let resolvedSessionId = $state<string | null>(null);
 	/**
@@ -574,12 +591,17 @@
 	 * time the observer reports the smaller box the prop already says why. A width change while it
 	 * is open is a rotation: the held rows were another box's, so the pane fits as before and holds
 	 * nothing until the keyboard closes.
+	 *
+	 * The line of a picture on its way takes a row of the pane for some seconds. It is held the same way, so
+	 * that it neither covers the terminal nor resizes the session twice.
 	 */
 	function fitNow(target: TerminalSurface): { cols: number; rows: number } {
 		const width = surfaceHost?.clientWidth ?? 0;
-		if (keyboard && closedFit && target.fitHeld && Math.abs(width - closedFit.width) < 1) return target.fitHeld(closedFit.rows);
+		const held = keyboard || picturing;
+		if (held && closedFit && target.fitHeld && Math.abs(width - closedFit.width) < 1) return target.fitHeld(closedFit.rows);
 		const next = target.fit();
-		closedFit = keyboard ? null : { rows: next.rows, width };
+		// A hidden tab has no box. Keep the last visible grid for its return.
+		if (width > 0) closedFit = held ? null : { rows: next.rows, width };
 		return next;
 	}
 
@@ -710,7 +732,7 @@
 				if (reopenByName) reopenedId = id;
 				onSessionResolved?.(slot.id, id);
 			}));
-			if (opened.onRestored) cleanups.push(opened.onRestored(() => { restoredNotice = true; }));
+			if (opened.onRestored) cleanups.push(opened.onRestored(() => { restoredNotice = true; restores += 1; }));
 			if (opened.onMissing) cleanups.push(opened.onMissing(() => { if (target.backend === 'native') missingSession = true; }));
 			if (opened.onAccess) cleanups.push(opened.onAccess((access) => { if (access === 'ended') shareEnded = true; else heldReadOnly = true; }));
 			if (opened.onViewport) cleanups.push(opened.onViewport(value => { nativeViewport = value; created.setRemoteScrollback?.({ alternate: value.alternate ?? false, history: value.history ?? 0 }); }));
@@ -923,9 +945,75 @@
 	 * on screen says is gone.
 	 */
 	function pasteInput(text: string): boolean {
-		if (refuseInput() || inputState === 'ended' || !surface?.paste || !connection || connection.canSend?.() === false) return false;
-		surface.paste(text);
+		if (refuseInput() || cannotPaste()) return false;
+		surface?.paste?.(text);
 		return true;
+	}
+
+	/** Why nothing can be pasted now, or null. */
+	function cannotPaste(): 'lost' | 'viewOnly' | null {
+		if (viewOnly) return 'viewOnly';
+		return cutOff || inputState === 'ended' || !surface?.paste || !connection || connection.canSend?.() === false ? 'lost' : null;
+	}
+
+	/* --- pictures ------------------------------------------------------------ */
+
+	let picture = $state<ReturnType<typeof TerminalPicture>>();
+	/** The line of a picture on its way shows. */
+	let picturing = $state(false);
+	let picker = $state<HTMLInputElement>();
+	/** Whether pictures go into this pane at all. Every source asks this one. */
+	const takesPictures = $derived(onPicture !== undefined && !viewOnly);
+	/** The session as its host names it: a temporary terminal has no name a picture could be sent to. */
+	const pictureSlot = $derived(slot.kind !== 'shell' && (linkSlot.sessionId || linkSlot.tmuxId) ? linkSlot : null);
+	const addPictures = (files: readonly Blob[]): void => picture?.add(files);
+
+	$effect(() => {
+		void surfaceTick;
+		const take = takesPictures ? addPictures : null;
+		// An AI CLI on a host has no clipboard to read for the key, and reads a pasted path. A shell's and an
+		// editor's Ctrl+V is theirs.
+		const chord = !viewOnly && runsAiProgram(activity);
+		untrack(() => {
+			surface?.setPastedFiles?.(take);
+			surface?.setPasteChord?.(chord);
+		});
+	});
+
+	function picked(): void {
+		const files = [...(picker?.files ?? [])];
+		// Or the same picture could not be chosen twice in a row.
+		if (picker) picker.value = '';
+		addPictures(files);
+		// What a person does next is type. Not on a phone, where it would open the keyboard.
+		if (files.length && !keyBar) surface?.focus();
+	}
+
+	/** Files from outside the page are over the pane, and one of them may be a picture. */
+	let hovering = $state(false);
+	const bringsFiles = (event: DragEvent): boolean => takesPictures && event.dataTransfer?.types.includes('Files') === true;
+
+	function filesOver(event: DragEvent): void {
+		if (!bringsFiles(event)) return;
+		// Taking the drop is also what keeps the browser from opening the file in place of the page.
+		event.preventDefault();
+		event.dataTransfer!.dropEffect = 'copy';
+		// Some browsers do not say what is being dragged until it is dropped.
+		const files = [...event.dataTransfer!.items].filter((item) => item.kind === 'file');
+		hovering = files.length === 0 || files.some((item) => item.type === '' || item.type.startsWith('image/'));
+	}
+	function filesLeft(event: DragEvent): void {
+		const to = event.relatedTarget;
+		if (!(to instanceof Node && (event.currentTarget as HTMLElement).contains(to))) hovering = false;
+	}
+	function filesDropped(event: DragEvent): void {
+		hovering = false;
+		if (!bringsFiles(event)) return;
+		event.preventDefault();
+		// As a click on the pane does: what is typed next goes where the picture went.
+		surface?.focus();
+		onFocus?.(slot.id);
+		addPictures([...event.dataTransfer!.files]);
 	}
 
 	function helperKey(id: HelperKeyId): void {
@@ -1200,6 +1288,7 @@
 		toggleZoom: () => onZoom?.(slot.id),
 		detach: () => onDetach?.(resolvedSlot),
 		close: () => onClose?.(index),
+		...(takesPictures && pictureSlot ? { addPicture: () => picker?.click() } : {}),
 	});
 </script>
 
@@ -1216,6 +1305,8 @@
 	{/if}
 {/snippet}
 
+<!-- It listens for files from outside the page, anywhere on the pane; it is no control. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="pdmux pdmux-pane"
 	class:pdmux-unreachable={!reachable && !cutOff && !updating && !shareEnded}
@@ -1234,6 +1325,10 @@
 	data-pdmux-attention={activityView?.tone === 'attention' ? 'true' : undefined}
 	hidden={!visible}
 	style="order:{order}"
+	ondragenter={filesOver}
+	ondragover={filesOver}
+	ondragleave={filesLeft}
+	ondrop={filesDropped}
 >
 	<div
 		class="pdmux-pane-head"
@@ -1572,6 +1667,11 @@
 				{tr('pdmux.pane.reconnecting', 'Reconnecting…')}
 			</p>
 		{/if}
+		{#if hovering && takesPictures && !cutOff}
+			<div class="pdmux-pane-picture-drop" data-pdmux-picture-drop aria-hidden="true">
+				<p><ImagePlusIcon aria-hidden="true" />{tr('pdmux.picture.drop', 'Drop here to add the picture')}</p>
+			</div>
+		{/if}
 		{#if diagnostics}
 			<!--
 				⚠ THE READOUT REPORTS THE DECISION, NOT THE OUTCOME. Whether the program then
@@ -1600,7 +1700,34 @@
 	<!-- For as long as the device has the row, not only while the row shows: an answer can come back
 	     after the pane was left, and must find something that says no to it. -->
 	{#if keyBar}
-		<TerminalPaste bind:this={paster} session={connection} shown={visible && onScreen} keys={touchBar} onText={pasteInput} {t} />
+		<TerminalPaste
+			bind:this={paster}
+			session={terminal}
+			shown={visible && onScreen}
+			keys={touchBar}
+			onText={pasteInput}
+			onPicture={takesPictures ? (blob) => addPictures([blob]) : undefined}
+			onChoose={takesPictures && pictureSlot ? () => picker?.click() : undefined}
+			{t}
+		/>
+	{/if}
+	{#if onPicture}
+		<!-- ⚠ THE TYPES ARE NAMED, NOT `image/*`: an iPhone turns a HEIC photo into a JPEG only for a field that
+		     says which types it takes (WebKit 267277). -->
+		<input bind:this={picker} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden tabindex="-1" data-pdmux-picture-file onchange={picked} />
+		<TerminalPicture
+			bind:this={picture}
+			bind:showing={picturing}
+			session={terminal}
+			shown={visible && onScreen}
+			target={pictureSlot}
+			temporary={slot.kind === 'shell'}
+			elsewhere={showsElsewhere(activity)}
+			stopped={cannotPaste}
+			onSend={onPicture}
+			onText={pasteInput}
+			{t}
+		/>
 	{/if}
 	<!-- Under the terminal, above the keyboard: the keys a phone does not have. Only while this is
 	     the one terminal on screen, focused or not — see `touchBar`. -->

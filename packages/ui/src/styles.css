@@ -711,6 +711,119 @@
 	pointer-events: none;
 }
 
+/* --- a picture on its way into the terminal -------------------------------- */
+
+/* A row of its own between the terminal and the key row (`TerminalPicture`): what it says lies over neither.
+   Empty it has no height. */
+.pdmux-picture {
+	flex: none;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 8px;
+	color: var(--pdmux-fg);
+	font-size: var(--pdmux-text-xs);
+	line-height: 1.4;
+	/* Korean breaks between words, not inside one; a path has to break somewhere. */
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
+
+.pdmux-picture[data-pdmux-picture] {
+	padding: 1px 4px 1px 10px;
+	border-top: 1px solid var(--pdmux-line);
+	background: var(--pdmux-card);
+}
+
+/* Below this width the buttons go under the sentence instead of squeezing it. */
+.pdmux-picture-text {
+	flex: 1 1 11rem;
+	min-width: 0;
+	margin: 0;
+}
+
+.pdmux-picture-share {
+	flex: none;
+	color: var(--pdmux-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.pdmux-picture-acts {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-left: auto;
+}
+
+.pdmux-picture-close {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--pdmux-radius-sm);
+	background: none;
+	color: var(--pdmux-muted);
+	cursor: pointer;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.pdmux-picture-close:hover {
+	background: var(--pdmux-hover);
+	color: var(--pdmux-fg);
+}
+
+.pdmux-picture-close > svg {
+	width: 16px;
+	height: 16px;
+}
+
+@media (pointer: coarse) {
+	.pdmux-picture-close {
+		width: 44px;
+		height: 44px;
+	}
+}
+
+/* While a file from outside the page is over the pane. Over everything in the box, and no target itself: the
+   drop belongs to the pane under it. */
+.pdmux-pane-picture-drop {
+	position: absolute;
+	inset: 4px;
+	z-index: 5;
+	display: grid;
+	place-items: center;
+	border: 2px dashed var(--pdmux-accent);
+	border-radius: var(--pdmux-radius-md);
+	background: color-mix(in srgb, var(--pdmux-term-bg) 75%, transparent);
+	pointer-events: none;
+}
+
+.pdmux-pane-picture-drop > p {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	max-width: calc(100% - 24px);
+	box-sizing: border-box;
+	margin: 0;
+	padding: 8px 12px;
+	border-radius: var(--pdmux-radius-md);
+	background: var(--pdmux-popover);
+	color: var(--pdmux-popover-fg);
+	font-size: var(--pdmux-text-sm);
+	word-break: keep-all;
+	box-shadow: var(--pdmux-shadow-md);
+}
+
+.pdmux-pane-picture-drop svg {
+	flex: none;
+	width: 16px;
+	height: 16px;
+}
+
 /* --- view tabs (phones) --------------------------------------------------- */
 
 /* The app draws this bar (its phone bottom tabs); the package's own `ShellViewTabs` was removed in

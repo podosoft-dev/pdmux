@@ -37,7 +37,7 @@
 		type HistoryLine,
 	} from '@pdmux/core';
 	import { type Translate, translator } from '../i18n.js';
-	import type { TerminalPaneActionContext } from '../types.js';
+	import type { PictureAnswer, PictureSending, TerminalPaneActionContext } from '../types.js';
 	import type { TerminalAdapter } from '../adapters/terminal-adapter.js';
 	import type { TerminalSurfaceFactory } from '../adapters/terminal-surface.js';
 	import type { FileLinkAnswer, FileLinkTarget } from '../adapters/terminal-file-links.js';
@@ -123,6 +123,8 @@
 		/** Passed straight to every pane: printed file paths as links. See `TerminalPane`. */
 		resolveFiles?: (slot: TerminalSlot, paths: string[]) => Promise<(FileLinkAnswer | null)[]>;
 		onOpenFile?: (slot: TerminalSlot, target: FileLinkTarget) => void;
+		/** Passed straight to every pane: store a picture on the session's host. See `TerminalPane`. */
+		onPicture?: (slot: TerminalSlot, picture: Blob, sending: PictureSending) => Promise<PictureAnswer>;
 	}
 
 	let {
@@ -156,6 +158,7 @@
 		onReadHistory,
 		resolveFiles,
 		onOpenFile,
+		onPicture,
 		diagnostics = false,
 		transport = 'open',
 		transportFor,
@@ -344,6 +347,7 @@
 			{onReadHistory}
 			{resolveFiles}
 			{onOpenFile}
+			{onPicture}
 			{diagnostics}
 			transport={transportFor ? transportFor(slot.hostId) : transport}
 			connectionLost={connectionLostFor ? connectionLostFor(slot.hostId) : connectionLost}

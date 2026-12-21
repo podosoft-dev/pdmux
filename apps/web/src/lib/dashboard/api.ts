@@ -9,7 +9,8 @@
 import { ApiError, createApiClient } from "@podosoft/podokit-api-client";
 import type { CommitDetail, GitBlob, GitTree, WorkingDiff } from "@pdmux/protocol";
 import { api } from "#lib/api.js";
-import type { FsDirView } from "@pdmux/ui";
+import type { TerminalSlot } from "@pdmux/core";
+import type { FsDirView, PictureSending } from "@pdmux/ui";
 import type {
   AgentEnrollmentView,
   AgentTokenView,
@@ -303,6 +304,37 @@ export const gitApi = {
  * nothing else — in particular, neither ever sends a key to the program in the pane.
  * See `apps/api/src/terminal/terminal-mux.controller.ts` for why that matters.
  */
+/**
+ * Send bytes and report how many are out.
+ *
+ * ⚠ `XMLHttpRequest`, NOT `fetch`, AND THAT IS THE WHOLE REASON IT IS HERE.
+ * `fetch` has no upload-progress event — the only way to get one is a
+ * `ReadableStream` body, which needs HTTP/2 and is refused outright by several
+ * browsers. A 200 MB upload with no progress bar reads as a hung page.
+ */
+function postBytes(
+  url: string,
+  body: Blob,
+  onProgress: (sent: number, total: number) => void,
+  signal?: AbortSignal,
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", url);
+    // The API reads the socket itself for this type; anything Express parses
+    // would be buffered whole before the handler ever ran.
+    request.setRequestHeader("content-type", "application/octet-stream");
+    request.upload.addEventListener("progress", (event) => {
+      onProgress(event.loaded, event.lengthComputable ? event.total : body.size);
+    });
+    request.addEventListener("load", () => resolve({ status: request.status, text: request.responseText }));
+    request.addEventListener("error", () => reject(new Error("Upload failed")));
+    request.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    signal?.addEventListener("abort", () => request.abort());
+    request.send(body);
+  });
+}
+
 export const terminalApi = {
   rename: (hostId: string, sessionId: string | undefined, name: string, tmuxId?: string): Promise<{ name: string }> =>
     api.post<{ name: string }>(`/terminal/${hostId}/sessions/rename`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), name }),
@@ -313,6 +345,19 @@ export const terminalApi = {
   /** Whether a note that waits in the session may wake it; only where automated input is on (409 `SESSION_AUTOMATION_OFF`). */
   setWakeOnNotes: (hostId: string, wakeOnNotes: boolean, sessionId?: string, tmuxId?: string): Promise<{ wakeOnNotes: boolean }> =>
     api.post<{ wakeOnNotes: boolean }>(`/terminal/${hostId}/sessions/automation`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), wakeOnNotes }),
+  /**
+   * Put a picture on the session's host and learn its path there (docs/FILE-TRANSFERS.md, "Pictures put into a
+   * session"). The body is the bytes and nothing else: the server names the file.
+   */
+  picture: async (slot: TerminalSlot, body: Blob, { signal, onShare }: PictureSending): Promise<{ path: string }> => {
+    const session: Record<string, string> = slot.tmuxId && slot.backend !== "native" ? { backend: "tmux", tmuxId: slot.tmuxId } : { backend: "native", sessionId: slot.sessionId ?? "" };
+    const url = `/api/terminal/${encodeURIComponent(slot.hostId)}/sessions/picture?${new URLSearchParams(session)}`;
+    const { status, text } = await postBytes(url, body, (sent, total) => onShare(total > 0 ? sent / total : 1), signal);
+    const answer = jsonOf(text) as { path?: unknown; error?: { code?: unknown } } | null;
+    if (status >= 200 && status < 300 && typeof answer?.path === "string") return { path: answer.path };
+    const code = answer?.error?.code;
+    throw new ApiError(typeof code === "string" ? code : "PICTURE_NOT_TAKEN", `The picture was not taken (${status})`, status);
+  },
   releaseLease: (leaseId: string): Promise<{ released: boolean }> => api.del<{ released: boolean }>(`/terminal/leases/${leaseId}`),
   copyMode: (hostId: string, session: string, action: "enter" | "exit"): Promise<{ ok: true }> =>
     api.post<{ ok: true }>(`/terminal/${hostId}/copy-mode`, { session, action }),
@@ -363,54 +408,35 @@ export const filesApi = {
    */
   url: (hostId: string, path: string, inline = false, temp = false): string =>
     `/api/hosts/${hostId}/files/download?path=${encodeURIComponent(path)}${inline ? "&inline=1" : ""}${temp ? "&root=temp" : ""}`,
-  /**
-   * Upload one file, reporting progress.
-   *
-   * ⚠ `XMLHttpRequest`, NOT `fetch`, AND THAT IS THE WHOLE REASON IT IS HERE.
-   * `fetch` has no upload-progress event — the only way to get one is a
-   * `ReadableStream` body, which needs HTTP/2 and is refused outright by several
-   * browsers. A 200 MB upload with no progress bar reads as a hung page.
-   */
-  upload: (
+  /** Upload one file, reporting progress. */
+  upload: async (
     hostId: string,
     path: string,
     file: File,
     onProgress: (sent: number, total: number) => void,
     signal?: AbortSignal,
-  ): Promise<void> =>
-    new Promise((resolve, reject) => {
-      const request = new XMLHttpRequest();
-      request.open("POST", `/api/hosts/${hostId}/files/upload?path=${encodeURIComponent(path)}`);
-      // The API reads the socket itself for this type; anything Express parses
-      // would be buffered whole before the handler ever ran.
-      request.setRequestHeader("content-type", "application/octet-stream");
-      request.upload.addEventListener("progress", (event) => {
-        onProgress(event.loaded, event.lengthComputable ? event.total : file.size);
-      });
-      request.addEventListener("load", () => {
-        if (request.status >= 200 && request.status < 300) return resolve();
-        reject(new Error(messageOfResponse(request.responseText) ?? `Upload failed (${request.status})`));
-      });
-      request.addEventListener("error", () => reject(new Error("Upload failed")));
-      request.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
-      signal?.addEventListener("abort", () => request.abort());
-      request.send(file);
-    }),
+  ): Promise<void> => {
+    const { status, text } = await postBytes(`/api/hosts/${hostId}/files/upload?path=${encodeURIComponent(path)}`, file, onProgress, signal);
+    if (status < 200 || status >= 300) throw new Error(messageOfResponse(text) ?? `Upload failed (${status})`);
+  },
   remove: (hostId: string, path: string, recursive: boolean): Promise<{ removed: number; error: string | null }> =>
     api.del<{ removed: number; error: string | null }>(
       `/hosts/${hostId}/files?path=${encodeURIComponent(path)}${recursive ? "&recursive=1" : ""}`,
     ),
 };
 
-/** The API's error envelope, when the failure came back as one. */
-function messageOfResponse(text: string): string | null {
+function jsonOf(text: string): unknown {
   try {
-    const body: unknown = JSON.parse(text);
-    const error = (body as { error?: { message?: unknown } }).error;
-    return typeof error?.message === "string" ? error.message : null;
+    return JSON.parse(text);
   } catch {
     return null;
   }
+}
+
+/** The API's error envelope, when the failure came back as one. */
+function messageOfResponse(text: string): string | null {
+  const error = (jsonOf(text) as { error?: { message?: unknown } } | null)?.error;
+  return typeof error?.message === "string" ? error.message : null;
 }
 
 /**

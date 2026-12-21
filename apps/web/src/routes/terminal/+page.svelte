@@ -25,12 +25,13 @@
   import { getI18n } from "#lib/i18n/index.js";
   import { TerminalRelay, defaultRelayUrl, type RelayStatus } from "#lib/dashboard/terminal-relay.js";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
-  import { hostsApi } from "#lib/dashboard/api.js";
+  import { hostsApi, terminalApi } from "#lib/dashboard/api.js";
   import { FleetEvents } from "#lib/dashboard/fleet-events.js";
   import { ServerConnection, TransportLoss, isServerUnreachable } from "#lib/dashboard/server-connection.svelte.js";
   import { relayMessages } from "#lib/dashboard/wording.js";
   import { programCopy } from "#lib/dashboard/terminal-clipboard.js";
   import { gridHosts } from "#lib/dashboard/map.js";
+  import { pictureSender } from "#lib/dashboard/session-picture.js";
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
   import { provideFileLinks } from "#lib/dashboard/file-links.svelte.js";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
@@ -50,6 +51,7 @@
   } = $props();
 
   const i18n = getI18n();
+  const sendPicture = pictureSender(terminalApi.picture, () => i18n.t.dash.terminal.picture);
   const t = $derived(uiTranslate(i18n.t));
   let terminating = $state<TerminalSlot | null>(null);
   let terminateOpen = $state(false);
@@ -222,6 +224,7 @@
       onReadHistory={readTerminalHistory}
       resolveFiles={fileLinks.resolveFiles}
       onOpenFile={fileLinks.openFile}
+      onPicture={sendPicture}
       onSessionResolved={(slotId: string, sessionId: string) => {
         const next = adoptNativeSession(layout, slotId, sessionId);
         if (next === layout) return;

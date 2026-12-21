@@ -14,12 +14,12 @@ const SIZES = [[1440, 900], [390, 844], [320, 568]] as const;
 const HOST = "11111111-1111-4111-8111-111111111111";
 const position = { x: 0, y: 0 };
 const command = (id: string, over: Json = {}): Json => ({ id, type: "host.exec", config: { hostId: HOST, command: `./scripts/${id}.sh` }, position, ...over });
-const MESSAGE = { en: "The tests of the billing module still fail.\nThe branch fix/7 is checked out in ~/portal.", ko: "청구 모듈의 시험이 아직 실패합니다.\n브랜치 fix/7이 ~/portal에 있습니다." };
+const MESSAGE = "The tests of the billing module still fail.\nThe branch fix/7 is checked out in ~/portal.";
 const flowWith = (when: unknown) => ({
   schema: "pdmux.workflow/v1", name: "Fix an issue", inputs: [],
   nodes: [
     { id: "start", type: "trigger.manual", config: {}, position }, command("work"),
-    { id: "person", type: "handoff", config: { message: MESSAGE.en }, position },
+    { id: "person", type: "handoff", config: { message: MESSAGE }, position },
     { id: "after", type: "cleanup.start", config: when === undefined ? {} : { when }, position }, command("drop-test-database"), command("say-so"),
   ].map((node, index) => ({ ...node, position: { x: 0, y: index * 140 } })),
   edges: [["start", "work"], ["work", "person", "failure"], ["after", "drop-test-database"], ["drop-test-database", "say-so"]].map(([from, to, when = "success"], index) => ({ id: `e${index}`, from, to, when })),
@@ -43,13 +43,13 @@ const step = (nodeId: string, nodeType: string, over: Json = {}): Json => ({
   started: true, carriedFromRunId: null, cleanup: false, pass: 0, createdAt: at, firstStartedAt: at, startedAt: at, finishedAt: "2026-12-20T01:09:00.000Z", ...over,
 });
 async function run(page: Page, lang: "en" | "ko", cleanup: "running" | "succeeded" | "none"): Promise<void> {
-  const ended = { status: "handed-over", code: null, message: MESSAGE[lang], nodeId: "person" };
+  const ended = { status: "handed-over", code: null, message: MESSAGE, nodeId: "person" };
   const own = [step("after", "cleanup.start", { cleanup: true, output: ended }), step("drop-test-database", "host.exec", { cleanup: true, ...(cleanup === "running" ? { status: "running", branch: null, finishedAt: null } : { output: { exitCode: 0, stdout: "", stderr: "" } }) })];
   const view = {
     id: "run-1", workflowId: "w1", workflowName: "Fix an issue", version: 1, revision: 1, trigger: "manual", status: "handed-over", code: null, message: null, ownerId: "owner", ownerName: "Owner",
     createdAt: at, startedAt: at, finishedAt: "2026-12-20T01:09:00.000Z", inputs: {}, changes: [], held: false, stopped: [], typedSinceEnd: [],
     cleanup: { status: cleanup, code: null, message: null, ...(cleanup === "running" ? { deadlineAt: "2026-12-20T01:14:00.000Z" } : {}) },
-    steps: [step("start", "trigger.manual"), step("work", "host.exec", { status: "failed", branch: "failure", code: "EXIT_NONZERO", output: { exitCode: 1, stdout: "", stderr: "" } }), step("person", "handoff", { output: { message: MESSAGE[lang], from: [{ nodeId: "work", when: "failure" }] } }), ...(cleanup === "none" ? [] : own)],
+    steps: [step("start", "trigger.manual"), step("work", "host.exec", { status: "failed", branch: "failure", code: "EXIT_NONZERO", output: { exitCode: 1, stdout: "", stderr: "" } }), step("person", "handoff", { output: { message: MESSAGE, from: [{ nodeId: "work", when: "failure" }] } }), ...(cleanup === "none" ? [] : own)],
   };
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.clock.setFixedTime(new Date("2026-12-20T01:10:00.000Z"));
@@ -108,7 +108,7 @@ for (const [width, height] of SIZES) {
       test(`[TC-PDWEB-559] the page of a handed-over run shows its clean-up by itself, ${lang}`, async ({ page }) => {
         const words = WORDS[lang].runView;
         await run(page, lang, "running");
-        await expect(page.getByTestId("workflow-run-handoff-message")).toHaveText(MESSAGE[lang]);
+        await expect(page.getByTestId("workflow-run-handoff-message")).toHaveText(MESSAGE);
         await expect(page.getByTestId("workflow-run-handoff-cleanup")).toHaveText(words.handoff.cleanupRunning!);
         const own = page.getByTestId("workflow-run-cleanup");
         await expect(own).toHaveAttribute("data-outcome", "running");

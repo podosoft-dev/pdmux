@@ -59,6 +59,7 @@ export * from './workflow-exec.js';
 export * from './workflow-exec-pending.js';
 export * from './session-check.js';
 export * from './session-picture.js';
+export * from './picture-paste.js';
 export * from './workflow-concurrency.js';
 export * from './workflow-pause-on.js';
 export * from './workflow-definition.js';

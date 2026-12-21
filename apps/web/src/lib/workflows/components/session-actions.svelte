@@ -25,6 +25,8 @@
   import { gridHosts } from "#lib/dashboard/map.js";
   import { openPane } from "#lib/dashboard/mobile-view.svelte.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
+  import { terminalApi } from "#lib/dashboard/api.js";
+  import { pictureSender } from "#lib/dashboard/session-picture.js";
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
   import { terminalWindowUrl } from "#lib/dashboard/terminal-window.js";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
@@ -43,6 +45,7 @@
   const shell = useShellState();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows.session);
+  const sendPicture = pictureSender(terminalApi.picture, () => i18n.t.dash.terminal.picture);
   const t = $derived(uiTranslate(i18n.t));
   const stacked = new MediaQuery(SHELL_STACKED_QUERY);
   const target = $derived(sessionSlotTarget(session));
@@ -107,6 +110,7 @@
           adapter={shell.relay}
           {t}
           onReadHistory={readTerminalHistory}
+          onPicture={sendPicture}
           onClose={() => (viewOpen = false)}
           onDetach={(slot) => window.open(terminalWindowUrl(slot), "_blank", "noopener")}
           onFocus={(slotId: string) => (layout = focusSlot(layout, slotId))}

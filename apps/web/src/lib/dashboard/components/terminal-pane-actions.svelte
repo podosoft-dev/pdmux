@@ -25,6 +25,7 @@
   import HandIcon from "@lucide/svelte/icons/hand";
   import UnlockIcon from "@lucide/svelte/icons/lock-open";
   import FullscreenIcon from "@lucide/svelte/icons/fullscreen";
+  import ImagePlusIcon from "@lucide/svelte/icons/image-plus";
   import { toast } from "svelte-sonner";
   import { terminalApi, errorCode } from "#lib/dashboard/api.js";
   import { automationState, automationText, inputHeld, reportedSession, type InputGates } from "#lib/dashboard/session-automation.js";
@@ -315,7 +316,7 @@
         <FullscreenIcon class="size-4" />
       </Button>
     {/if}
-    {#if compact || !standalone || sizeInMenu || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
+    {#if compact || !standalone || sizeInMenu || actions.addPicture || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
@@ -360,7 +361,13 @@
             <ScrollTextIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.history}
           </DropdownMenu.Item>
         {/if}
-        {#if slim && (!standalone || actions.canScrollback)}
+        {#if actions.addPicture}
+          <!-- ⚠ STRAIGHT FROM THE PRESS: a browser opens the file picker only for something a person just did. -->
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => actions.addPicture?.()} data-pdmux-add-picture>
+            <ImagePlusIcon class="mr-2 size-4" />{i18n.t.pdmux.picture.add}
+          </DropdownMenu.Item>
+        {/if}
+        {#if (slim && (!standalone || actions.canScrollback)) || actions.addPicture}
           <DropdownMenu.Separator />
         {/if}
         {#if onRenameSession && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}

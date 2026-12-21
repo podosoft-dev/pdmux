@@ -43,7 +43,22 @@ export interface TerminalPaneActionContext {
 	 */
 	sizeInHead?: boolean;
 	takeSize?: () => void;
+	/**
+	 * Choose pictures and put them into the session. Absent where none can go in: a pane to view, a temporary
+	 * terminal, an app without `onPicture`. ⚠ Call it in the event handler itself, or the browser opens nothing.
+	 */
+	addPicture?: () => void;
 }
+
+/** How a picture's way to the host is watched and stopped. */
+export interface PictureSending {
+	signal: AbortSignal;
+	/** From 0 to 1. */
+	onShare: (share: number) => void;
+}
+
+/** Where a stored picture is on the session's host, or a sentence that says why it is not there. */
+export type PictureAnswer = { path: string } | { problem: string; again: boolean };
 
 /** Reachability as a card shows it. `unknown` is deliberately distinct from offline. */
 export type HostState = 'online' | 'offline' | 'unknown';

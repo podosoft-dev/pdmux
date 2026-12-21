@@ -103,6 +103,16 @@ export interface TerminalSurface {
 	 * wraps it as it is.
 	 */
 	paste?(text: string): void;
+	/**
+	 * Take the files of a paste that brings no text, such as a screenshot. Without a taker such a paste
+	 * goes on as it came, and the engine sends the empty text it finds in it.
+	 */
+	setPastedFiles?(take: ((files: File[]) => void) | null): void;
+	/**
+	 * Whether Ctrl+V is the browser's paste here. Off, it is the program's key as any other (`0x16`). It
+	 * changes nothing where Ctrl+V is not how a browser pastes (`ctrlVPastes`).
+	 */
+	setPasteChord?(on: boolean): void;
 	/** Releases the character being built to the listeners still attached, then takes the terminal down. */
 	dispose(): void;
 	/**
@@ -368,6 +378,11 @@ export function macPlatform(navigatorLike: { platform?: string } | undefined = g
 	return ['Macintosh', 'MacIntel', 'MacPPC', 'Mac68K'].includes(navigatorLike?.platform ?? '');
 }
 
+/** Where Ctrl+V is how a browser pastes: Windows, Linux, Android. On a Mac, an iPhone and an iPad it is Cmd+V. */
+export function ctrlVPastes(navigatorLike: { platform?: string } | undefined = globalThis.navigator): boolean {
+	return !macPlatform(navigatorLike) && !/^iP(?:hone|ad|od)/.test(navigatorLike?.platform ?? '');
+}
+
 /** The sliver of a terminal this needs, so the rule can be tested without a canvas. */
 export interface SelectionSource {
 	getSelection(): string;
@@ -441,7 +456,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-unicode11'),
 	]);
 	const core = await import('@pdmux/core');
-	const { terminalKeyAction, TERMINAL_NEWLINE, findPathCandidates } = core;
+	const { terminalKeyAction, TERMINAL_NEWLINE, findPathCandidates, isPasteChord, pasteText } = core;
 	let appearance: TerminalPreferences | undefined;
 	const term = new Terminal({
 		allowProposedApi: true,
@@ -535,8 +550,11 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 	// copy shortcuts (which quietly do nothing when the keystroke lands outside the
 	// terminal) and Shift+Enter (which the wire cannot distinguish from Enter). See
 	// @pdmux/core/terminal-keys for why, including what is deliberately NOT claimed.
+	let pasteChord = false;
 	term.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
 		if (event.type === 'keydown' && !['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) stopFling();
+		// Left to the browser, which answers with a `paste` event. ⚠ NOT CANCELLED: that would end the paste too.
+		if (pasteChord && isPasteChord(event)) return false;
 		const action = terminalKeyAction(event);
 		if (action === 'copy') {
 			const selection = term.getSelection();
@@ -1055,7 +1073,29 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		listeners.push(() => host.removeEventListener(type, handler as EventListener, options));
 	};
 
-
+	/**
+	 * A paste the browser makes itself: the shortcut, its menu, the middle button on Linux.
+	 *
+	 * ⚠ XTERM WRAPS THE CLIPBOARD'S TEXT AS IT IS. An end marker inside it (`ESC [ 201 ~`) ended the
+	 * bracketed paste early, and the program read the rest as typing and ran it. So the text is cleaned
+	 * here and handed to the engine's own paste, and xterm's handler never sees the event. That handler sits
+	 * on the field, and an ancestor's capture listener runs before it; `terminal-field-input.ts` listens on
+	 * this element too, was first, and has sent the character being built by now.
+	 *
+	 * Text wins over a picture: what an office program or a page copies is often both. A paste that brings
+	 * neither goes on as it came.
+	 */
+	let takeFiles: ((files: File[]) => void) | null = null;
+	listen('paste', (event) => {
+		const text = event.clipboardData?.getData('text/plain');
+		const files = text ? [] : [...(event.clipboardData?.files ?? [])];
+		if (!text && !(files.length && takeFiles)) return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (!text) return takeFiles?.(files);
+		const clean = pasteText(text);
+		if (clean) term.paste(clean);
+	}, { capture: true });
 
 	const release = (): void => {
 		armed = false;
@@ -1458,6 +1498,12 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		paste: (text) => {
 			fieldInput.release();
 			term.paste(text);
+		},
+		setPastedFiles: (take) => {
+			takeFiles = take;
+		},
+		setPasteChord: (on) => {
+			pasteChord = on && ctrlVPastes();
 		},
 		scrollPages: (delta) => spinWheel(delta < 0 ? -1 : 1, pageNotches()),
 		/**

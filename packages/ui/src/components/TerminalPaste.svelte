@@ -17,12 +17,15 @@
 	import { flushSync, onDestroy } from 'svelte';
 	import { type ClipboardAnswer, readClipboard } from '../adapters/clipboard-read.js';
 	import { type Translate, translator } from '../i18n.js';
+	import { sameTerminal } from '../same-terminal.js';
 
 	let {
 		session,
 		shown,
 		keys,
 		onText,
+		onPicture,
+		onChoose,
 		t,
 	}: {
 		/** What the pane is connected to now, compared by identity. Null while it is connected to nothing. */
@@ -33,6 +36,10 @@
 		keys: boolean;
 		/** Paste this into the terminal. False when it could not be sent. */
 		onText: (text: string) => boolean;
+		/** Put this picture into the terminal. Absent where the app takes none. */
+		onPicture?: (picture: Blob) => void;
+		/** Choose pictures instead: the way that works where the page may not read the clipboard. */
+		onChoose?: () => void;
 		t?: Translate;
 	} = $props();
 
@@ -76,7 +83,7 @@
 		const answer = await readClipboard();
 		if (reading !== mine) return;
 		reading = null;
-		if (mine.session !== session || !shown) say('moved');
+		if (!sameTerminal(mine.session, { session, shown })) say('moved');
 		else take(answer);
 	}
 
@@ -89,8 +96,8 @@
 				return deliver(answer.text);
 			case 'refused':
 				return say('dismissed');
-			// A terminal takes text, so a picture is only said to be none.
 			case 'picture':
+				return onPicture ? onPicture(answer.blob) : say('empty');
 			case 'nothing':
 				return say('empty');
 		}
@@ -142,7 +149,10 @@
 		// Without its data the paste goes into the field, and `input` finds it there.
 		if (!data) return;
 		event.preventDefault();
-		takeText(data.getData('text/plain'));
+		const text = data.getData('text/plain');
+		const picture = [...(data.files ?? [])].find((file) => file.type.startsWith('image/'));
+		if (!text && picture) take({ kind: 'picture', type: picture.type, blob: picture });
+		else takeText(text);
 	}
 
 	function edited(event: Event): void {
@@ -160,6 +170,11 @@
 
 	/** A press on a button of the panel must not take the keyboard away from the field first. */
 	const hold = (event: PointerEvent): void => event.preventDefault();
+
+	function choose(): void {
+		closePanel();
+		onChoose?.();
+	}
 </script>
 
 <!-- No height of its own: it stands on the key row's upper edge and lies over the terminal's last
@@ -172,7 +187,6 @@
 				<button type="button" class="pdmux-paste-close" aria-label={tr('pdmux.paste.close', 'Close')} data-pdmux-paste-close onpointerdown={hold} onclick={closePanel}><XIcon aria-hidden="true" /></button>
 			</div>
 			<p class="pdmux-paste-how" id={`${id}-how`}>{tr('pdmux.paste.how', 'This browser does not let pdmux read the clipboard. Press and hold the box and choose Paste.')}</p>
-			<!-- A row, so that another way to bring something in can stand beside the field. -->
 			<div class="pdmux-paste-row">
 				<textarea
 					bind:this={field}
@@ -188,6 +202,8 @@
 				></textarea>
 				{#if typed}
 					<button type="button" class="pdmux-btn pdmux-paste-insert" data-pdmux-paste-insert onpointerdown={hold} onclick={() => takeText(field?.value ?? '')}>{tr('pdmux.paste.insert', 'Insert')}</button>
+				{:else if onChoose}
+					<button type="button" class="pdmux-btn pdmux-paste-insert" data-pdmux-paste-picture onpointerdown={hold} onclick={choose}>{tr('pdmux.picture.add', 'Add picture')}</button>
 				{/if}
 			</div>
 		</div>

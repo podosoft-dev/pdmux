@@ -397,15 +397,16 @@ offers no "Paste", and a phone has no Ctrl+V. The Paste key calls `read()`, whic
   is taken out, the bracketed-paste markers with it, so the text cannot end the paste early or press a key.
   `TerminalSurface.paste` then sends it as the engine pastes, as one piece of input. A character that is still
   being built goes out first, and no Enter is added. Without bracketed paste a program gets the line ends as
-  Enter, as it does for a paste on a desktop.
+  Enter, as it does for a paste on a desktop. **A desktop's paste is cleaned the same way**, whether it comes from the
+  keys, the browser's menu or the middle button: `terminal-surface.ts` takes the `paste` event before the engine does.
 - It is one question to the browser and one paste per press, however often the key is pressed while the browser
   asks. `clipboard.read()` is used where it exists, because it answers for text and pictures at once (Safari
   would show its "Paste" bubble again for a second read); `readText()` is for a browser without it. Text wins
-  over a picture, and a picture alone is said to be no text.
+  over a picture, and a picture alone goes the way of `TerminalPicture`. Where the app takes none, it is said to be no text.
 - **Where the page may not read** (plain http, an older browser, a permission turned off) a panel opens above
   the row with a field in which the phone's own "Paste" works. What is pasted there goes the same way. What a
-  keyboard's own clipboard puts there arrives like typed text, so an **Insert** button shows for it. Escape
-  and the close button send nothing.
+  keyboard's own clipboard puts there arrives like typed text, so an **Insert** button shows for it. Before that the
+  same place offers **Add picture**, which needs no clipboard. Escape and the close button send nothing.
 - **A person who turned the browser's question away gets a line, not the panel.** Both end in the same
   `NotAllowedError`; what tells them apart is the time (`ASKED_MS`).
 - **The text belongs to the session the key was pressed in.** When the pane shows another session by the time
@@ -414,6 +415,36 @@ offers no "Paste", and a phone has no Ctrl+V. The Paste key calls `read()`, whic
 - The text is never logged, stored or put into an error.
 
 The panel and the line lie over the terminal's last rows and never resize it.
+
+### `TerminalPicture` (a picture into a terminal)
+
+Drawn by `TerminalPane` when the app passes `onPicture`; an app does not place it itself. A coding CLI attaches a picture
+when its path is pasted, so the app stores the picture on the session's host
+([FILE-TRANSFERS.md](FILE-TRANSFERS.md#pictures-put-into-a-session)) and the pane pastes the path.
+
+```ts
+onPicture?: (slot: TerminalSlot, picture: Blob, sending: PictureSending) => Promise<PictureAnswer>
+// PictureSending = { signal: AbortSignal; onShare(share: 0…1): void }
+// PictureAnswer  = { path: string } | { problem: string; again: boolean }
+```
+
+- **Four ways in, one `add()`:** a paste that brings a picture and no text (`TerminalSurface.setPastedFiles`), a file dropped
+  on the pane, the file picker that `TerminalPaneActionContext.addPicture` opens (for the app's menu), and the phone's Paste
+  key with its panel. A pane to view has none of them, and `addPicture` is absent there and in a temporary terminal.
+- **What goes in** is `picturePathText(path)` (`@pdmux/core`): an absolute path without control characters, escaped with
+  backslashes. Each picture is a paste of its own, with no space around it and no Enter. The next one starts when the one before is in.
+- **Ctrl+V is a paste only over a coding CLI** (`runsAiProgram`: `claude`, `codex`, `opencode` and `gemini` in front of the
+  session), for text too. In a shell, in an editor and in a program nobody named it stays that program's key, and
+  Ctrl+Shift+V pastes text. ⚠ That key never brings a picture: it is "paste without formatting", and Chromium then hands
+  the page nothing but text. The browser's menu, the pane's menu and a drop do. On a Mac, an iPhone and an iPad nothing
+  changes: they paste with Cmd+V (`ctrlVPastes`).
+- **Over `ssh`, `mosh`, `docker`, `podman`, `kubectl`, `sudo` and `su`** (`showsElsewhere`) the line asks first, because
+  what runs there may not see this host's files.
+- **The line is a row between the terminal and the key row**, so it covers neither. The pane keeps its grid while the line
+  shows, as it does for an open keyboard, and the session is not resized.
+- **The picture belongs to the session it was put into**, by the check the Paste key uses (`sameTerminal`). When the pane
+  shows another session by then, left the screen, or takes no input, nothing is pasted and the line offers **Copy path**.
+- The picture is held until it is in or given up. Neither it nor its name is logged, stored or put into an error.
 
 ### Reaching earlier output — the gesture and the sheet
 

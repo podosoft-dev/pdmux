@@ -85,6 +85,7 @@
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import ApprovalInbox from "#lib/workflows/components/approval-inbox.svelte";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
+  import { pictureSender } from "#lib/dashboard/session-picture.js";
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
   import { useFileLinks } from "#lib/dashboard/file-links.svelte.js";
   import type { PageData } from "./$types";
@@ -352,6 +353,8 @@
       toast.error(fmt(i18n.t.pdmux.pane.scrollbackFailed, { reason }));
     }
   }
+
+  const sendPicture = pictureSender(terminalApi.picture, () => i18n.t.dash.terminal.picture);
 
   async function readHistory(
     slot: TerminalSlot,
@@ -632,6 +635,7 @@
     onReadHistory={readHistory}
     resolveFiles={fileLinks?.resolveFiles}
     onOpenFile={fileLinks?.openFile}
+    onPicture={sendPicture}
     {diagnostics}
     transport={shell.relayStatus}
     transportFor={(hostId: string) => shell.hostTransports[hostId] ?? "idle"}
