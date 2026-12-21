@@ -27,7 +27,8 @@ export const FULL: Record<string, Record<string, unknown>> = {
   "trigger.schedule": { cron: "0 9 * * 1-5", timezone: "UTC" },
   "trigger.event": { event: "host.offline" },
   "cleanup.start": { when: "always", timeoutSec: 600 },
-  "session.pick": { want: "idle", program: "claude", order: "leastRecent", keepFree: 1 },
+  "session.pick": { want: "idle", program: "claude", order: "leastRecent", keepFree: 1, prefer: "build-agent-07.example.test" },
+  "session.look": { pick: "pick", closePct: 5 },
   "agent.start": { program: "claude", cwd: "~/app" },
   "agent.prompt": { text: "Read the plan" },
   "agent.answer": { choice: 1 },
@@ -66,10 +67,15 @@ export async function openNode(page: Page, shape: string, { look = "lang=en", co
     nodes: trigger ? [node] : [{ id: "start", type: "trigger.manual", config: {}, position }, { id: "pick", type: "session.pick", config: { want: "idle" }, position }, { id: "ask", type: "agent.prompt", config: { text: "Read it" }, position }, node],
     edges: trigger ? [] : [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "ask", when: "success" }, { id: "e3", from: "ask", to: "node", when: "success" }],
   };
+  return openIn(page, definition, "node", look);
+}
+
+/** The panel of one node of a workflow the test hands over. */
+export async function openIn(page: Page, definition: unknown, nodeId: string, look = "lang=en"): Promise<Locator> {
   await page.unrouteAll();
   await page.route("**/api/**", (route) => {
     if (new URL(route.request().url()).pathname === "/api/test/node-hints")
-      return route.fulfill({ json: { definition, nodeId: "node", programs: [program], connections: [connection("github", "github"), connection("deploy", "http")], hosts: [{ id: HOST, label: "build-agent-07.example.test", tags: [], os: "linux" }], enabledAt: "2026-12-15T03:00:00Z" } });
+      return route.fulfill({ json: { definition, nodeId, programs: [program], connections: [connection("github", "github"), connection("deploy", "http")], hosts: [{ id: HOST, label: "build-agent-07.example.test", tags: [], os: "linux" }], enabledAt: "2026-12-15T03:00:00Z" } });
     return route.fulfill({ json: { members: [{ userId: "u1", user: { name: "Robin Example" } }, { userId: "u2", user: { name: "Sam Example" } }] } });
   });
   // Loading the page takes far longer than drawing a panel: a test that looks at every node type loads it once.

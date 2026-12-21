@@ -861,6 +861,7 @@
 {#snippet detail(step: WorkflowStepView)}
   <RunStepDetail
     {run}
+    around={{ definition, steps: run.steps }}
     {step}
     node={defOf(step.nodeId)}
     session={sessionOf(step.nodeId)}

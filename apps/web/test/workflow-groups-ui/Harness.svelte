@@ -5,6 +5,7 @@
   import { provideWorkflowApprovals, WorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
   import ApprovalInbox from "../../src/lib/workflows/components/approval-inbox.svelte";
   import TemplateGallery from "../../src/lib/workflows/components/template-gallery.svelte";
+  import type { ScopedHost } from "../../src/lib/workflows/node-form";
   import { waitingRows } from "./inbox.fixture";
   import ConcurrencySettings from "../../src/lib/workflows/components/concurrency-settings.svelte";
   import NodePanel from "../../src/lib/workflows/components/node-panel.svelte";
@@ -69,6 +70,7 @@
     provideHostRows(() => rows);
   }
   let galleryOpen = $state(true);
+  const galleryHosts: ScopedHost[] = JSON.parse(query.get("hosts") ?? "[]");
   let dialogOpen = $state(false);
   /** Started by a webhook and saving an issue's files: every setting and both dry-run switches are there. */
   const hooked = parseWorkflow({
@@ -103,7 +105,7 @@
 {:else if query.get("part") === "list-column"}
   <main class="bg-background text-foreground flex h-dvh min-w-0" data-testid="part"><ListColumn current="w2" /></main>
 {:else if query.get("part") === "gallery"}
-  <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><TemplateGallery bind:open={galleryOpen} /></main>
+  <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><TemplateGallery bind:open={galleryOpen} hosts={galleryHosts} /></main>
 {:else if query.get("part") === "inbox"}
   <!-- At the end of its row, as in the terminals toolbar and in the head of the phone's home. -->
   <main class="bg-background text-foreground flex h-dvh min-w-0 items-start justify-end p-2" data-testid="part"><ApprovalInbox /></main>

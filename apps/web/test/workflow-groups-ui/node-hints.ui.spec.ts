@@ -13,7 +13,8 @@ const HINTS: Record<string, readonly (readonly [string, ...string[]])[]> = {
   "trigger.webhook": [about("trigger.webhook")],
   "trigger.event": [about("trigger.event")],
   "cleanup.start": [about("cleanup.start")],
-  "session.pick": [about("session.pick"), ["typeFields/session.pick/order", "typeFieldHints/session.pick/order"], ["fields/keepFree", "fieldHints/keepFree"]],
+  "session.pick": [["fields/prefer", "typeFieldHints/session.pick/prefer", "sheet/templateHint"], ["typeFields/session.pick/order", "typeFieldHints/session.pick/order"], ["fields/keepFree", "fieldHints/keepFree"]],
+  "session.look": [about("session.look"), ["fields/pick", "typeFieldHints/session.look/pick"], ["fields/closePct", "typeFieldHints/session.look/closePct"]],
   "agent.start": [about("agent.start"), ["fields/permissionMode", "typeFieldHints/agent.start/permissionMode"], VARIABLES],
   "agent.prompt": [VARIABLES],
   "agent.answer": [about("agent.answer"), VARIABLES],
@@ -41,7 +42,8 @@ const HINTS: Record<string, readonly (readonly [string, ...string[]])[]> = {
 };
 /** What a person goes wrong or gets stuck without stands on the page, where nobody has to ask for it. */
 const ON_THE_PAGE: Record<string, readonly string[]> = {
-  "session.pick": ["nodeRules/session.pick"],
+  "session.pick": ["nodeRules/session.pick", "typeFieldRules/session.pick/prefer"],
+  "session.look": ["typeFieldRules/session.look/closePct"],
   "agent.wait": ["fieldRules/waitBackground", "sheet/questionsPersonMinutesEmpty", "sheet/questionsAiCost"],
   "agent.stop": ["typeFieldRules/agent.stop/interrupt"],
   "agent.task": ["fieldRules/waitBackground", "sheet/questionsAiCost", "typeFieldRules/agent.task/result", "typeFieldRules/agent.task/folder", "typeFieldRules/agent.task/nudges"],

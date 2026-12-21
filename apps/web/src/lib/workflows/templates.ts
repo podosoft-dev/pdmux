@@ -11,7 +11,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { autoLayout } from "./graph";
 import { storedScheduleConfig } from "./time";
 
-export const WORKFLOW_TEMPLATE_IDS = ["blank", "issueEndToEnd", "githubIssues", "jiraIssues", "issueToSession", "alertInvestigation", "scheduledCheck", "approveThenCommand"] as const;
+export const WORKFLOW_TEMPLATE_IDS = ["blank", "issueEndToEnd", "githubIssues", "jiraIssues", "issueToSession", "alertInvestigation", "chooseHost", "scheduledCheck", "approveThenCommand"] as const;
 export type WorkflowTemplateId = (typeof WORKFLOW_TEMPLATE_IDS)[number];
 
 type Copy = Messages["workflows"]["templates"];
@@ -566,12 +566,87 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
   return build(words.name, nodes, edges, { description: alone ? words.aboutAlone : words.about, defaults });
 }
 
+/** Who decides which host to take where a look at them does not settle it: a script that scores them, or an AI. */
+export const HOST_DECIDERS = ["script", "ai"] as const;
+export type HostDecider = (typeof HOST_DECIDERS)[number];
+
+/** What `chooseHost` asks before it is made. Both steps run on a host of their own: no session is held yet, and the save wants one named. */
+export interface HostChoiceAnswers {
+  decides: HostDecider;
+  hostId: string;
+}
+
+/** The answers where nobody was asked. The host stands for one to be chosen: the gallery never makes a workflow from it. */
+export const EXAMPLE_HOST_CHOICE: HostChoiceAnswers = { decides: "script", hostId: "00000000-0000-4000-8000-000000000000" };
+
+/**
+ * Prints the id of the host with the best score, from the hosts of a look in its first argument. Nothing but the shell: no
+ * JSON reader is on every host. A field is found by its name between plain quotes, and JSON writes each quote inside a text with
+ * a backslash before it, so no name, tag or account can pass for a field. They are compared and cut, never run. What a host did
+ * not report counts as half.
+ */
+const HOST_SCORE = `number() {
+  case $1 in *"\\"$2\\":"*) ;; *) echo "$3"; return ;; esac
+  found=\${1#*"\\"$2\\":"}
+  found=\${found%%[!0-9]*}
+  echo "\${found:-$3}"
+}
+rest=$1 best= top=0
+while case $rest in *'"hostId":"'*) true ;; *) false ;; esac; do
+  rest=\${rest#*'"hostId":"'}
+  host=\${rest%%'"hostId":"'*}
+  score=$(( $(number "$host" remainingPct 50) * 2 - $(number "$host" memPct 50) ))
+  case $host in *'"blocked":"'*) score=$((score - 1000)) ;; esac
+  if [ -z "$best" ] || [ "$score" -gt "$top" ]; then best=\${host%%'"'*} top=$score; fi
+done
+printf '%s\\n' "$best"
+[ -n "$best" ]`;
+
+/**
+ * A look at the hosts, and a script or an AI only where that leaves it open. Whatever it answers is a wish the pick tries first;
+ * its failure carries on to the pick, as does a host that went away while the script ran (`retryLost`), so no run ends here. One
+ * line each way is all it draws: two lines between the same two cards would lie on each other's names.
+ */
+function chooseHost(words: Copy["chooseHost"], { decides, hostId }: HostChoiceAnswers): WorkflowDefinition {
+  const script = decides === "script";
+  const decide = script
+    ? node("decide", "host.exec", { hostId, command: "sh", args: ["-c", `# ${words.scriptNote}\n${HOST_SCORE}`, "score", "{{ nodes.look.output.hosts }}"], readOnly: true, retryLost: true, execTimeoutMs: 10_000 }, { name: words.scriptName, onError: "continue" })
+    : node("decide", "agent.judge", { hostId, prompt: words.judgePrompt, choicesFrom: "look" }, { name: words.judgeName, onError: "continue" });
+  const nodes = [
+    node("start", "trigger.manual"),
+    node("look", "session.look", { pick: "pick" }),
+    decide,
+    node("pick", "session.pick", { want: "shell", program: "claude", order: "mostRemaining", prefer: script ? "{{ nodes.decide.output.stdout }}" : "{{ nodes.decide.output.hostId }}" }),
+    node("launch", "agent.start", { program: "claude", permissionMode: "default" }),
+    node("ask", "agent.prompt", { text: "{{ inputs.task }}" }),
+    node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
+    node("tell", "notify", { title: words.notifyTitle, level: "info" }),
+    node("release", "lease.release"),
+    node("person", "handoff", { message: words.handedOver }),
+  ];
+  const edges: WorkflowDefinition["edges"] = [
+    { id: "e1", from: "start", to: "look", when: "success" },
+    { id: "e2", from: "look", to: "decide", when: "unclear", main: true },
+    // Both other outcomes, clear and no host at all, go straight to the pick, which waits for a session by itself.
+    { id: "e3", from: "look", to: "pick", when: "success" },
+    // ⚠ `success` FOR THE AI AS WELL, NOT `decided`: a failure that carries on follows the `success` line and no other.
+    ...chain(["decide", "pick", "launch", "ask", "wait"]).map((edge, index) => ({ ...edge, id: `e${index + 4}` })),
+    { id: "e8", from: "wait", to: "tell", when: "idle" },
+    { id: "e9", from: "tell", to: "release", when: "success" },
+  ];
+  // A turn that did not end idle did not finish the task: a person takes the session.
+  return build(words.name, nodes, edges, {
+    inputs: [{ key: "task", label: words.taskLabel, type: "text", required: true }],
+    defaults: { kinds: { "agent.wait": { waiting: "person", interrupted: "person", intervened: "person" } } },
+  });
+}
+
 /**
  * The definition a template starts from, worded in the reader's language and made from the
  * answers to its questions (`TEMPLATE_QUESTIONS`). Without answers an issue template names
  * the shapes the editor shows to be replaced, and no label.
  */
-export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "en", answers?: TemplateAnswers): WorkflowDefinition {
+export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "en", answers?: TemplateAnswers, hostChoice: HostChoiceAnswers = EXAMPLE_HOST_CHOICE): WorkflowDefinition {
   const given = (questions: TemplateQuestions): TemplateAnswers => trimmed(answers ?? exampleAnswers(questions));
   switch (id) {
     case "blank":
@@ -621,6 +696,8 @@ export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "e
       // A turn that did not end idle did not finish the look: a person takes the session.
       return build(copy.alertInvestigation.name, nodes, edges, { defaults: { kinds: { "agent.wait": { waiting: "person", interrupted: "person", intervened: "person" } } } });
     }
+    case "chooseHost":
+      return chooseHost(copy.chooseHost, hostChoice);
     case "scheduledCheck": {
       const nodes = [
         node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "weekdays", hour: 9, minute: 0 })),

@@ -113,13 +113,17 @@ describe("[TC-PDFLOW-338] a graph whose labels were already clear is not moved",
     ],
   };
 
+  // ⚠ ONE LINE OF ONE TEMPLATE HAS A PLACE OF ITS OWN: a card's straight branch and its way past the next card, the shape of
+  // [TC-PDFLOW-336]. Its "+" moves along its own line and is clear there; every other line keeps the rules' place.
+  const OWN_PLACE: Partial<Record<string, string[]>> = { chooseHost: ["e3"] };
+
   it("no template needs a label moved, in either language or with either pointer", () => {
     for (const id of WORKFLOW_TEMPLATE_IDS) {
       const definition = autoLayout(workflowTemplate(id, english.workflows.templates));
       const known = NOT_CLEAR[id];
       expect(labelProblems(definition), id).toEqual(known ?? []);
       if (known) continue;
-      for (const route of routeEdges(definition).values()) if (route.kind !== "straight") expect(route.label, `${id} keeps the rules' own place`).toBeUndefined();
+      for (const [edge, route] of routeEdges(definition)) if (route.kind !== "straight" && !OWN_PLACE[id]?.includes(edge)) expect(route.label, `${id} keeps the rules' own place`).toBeUndefined();
     }
   });
 });

@@ -25,7 +25,9 @@
   import { failureWords } from "../error-words";
   import type { WorkflowRunDetail, WorkflowRunView, WorkflowStepView } from "../types";
   import { workflowError } from "../wording";
+  import { judgeHostView } from "../judge-host";
   import JudgeAttempts from "./judge-attempts.svelte";
+  import JudgeHost from "./judge-host.svelte";
   import RunStatus from "./run-status.svelte";
 
   let {
@@ -72,6 +74,7 @@
   const failed = $derived(made?.status === "failed" ? failureWords(step ?? made, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes) : null);
   const took = $derived(step ? stepElapsedMs(step, now, made?.finishedAt ?? null) : null);
   const cost = $derived(judgeCostText(typeof step?.output?.costUsd === "number" ? step.output.costUsd : null, i18n.locale));
+  const judged = $derived(step?.status === "succeeded" ? judgeHostView(step, i18n.t) : null);
   const choice = $derived.by(() => {
     const id = step?.status === "succeeded" && typeof step.output?.choice === "string" ? step.output.choice : null;
     if (id === null) return null;
@@ -243,6 +246,7 @@
           <!-- A model wrote it, after reading what may be an issue's text: text, never markup. Of several answers each has its reason below. -->
           {#if typeof step?.output?.reason === "string" && step.output.reason && !Array.isArray(step.output.votes)}<p class="whitespace-pre-wrap wrap-anywhere select-text" dir="auto" data-testid="workflow-node-run-reason">{step.output.reason}</p>{/if}
         {/if}
+        {#if judged}<JudgeHost view={judged} />{/if}
         {#if failed}<p class="text-status-danger wrap-anywhere" data-testid="workflow-node-run-failed">{failed.text}{#if failed.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failed.detail}</span>{/if}</p>{/if}
         {#if step}<JudgeAttempts {step} config={node.config} />{/if}
       </div>

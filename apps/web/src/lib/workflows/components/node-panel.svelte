@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -33,7 +33,8 @@
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import type { WorkflowEditor } from "../editor-state.svelte";
   import { inheritedByNode } from "../defaults";
-  import { changeTrigger, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
+  import { changeTrigger, defaultConfig, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
+  import { askAboutAnswers, askAboutHosts, choosesHost, hangingLines, hostSources, lookChoices, looksWithoutProgram, pickChoices, withHostSource, type StepChoice, type StepRefusal } from "../host-choice-form";
   import { nodeIcon } from "../node-icons";
   import {
     answerKeyNames,
@@ -63,6 +64,7 @@
     nodeFields,
     nodeTitle,
     hostCannot,
+    newNodeWords,
     permissionChoices,
     programIdOf,
     permissionHint,
@@ -91,6 +93,8 @@
   import NodeRun from "./node-run.svelte";
   import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
+  import StepSelect from "./step-select.svelte";
+  import UnclearWhenField from "./unclear-when-field.svelte";
   import ApproversField from "./approvers-field.svelte";
   import { factEditRows, withFactAdded } from "../approval-facts";
   import type { OpenWorkflow } from "../node-run-view";
@@ -173,7 +177,7 @@
    */
   const variablesAt = $derived(fields.find((spec) => spec.field.kind === "template" || spec.field.kind === "templates")?.name);
   /** Types whose name and fields already say what their description would: nothing to explain beside the title. */
-  const NAMED_ENOUGH = new Set(["trigger.manual", "trigger.schedule", "agent.prompt", "session.screen", "lease.release", "host.exec", "approval", "condition", "delay"]);
+  const NAMED_ENOUGH = new Set(["trigger.manual", "trigger.schedule", "session.pick", "agent.prompt", "session.screen", "lease.release", "host.exec", "approval", "condition", "delay"]);
   const about = $derived(node && !NAMED_ENOUGH.has(node.type) ? ((copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? "") : "");
   /** What somebody must know before the step is used, such as that it costs something: in the open, above its fields. */
   const nodeRule = $derived(node ? (copy.nodeRules as Record<string, string | undefined>)[node.type] : undefined);
@@ -240,7 +244,7 @@
   }
 
   /** Widgets of several controls: their label names the group, and the description is the group's. */
-  const GROUPS: ReadonlySet<string> = new Set(["hosts", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save"]);
+  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save"]);
 
   function update(next: WorkflowNode): void {
     if (!node || !editable) return;
@@ -446,6 +450,40 @@
     setField("choices", [...rows, { id: `answer${n}`, label: fmt(copy.sheet.choiceDefault, { n }), description: "" }]);
   }
 
+  /** The steps one of the settings may name, as a list shows them: two of one name say their ids too. */
+  function stepOptions(choices: readonly StepChoice[], refusals: Readonly<Partial<Record<StepRefusal, string>>>) {
+    const names = choices.map((choice) => titleOf(choice.id));
+    return choices.map((choice, at) => {
+      const name = names[at] ?? choice.id;
+      return { id: choice.id, name: names.filter((one) => one === name).length > 1 ? `${name} (${choice.id})` : name, refused: choice.refusal === null ? null : (refusals[choice.refusal] ?? "") };
+    });
+  }
+
+  /** Where a judge's answers come from: a look's hosts, or the ones written here (null), with the lines that hang on them. */
+  function setAnswersFrom(current: WorkflowNode, look: string | null): void {
+    if (!editable) return;
+    // A step of a run under way is sent by itself: its lines cannot be changed from here.
+    const lines = apply === undefined;
+    const aside = editor.answersAside.get(current.id) ?? null;
+    if (look === null) {
+      editor.apply(askAboutAnswers(editor.draft, current.id, aside, defaultConfig(current.type, newNodeWords(copy)), lines));
+      editor.answersAside.delete(current.id);
+      return;
+    }
+    if (choosesHost(current.config)) return setField("choicesFrom", look);
+    const changed = askAboutHosts(editor.draft, current.id, look, lines);
+    if (!changed) return;
+    editor.answersAside.set(current.id, changed.aside);
+    editor.apply(changed.definition);
+  }
+
+  /** What is wrong with the step itself. A line on a branch it no longer has is named: the graph may show several. */
+  const hanging = $derived(node ? hangingLines(editor.draft, node, editor.answersAside.get(node.id) ?? null, i18n.locale) : []);
+  function problemText(issue: WorkflowIssue): string {
+    const line = issue.code === "EDGE_BAD_CONDITION" ? hanging.find((one) => one.id === issue.edgeId) : undefined;
+    return line ? fmt(copy.sheet.lineHangs, { when: line.when, step: titleOf(line.to) }) : issueText(issue, copy);
+  }
+
   function removeChoice(index: number): void {
     if (!node) return;
     setField("choices", judgeChoicesOf(node.config.choices).filter((_, at) => at !== index));
@@ -542,6 +580,14 @@
     <Input class="tap-target" {id} aria-describedby={described} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
   {:else if spec.widget === "textarea"}
     <Textarea {id} aria-describedby={described} rows={6} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
+    {#if current.type === "session.pick" && spec.name === "prefer" && editable}
+      <!-- What steps before this one say about a host, written for the person: the ids in it are nobody's to remember. -->
+      {#each hostSources(editor.draft, current.id).filter((source) => !text(value).includes(source.value)) as source (source.id)}
+        <Button variant="outline" size="sm" class="tap-target h-auto w-fit max-w-full justify-start text-left whitespace-normal" onclick={() => setField(spec.name, withHostSource(value, source))} data-testid="workflow-prefer-source" data-step={source.id}>
+          <PlusIcon class="size-4" aria-hidden="true" /><span class="min-w-0 wrap-anywhere">{fmt(source.kind === "chosen" ? copy.sheet.preferChosen : copy.sheet.preferPrinted, { step: titleOf(source.id) })}</span>
+        </Button>
+      {/each}
+    {/if}
   {:else if spec.widget === "number"}
     <Input class="tap-target" {id} aria-describedby={described} type="number" inputmode="numeric" value={typeof value === "number" ? String(value) : ""} disabled={!editable} oninput={(event) => setField(spec.name, numberOf(event.currentTarget.value))} data-testid="workflow-field-input" />
   {:else if spec.widget === "choices"}
@@ -587,6 +633,16 @@
         {#if text(value) && !steps.includes(text(value))}<Select.Item value={text(value)}>{text(value)}</Select.Item>{/if}
       </Select.Content>
     </Select.Root>
+  {:else if spec.widget === "pick"}
+    {@const options = stepOptions(pickChoices(editor.draft, current.id), copy.sheet.pickRefused)}
+    <StepSelect {id} describedBy={described} value={text(value)} shown={options.find((option) => option.id === text(value))?.name ?? (text(value) || copy.sheet.pickChoose)} {options}
+      none={{ name: copy.sheet.pickNone, refused: copy.sheet.pickNoneWhy }} {editable} onChange={(next) => setField(spec.name, next ?? undefined)} />
+  {:else if spec.widget === "unclearWhen"}
+    <UnclearWhenField config={current.config} noProgram={looksWithoutProgram(editor.draft, current.config)} {editable} onChange={(next) => setField(spec.name, next)} />
+  {:else if spec.widget === "answersFrom"}
+    {@const options = stepOptions(lookChoices(editor.draft, current.id), copy.sheet.lookRefused).map((option) => ({ ...option, name: fmt(copy.sheet.answersLook, { step: option.name }) }))}
+    <StepSelect {id} describedBy={described} value={text(value)} shown={options.find((option) => option.id === text(value))?.name ?? (text(value) || copy.sheet.answersHere)} {options}
+      lead={copy.sheet.answersHere} none={{ name: copy.sheet.lookNone, refused: copy.sheet.lookNoneWhy }} {editable} onChange={(next) => setAnswersFrom(current, next)} testid="workflow-answers-from" />
   {:else if spec.widget === "checkRules"}
     <CheckRulesField {id} {value} issues={problems} {editable} onChange={(rules) => setField(spec.name, rules)} />
   {:else if spec.widget === "execOutcomes"}
@@ -1033,7 +1089,7 @@
         {#if notice}<p class="text-muted-foreground text-xs" data-testid="workflow-node-panel-notice">{notice}</p>{/if}
         {#if nodeProblems.length > 0}
           <ul class="border-status-danger/40 bg-status-danger/5 text-status-danger grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-panel-problems">
-            {#each nodeProblems as issue, index (index)}<li>{issueText(issue, copy)}</li>{/each}
+            {#each nodeProblems as issue, index (index)}<li class="wrap-anywhere">{problemText(issue)}</li>{/each}
           </ul>
         {/if}
         {#if isTriggerType(node.type)}

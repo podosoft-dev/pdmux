@@ -191,6 +191,16 @@ for (const size of SIZES) {
   }
 }
 
+test("[TC-PDWEB-548] on a touch screen the program of a pick is as high to press as the choices beside it", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const panel = await openNode(page, "session.pick", { config: { want: "shell", program: "claude", order: "mostRemaining" } });
+  const heights = await panel.locator("[data-testid='workflow-field-program'], [data-testid='workflow-field-select']").evaluateAll((all) => all.map((one) => [one.dataset.testid, one.getBoundingClientRect().height]));
+  expect(heights.map(([name]) => name)).toContain("workflow-field-program");
+  expect(heights.filter(([, height]) => (height as number) < 44)).toEqual([]);
+  await context.close();
+});
+
 if (process.env.SHOTS) {
   for (const size of [SIZES[0], SIZES[2]]) {
     for (const look of ["lang=en", "lang=ko", "lang=en&dark", "lang=ko&dark"]) {

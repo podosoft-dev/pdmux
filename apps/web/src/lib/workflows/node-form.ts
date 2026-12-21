@@ -9,6 +9,7 @@
  * node can work on).
  */
 import { isOutcomeListIssue } from "./exec-outcomes";
+import { choosesHost, unclearCounted } from "./host-choice-form";
 import { asksSeveral, choicesForOneAnswer } from "./judge-votes";
 import {
   AI_PROGRAM_IDS,
@@ -55,11 +56,11 @@ import {
 import { DISPATCH_KEYS } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
-import { issueField } from "./graph";
+import { issueField, type NodeWords } from "./graph";
 import { assigneeSummary } from "./queue-text";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions";
 
 export interface FieldSpec {
   name: string;
@@ -92,6 +93,10 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "keys" && type === "agent.answer") return "keys";
   // One of the node's own choices, chosen and never typed.
   if (name === "undecided" && type === "agent.judge") return "judgeUndecided";
+  // Whether a judge answers with answers of its own or with one of a look's hosts, and which session pick a look is about.
+  if (name === "choicesFrom" && type === "agent.judge") return "answersFrom";
+  if (name === "pick" && type === "session.look") return "pick";
+  if (name === "unclearWhen" && type === "session.look") return "unclearWhen";
   // The step a check counts from is one of the steps before it, chosen, never typed.
   if (name === "since" && type === "session.check") return "since";
   switch (field.kind) {
@@ -159,7 +164,11 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
     if (name === "field") return format !== "json";
     return format === null && (TASK_RESULT_FIELDS as readonly string[]).includes(name);
   }
-  if (type === "agent.judge" && name === "undecided") return !asksSeveral(config);
+  // A judge that chooses among a look's hosts is asked once and has no answers of its own.
+  if (type === "agent.judge" && (name === "choices" || name === "votes")) return choosesHost(config);
+  if (type === "agent.judge" && name === "undecided") return choosesHost(config) || !asksSeveral(config);
+  // How near counts as close says nothing where close does not count.
+  if (type === "session.look" && name === "closePct") return !unclearCounted(config).includes("close");
   // `skip` chooses an issue to take, and a find that only looks takes none; "lately" is asked only of such a look.
   if (type === "issue.find" && name === "skip") return findOnlyLooks(config);
   if (type === "issue.find" && name === "recentMinutes") return !findOnlyLooks(config);
@@ -167,6 +176,23 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
   if (type === "issue.get" && (name === "session" || name === "hostId") && config.save === undefined) return true;
   if (type === "issue.get" && name === "session" && config.hostId !== undefined) return true;
   return type === "trigger.event" && name === "program" && !eventNamesProgram(config.event);
+}
+
+/** Fields drawn before another one of the spec's: a choice that says what the fields after it are about. */
+const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" } };
+
+function inOrder(type: string, names: readonly string[]): string[] {
+  const order = [...names];
+  for (const [name, before] of Object.entries(LEADS[type] ?? {})) {
+    order.splice(order.indexOf(name), 1);
+    order.splice(order.indexOf(before), 0, name);
+  }
+  return order;
+}
+
+/** Whether a field that means nothing here is written all the same, by an import, and refused for it: hidden, it would leave nothing to take out. */
+function strayAnswer(type: string, name: string, config: Record<string, unknown>): boolean {
+  return type === "agent.judge" && choosesHost(config) && (name === "choices" || name === "votes" || name === "undecided") && config[name] !== undefined;
 }
 
 /** Whether a connection of this kind has no such thing as the field asks for: Jira does not say who is a member of an organization, and the run is refused. */
@@ -208,9 +234,12 @@ export function nodeFields(type: string, config: Record<string, unknown> = {}, c
   const spec = WORKFLOW_NODE_TYPES[type];
   if (!spec) return [];
   const derived = DERIVED_FIELDS[type] ?? [];
-  return Object.entries(spec.fields)
-    .filter(([name]) => !derived.includes(name) && !inapplicable(type, name, config) && (!unknownTo(connection, type, name) || config[name] === true))
-    .map(([name, field]) => ({ name, field, widget: widgetOf(type, name, field) }));
+  return inOrder(type, Object.keys(spec.fields))
+    .filter((name) => !derived.includes(name) && (!inapplicable(type, name, config) || strayAnswer(type, name, config)) && (!unknownTo(connection, type, name) || config[name] === true))
+    .flatMap((name) => {
+      const field = spec.fields[name];
+      return field ? [{ name, field, widget: widgetOf(type, name, field) }] : [];
+    });
 }
 
 /**
@@ -219,7 +248,8 @@ export function nodeFields(type: string, config: Record<string, unknown> = {}, c
  * `connection`: when the change names another connection, that one's kind, which may not know a field either.
  */
 export function configWith(type: string, config: Record<string, unknown>, name: string, value: unknown, connection?: HttpConnectionKind): Record<string, unknown> {
-  let next = withField(config, name, value);
+  // ⚠ The one list whose empty form says something: no reason counts. Left out, every one does.
+  let next = type === "session.look" && name === "unclearWhen" && value !== undefined ? { ...config, unclearWhen: value } : withField(config, name, value);
   for (const other of Object.keys(next)) {
     if (other !== name && (inapplicable(type, other, next) || (name === "connection" && unknownTo(connection, type, other)))) next = withField(next, other, undefined);
   }
@@ -635,6 +665,11 @@ export function fieldLabel(type: string, name: string, copy: Copy): string {
   return own ?? (copy.fields as Record<string, string>)[name] ?? name;
 }
 
+/** A new approval's answers, a judge's and a task's reminder, in the language the person is editing in. */
+export function newNodeWords({ sheet }: Pick<Copy, "sheet">): NodeWords {
+  return { approve: sheet.defaultApprove, reject: sheet.defaultReject, yes: sheet.defaultJudgeYes, no: sheet.defaultJudgeNo, taskNudge: sheet.defaultTaskNudge };
+}
+
 /** A node's title on the graph and in the sheet: its own name, or its type's label. */
 export function nodeTitle(node: Pick<WorkflowNode, "type" | "name">, copy: Copy): string {
   if (node.name) return node.name;
@@ -648,6 +683,11 @@ export function typeLabel(type: string, copy: Copy): string {
 
 export function conditionLabel(when: string, copy: Copy): string {
   return (copy.conditions as Record<string, string>)[when] ?? when;
+}
+
+/** The word a step of this type has for one of its branches, where the shared one is another step's: `clear` of a look is not `clear` of a claim. */
+function ownConditionLabel(type: string, when: string, copy: Copy): string | null {
+  return (copy.typeConditions as Record<string, Record<string, string> | undefined>)[type]?.[when] ?? null;
 }
 
 /** A step an edge leaves; a repeat group's `id` finds the steps inside it. */
@@ -714,7 +754,10 @@ export function edgeConditionLabel(source: EdgeSource | undefined, when: string,
     const choice = (source.config.choices as unknown[]).find((candidate) => typeof candidate === "object" && candidate !== null && (candidate as { id?: unknown }).id === when);
     if (choice) return approvalOptionLabel(choice, locale).trim() || when;
   }
-  return conditionLabel(when, copy);
+  if (!source) return conditionLabel(when, copy);
+  // A repeat group passes on what a step inside ends with: the first one that does names it.
+  const passed = source.type === REPEAT_TYPE && graph && !edgeConditions(source).includes(when) ? graph.nodes.find((inner) => inner.group === source.id && edgeConditions(inner).includes(when)) : undefined;
+  return ownConditionLabel((passed ?? source).type, when, copy) ?? conditionLabel(when, copy);
 }
 
 /** A one-line summary of what a node will do, for its card, in `locale`'s words and the browser's time zone. */
@@ -728,6 +771,8 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       const want = (copy.values.want as Record<string, string>)[text(config.want)] ?? "";
       return [want, text(config.program)].filter(Boolean).join(" · ");
     }
+    case "session.look":
+      return text(config.pick);
     case "agent.start":
       return [text(config.program), text(config.model), text(config.effort)].filter(Boolean).join(" · ");
     case "agent.prompt":

@@ -8,6 +8,7 @@
 import { agentStartIssues, parseWorkflow, type ProgramCaps, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import type { HttpConnectionRow } from "./connections";
 import { indexIssues, type IssueIndex, withAutoLayout } from "./graph";
+import type { AnswersAside } from "./host-choice-form";
 
 export class WorkflowEditor {
   saved: WorkflowDefinition;
@@ -17,6 +18,8 @@ export class WorkflowEditor {
   programs = $state.raw<readonly ProgramCaps[] | null>(null);
   /** The scope's HTTP connections, for `http.request`; null when they could not be read. */
   connections = $state.raw<readonly HttpConnectionRow[] | null>(null);
+  /** What a judge that now chooses a host was asked before, by its id: put back when a person changes over again, until a save. */
+  readonly answersAside = new Map<string, AnswersAside>();
   readonly issues: WorkflowIssue[];
   readonly index: IssueIndex;
   readonly dirty: boolean;
@@ -48,6 +51,7 @@ export class WorkflowEditor {
   commit(definition: WorkflowDefinition): void {
     this.saved = definition;
     this.draft = definition;
+    this.answersAside.clear();
   }
 
   node(id: string | null): WorkflowDefinition["nodes"][number] | null {

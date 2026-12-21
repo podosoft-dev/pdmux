@@ -15,8 +15,8 @@ import { rowStart } from "./run-rows";
 import { formatFlowClock, formatFlowDateTime, sameFlowDay } from "./time";
 import type { WorkflowStepView } from "./types";
 
-type Words = Pick<Messages, "dash" | "pdmux" | "workflows">;
-type PickStep = Pick<WorkflowStepView, "nodeType" | "status" | "code" | "output" | "firstStartedAt" | "startedAt" | "createdAt">;
+export type Words = Pick<Messages, "dash" | "pdmux" | "workflows">;
+export type PickStep = Pick<WorkflowStepView, "nodeType" | "status" | "code" | "output" | "firstStartedAt" | "startedAt" | "createdAt">;
 type Stored = Readonly<Record<string, unknown>>;
 
 const PICK_TYPE = "session.pick";
@@ -58,11 +58,11 @@ export interface PickHosts {
   foundNone: boolean;
 }
 
-const record = (value: unknown): Stored | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Stored) : null);
-const text = (value: unknown): string | null => (typeof value === "string" && value.length > 0 ? value : null);
-const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+export const record = (value: unknown): Stored | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Stored) : null);
+export const text = (value: unknown): string | null => (typeof value === "string" && value.length > 0 ? value : null);
+export const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 /** The catalog's words for a code from the server; undefined for one it does not have (`constructor` is none either). */
-const wordsFor = (words: Readonly<Record<string, string>>, code: string): string | undefined => (Object.hasOwn(words, code) ? words[code] : undefined);
+export const wordsFor = (words: Readonly<Record<string, string>>, code: string): string | undefined => (Object.hasOwn(words, code) ? words[code] : undefined);
 
 /**
  * What is left, as "50% of its 5h limit"; null when it is of another shape than this page reads.
@@ -89,7 +89,19 @@ function measuredText(usage: Stored, step: PickStep, words: Words, locale: strin
   const at = text(usage.measuredAt);
   if (at === null || Number.isNaN(Date.parse(at))) return copy.measuredUnknown;
   const time = sameFlowDay(at, rowStart(step), locale) ? formatFlowClock(at, locale) : formatFlowDateTime(at, locale);
-  return usage.stale === true ? fmt(copy.measuredOld, { time, hours: USAGE_STALE_MS / 3_600_000 }) : fmt(copy.measured, { time });
+  return usage.stale === true ? fmt(step.nodeType === "session.look" ? words.workflows.runView.look.measuredOld : copy.measuredOld, { time, hours: USAGE_STALE_MS / 3_600_000 }) : fmt(copy.measured, { time });
+}
+
+/**
+ * What an account had left, with how old the value is, as every step that went by it says it. Null for a value of a shape this
+ * page does not read. ⚠ A USAGE OF NULL IS "NOBODY MEASURED IT", never 0%.
+ */
+export function usageLeft(value: unknown, step: PickStep, words: Words, locale: string): { value: string; low?: boolean; note?: string } | null {
+  const copy = words.workflows.runView.pick;
+  if (value === null) return { value: copy.notMeasured };
+  const usage = record(value);
+  const share = usage && shareOf(usage, words);
+  return usage && share ? { value: share.text, low: share.low, note: allReset(usage) ? copy.limitsReset : measuredText(usage, step, words, locale) } : null;
 }
 
 /** The session the step took, the host it is on and what its account had left, and which keys of the output that says. */
@@ -109,12 +121,10 @@ export function pickFacts(step: PickStep, words: Words, locale: string): PickFac
     facts.push({ key: "host", label: words.workflows.runView.rows.host, value: host });
     said.add("hostLabel");
   }
-  // ⚠ NULL IS "NOBODY MEASURED IT", never 0%. No key at all: the step did not go by what is left.
-  const usage = record(output.usage);
-  const share = usage && shareOf(usage, words);
-  if (output.usage === null) facts.push({ key: "left", label: copy.left, value: copy.notMeasured });
-  if (usage && share) {
-    facts.push({ key: "left", label: copy.left, value: share.text, low: share.low, note: allReset(usage) ? copy.limitsReset : measuredText(usage, step, words, locale) });
+  // No key at all: the step did not go by what is left.
+  const left = output.usage === undefined ? null : usageLeft(output.usage, step, words, locale);
+  if (left) {
+    facts.push({ key: "left", label: copy.left, ...left });
     said.add("usage");
   }
   if (Array.isArray(output.skipped)) {

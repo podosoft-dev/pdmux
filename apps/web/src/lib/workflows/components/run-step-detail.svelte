@@ -42,6 +42,12 @@
   import ExecAttempts from "./exec-attempts.svelte";
   import JudgeAttempts from "./judge-attempts.svelte";
   import PickHosts from "./pick-hosts.svelte";
+  import PickPrefer from "./pick-prefer.svelte";
+  import JudgeHost from "./judge-host.svelte";
+  import LookHosts from "./look-hosts.svelte";
+  import { judgeHostSaid, judgeHostView } from "../judge-host";
+  import { lookView } from "../look-view";
+  import { hostChooser, pickPrefer, type RunAround } from "../pick-chooser";
   import RunStepActions from "./run-step-actions.svelte";
   import StepConversation from "./step-conversation.svelte";
   import StepStreams from "./step-streams.svelte";
@@ -55,6 +61,7 @@
     carried = null,
     waitingSaidAbove = false,
     run = null,
+    around = null,
     host = null,
     since = null,
     offer = NO_OFFER,
@@ -75,6 +82,8 @@
     waitingSaidAbove?: boolean;
     /** The run the step is of: whether a dry run's issue files are still on the host is the run's to say. */
     run?: (FilesRun & Pick<WorkflowRunView, "finishedAt"> & { sharing?: unknown }) | null;
+    /** The settings and the other steps of that run: a pick says which of them chose its host. */
+    around?: RunAround | null;
     /** The name of the host it ran on, where the page knows it. */
     host?: string | null;
     /** When the run began: a step of another day says its date, which its line does not. */
@@ -113,6 +122,12 @@
   const picked = $derived(step ? pickFacts(step, i18n.t, i18n.locale) : null);
   const notTaken = $derived(step ? pickHosts(step, i18n.t) : null);
   const noHost = $derived(step ? pickNoHost(step, i18n.t) : null);
+  /** What a look at the hosts saw, the host a judge chose among them, and the hosts a pick was asked to try first. */
+  const look = $derived(step ? lookView(step, node, around?.definition ?? null, i18n.t, i18n.locale) : null);
+  const judged = $derived(step ? judgeHostView(step, i18n.t) : null);
+  const judgedSaid = $derived(step ? judgeHostSaid(step) : new Set<string>());
+  const prefer = $derived(step ? pickPrefer(step, i18n.t) : null);
+  const chooser = $derived(step ? hostChooser(step, node, around, i18n.t) : null);
   type StepFact = { key: string; label: string; value: string; low?: boolean; note?: string };
   const stepFacts = $derived.by((): StepFact[] => {
     const words = copy.runView.rows;
@@ -128,7 +143,8 @@
     const taken = picked?.facts ?? [];
     // A step with its session's buttons names the host there; a pick names the one it took.
     if (host && !session && !taken.some((fact) => fact.key === "host")) shown.push({ key: "host", label: words.host, value: host });
-    return [...shown, ...taken];
+    const chosenBy: StepFact[] = chooser === null ? [] : [{ key: "chooser", label: copy.runView.prefer.by, value: chooser }];
+    return [...shown, ...taken, ...chosenBy];
   });
 
   /** What a notify step sent, kept whole in the output: shown folded, as plain text, below the rows. */
@@ -142,7 +158,7 @@
     const hidden = hiddenOutputKeys(nodeType);
     const said = saidKeys(nodeType);
     const elsewhere = saidElsewhere(nodeType, step?.output ?? null);
-    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || elsewhere.has(key) || SAID.has(key) || picked?.said.has(key) === true || (nodeType === "notify" && sentBody !== null && (key === "message" || key === "truncated"));
+    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || elsewhere.has(key) || SAID.has(key) || picked?.said.has(key) === true || look?.said.has(key) === true || judgedSaid.has(key) || (prefer !== null && key === "prefer") || (nodeType === "notify" && sentBody !== null && (key === "message" || key === "truncated"));
   }
 
   // A step a dry run held back shows what it would have sent in its own rows, not as raw output.
@@ -267,6 +283,9 @@
         </ul>
       {/if}
       <RunStepActions {offer} {session} {run} {skippable} {busy} {onAct} />
+      {#if look && (look.lead || look.title)}<LookHosts view={look} stepId={step.id} />{/if}
+      {#if judged}<JudgeHost view={judged} />{/if}
+      {#if prefer}<PickPrefer view={prefer} />{/if}
       {#if notTaken}<PickHosts view={notTaken} stepId={step.id} />{/if}
       {#if step.nodeType === "agent.judge"}<JudgeAttempts {step} config={node?.config} />{/if}
       {#if step.nodeType === "agent.run"}

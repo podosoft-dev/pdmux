@@ -9,6 +9,8 @@
   let { definition, nodeId, programs, connections, hosts, enabledAt, turn }: Given = $props();
   // svelte-ignore state_referenced_locally
   const editor = new WorkflowEditor(definition, programs, connections);
+  // What the test reads of the draft, and the save it makes, are the editor's own.
+  Object.assign(window, { workflowEditor: editor });
   let cancelled = $state(0);
   const nothing = (): void => undefined;
   const phone = innerWidth < 900;

@@ -3081,6 +3081,10 @@ left, the judge fails and `order` decides.
 ⚠ **Draw the failure of the script or the judge to the pick as well.** Without that edge a failure ends the run, as any step's does. The
 same goes for `retry`: a second try only makes the pick wait longer.
 
+**From the gallery.** *Choose a host → AI session* is this workflow. It asks who decides, a script that needs nothing but `sh` or an AI, and
+on which host that step runs, since no session is held yet. Its failure carries on (`onError: "continue"`) rather than having an edge of its
+own, so the one edge to the pick is a `success` one, for the judge as well: a failure that carries on follows no `decided` edge.
+
 ⚠ **An answer that never arrives**, because the host went away while it was asked, is a failure of a judge with `choicesFrom`
 (`EXEC_UNCONFIRMED`), and the run goes on to the pick: nothing but a preference was asked. A command may have done more than that, so its
 run waits for a person (`needs-attention`, §5 *Retries*). Run the script on a host that stays up, or with `retryLost: true`.

@@ -2,6 +2,9 @@ import { failureWords } from "./error-words";
 import { judgeVotes, type JudgeVotesCopy, type JudgeVotesView } from "./judge-votes";
 import { judgeCostText } from "./outcome-period";
 
+/** What an answer that was not used is called, by the output it stands in; null for a judge whose answers are its own. */
+export type AnswerNames = (output: Readonly<Record<string, unknown>>) => ((choice: string) => string) | null;
+
 /**
  * Why a judge step gave no usable answer, and the attempts before the one shown, for a person to look back at
  * (`JudgeFailure` and `previousAttempts` in the engine). The output is another machine's and a model's: each value is read
@@ -33,7 +36,8 @@ export interface JudgeFailureView {
   /** The text the CLI left; null when there is none of its own. */
   said: string | null;
   facts: JudgeFact[];
-  answer: { choice: string; reason: string } | null;
+  /** `named`: the choice reads as a host's name, in place of the id the model answered with. */
+  answer: { choice: string; reason: string; named?: true } | null;
 }
 
 export interface JudgeAttemptView {
@@ -55,7 +59,7 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 const SERVER_SENTENCE = /^(?:The command exited with -?\d+|The CLI (?:reported|ended in) an error\b.*)$/;
 
 /** How the CLI ended, from a step's output or an earlier attempt; null when it was not recorded. */
-export function judgeFailure(value: unknown, code: unknown, message: unknown, copy: JudgeCopy): JudgeFailureView | null {
+export function judgeFailure(value: unknown, code: unknown, message: unknown, copy: JudgeCopy, hostName: ((choice: string) => string) | null = null): JudgeFailureView | null {
   const failure = record(value);
   if (!failure) return null;
   const facts = FACTS.flatMap((key): JudgeFact[] => {
@@ -65,14 +69,14 @@ export function judgeFailure(value: unknown, code: unknown, message: unknown, co
   });
   const unused = record(failure.answer);
   const choice = text(unused?.choice);
-  const answer = choice === null ? null : { choice, reason: text(unused?.reason) ?? "" };
+  const answer = choice === null ? null : { choice: hostName ? hostName(choice) : choice, reason: text(unused?.reason) ?? "", ...(hostName ? { named: true as const } : {}) };
   const lead = answer ? copy.answered : failure.stopReason === "refusal" ? copy.refused : failure.truncated === true ? copy.truncated : null;
   const said = code === "JUDGE_FAILED" && !answer ? text(message) : null;
   return { lead, said: said !== null && SERVER_SENTENCE.test(said) ? null : said, facts, answer };
 }
 
 /** The attempts before the one the step shows, oldest first, as the engine keeps them. */
-export function earlierAttempts(output: Record<string, unknown> | null, copy: JudgeCopy, codes: Readonly<Record<string, string>>, noReason: string, locale: string, nameOf?: (id: string) => string): JudgeAttemptView[] {
+export function earlierAttempts(output: Record<string, unknown> | null, copy: JudgeCopy, codes: Readonly<Record<string, string>>, noReason: string, locale: string, nameOf?: (id: string) => string, hostNames?: AnswerNames): JudgeAttemptView[] {
   if (!Array.isArray(output?.previousAttempts)) return [];
   return output.previousAttempts.flatMap((value: unknown): JudgeAttemptView[] => {
     const attempt = record(value);
@@ -82,7 +86,7 @@ export function earlierAttempts(output: Record<string, unknown> | null, copy: Ju
       at: text(attempt.at),
       words: failureWords({ message: text(attempt.message), code }, noReason, {}, codes).text,
       cost: typeof attempt.costUsd === "number" ? judgeCostText(attempt.costUsd, locale) : null,
-      failure: judgeFailure(attempt.failure, code, attempt.message, copy),
+      failure: judgeFailure(attempt.failure, code, attempt.message, copy, hostNames?.(attempt) ?? null),
       votes: judgeVotes(attempt, copy, nameOf),
     }];
   });

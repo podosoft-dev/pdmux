@@ -7,7 +7,7 @@ import { withDefaultRows } from "../src/lib/workflows/defaults";
 import { autoLayout, insertBetween, moveNodes, removeNodes, setAutoLayout, setEdgeCondition, setEdgeMain, withAutoLayout } from "../src/lib/workflows/graph";
 import { NODE_HEIGHT, NODE_WIDTH, roundedPath, routeEdges, routePoints } from "../src/lib/workflows/layout";
 import { edgeConditionLabel } from "../src/lib/workflows/node-form";
-import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
+import { HOST_DECIDERS, WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
 
 type Raw = Record<string, unknown>;
 
@@ -234,6 +234,11 @@ describe("[TC-PDFLOW-301] a claim step's branches, tidied, keep their labels cle
     expect(problems(definition)).toEqual([]);
   });
 
+  it.each(HOST_DECIDERS)("[TC-PDWEB-550] the template that chooses its host, by %s: one column, with the two ways past the decision beside it", (decides) => {
+    const definition = workflowTemplate("chooseHost", english.workflows.templates, "en", undefined, { decides, hostId: "11111111-1111-4111-8111-111111111111" });
+    expect(mainPath(definition)).toEqual(["start", "look", "decide", "pick", "launch", "ask", "wait", "tell", "release"]);
+  });
+
   it("with a third branch, the claim's failure, to a notice", () => {
     const definition = claimGraph([link("look", "drop"), link("claim", "tell", "failure")], [{ id: "tell", type: "notify", config: { title: "Claim failed" } }]);
     expect(problems(definition)).toEqual([]);
@@ -248,6 +253,7 @@ describe("[TC-PDFLOW-280] the templates' main paths are the ones the first-branc
     jiraIssues: ["schedule", "find", "gate", "pick", "tag", "launch", "ask", "wait", "review", "finish", "release"],
     issueToSession: ["issue", "pick", "launch", "ask", "wait", "review", "release"],
     alertInvestigation: ["alert", "pick", "launch", "ask", "wait", "tell", "release"],
+    chooseHost: ["start", "look", "decide", "pick", "launch", "ask", "wait", "tell", "release"],
     scheduledCheck: ["schedule", "pick", "check", "release", "ok", "tell"],
     approveThenCommand: ["start", "ask", "pick", "run", "release"],
   };

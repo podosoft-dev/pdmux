@@ -184,7 +184,29 @@ export function addNode(definition: WorkflowDefinition, type: string, options: A
   let next: WorkflowDefinition = { ...definition, nodes: [...definition.nodes, node] };
   // Nothing leads into a trigger or into the clean-up's entry, and nothing into a group's first step.
   if (parent && !into && (inside || parent.group === undefined) && !isTriggerType(type) && type !== CLEANUP_ENTRY_TYPE) next = connect(next, parent.id, id);
-  return { definition: next, id };
+  return { definition: withNearestPick(next, id), id };
+}
+
+/** The first session pick a run reaches after the look: what a look that has just been added looks for. Null when none runs after it. */
+export function nearestPick(definition: Pick<WorkflowDefinition, "nodes" | "edges">, lookId: string): string | null {
+  const types = new Map(definition.nodes.map((node) => [node.id, node.type] as const));
+  const seen = new Set([lookId]);
+  let rank = [lookId];
+  while (rank.length > 0) {
+    const next = definition.edges.filter((edge) => rank.includes(edge.from) && !seen.has(edge.to)).map((edge) => edge.to);
+    const pick = next.find((id) => types.get(id) === "session.pick");
+    if (pick !== undefined) return pick;
+    for (const id of next) seen.add(id);
+    rank = [...new Set(next)];
+  }
+  return null;
+}
+
+/** A look that has just been added looks for the session pick that runs next after it. With none there yet, the save asks for one. */
+function withNearestPick(definition: WorkflowDefinition, id: string): WorkflowDefinition {
+  const node = definition.nodes.find((candidate) => candidate.id === id);
+  const pick = node?.type === "session.look" ? nearestPick(definition, id) : null;
+  return node && pick !== null ? replaceNode(definition, id, { ...node, config: { ...node.config, pick } }) : definition;
 }
 
 /** A repeat group with no step in it yet: a step added after it goes inside, as its first. */
@@ -260,7 +282,7 @@ export function insertBetween(definition: WorkflowDefinition, edgeId: string, ty
   const first: WorkflowEdge = { id: edge.id, from: edge.from, to: id, when: edge.when, ...(edge.main ? { main: true as const } : {}) };
   const withFirst: WorkflowDefinition = { ...shifted, nodes: [...shifted.nodes, node], edges: [...kept, first] };
   const second: WorkflowEdge = { id: newEdgeId(withFirst), from: id, to: edge.to, when: nextCondition(withFirst, node) };
-  return { definition: { ...withFirst, edges: [...withFirst.edges, second] }, id };
+  return { definition: withNearestPick({ ...withFirst, edges: [...withFirst.edges, second] }, id), id };
 }
 
 /**

@@ -39,7 +39,7 @@ export interface Viewer {
 }
 
 /** Fields the API withholds from a team's reader (`definitionForSharedReader`): showing them empty would say something false. */
-export const WITHHELD_FROM_TEAM: readonly string[] = ["approvers", "cwd", "hostId", "hostIds"];
+export const WITHHELD_FROM_TEAM: readonly string[] = ["approvers", "cwd", "hostId", "hostIds", "prefer"];
 
 /**
  * The level a team share gives, or null for the caller's own (mine, the organization's, an API without the field).

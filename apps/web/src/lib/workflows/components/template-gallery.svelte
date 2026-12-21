@@ -44,6 +44,8 @@
   import { workflowsApi } from "../api";
   import { connectionsApi, type HttpConnectionRow } from "../connections";
   import { isIssueTemplate, runWords, type IssueTemplateId } from "../run-words";
+  import type { ScopedHost } from "../node-form";
+  import HostChoiceQuestions from "./host-choice-questions.svelte";
   import HowItRuns from "./how-it-runs.svelte";
   import {
     TEMPLATE_QUESTIONS,
@@ -51,6 +53,7 @@
     templateAnswerProblems,
     templateNeedsFilter,
     workflowTemplate,
+    type HostChoiceAnswers,
     type TemplateAnswerField,
     type TemplateAnswerProblem,
     type TemplateAnswers,
@@ -59,7 +62,7 @@
   } from "../templates";
   import { workflowError } from "../wording";
 
-  let { open = $bindable(false) }: { open?: boolean } = $props();
+  let { open = $bindable(false), hosts = [] }: { open?: boolean; hosts?: readonly ScopedHost[] } = $props();
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
@@ -68,6 +71,8 @@
 
   /** The template whose questions are open; null shows the list. */
   let asking = $state<{ id: IssueTemplateId; questions: TemplateQuestions } | null>(null);
+  /** The template that chooses its host asks who decides, and on which host (`HostChoiceQuestions`). */
+  let choosing = $state(false);
   /** The saved connections of the tracker's kind; null while they load, "unread" when they could not be read. */
   let connections = $state<readonly HttpConnectionRow[] | null | "unread">(null);
   let answers = $state<TemplateAnswers>(emptyAnswers());
@@ -99,6 +104,7 @@
   }
 
   async function choose(id: WorkflowTemplateId): Promise<void> {
+    if (id === "chooseHost") return void (choosing = true);
     const questions = TEMPLATE_QUESTIONS[id];
     if (!questions || !isIssueTemplate(id)) return create(id, undefined);
     answers = emptyAnswers();
@@ -144,8 +150,9 @@
 
   /** Back to the list, keeping nothing of the answers, with the focus on the type that was chosen. */
   async function back(): Promise<void> {
-    const id = asking?.id;
+    const id = asking?.id ?? "chooseHost";
     asking = null;
+    choosing = false;
     answers = emptyAnswers();
     await tick();
     list?.querySelector<HTMLElement>(`[data-template="${id}"]`)?.focus();
@@ -163,11 +170,11 @@
     await create(asking.id, given);
   }
 
-  async function create(id: WorkflowTemplateId, made: TemplateAnswers | undefined): Promise<void> {
+  async function create(id: WorkflowTemplateId, made: TemplateAnswers | undefined, hostChoice?: HostChoiceAnswers): Promise<void> {
     if (busy) return;
     busy = id;
     try {
-      const created = await workflowsApi.create(workflowTemplate(id, copy.templates, i18n.locale, made));
+      const created = await workflowsApi.create(workflowTemplate(id, copy.templates, i18n.locale, made, hostChoice));
       toast.success(fmt(copy.created, { name: created.name }));
       open = false;
       await goto(`/workflows/${created.id}`);
@@ -206,7 +213,7 @@
   }
   /** Lower than this, the questions step is a window of its own: whole height, slim spacing. */
   const LOW_WINDOW = 480;
-  const low = $derived(asking !== null && visible !== null && visible.height < LOW_WINDOW);
+  const low = $derived((asking !== null || choosing) && visible !== null && visible.height < LOW_WINDOW);
   /** The visible part, for the classes to place the dialog in (`WINDOW_PHONE` on a phone). */
   const placed = $derived(visible ? `--pdmux-visible-top: ${visible.top}px; --pdmux-visible-height: ${visible.height}px` : undefined);
   /**
@@ -225,7 +232,9 @@
 
   // Closing the dialog forgets a half-answered template.
   $effect(() => {
-    if (!open) asking = null;
+    if (open) return;
+    asking = null;
+    choosing = false;
   });
 </script>
 
@@ -252,25 +261,29 @@
   </div>
 {/snippet}
 
+{#snippet about(id: WorkflowTemplateId)}
+  <Dialog.Header class="min-w-0 shrink-0">
+    <div class="flex min-w-0 items-center gap-1 pe-8">
+      <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} /><span class="min-w-0 truncate">{copy.templates[id].title}</span></Dialog.Title>
+      <span class="-my-3 inline-flex"><InfoHint label={copy.templates[id].title} text={copy.templates[id].description} /></span>
+    </div>
+    <Dialog.Description class="sr-only" data-testid="template-description">{copy.templates[id].description}</Dialog.Description>
+  </Dialog.Header>
+{/snippet}
+
 <Dialog.Root bind:open>
   <Dialog.Content
     showCloseButton={false}
-    class={[CENTRED, WINDOW_PHONE, asking ? ["flex flex-col overflow-hidden", low ? LOW_HEIGHT : QUESTIONS_HEIGHT] : "overflow-y-auto"]}
+    class={[CENTRED, WINDOW_PHONE, asking || choosing ? ["flex flex-col overflow-hidden", low ? LOW_HEIGHT : asking && QUESTIONS_HEIGHT] : "overflow-y-auto"]}
     style={placed}
     onOpenAutoFocus={focusPastHint}
     data-testid="workflow-gallery"
-    data-step={asking ? "questions" : "list"}
+    data-step={asking || choosing ? "questions" : "list"}
     data-low={low ? "" : undefined}
   >
     {#if asking}
       {@const questions = asking.questions}
-      <Dialog.Header class="min-w-0 shrink-0">
-        <div class="flex min-w-0 items-center gap-1 pe-8">
-          <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} /><span class="min-w-0 truncate">{copy.templates[asking.id].title}</span></Dialog.Title>
-          <span class="-my-3 inline-flex"><InfoHint label={copy.templates[asking.id].title} text={copy.templates[asking.id].description} /></span>
-        </div>
-        <Dialog.Description class="sr-only" data-testid="template-description">{copy.templates[asking.id].description}</Dialog.Description>
-      </Dialog.Header>
+      {@render about(asking.id)}
       <form bind:this={form} class="flex min-h-0 flex-1 flex-col {low ? 'gap-2' : 'gap-4'}" novalidate onsubmit={submit} data-testid="workflow-template-questions" data-template={asking.id}>
         <!-- Only this part scrolls; px-1 keeps the fields' focus rings inside it. -->
         <div bind:this={body} class="-mx-1 grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-1 pb-1 {MORE_BELOW}" data-testid="template-questions-body">
@@ -340,6 +353,9 @@
           <Button type="submit" class="tap-target flex-1 sm:flex-none" disabled={busy !== null || connections === null || needsFilter} aria-describedby={needsFilter ? "template-needs-filter" : undefined} data-testid="template-create">{words.create}</Button>
         </div>
       </form>
+    {:else if choosing}
+      {@render about("chooseHost")}
+      <HostChoiceQuestions {hosts} {low} busy={busy !== null} onBack={back} onCreate={(made) => create("chooseHost", undefined, made)} />
     {:else}
       <Dialog.Header class="min-w-0">
         <div class="flex min-w-0 items-center gap-1 pe-8">

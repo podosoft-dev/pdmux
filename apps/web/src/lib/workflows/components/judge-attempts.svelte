@@ -9,6 +9,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { earlierAttempts, judgeFailure, type JudgeFailureView } from "../judge-attempts";
+  import { hostAnswers } from "../judge-host";
   import { choiceNames, judgeVotes } from "../judge-votes";
   import type { WorkflowStepView } from "../types";
   import JudgeVotes from "./judge-votes.svelte";
@@ -21,10 +22,10 @@
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows.runView);
-  const failure = $derived(judgeFailure(step.output?.failure, step.code, step.message, copy.judge));
+  const failure = $derived(judgeFailure(step.output?.failure, step.code, step.message, copy.judge, hostAnswers(step.output, i18n.t)));
   const nameOf = $derived(choiceNames(config, i18n.locale));
   const votes = $derived(judgeVotes(step.output, copy.judge, nameOf));
-  const earlier = $derived(earlierAttempts(step.output, copy.judge, copy.codes, copy.noReason, i18n.locale, nameOf));
+  const earlier = $derived(earlierAttempts(step.output, copy.judge, copy.codes, copy.noReason, i18n.locale, nameOf, (output) => hostAnswers(output, i18n.t)));
 </script>
 
 {#snippet why(view: JudgeFailureView)}
@@ -47,7 +48,7 @@
   {/if}
   {#if view.answer}
     <div class="border-border grid min-w-0 gap-0.5 border-s-2 ps-2" data-testid="workflow-judge-unused">
-      <p><span class="text-muted-foreground">{copy.judge.unused}</span> <span class="font-mono wrap-anywhere">{view.answer.choice}</span></p>
+      <p><span class="text-muted-foreground">{copy.judge.unused}</span> <bdi class={["wrap-anywhere", !view.answer.named && "font-mono"]}>{view.answer.choice}</bdi></p>
       {#if view.answer.reason}<p class="min-w-0 whitespace-pre-wrap wrap-anywhere select-text" dir="auto">{view.answer.reason}</p>{/if}
       <p class="text-muted-foreground break-words">{copy.judge.unusedState}</p>
     </div>

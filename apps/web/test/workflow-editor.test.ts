@@ -695,7 +695,7 @@ describe("[TC-PDFLOW-065] agent.judge in the editor", () => {
   it("is offered, starts with two answers that are branches, and shows its prompt on the card", () => {
     expect(NODE_ICONS["agent.judge"]).toBeDefined();
     expect(nodeFields("agent.judge").map((spec) => [spec.name, spec.widget])).toEqual([
-      ["session", "session"], ["hostId", "host"], ["prompt", "textarea"], ["choices", "judgeChoices"], ["choicesFrom", "text"], ["votes", "number"], ["model", "text"], ["command", "text"], ["cwd", "text"], ["timeoutSec", "number"], ["readOnly", "switch"],
+      ["session", "session"], ["hostId", "host"], ["prompt", "textarea"], ["choicesFrom", "answersFrom"], ["choices", "judgeChoices"], ["votes", "number"], ["model", "text"], ["command", "text"], ["cwd", "text"], ["timeoutSec", "number"], ["readOnly", "switch"],
     ]);
     const { definition, id } = addNode(base(), "agent.judge", { position: at, after: "pick" });
     const node = definition.nodes.find((entry) => entry.id === id)!;

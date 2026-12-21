@@ -405,7 +405,7 @@
   </Tabs.Root>
 </div>
 
-<TemplateGallery bind:open={galleryOpen} />
+<TemplateGallery bind:open={galleryOpen} hosts={data.hosts} />
 <ImportDialog bind:open={importOpen} />
 {#if running}
   <RunDialog bind:open={runOpen} workflowId={running.id} name={running.name} inputs={running.definition.inputs} definition={running.definition} onStarted={() => void refresh()} />

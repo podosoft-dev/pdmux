@@ -57,8 +57,8 @@
   import { editorAccess, teamLevel, WITHHELD_FROM_TEAM } from "#lib/workflows/share-access.js";
   import ShareBadge from "#lib/team-shares/share-badge.svelte";
   import { sharingOf } from "#lib/team-shares/list-origin.js";
-  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, indexIssues, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type NodeWords, type Point } from "#lib/workflows/graph.js";
-  import { issueText } from "#lib/workflows/node-form.js";
+  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, indexIssues, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type Point } from "#lib/workflows/graph.js";
+  import { issueText, newNodeWords } from "#lib/workflows/node-form.js";
   import type { TraceView, WorkflowDetail } from "#lib/workflows/types.js";
   import TracePanel from "#lib/workflows/components/trace-panel.svelte";
   import { traceMarks } from "#lib/workflows/trace-view.js";
@@ -179,11 +179,6 @@
     closePanel();
   }
 
-  /** A new approval's answers, a judge's and a task's reminder, in the language the person is editing in. */
-  function newNodeWords(): NodeWords {
-    return { approve: copy.sheet.defaultApprove, reject: copy.sheet.defaultReject, yes: copy.sheet.defaultJudgeYes, no: copy.sheet.defaultJudgeNo, taskNudge: copy.sheet.defaultTaskNudge };
-  }
-
   /**
    * What "Add node" offers: the clean-up's entry while the workflow has none; after a selected
    * clean-up step, only the kinds a clean-up runs. Nothing goes after a hand-over: with one
@@ -206,13 +201,13 @@
     // The clean-up's entry follows nothing: it starts its own group to the right of the graph.
     const after = type === CLEANUP_ENTRY_TYPE ? undefined : addAfter;
     const position = addPosition(type, after);
-    const { definition, id } = addNode(editor.draft, type, { position, words: newNodeWords(), ...(after ? { after } : {}) });
+    const { definition, id } = addNode(editor.draft, type, { position, words: newNodeWords(copy), ...(after ? { after } : {}) });
     change(layoutIfCrowded(definition));
     select(id);
   }
 
   function insert(edgeId: string, type: string): void {
-    const result = insertBetween(editor.draft, edgeId, type, newNodeWords());
+    const result = insertBetween(editor.draft, edgeId, type, newNodeWords(copy));
     if (!result) return;
     change(result.definition);
     select(result.id);

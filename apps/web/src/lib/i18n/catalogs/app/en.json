@@ -2015,6 +2015,21 @@
         "labelSpace": "A Jira label cannot hold a space.",
         "author": "An author holds only letters, digits, dots, hyphens, underscores and colons, at most 128.",
         "duplicate": "This label is already written above."
+      },
+      "hostChoice": {
+        "by": "Who decides when it is not clear",
+        "byAbout": "It is clear when one host is plainly ahead, and then nobody is asked. When the script or the AI gives no answer, the run goes on with the host that has the most left.",
+        "script": "A script",
+        "scriptWhat": "Gives each host a score: what its account has left, less the memory in use. You can change the script afterwards.",
+        "ai": "An AI",
+        "aiWhat": "Claude Code chooses and says why. Each answer uses some of the account of the host it runs on.",
+        "host": "Host the script or the AI runs on",
+        "hostChoose": "Choose a host",
+        "hostHelp": "This one only decides. Your task runs on the host that is chosen.",
+        "hostRequired": "Choose a host.",
+        "hostWindows": "It runs Windows, where this script does not run",
+        "hostNone": "No hosts yet",
+        "hostNoneWhy": "Add a host first"
       }
     },
     "templates": {
@@ -2064,6 +2079,18 @@
         "prompt": "An alert fired. Investigate the cause without changing anything, and summarise what you found.\n\n{{ trigger.body.message }}",
         "notifyTitle": "Alert investigated",
         "handedOver": "The coding CLI did not finish looking into the alert: it waits for an answer, it stopped, or somebody typed in its session. A person takes it from here."
+      },
+      "chooseHost": {
+        "name": "Choose a host, then start an AI session",
+        "title": "Choose a host → AI session",
+        "description": "Looks at your hosts first. When it is not clear which one to take, a script or an AI decides. A coding CLI then starts there with your task.",
+        "taskLabel": "Task",
+        "scriptName": "Score the hosts",
+        "scriptNote": "Prints the ID of the host with the best score: what its account has left counts twice, less the memory in use. A host too busy for an AI CLI comes last.",
+        "judgeName": "Ask an AI which host",
+        "judgePrompt": "Choose the host to do this task on. Prefer a host whose account has more left and that is less busy.\n\nThe task:\n{{ inputs.task }}",
+        "notifyTitle": "The AI session finished the task",
+        "handedOver": "The coding CLI did not finish the task: it waits for an answer, it stopped, or somebody typed in its session. A person takes it from here."
       },
       "scheduledCheck": {
         "name": "Scheduled disk check",
@@ -2362,7 +2389,27 @@
         "exitCodesRule": "1 to {most} numbers from {min} to {max}, separated by commas",
         "everySec": "Run again every (seconds)",
         "limitMinutes": "Wait at most (minutes)"
-      }
+      },
+      "pickChoose": "Choose a session pick",
+      "pickNone": "No session pick",
+      "pickNoneWhy": "This workflow has no step that picks a session yet. Add one after this step.",
+      "pickRefused": {
+        "before": "It runs before this step.",
+        "apart": "No line leads from this step to it."
+      },
+      "unclearNever": "Nothing counts, so the first host is always taken as clear.",
+      "unclearAlways": "That session pick names no program, so what is left cannot be known, and two or more hosts are never clear. Name a program there, or untick the first one.",
+      "answersHere": "Answers written here",
+      "answersLook": "The hosts “{step}” found",
+      "lookNone": "The hosts an earlier step found",
+      "lookNoneWhy": "This workflow has no step that looks at the hosts yet. Add one before this step.",
+      "lookRefused": {
+        "after": "It runs after this step.",
+        "apart": "No line leads from it to this step."
+      },
+      "lineHangs": "The line “{when}” to “{step}” goes by something this step no longer ends with. Choose its condition again on the graph, or delete the line.",
+      "preferChosen": "Add the host “{step}” chose",
+      "preferPrinted": "Add what “{step}” printed"
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
@@ -2409,10 +2456,10 @@
       "tags": "Tags",
       "keepFree": "Keep free per host",
       "prefer": "Hosts to try first",
-      "pick": "Session pick to look for",
+      "pick": "Session pick it looks for",
       "closePct": "Close when within (percentage points)",
-      "unclearWhen": "Not plain when",
-      "choicesFrom": "Choose among the hosts of",
+      "unclearWhen": "Not clear when",
+      "choicesFrom": "Chooses between",
       "leaseTtlSec": "Hold for (seconds)",
       "session": "Works on",
       "model": "Model",
@@ -2558,6 +2605,11 @@
       "result": {
         "line": "Read its first line",
         "json": "Read a JSON field"
+      },
+      "unclearWhen": {
+        "unknown": "What the first host's account has left is not known, or was measured long ago",
+        "close": "The next account has about as much left",
+        "busy": "The first host is too busy to start an AI CLI"
       }
     },
     "typeFields": {
@@ -2635,7 +2687,7 @@
       "false": "If false",
       "found": "When found",
       "none": "When there is none",
-      "unclear": "When it is not plain",
+      "unclear": "When it is not clear",
       "decided": "When it has chosen",
       "timeout": "When time runs out",
       "clear": "When nothing overlaps",
@@ -2646,6 +2698,13 @@
       "fail": "When it does not pass",
       "no-record": "When there is no record",
       "no-result": "When there is no result"
+    },
+    "typeConditions": {
+      "session.look": {
+        "clear": "When the host is clear",
+        "unclear": "When the host is not clear",
+        "none": "When no host can be used"
+      }
     },
     "nodeRules": {
       "agent.judge": "Each run costs model usage.",
@@ -2676,7 +2735,7 @@
       },
       "session.look": {
         "label": "Look at the hosts",
-        "description": "Looks at the hosts a later session pick may use and says whether the first one is plain. It holds nothing."
+        "description": "Looks at the hosts a later session pick may use and says whether it is clear which one to take. It holds nothing."
       },
       "agent.start": {
         "label": "Start a coding CLI",
@@ -3328,6 +3387,7 @@
         "ISSUE_UNCONFIRMED": "No answer came back from the tracker before the step's time ran out, so it may or may not have changed the issue. Look at the issue before you try again.",
         "JUDGE_FAILED": "The judging command ended with an error, so there is no answer to use.",
         "JUDGE_NO_ANSWER": "The judging command gave no answer that names one of the choices.",
+        "JUDGE_NO_HOSTS": "There was no host to choose from: the look before this step found none with a free session.",
         "AGENT_RUN_CONVERSATION_BUSY": "Another step or an open session was using the conversation this step goes on in, so Claude was not started. Try the step again once it is free.",
         "AGENT_RUN_FAILED": "Claude ended with an error. Read what it said on this step before you try again.",
         "AGENT_RUN_HOST_REMOVED": "Claude was stopped because its host was removed. Choose another host and start the workflow again.",
@@ -3432,7 +3492,8 @@
         "TEMPLATE_MISSING_NOT_YET": "The setting {setting} uses {value}, which has no value yet: that step has not finished in this repeat group. Put a condition on {{ repeat.{group}.pass }} before this step, and send the first pass a way that does not use it.",
         "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters, so the step checked nothing. Fix the pattern in the workflow, then try the step again.",
         "SETTING_TOO_LONG": "A setting of the step is too long once its values are filled in. Shorten what goes into it.",
-        "EXEC_PENDING_TIMEOUT": "The command was still not ready when the waiting time was over."
+        "EXEC_PENDING_TIMEOUT": "The command was still not ready when the waiting time was over.",
+        "LOOK_PICK_INVALID": "The session pick this step looks for is not in the workflow, or does not run after it."
       },
       "noReason": "No reason was given.",
       "title": "Run",
@@ -3501,6 +3562,12 @@
           "numTurns": "Model turns",
           "hadStructuredOutput": "Answer given"
         }
+      },
+      "judgeHost": {
+        "chosen": "Host chosen",
+        "alone": "Only one host had a free session, so the AI was not asked.",
+        "from": "It could choose from",
+        "notOffered": "a host it could not choose"
       },
       "output": "Output",
       "sentBody": "Text that was sent",
@@ -3873,6 +3940,55 @@
           "unknown": "Its state is not known"
         },
         "unknownReason": "For a reason this page has no words for"
+      },
+      "prefer": {
+        "by": "Host chosen by",
+        "order": "the order set in this step",
+        "orderAfter": "the order set in this step, since “{step}” failed",
+        "author": "the names written in this step",
+        "steps": "several steps before it",
+        "only": "nobody: only one host had a free session",
+        "script": "the script in “{step}”",
+        "ai": "the AI in “{step}”",
+        "step": "“{step}”",
+        "ignored": "Asked for, but not used",
+        "reasons": {
+          "unknown": "No host this step may use has this name or ID",
+          "ambiguous": "Several hosts have this name",
+          "not-candidate": "It had no session this step may take"
+        }
+      },
+      "look": {
+        "clear": "It was clear which host to take: the first one.",
+        "only": "It was clear which host to take: only one had a free session.",
+        "notAsked": "The first host is taken: this step counts nothing as unclear.",
+        "unclear": "It was not clear which host to take.",
+        "unclearWhy": "It was not clear which host to take:",
+        "none": "No host had a free session.",
+        "reasons": {
+          "unknown": "What the first host's account has left is not known.",
+          "noProgram": "The session pick names no program, so what the accounts have left is not known.",
+          "old": "What the first host's account has left had been measured more than {hours} hours before.",
+          "close": "The next account has about as much left: the two are within {pct} percentage points.",
+          "closeAny": "The next account has about as much left.",
+          "busy": "The first host is too busy to start an AI CLI."
+        },
+        "title": "Hosts with a free session, in the order they are tried: {count}",
+        "others": "The other {count}",
+        "sessions": "Free sessions",
+        "account": "Account",
+        "load": "Load",
+        "loadOf": "{load} on {cores} cores",
+        "cpu": "CPU",
+        "memory": "Memory",
+        "tags": "Tags",
+        "blocked": {
+          "load": "Too busy to start an AI CLI: its load is too high",
+          "cpu": "Too busy to start an AI CLI: its CPU is too busy",
+          "memory": "Too busy to start an AI CLI: its memory is nearly full"
+        },
+        "blockedOther": "Too busy to start an AI CLI",
+        "measuredOld": "measured {time}, more than {hours} hours before this look"
       },
       "pending": {
         "none": "Not looked yet",
@@ -4297,7 +4413,8 @@
     },
     "typeFieldHints": {
       "session.pick": {
-        "order": "Only decides which host comes first when several have a session this step may pick. “Longest unused” goes by this workflow's own picks in the last 30 days; a host it has not used comes first. “Most usage left” goes by what the program's account has left: one account on several hosts counts once, and an old value still counts."
+        "order": "Only decides which host comes first when several have a session this step may pick. “Longest unused” goes by this workflow's own picks in the last 30 days; a host it has not used comes first. “Most usage left” goes by what the program's account has left: one account on several hosts counts once, and an old value still counts.",
+        "prefer": "The hosts written here come first, in this order; the rest follow as usual. This only changes the order: a host this step may not use is passed over."
       },
       "agent.judge": {
         "votes": "Two or more: asks one after another, takes the most frequent answer, and stops when the rest cannot change it."
@@ -4319,6 +4436,10 @@
       },
       "host.exec": {
         "outcomes": "The first outcome that fits is the branch the run takes, whatever the exit code was. With none that fits, the step is a success on exit 0 and a failure otherwise. With both exit codes and a pattern, both must fit."
+      },
+      "session.look": {
+        "pick": "Which hosts, tags, program and order count is read from that step. It looks again when its turn comes, so this step only sees and holds nothing.",
+        "closePct": "How far apart what two accounts have left may be and still count as about as much."
       }
     },
     "typeFieldRules": {
@@ -4326,7 +4447,8 @@
         "interrupt": "On, it cuts off what the CLI is doing. While the CLI asks something, the step fails."
       },
       "session.pick": {
-        "tags": "A host with any one of these tags will do. A tag has no spaces. Leave it empty to go by no tag."
+        "tags": "A host with any one of these tags will do. A tag has no spaces. Leave it empty to go by no tag.",
+        "prefer": "Host names or IDs, one per line or separated by commas. Empty changes nothing."
       },
       "session.tag": {
         "tags": "Up to 4 tags, each cut to 32 characters; empty ones are dropped. They replace the tags this run set before, and none clears them."
@@ -4362,6 +4484,9 @@
         "command": "Left empty, claude. Set it where the program has another name or place on the host.",
         "timeLimitMinutes": "Claude is stopped when this time is over, whatever it is doing.",
         "permissionMode": "Nobody is there to ask: what Claude would ask permission for is denied. \"Ask before nothing (bypass)\" needs \"Allow bypass\" in the workflow's settings."
+      },
+      "session.look": {
+        "closePct": "Empty counts as 10."
       }
     },
     "nodeRun": {

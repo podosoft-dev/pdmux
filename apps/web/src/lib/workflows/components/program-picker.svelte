@@ -88,7 +88,7 @@
 <Popover.Root bind:open>
   <Popover.Trigger {disabled}>
     {#snippet child({ props })}
-      <Button {...props} {id} variant="outline" class="w-full justify-between font-normal" role="combobox" aria-expanded={open} data-testid="workflow-field-program">
+      <Button {...props} {id} variant="outline" class="tap-target w-full justify-between font-normal" role="combobox" aria-expanded={open} data-testid="workflow-field-program">
         <span class="min-w-0 truncate {value ? '' : 'text-muted-foreground'}">{triggerText}</span>
         {#if chosen && chosen.label !== chosen.id}<span class="text-muted-foreground ml-auto font-mono text-xs">{chosen.id}</span>{/if}
         <ChevronsUpDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
