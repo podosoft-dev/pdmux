@@ -9,7 +9,7 @@ import type { AutomationSlots } from "../automation/automation-slots";
 import type { AgentJobsService } from "../agents/agent-jobs.service";
 import type { LiveOutputs } from "../agents/live-output";
 import { ProductLogger } from "../logging/product-logger";
-import { AGENT_RUN_GRACE_MS, AGENT_RUN_REMEMBERED_MS, AGENT_RUN_STOP_WAIT_MS, HOST_JOB_CAPACITY, HOST_SAID, jobTimeLeft, readAgentRunEnd, waitStands, type AgentRunEnd } from "./agent-run";
+import { AGENT_RUN_GRACE_MS, AGENT_RUN_REMEMBERED_MS, AGENT_RUN_STOP_WAIT_MS, HELD_BY_FULL, HOST_JOB_CAPACITY, HOST_SAID, jobTimeLeft, readAgentRunEnd, waitStands, type AgentRunEnd } from "./agent-run";
 import { attemptContext, NEVER_HAD } from "./attempt-cause";
 import { launchedOutput } from "./exec-attempts";
 import { keptPending } from "./exec-pending";
@@ -173,7 +173,7 @@ export class AgentRunJobs {
         Array.from({ length: HOST_JOB_CAPACITY }, (_, index) => `${family}#${index}`),
         { id: jobId, organizationId: run.organizationId, hostId, kind: "job", holderId: step.id, expiresAt: new Date(deadlineAt.getTime() + AGENT_RUN_REMEMBERED_MS) },
       );
-      if (!place) return { kind: "blocked", wakeKey: family, hostId };
+      if (!place) return { kind: "blocked", wakeKey: family, hostId, ...(await this.inLine(step, HELD_BY_FULL)) };
       const job: HeldJob = { id: jobId, command, ...(isCommand(step) ? {} : { cwd: cwd ?? null }), ...(resumed ? { resumed } : {}), deadlineAt: deadlineAt.toISOString() };
       const output = { ...(await this.launched(step)), job };
       const recorded = await this.alone(hostId, resumed, jobId, async (steps) => {
@@ -204,6 +204,17 @@ export class AgentRunJobs {
       this.deps.jobs.start(hostId, job);
     }
     return this.waiting(jobId, hostId, deadlineAt, deadlineAt);
+  }
+
+  /**
+   * What a detached command that goes back in line says of why (`heldFor`): `full` or `earlier`. Nothing where it says so already, so that a
+   * step woken again and again is not news each time, and nothing for an `agent.run`, which has told the two apart since it came.
+   * ⚠ ONTO WHAT THE ROW HOLDS NOW, not when this look began: an earlier attempt's cost may have come since. The start takes it off (`launchedOutput`).
+   */
+  async inLine(step: WorkflowStep, heldFor: string): Promise<{ output?: Output }> {
+    if (!isCommand(step)) return {};
+    const output = (await this.deps.steps.findOne({ where: { id: step.id } }))?.output;
+    return output?.heldFor === heldFor ? {} : { output: { ...output, heldFor } };
   }
 
   /**

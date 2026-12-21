@@ -19,7 +19,7 @@ arrived — exists because of that.
 | Switch | Who sets it | Default | Effect |
 |---|---|---|---|
 | `workflowsEnabled` application flag | server administrator | **off** | off: no run starts (403 `WORKFLOWS_DISABLED`) and no step runs; reading, editing and cancelling still work |
-| `automationEnabled` application flag | server administrator | off | session steps fail with `AUTOMATION_DISABLED` |
+| `automationEnabled` application flag | server administrator | off | session steps fail with `AUTOMATION_DISABLED`, and a `session.look` that leads to nothing else does (§4.2) |
 | Pause automation (fleet settings) | fleet administrator | not paused | no new step starts; steps already waiting keep waiting |
 | Hold new runs back (§5.11) | server administrator | off | a new run waits in the queue; runs under way go on to their end |
 | Allow automated input, per session | a member (pane menu); where nobody chose, the organization's default (fleet settings) | **on** | off: `session.pick` never chooses the session, and a step into it is refused (`SESSION_AUTOMATION_OFF`). On by the default alone, only an empty shell that was left alone is chosen (§4) |
@@ -853,6 +853,12 @@ or as many times as `votes` says.
   does.**
 - **Branches.** Each choice `id` is a branch of the node, drawn and connected like an approval's
   options. The step follows the edge named by the chosen `id`.
+- **Changing over in a run under way.** An edit of a run (`POST /workflows/runs/:runId/edits`, MCP `workflow_run_edit`) sends a step's
+  settings alone, and no line can be drawn there. A judge that changes over between `choices` and `choicesFrom` takes its lines with it, in
+  the same request and the same check. To the hosts of a look: the lines of its main way, else of its first choice that has a line, become
+  its `decided` lines, and a line of another choice to the same step goes into them. Back to choices: every choice goes on to what `decided`
+  led to. The edit is refused (`WORKFLOW_INVALID`) with the lines that are left, by id, where a choice led to another step, where a step
+  has started that the line leads into, and where a line out of the judge's repeat group goes by one of its branches.
 - **Choosing a host: `choicesFrom`.** Instead of `choices`, the id of a `session.look` that runs before the judge
   (`JUDGE_CHOICES_FROM_INVALID`): the model chooses among the hosts the look found, the first eight of them (§4.2).
   - The server writes what the model is told of each host: its name and tags, what its account has left and when that was
@@ -2422,6 +2428,8 @@ as an `agent.run` does (§3.21): apart from the agent, for up to 4 hours.
   confirmed there is no output yet. It is added once the host says that the command is gone, with `goneAt`, the time pdmux heard of it. The step keeps its status and its code.
 - **Its places** are the host's two for jobs, which it shares with `agent.run`, and none of those for commands. Without a free one it waits in line. So it does while
   a job of the same workflow that was told to stop may still run on the host, and steps behind it that are not held back go first then.
+  While it stands there its output says which of the two it waits for, and so do the run page and its timeline: `heldFor` is `full` (both places are
+  taken) or `earlier` (the earlier job may still run there). It goes when the command is sent. A step that an older server put in line has none.
 - Its output can be followed on the run's page while it runs, as any command's. The step keeps the last 16,384 characters of each stream.
   The outcomes' first line and the report are read from more: the host sends the start and the end of each stream, 64,000 characters in all.
 - **On the host** what it printed stays in the job's folder, which only the agent's account can read, for up to 24 hours after
@@ -3053,6 +3061,11 @@ of the sessions `session.pick` may take it tries first. A wrong answer, a slow o
   at 50 hosts or before the one that would make its JSON longer (about a dozen hosts). `hostsMore` says how many are not listed, and
   is left out when all are. The branch is decided on all of them.
 - It is a look at one moment. The pick reads the hosts again, and may find another one free.
+- **While automated input is turned off on the server** (`automationEnabled`, §1) the pick would be refused, so the look fails with
+  `AUTOMATION_DISABLED` itself: no script is sent and no AI is asked about a choice nobody can use. It does so only where the run can come to
+  nothing else. It goes on as ever when one way on from its branch ends or hands over before a step that types, has a step with work of
+  its own (a notice, a job, a command without `readOnly` that the pick's `prefer` does not read), leads into a repeat group, or comes to
+  a refused step whose failure the workflow follows (a `failure` edge, `onError: "continue"`).
 - It only looks, so a run made of looking steps stays quiet, and a dry run does the same. In a repeat group every pass looks anew. It
   cannot be in a clean-up, which holds no session.
 
@@ -3833,6 +3846,7 @@ same afterwards (`[TC-PDFLOW-402]`).
   what the workflow's runs have. A read-only API or MCP key may not ask for it (`403 TIER_INSUFFICIENT`); a person signed in
   who may read the workflow may. The patterns of a command's or a task's outcomes are not run: give that step's output.
 - **Secrets are never read.** A connection's headers and the targets a notice goes to are shown as a named placeholder.
+  So are the choices of a judge with `choicesFrom`: a trace looks at no host, and says which look a run would take them from.
 - **Bounds.** At most 300 visits, 2 seconds of walking, and for what the caller hands over, one walk with no recursion
   that runs **first**, before anything stringifies or recurses over it: 256 KiB, 50,000 values and 32 levels of depth (`413`,
   never `500`, for the route, the service **and** the MCP tool). A value nested sixty thousand deep once held the thread for

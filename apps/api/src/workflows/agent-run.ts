@@ -139,6 +139,9 @@ export function standsInLine(output: Output | null | undefined, now: number): Ou
   return { ...rest, hostWait: { until: wait.until, at: new Date(now).toISOString(), stands: true } };
 }
 
+/** What a detached command waits for in line while every place for jobs on its host is taken (`AgentRunJobs.inLine`). */
+export const HELD_BY_FULL = "full";
+
 /** What a step waits for that would start beside a Claude of its workflow which is not seen gone (`AgentRunJobs.earlier`). */
 export const HELD_BY_EARLIER = "earlier";
 

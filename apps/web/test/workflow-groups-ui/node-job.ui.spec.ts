@@ -58,11 +58,14 @@ const GONE_ON = { answer: "All nine regions are migrated.", answerCut: false, tu
 const before = [step("start", "trigger.manual"), step("plan", "agent.run", { output: { ...GONE_ON, answer: "Nine regions, one after the other.", costUsd: 1.19, totalCostUsd: undefined } }), step("goon", "agent.run", { output: GONE_ON })];
 const JOB = { id: "00000000-0000-4000-8000-0000000000aa", command: "import.sh", deadlineAt: "2026-12-19T04:00:00.000Z" };
 const atWork = (output: Json): Json => step("import", "host.exec", { status: "waiting", branch: null, waitingFor: "job", finishedAt: null, output });
+const inLine = (output: Json | null): Json => step("import", "host.exec", { status: "queued", branch: null, waitingFor: "slot", startedAt: null, firstStartedAt: null, finishedAt: null, output });
 const unsure = (output: Json): Json => step("import", "host.exec", { status: "needs-attention", branch: null, code: "EXEC_STOP_UNCONFIRMED", message: "English from the server", finishedAt: null, output });
 /** The shapes `workflow-job-states.test.ts` reads from the server itself. */
 const RUNS = {
   late: { run: { status: "failed", code: "STEP_FAILED", finishedAt: "2026-12-19T04:09:00.000Z" }, step: step("import", "host.exec", { status: "failed", branch: "failure", code: "EXEC_TIMEOUT", message: "English from the server", finishedAt: "2026-12-19T04:09:00.000Z", output: { exitCode: 143, timedOut: true, truncated: false, stdout: "7 of 9 regions imported", stderr: "" } }) },
-  place: { run: { status: "running" }, step: step("import", "host.exec", { status: "queued", branch: null, waitingFor: "slot", startedAt: null, firstStartedAt: null, finishedAt: null }) },
+  place: { run: { status: "running" }, step: inLine(null) },
+  full: { run: { status: "running" }, step: inLine({ heldFor: "full" }) },
+  earlier: { run: { status: "running" }, step: inLine({ heldFor: "earlier" }) },
   under: { run: { status: "running" }, step: atWork({ job: { ...JOB, seen: true, again: false, startedAt: at } }) },
   sent: { run: { status: "running" }, step: atWork({ job: JOB }) },
   stopping: { run: { status: "cancelled", finishedAt: "2026-12-19T01:09:00.000Z" }, step: atWork({ job: { ...JOB, seen: true, again: false, startedAt: at, stop: { at: "2026-12-19T01:09:00.000Z", why: "ended" } } }) },
@@ -183,7 +186,7 @@ for (const size of SIZES) {
         await shot(page, `job-cleanup-${size.name}-${lang}`);
       });
 
-      test(`[TC-PDWEB-534][TC-PDWEB-537] the run's page says which step it went on with, and what a job waits for or ended with, ${lang}`, async ({ page }) => {
+      test(`[TC-PDWEB-534][TC-PDWEB-537][TC-PDAUTO-643] the run's page says which step it went on with, and what a job waits for or ended with, ${lang}`, async ({ page }) => {
         const { runView } = WORDS[lang];
         await run(page, "late", lang);
         await expect((await detail(page, "import")).getByTestId("workflow-step-message")).toContainText(runView.codes.EXEC_TIMEOUT!);
@@ -199,6 +202,17 @@ for (const size of SIZES) {
         expect(await clipped(page, '[data-testid="workflow-step-detail"]')).toEqual([]);
         await shot(page, `page-place-${size.name}-${lang}`);
         if (size.name === "1440" && lang === "ko") await dark(page, "page-place-1440-ko-dark");
+        for (const [state, words, short] of [["full", runView.commandJob.placeFull!, runView.jobLine.full!], ["earlier", runView.commandJob.placeEarlier!, runView.jobLine.earlier!]] as const) {
+          await run(page, state, lang);
+          // The step at work says it above, and the closed line of the timeline, before anything is opened.
+          await expect(page.getByTestId("workflow-run-now-facts"), state).toContainText(short);
+          await expect(page.locator('[data-step-id="s-import"]').getByTestId("workflow-timeline-entry"), state).toContainText(short);
+          for (const part of ["workflow-run-now", "workflow-timeline"]) expect(await clipped(page, `[data-testid="${part}"]`), state).toEqual([]);
+          await shot(page, `page-line-${state}-${size.name}-${lang}`);
+          await expect((await detail(page, "import")).getByTestId("workflow-step-waiting"), state).toHaveText(words.replace("{host}", HOST_NAME));
+          expect(await clipped(page, '[data-testid="workflow-step-detail"]'), state).toEqual([]);
+          await shot(page, `page-${state}-${size.name}-${lang}`);
+        }
         await run(page, "under", lang);
         await expect(page.getByTestId("workflow-run-now-facts")).toContainText(runView.waitingFor.job!);
       });

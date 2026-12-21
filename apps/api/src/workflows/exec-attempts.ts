@@ -26,9 +26,13 @@ function reportedOf(output: Output): Output {
   return Object.fromEntries(REPORTED.flatMap((key) => (output[key] === undefined ? [] : [[key, output[key]]])));
 }
 
-/** A command step's output as its command is sent: from here on the attempt counts, not from when the step got in line for a free place. */
+/**
+ * A command step's output as its command is sent: from here on the attempt counts, not from when the step got in line for a free place.
+ * Why it stood there is over (`heldFor`).
+ */
 export function launchedOutput(output: Output | null | undefined, at: Date): Output {
-  return { ...output, launchedAt: at.toISOString() };
+  const { heldFor: _inLine, ...rest } = output ?? {};
+  return { ...rest, launchedAt: at.toISOString() };
 }
 
 /** When the command of the attempt a step is on was sent; null before that, and on any other step. */

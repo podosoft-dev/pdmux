@@ -49,16 +49,20 @@ const CONFIG = { command: "suite", detached: true, timeLimitMinutes: 120 };
 const nodeOf = (step: WorkflowStepView) => ({ id: step.nodeId, type: step.nodeType, name: "Run the suite", config: step.nodeType === "host.exec" ? CONFIG : { prompt: "x", timeLimitMinutes: 60 }, position: { x: 0, y: 0 } }) as never;
 const plain = (html: string): string => html.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
 
-function drawn(name: string, locale: "en" | "ko" = "en") {
+const drawn = (name: string, locale: "en" | "ko" = "en") => shown(of(name).step, name, locale);
+
+function shown(step: WorkflowStepView, name: string, locale: "en" | "ko") {
   page.data = { locale, messages: locale === "en" ? english : korean };
-  const { step, now, runStatus } = of(name);
+  const { now, runStatus } = of(name);
   const html = render(RunStepDetail, { props: { step, node: nodeOf(step), session: null, now, host: HOST, run: { status: runStatus, finishedAt: null } as never } }).body;
   const above = render(RunNow, { props: { step, node: nodeOf(step), now, host: HOST } }).body;
   const found = (from: string, id: string): string | null => {
     const at = new RegExp(`<(\\w+)[^>]*data-testid="${id}"[^>]*>([\\s\\S]*?)</\\1>`).exec(from);
     return at ? plain(at[2]!) : null;
   };
-  return { step, html, text: plain(html), above: plain(above), one: (id: string) => found(html, id), exit: /data-key="exit"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? null };
+  const definition = { nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }, nodeOf(step)], edges: [], inputs: [] };
+  const row = render(RunTimeline, { props: { steps: [step], definition, selected: null, now, onSelect: () => {} } as never }).body;
+  return { step, html, text: plain(html), above: plain(above), row: plain(row), one: (id: string) => found(html, id), exit: /data-key="exit"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? null };
 }
 const say = (words: string, over: Record<string, string> = {}): string => Object.entries({ host: HOST, ...over }).reduce((text, [key, value]) => text.replace(`{${key}}`, value), words);
 
@@ -89,13 +93,37 @@ describe("a command that runs as a job of its host, as the server writes its ste
     expect(drawn("running", locale).one("workflow-step-command-job")).toBe(say(runView.commandJob.working, { passed, limit }));
   });
 
-  it.each(languages)("[TC-PDWEB-537] in line it says why, for a place and for an earlier job alike, as the server does not tell the two apart (%s)", (locale, { workflows: { runView } }) => {
-    for (const name of ["place", "held"]) {
-      const { step, one } = drawn(name, locale);
-      expect([step.status, step.waitingFor, step.output?.heldFor, jobDoing(step)], name).toEqual(["queued", "slot", undefined, null]);
-      expect(one("workflow-step-waiting"), name).toBe(runView.commandJob.place);
+  it.each(languages)("[TC-PDAUTO-643] in line it says why: the host's places are taken, or an earlier job may still run there (%s)", (locale, { workflows: { runView } }) => {
+    for (const [name, why, words] of [["place", "full", "placeFull"], ["held", "earlier", "placeEarlier"]] as const) {
+      const { step, one, above, row } = drawn(name, locale);
+      expect([step.status, step.waitingFor, step.output?.heldFor, jobDoing(step)], name).toEqual(["queued", "slot", why, null]);
+      expect(one("workflow-step-waiting"), name).toBe(say(runView.commandJob[words]));
+      // The step at work and the timeline's line say which of the two, in fewer words.
+      expect(above, name).toContain(runView.jobLine[why]);
+      expect(above, name).not.toContain(runView.waitingFor.slot);
+      expect(row, name).toContain(runView.jobLine[why]);
+      expect(runView.commandJob[words]).not.toContain("Claude");
     }
-    expect(runView.commandJob.place).not.toContain("Claude");
+    expect(runView.jobLine.full).not.toBe(runView.jobLine.earlier);
+  });
+
+  it.each(languages)("[TC-PDAUTO-643] the step of an older server, which does not say which, keeps the sentence that is true of both (%s)", (locale, { workflows: { runView } }) => {
+    for (const heldFor of [undefined, "something-newer"]) {
+      const { step } = of("place");
+      const { one, above, row } = shown({ ...step, output: heldFor === undefined ? null : { heldFor } }, "place", locale);
+      expect(one("workflow-step-waiting")).toBe(runView.commandJob.place);
+      expect(above).toContain(runView.waitingFor.slot);
+      for (const words of Object.values(runView.jobLine)) expect(above + row).not.toContain(words);
+    }
+  });
+
+  it.each(languages)("[TC-PDAUTO-643] so do the line and the step at work of a Claude without a screen (%s)", (locale, { workflows: { runView } }) => {
+    const { step } = of("place");
+    const claude = (over: Partial<WorkflowStepView>) => shown({ ...step, nodeType: "agent.run", ...over }, "place", locale);
+    expect(claude({ output: null }).row).toContain(runView.jobLine.full);
+    const earlier = claude({ status: "waiting", waitingFor: "job", output: { heldFor: "earlier" } });
+    expect([earlier.row.includes(runView.jobLine.earlier), earlier.above.includes(runView.jobLine.earlier)]).toEqual([true, true]);
+    for (const words of Object.values(runView.jobLine)) expect(claude({ status: "waiting", waitingFor: "job", output: { heldFor: "offline" } }).row).not.toContain(words);
   });
 
   it("[TC-PDWEB-537] while it is being stopped no step of its run is continued: the server refuses it", () => {

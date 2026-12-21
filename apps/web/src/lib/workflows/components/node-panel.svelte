@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
+  import { JUDGE_HOST_BRANCH, APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -157,7 +157,11 @@
   const node = $derived(editor.node(nodeId));
   /** The outcomes of this command that no line leaves: the panel says so under each. */
   const unconnectedOutcomes = $derived(node ? execOutcomeWarnings(editor.draft).filter((warning) => warning.nodeId === node.id).map((warning) => warning.outcome) : []);
-  const problems = $derived(node && !withheld ? (editor.index.byNode.get(node.id) ?? []) : []);
+  const problems = $derived(node && !withheld ? [...(editor.index.byNode.get(node.id) ?? []), ...groupLines(node)] : []);
+  /** In a run a step is sent by itself, so a line out of its repeat group that hung on one of its branches is said here too. */
+  function groupLines(current: WorkflowNode): WorkflowIssue[] {
+    return apply && current.group ? (editor.index.byNode.get(current.group) ?? []).filter((issue) => issue.code === "EDGE_BAD_CONDITION") : [];
+  }
   /** Fields drawn outside the spec's list: the node's own name, timeout, retry and onError. */
   const OWN_FIELDS = new Set(["name", "timeoutMs", "retry", "onError"]);
   /** What is wrong with a job's time limit: said by the line under its own box, which is there while the switch is on. */
@@ -197,7 +201,7 @@
   const settings = useSettings();
   /** What a body field's text area holds: the JSON as typed, which may not parse yet. */
   let jsonText = $state<{ key: string; text: string } | null>(null);
-  const nodeProblems = $derived(problems.filter((issue) => !onAField(issue)));
+  const nodeProblems = $derived(problems.filter((issue) => !onAField(issue) && !linesLeft.includes(issue)));
   const catalog = $derived(catalogOf(editor.programs));
   /** The program an `agent.start` names, as the catalog knows it. */
   const programOf = (current: WorkflowNode) => catalog.find((program) => program.id === programIdOf(current));
@@ -495,7 +499,7 @@
   /** Where a judge's answers come from: a look's hosts, or the ones written here (null), with the lines that hang on them. */
   function setAnswersFrom(current: WorkflowNode, look: string | null): void {
     if (!editable) return;
-    // A step of a run under way is sent by itself: its lines cannot be changed from here.
+    // A step of a run under way is sent by itself, and its lines follow there: the editor shows them (`WorkflowEditor.apply`).
     const lines = apply === undefined;
     const aside = editor.answersAside.get(current.id) ?? null;
     if (look === null) {
@@ -511,10 +515,20 @@
   }
 
   /** What is wrong with the step itself. A line on a branch it no longer has is named: the graph may show several. */
-  const hanging = $derived(node ? hangingLines(editor.draft, node, editor.answersAside.get(node.id) ?? null, i18n.locale) : []);
+  const hanging = $derived([node, apply ? editor.node(node?.group ?? null) : null].flatMap((from) => (from && node ? hangingLines(editor.draft, from, editor.answersAside.get(node.id) ?? null, i18n.locale) : [])));
+  /** In a run, what a judge that changes over now chooses between (`judgeLines`); null for one that does not, and in the editor. */
+  const turnedTo = $derived.by((): "hosts" | "answers" | null => {
+    const before = apply && node?.type === "agent.judge" ? editor.saved.nodes.find((one) => one.id === node.id) : undefined;
+    if (!node || !before || choosesHost(before.config) === choosesHost(node.config)) return null;
+    return choosesHost(node.config) ? "hosts" : "answers";
+  });
+  /** The lines that cannot follow it: said at the field that was changed, for nothing can be sent while there is one. */
+  const linesLeft = $derived(turnedTo === null ? [] : problems.filter((issue) => issue.code === "EDGE_BAD_CONDITION"));
+  /** Whether the host it chose led on: every answer takes that way now. */
+  const answersGoOneWay = $derived(turnedTo === "answers" && editor.saved.edges.some((edge) => edge.from === node?.id && edge.when === JUDGE_HOST_BRANCH));
   function problemText(issue: WorkflowIssue): string {
     const line = issue.code === "EDGE_BAD_CONDITION" ? hanging.find((one) => one.id === issue.edgeId) : undefined;
-    return line ? fmt(copy.sheet.lineHangs, { when: line.when, step: titleOf(line.to) }) : issueText(issue, copy);
+    return line ? fmt(apply ? copy.sheet.lineHangsRun : copy.sheet.lineHangs, { when: line.when, step: titleOf(line.to) }) : issueText(issue, copy);
   }
 
   function removeChoice(index: number): void {
@@ -676,6 +690,8 @@
     {@const options = stepOptions(lookChoices(editor.draft, current.id), copy.sheet.lookRefused).map((option) => ({ ...option, name: fmt(copy.sheet.answersLook, { step: option.name }) }))}
     <StepSelect {id} describedBy={described} value={text(value)} shown={options.find((option) => option.id === text(value))?.name ?? (text(value) || copy.sheet.answersHere)} {options}
       lead={copy.sheet.answersHere} none={{ name: copy.sheet.lookNone, refused: copy.sheet.lookNoneWhy }} {editable} onChange={(next) => setAnswersFrom(current, next)} testid="workflow-answers-from" />
+    {#each linesLeft as issue, index (index)}<p class="text-status-danger text-xs wrap-anywhere" data-testid="workflow-field-problem">{problemText(issue)}</p>{/each}
+    {#if answersGoOneWay}<p class="text-muted-foreground text-xs" data-testid="workflow-answers-one-way">{copy.sheet.answersOneWay}</p>{/if}
   {:else if spec.widget === "resume"}
     {@const choices = resumeChoices(editor.draft, current)}
     <ResumeField {id} value={text(value)} {choices} nameOf={namesAmong(choices)} {editable} onChange={(step) => setTaking(spec.name, step)} />

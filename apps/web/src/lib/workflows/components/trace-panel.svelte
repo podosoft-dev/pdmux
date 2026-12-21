@@ -316,7 +316,7 @@
                 {@const key = `${visit.index}:${input.field}`}
                 <div class="grid min-w-0 gap-0.5" data-testid="workflow-trace-input" data-field={input.field}>
                   <span class="text-muted-foreground font-mono text-2xs">{input.field}</span>
-                  <pre class="bg-surface-recess m-0 max-h-60 overflow-auto rounded px-2 py-1 font-mono text-xs wrap-anywhere whitespace-pre-wrap" data-kind={input.kind}>{input.kind === "placeholder" ? placeholderSentence(input, copy) : open.has(key) || !input.cut ? input.value : `${input.shown}…`}</pre>
+                  <pre class="bg-surface-recess m-0 max-h-60 overflow-auto rounded px-2 py-1 font-mono text-xs wrap-anywhere whitespace-pre-wrap" data-kind={input.kind}>{input.kind === "placeholder" ? placeholderSentence(input, copy, nameOf) : open.has(key) || !input.cut ? input.value : `${input.shown}…`}</pre>
                   {#if input.cut}
                     <Button variant="link" size="xs" class="h-auto justify-start p-0 text-xs pointer-coarse:min-h-11" onclick={() => toggle(key)} data-testid="workflow-trace-fold">
                       {open.has(key) ? words.fold : fmt(words.showAll, { count: input.total })}

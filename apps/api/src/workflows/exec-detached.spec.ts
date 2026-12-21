@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 
 import { refusing, runHarnesses, type RunHarness } from "./agent-run.fixture";
 import { engineFlow, HOST, ORG, OWNER } from "./engine.fixture";
+import { runForReadKey, runForSharedReader } from "./run-redaction";
 
 /** A `host.exec` that runs as a job of its host (`detached`): its end means what any command's end means, whatever restarts meanwhile. */
 const made = runHarnesses();
@@ -325,6 +326,81 @@ describe("a detached command that is stopped", () => {
     await h.engine.agentRuns.removed(HOST);
     await h.hear();
     expect(await stepOf(h, runId)).toMatchObject({ status: "needs-attention", code: "EXEC_STOP_UNCONFIRMED", message: expect.stringContaining("host was removed") });
+  });
+});
+
+describe("[TC-PDAUTO-643] why a detached command stands in line", () => {
+  const by = { id: OWNER.id, name: OWNER.name, person: true };
+
+  it("[TC-PDAUTO-643] it says that the host's places are taken, and no more once it runs", async () => {
+    const h = await made();
+    await h.start(flow());
+    const second = await h.start(flow());
+    const { runId } = await h.start(flow());
+    await h.hear();
+    expect(await stepOf(h, second.runId)).toMatchObject({ status: "waiting" });
+    expect(await stepOf(h, runId)).toMatchObject({ status: "queued", wakeKind: "slot", dispatchId: null, output: { heldFor: "full" } });
+    // Looked at again while nothing changed: no open page is told to read the run anew.
+    const { updatedAt: _before, ...was } = (await stepOf(h, runId))!;
+    const told = h.fleet.told;
+    await h.engine.step({ stepId: was.id });
+    await h.hear();
+    const { updatedAt: _after, ...still } = (await stepOf(h, runId))!;
+    expect([still.output, still.status, h.fleet.told]).toEqual([was.output, "queued", told]);
+
+    await ends(h);
+    expect(await stepOf(h, runId)).toMatchObject({ status: "waiting" });
+    expect((await stepOf(h, runId))?.output).not.toHaveProperty("heldFor");
+    await ends(h, { stdout: "done\n" });
+    const step = await stepOf(h, runId);
+    expect([step?.status, step?.output?.stdout, step?.output?.heldFor]).toEqual(["succeeded", "done\n", undefined]);
+  });
+
+  it("[TC-PDAUTO-643] it says that an earlier job of its workflow may still run there, then that the places are taken", async () => {
+    const h = await made();
+    const { runId, workflowId } = await h.start(flow());
+    await h.hear();
+    const held = jobOf(h);
+    h.host.stubborn = true;
+    await h.engine.cancel(await h.run(runId), by);
+    await h.hear();
+    const next = await h.again(workflowId);
+    await h.hear();
+    expect(await stepOf(h, next)).toMatchObject({ status: "queued", wakeKind: "slot", output: { heldFor: "earlier" } });
+    // The other place is taken meanwhile, and the one the earlier job leaves by a command that stood in line for it.
+    h.host.stubborn = false;
+    for (const id of ["beside", "ahead"]) await h.start(engineFlow([command(id, { detached: true, timeLimitMinutes: 240 })], [["start", id]]));
+    await h.hear();
+    expect(await stepOf(h, next)).toMatchObject({ output: { heldFor: "earlier" } });
+    h.host.end(held);
+    await h.hear();
+    expect(h.host.starts.map((start) => start.command)).toEqual(["suite", "beside", "ahead"]);
+    expect(await stepOf(h, next)).toMatchObject({ status: "queued", output: { heldFor: "full" } });
+  });
+
+  it("[TC-PDAUTO-643] it stands beside what the attempts before cost", async () => {
+    const h = await made();
+    const { runId } = await h.start(flow(long({ report: true }, { retry: { attempts: 1, delayMs: 5_000 } })));
+    await h.hear();
+    await ends(h, { exitCode: 1, stdout: 'pdmux-report: {"costUsd": 0.5}\n' });
+    for (const id of ["beside", "ahead"]) await h.start(engineFlow([command(id, { detached: true, timeLimitMinutes: 240 })], [["start", id]]));
+    await h.later(MINUTE);
+    const step = await stepOf(h, runId);
+    expect(step).toMatchObject({ status: "queued", attempt: 1, output: { heldFor: "full" } });
+    expect(JSON.stringify(step?.output?.previousAttempts)).toContain("0.5");
+  });
+
+  it("[TC-PDAUTO-643] who reads the run through a team share gets the word and not the host, and a read key neither", async () => {
+    const h = await made();
+    await h.start(flow());
+    await h.start(flow());
+    const { runId } = await h.start(flow());
+    await h.hear();
+    const run = await h.service.getRun(ORG, runId, OWNER);
+    const suite = (of: typeof run) => of.steps.find((step) => step.nodeId === "suite")!;
+    expect(suite(run)).toMatchObject({ hostId: HOST, waitingFor: "slot", output: { heldFor: "full" } });
+    expect([suite(runForSharedReader(run)).output, suite(runForSharedReader(run)).hostId]).toEqual([{ heldFor: "full" }, null]);
+    expect(suite(runForReadKey(run)).output).toBeNull();
   });
 });
 

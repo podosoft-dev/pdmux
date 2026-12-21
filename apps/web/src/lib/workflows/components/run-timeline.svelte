@@ -31,7 +31,7 @@
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, tellsEarlierAttempt, TIMELINE_LIMIT, waitsByItself } from "../run-model";
   import { attemptsMade, rowStart } from "../run-rows";
   import { failureWords, stepSaid } from "../error-words";
-  import { confirmedSince } from "../job-view";
+  import { confirmedSince, inLineShort } from "../job-view";
   import { goesOnAfterLost } from "../exec-lost";
   import { decisionByText, decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
   import { decisionAct, shortReason } from "../run-end";
@@ -93,6 +93,8 @@
   const saidOf = (step: WorkflowStepView): string | null => {
     const pending = pendingShort(step, now, copy, i18n.locale);
     if (pending !== null) return pending;
+    const inLine = inLineShort(step, nodes.get(step.nodeId)?.config, copy);
+    if (inLine !== null) return inLine;
     const waiting = startWaitingText(step.output, copy.runView, false, step.code);
     // Else a code the product knows by its sentence (`stepSaidText`), never the message with its code in it.
     const text = waiting ? sentenceText(waiting) : stepSaidText(step);

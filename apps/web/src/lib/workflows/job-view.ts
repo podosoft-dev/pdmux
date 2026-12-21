@@ -84,12 +84,33 @@ export function commandJobLine(step: Pick<WorkflowStepView, "nodeType" | "status
   return passed === null || limit === null ? fmt(words.workingPlain, { host: on }) : fmt(words.working, { host: on, passed, limit });
 }
 
+type InLine = Pick<WorkflowStepView, "nodeType" | "status" | "waitingFor" | "output">;
+
 /**
- * A detached command that waits in line on its host. ⚠ FOR ONE OF TWO REASONS THE OUTPUT DOES NOT TELL APART: the places are taken, or
- * an earlier job of the workflow may still run there. Its sentence (`commandJob.place`) is true of both.
+ * What a job that has not begun waits for on its host: one of its places (`full`), or for an earlier job of the workflow to be gone there
+ * (`earlier`). `either`: the step of an older server, which does not say which of the two. Null for a step that waits for neither.
  */
-export function waitsForJobPlace(step: Pick<WorkflowStepView, "nodeType" | "status" | "waitingFor">, config: Readonly<Output> | null | undefined): boolean {
-  return step.nodeType === "host.exec" && config?.detached === true && UNDER_WAY.has(step.status) && step.waitingFor === "slot";
+export function jobInLine(step: InLine, config: Readonly<Output> | null | undefined): "full" | "earlier" | "either" | null {
+  if (!UNDER_WAY.has(step.status)) return null;
+  const why = text(step.output?.heldFor);
+  // Claude's step says it by what it waits for: a place is the line's, and an earlier job is looked after by time.
+  if (step.nodeType === "agent.run") return step.waitingFor === "slot" ? "full" : step.status === "waiting" && why === "earlier" ? "earlier" : null;
+  if (step.nodeType !== "host.exec" || config?.detached !== true || step.waitingFor !== "slot") return null;
+  return why === "full" || why === "earlier" ? why : "either";
+}
+
+/** A detached command that waits in line on its host, as a sentence. Null for any other step. */
+export function commandInLine(step: InLine, config: Readonly<Output> | null | undefined, host: string | null, copy: Copy): string | null {
+  const why = step.nodeType === "host.exec" ? jobInLine(step, config) : null;
+  if (why === null) return null;
+  const words = copy.runView.commandJob;
+  return fmt(why === "full" ? words.placeFull : why === "earlier" ? words.placeEarlier : words.place, { host: host ?? copy.runView.agentRun.theHost });
+}
+
+/** The same in a few words, for a line that has the step's name already. Null where the two are not told apart, and for any other step. */
+export function inLineShort(step: InLine, config: Readonly<Output> | null | undefined, copy: Copy): string | null {
+  const why = jobInLine(step, config);
+  return why === "full" || why === "earlier" ? copy.runView.jobLine[why] : null;
 }
 
 /** What a shell ends with whose command a signal ended: SIGTERM, and SIGKILL after it. The agent says -1 of a process of its own. */

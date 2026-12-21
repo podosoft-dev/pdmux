@@ -88,14 +88,14 @@ describe("[TC-PDAUTO-608] a look says what the pick after it would find", () => 
     expect(await at.go(await at.workflow(turns))).toBe("h1/w1");
   });
 
-  it("[TC-PDAUTO-608] a dry run looks too, and so does a server that sends nothing to sessions", async () => {
+  it("[TC-PDAUTO-608] a dry run looks too, and so does a server that sends nothing to sessions, for a run that may end without one", async () => {
     const at = await fleet({ h1: ["w1"] });
     expect(hostsOf((await looked(at, looking({}), { dryRun: true })).look)).toEqual(["h1"]);
 
     const f = await engineRun({ flags: { workflows: async () => true, automation: async () => false } });
-    const run = await f.start(looking({}, {}, ["clear"]));
+    const run = await f.start(looking({}));
     const steps = await f.steps(run.id);
-    expect([steps.get("look")?.branch, steps.get("pick")?.status]).not.toContain("succeeded");
+    expect([steps.get("look")?.branch, steps.get("pick")?.status, (await f.run(run.id)).status]).toEqual(["clear", undefined, "succeeded"]);
     expect(hostsOf(steps.get("look")!)).toEqual([HOST]);
   });
 

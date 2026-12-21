@@ -274,8 +274,9 @@ export function noteSentence(note: Pick<TraceNote, "code" | "nodeId">, copy: Cop
 }
 
 /** What an input a trace does not read says, in the reader's language; the input's own `value` is for a tool. */
-export function placeholderSentence(input: Pick<TraceInput, "code" | "of" | "value">, copy: Copy): string {
+export function placeholderSentence(input: Pick<TraceInput, "code" | "of" | "value">, copy: Copy, nameOf: (id: string | null) => string = (id) => id ?? ""): string {
   const words = copy.trace.placeholderText as Record<string, string>;
   const known = input.code ? words[input.code] : undefined;
-  return known === undefined ? copy.trace.placeholder : fmt(known, { name: input.of ?? "" });
+  const name = input.code === "HOSTS_FROM_LOOK" ? nameOf(input.of ?? null) : (input.of ?? "");
+  return known === undefined ? copy.trace.placeholder : fmt(known, { name });
 }

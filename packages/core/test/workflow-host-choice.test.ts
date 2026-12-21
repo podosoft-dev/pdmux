@@ -159,3 +159,22 @@ describe('the settings of a step that chooses among hosts, as a run and a trace 
 		expect(decided?.inputs.find((input) => input.field === 'prefer')?.value).toBe(HOST);
 	});
 });
+
+describe('[TC-PDWEB-556] a trace of a judge that chooses among the hosts of a look', () => {
+	const choicesOf = (definition: WorkflowDefinition): unknown => {
+		const trace = traceWorkflow({ definition, given: [{ nodeId: 'look', branch: 'unclear' }] });
+		// The last of that name: what it is asked to choose from, after its settings as they are written.
+		return trace.visits.find((visit) => visit.nodeId === 'judge')?.inputs.filter((input) => input.field === 'choices').at(-1);
+	};
+
+	it('[TC-PDWEB-556] gives where its choices come from as a code and the id of the look, with a sentence for a tool', () => {
+		const input = choicesOf(flow());
+		expect(input).toEqual({ field: 'choices', value: '[the hosts look finds: a trace looks at no host]', kind: 'placeholder', code: 'HOSTS_FROM_LOOK', of: 'look' });
+	});
+
+	it('[TC-PDWEB-556] and the answers written by hand by their ids', () => {
+		const answers = judge({ choicesFrom: undefined, choices: [{ id: 'yes', description: 'Yes' }, { id: 'no', description: 'No' }] });
+		const written = flow([look(), answers, pick({ prefer: undefined })], [...EVERY_WAY.slice(0, 4), ['judge', 'pick', 'yes'], ['judge', 'pick', 'no']]);
+		expect(choicesOf(written)).toEqual({ field: 'choices', value: 'yes, no', kind: 'fixed' });
+	});
+});

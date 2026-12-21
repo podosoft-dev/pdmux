@@ -3,7 +3,7 @@ import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
-import { waitsForJobPlace } from "../src/lib/workflows/job-view";
+import { jobInLine } from "../src/lib/workflows/job-view";
 import NodePanel from "../src/lib/workflows/components/node-panel.svelte";
 import RunNow from "../src/lib/workflows/components/run-now.svelte";
 import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
@@ -139,7 +139,7 @@ describe("[TC-PDWEB-537] a job of a command, in words that do not say Claude", (
     expect(detail(step())).toContain(words.commandJob.place);
     // Any other command waits for its turn among commands, which is another line.
     expect(detail(step(), command("load", {}) as never)).toContain(words.waitingFor.slot);
-    expect([waitsForJobPlace(step(), node.config), waitsForJobPlace(step({ waitingFor: "job" }), node.config), waitsForJobPlace(step({ status: "failed" }), node.config), waitsForJobPlace(step(), null)]).toEqual([true, false, false, false]);
+    expect([jobInLine(step(), node.config), jobInLine(step({ waitingFor: "job" }), node.config), jobInLine(step({ status: "failed" }), node.config), jobInLine(step(), null)]).toEqual(["either", null, null, null]);
     const now = render(RunNow, { props: { step: step({ status: "waiting", waitingFor: "job", startedAt: "2026-12-19T01:00:00.000Z" }), node, now: Date.parse("2026-12-19T01:20:00.000Z") } }).body;
     expect(now).toContain(words.waitingFor.job);
     expect(now).not.toContain("Claude");

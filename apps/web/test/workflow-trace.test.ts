@@ -228,6 +228,20 @@ describe("[TC-PDWEB-296] the Korean screen shows no English sentence of the serv
     expect(placeholderSentence({ code: "HEADERS_NOT_READ", of: "build", value: "" }, korea)).toContain("build");
   });
 
+  it("[TC-PDWEB-556] words where a judge's choices come from in both languages, with the look by its name", () => {
+    const judged = build([
+      { id: "look", type: "session.look", name: "Look at the hosts", config: { pick: "pick" }, position: at }, { id: "judge", type: "agent.judge", config: { hostId: "11111111-1111-4111-8111-111111111111", prompt: "Which?", choicesFrom: "look" }, position: at },
+      { id: "pick", type: "session.pick", config: { want: "shell" }, position: at },
+    ], [{ id: "e1", from: "look", to: "judge", when: "unclear" }, { id: "e2", from: "judge", to: "pick", when: "decided" }]);
+    const input = traceWorkflow({ definition: judged, given: [{ nodeId: "look", branch: "unclear" }] }).visits.flatMap((visit) => visit.inputs).find((item) => item.field === "choices")!;
+    for (const words of [copy, korea]) {
+      const sentence = placeholderSentence(input, words, (id) => nodeNameOf(judged, id, words));
+      expect(sentence).toBe(words.trace.placeholderText.HOSTS_FROM_LOOK.replace("{name}", "Look at the hosts"));
+      expect(sentence).not.toContain("finds: a trace");
+    }
+    expect(placeholderSentence(input, korea, (id) => nodeNameOf(judged, id, korea))).toMatch(hangul);
+  });
+
   it("has a Korean and an English sentence for every code a core note, input or failure can carry", () => {
     for (const group of ["unfilledWhy", "fails", "noteText", "placeholderText"] as const) {
       expect(Object.keys(korea.trace[group]).sort(), group).toEqual(Object.keys(copy.trace[group]).sort());

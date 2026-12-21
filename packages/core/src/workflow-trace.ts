@@ -135,8 +135,8 @@ export interface TraceInput {
 	/** `rendered`: templates filled in. `fixed`: as written. `placeholder`: what a trace does not read. */
 	kind: 'rendered' | 'fixed' | 'placeholder';
 	/** For a `placeholder`: what is not read, in no language (`value` is an English sentence for a tool). */
-	code?: 'HEADERS_NOT_READ' | 'TARGETS_NOT_READ';
-	/** For `HEADERS_NOT_READ`: the connection's name. */
+	code?: 'HEADERS_NOT_READ' | 'TARGETS_NOT_READ' | 'HOSTS_FROM_LOOK';
+	/** For `HEADERS_NOT_READ`: the connection's name. For `HOSTS_FROM_LOOK`: the id of the `session.look`, for a screen to name by its title. */
 	of?: string;
 	/** The text was longer than a trace keeps and is cut (on whole characters). */
 	truncated?: true;
@@ -636,8 +636,10 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			// What the CLI would be asked is on its standard input; the prompt is the rendered one.
 			const prompt = fieldOf(rendered, 'prompt');
 			const from = node.config.choicesFrom;
+			const written = (): TraceInput => ({ field: 'choices', value: (Array.isArray(node.config.choices) ? node.config.choices : []).map((choice) => (isRecord(choice) ? String(choice.id) : '')).join(', '), kind: 'fixed' });
 			// A trace looks at no host, so it only says where a run would take its choices from.
-			if (prompt !== undefined) visit.inputs.push({ field: 'choices', value: typeof from === 'string' ? `the hosts ${from} finds` : (Array.isArray(node.config.choices) ? node.config.choices : []).map((choice) => (isRecord(choice) ? String(choice.id) : '')).join(', '), kind: 'fixed' });
+			const found = (look: string): TraceInput => ({ field: 'choices', value: `[the hosts ${look} finds: a trace looks at no host]`, kind: 'placeholder', code: 'HOSTS_FROM_LOOK', of: look });
+			if (prompt !== undefined) visit.inputs.push(typeof from === 'string' ? found(from) : written());
 		}
 		if (node.type === HANDOFF_TYPE && status === 'succeeded') {
 			const localized = localizedOf(rendered);

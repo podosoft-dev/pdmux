@@ -164,7 +164,8 @@ function withoutOwnerFields(value: unknown): unknown {
  * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
  * typed into (`stopped`, `typedSinceEnd`). Nor is the place in the line a command reported its conversation with
  * (`withoutTranscripts`), nor which hosts a step found or passed over and whose account a pick took (`withoutOtherHosts`) or asked a model about (`withoutHostQuestions`). What the steps did and said, their states and the session's name stay,
- * to draw the run and say that somebody typed. A queued run's reason keeps its code alone (`queueReasonForSharedReader`),
+ * to draw the run and say that somebody typed. So does why a step waits for its host (`heldFor`: `full`, `earlier`, …): one word of the
+ * engine's, which names no host and counts nothing. A queued run's reason keeps its code alone (`queueReasonForSharedReader`),
  * and its lock group how many are ahead (`groupForSharedReader`).
  * An answer that holds a run (`{ run }`) is given with its run so.
  *

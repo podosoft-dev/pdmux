@@ -30,7 +30,7 @@
   import { NOTIFY_BODY_KEPT, outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
   import { agentRunLines, resumedText } from "../agent-run-view";
-  import { commandJobLine, confirmedSince, stoppedExit, waitsForJobPlace } from "../job-view";
+  import { commandJobLine, confirmedSince, stoppedExit, commandInLine } from "../job-view";
   import { conversationsOf, type AskConversation } from "../conversation";
   import { hookNoteView } from "../hook-note";
   import { backgroundWaitText } from "../background-wait";
@@ -197,6 +197,7 @@
   const claude = $derived(step ? agentRunLines(step, node?.config, host, now, copy, i18n.locale, run?.status) : []);
   /** What a detached command does on its host, that it is being stopped, or that it is gone after a stop nobody could confirm. */
   const command = $derived(step ? commandJobLine(step, node?.config, host, now, copy, i18n.locale) : null);
+  const inLine = $derived(step ? commandInLine(step, node?.config, host, copy) : null);
   const taskOutcome = $derived(step ? stepOutcomeText(step, node, copy, i18n.locale) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
@@ -241,7 +242,7 @@
         {#if startSaid}<p data-testid="workflow-step-started">{fmt(copy.runView.started, { time: formatFlowDateTime(rowStart(step), i18n.locale) })}</p>{/if}
         {#if away}<p class="text-foreground break-words" data-testid="workflow-step-pending-away">{away}</p>{/if}
         {#if pending}<p class="text-foreground break-words tabular-nums" data-testid="workflow-step-pending">{pending}</p>{/if}
-        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0 && command === null && !waitsToLookAgain(step)}<p data-testid="workflow-step-waiting">{waitsForJobPlace(step, node?.config) ? copy.runView.commandJob.place : (waitingWords[waitingFor] ?? waitingFor)}</p>{/if}
+        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0 && command === null && !waitsToLookAgain(step)}<p data-testid="workflow-step-waiting">{inLine ?? waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if noHost}<p class="text-foreground break-words" data-testid="workflow-step-no-host">{noHost}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}

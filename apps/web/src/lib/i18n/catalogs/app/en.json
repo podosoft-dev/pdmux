@@ -2445,6 +2445,8 @@
         "apart": "No line leads from it to this step."
       },
       "lineHangs": "The line “{when}” to “{step}” goes by something this step no longer ends with. Choose its condition again on the graph, or delete the line.",
+      "lineHangsRun": "The line “{when}” to “{step}” goes by something this step would no longer end with. Lines cannot be changed in a run. Undo the change, or change the workflow and run it again.",
+      "answersOneWay": "Lines cannot be changed in a run, so every answer leads to the step the chosen host led to. To lead them apart, change the workflow and run it again.",
       "preferChosen": "Add the host “{step}” chose",
       "preferPrinted": "Add what “{step}” printed",
       "resume": {
@@ -3911,8 +3913,14 @@
       "continueSavedGone": "The files this run saved were removed, or are about to be. Continue from “{step}”, which saves them again.",
       "continueFilesGone": "This run's temporary files were removed when it ended. Continue from “{step}”.",
       "continueHeldRun": "Open that run",
+      "jobLine": {
+        "full": "Both places on the host are taken",
+        "earlier": "An earlier job of this workflow may still be running"
+      },
       "commandJob": {
         "place": "Waiting in line. A host runs at most two such jobs at a time, and none beside an earlier one of this workflow that may still be running there.",
+        "placeFull": "Waiting in line. A host runs at most two such jobs at a time, and {host} has two now. This one starts when one of them has ended.",
+        "placeEarlier": "Waiting in line. A job this workflow started before may still be running on {host}. This one starts once the host says that it has stopped, however long that takes.",
         "sent": "Sent to {host}. It has not yet said that the command started.",
         "working": "The command has been running on {host} for {passed}, of at most {limit}.",
         "workingPlain": "The command is running on {host}.",
@@ -4314,7 +4322,8 @@
       },
       "placeholderText": {
         "HEADERS_NOT_READ": "Not read: the headers of the connection {name}. A trace does not read them.",
-        "TARGETS_NOT_READ": "Not read: where the notification rules send it. A trace does not read them."
+        "TARGETS_NOT_READ": "Not read: where the notification rules send it. A trace does not read them.",
+        "HOSTS_FROM_LOOK": "The hosts “{name}” finds. A trace looks at no host, so it does not list them."
       },
       "triggerLabel": "Trigger content (JSON object, optional)",
       "triggerHint": "What a webhook or an event starts the run with. A past run's is not taken, so give it here if a step reads it.",

@@ -8,6 +8,7 @@
   import type { WorkflowNode } from "@pdmux/core";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { agentRunDoing } from "../agent-run-view";
+  import { inLineShort } from "../job-view";
   import { backgroundWaitText } from "../background-wait";
   import { failureWords } from "../error-words";
   import { confirmedSince } from "../job-view";
@@ -51,7 +52,7 @@
     // A Claude that has ended is not waited for, nor a job no host has: the step's row says what comes when the run goes on.
     const doing = agentRunDoing(step);
     const reason = doing === "ended" || doing === "unsent" ? null : stepWaitingFor(step);
-    return backgroundWaitText(step, node, copy) ?? (reason === null ? null : ((copy.runView.waitingFor as Record<string, string>)[reason] ?? null));
+    return backgroundWaitText(step, node, copy) ?? inLineShort(step, node?.config, copy) ?? (reason === null ? null : ((copy.runView.waitingFor as Record<string, string>)[reason] ?? null));
   });
   const facts = $derived([
     ...(step.startedAt ? [fmt(copy.runView.rows.startedAt, { time: formatFlowClock(rowStart(step), i18n.locale) })] : []),

@@ -54,8 +54,8 @@ export interface Fleet {
   sessions: Record<string, Partial<HostSession>>;
 }
 
-/** Hosts in the order of the host list, each with empty shells somebody switched automated input on for. */
-export async function fleet(hosts: Record<string, string[]>): Promise<Fleet> {
+/** Hosts in the order of the host list, each with empty shells somebody switched automated input on for. `extra`: what else is different about the server. */
+export async function fleet(hosts: Record<string, string[]>, extra: Partial<EngineDependencies> = {}): Promise<Fleet> {
   const held = new Map<string, string>();
   const refused = new Set<string>();
   const codes = new Map<string, string>();
@@ -100,6 +100,7 @@ export async function fleet(hosts: Record<string, string[]>): Promise<Fleet> {
       renewLease: async () => undefined,
       setRunTags: async () => false,
     } as unknown as EngineDependencies["dispatch"],
+    ...extra,
   });
   const start: Fleet["start"] = async (workflowId, options = {}) => {
     f.clock.now += MINUTE;

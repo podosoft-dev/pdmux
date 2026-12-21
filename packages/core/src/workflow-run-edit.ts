@@ -16,6 +16,7 @@
  * definition the editor would refuse to save — a template naming the step just deleted,
  * an orphan, a cycle.
  */
+import { judgeLines, judgeTurns, linesLeft } from './workflow-judge-lines.js';
 import { isTriggerType, parseWorkflow, type WorkflowDefinition, type WorkflowEdge, type WorkflowIssue, type WorkflowNode } from './workflow-definition.js';
 
 /** A step's settings as a person sends them: everything but its id, type and place. */
@@ -164,9 +165,24 @@ function newNode(id: string, type: string, position: WorkflowNode['position'], n
 }
 
 /**
+ * A run's definition with `node` in place of the step of its id, and the lines of a judge that now chooses from something else (`judgeLines`).
+ * What the run's page shows of a change before it is sent: the same as what `applyRunEdit` would check.
+ */
+export function runEditUpdate(definition: WorkflowDefinition, node: WorkflowNode, started: ReadonlySet<string>): WorkflowDefinition {
+	const before = definition.nodes.find((candidate) => candidate.id === node.id);
+	if (!before) return definition;
+	return {
+		...definition,
+		nodes: definition.nodes.map((candidate) => (candidate.id === node.id ? node : candidate)),
+		edges: judgeLines(definition.edges, before, node, started, nextEdgeId(definition.edges)),
+	};
+}
+
+/**
  * Applies one edit to a run's definition.
  *
- * - `update` replaces a step's settings; its type, id and place stay.
+ * - `update` replaces a step's settings; its type, id and place stay. A judge that changes over between answers written by hand
+ *   and the hosts of a look takes its lines with it, or the edit is refused with the lines that are left.
  * - `delete` takes a step out and joins what led to it to what it led to, each incoming
  *   edge keeping its condition.
  * - `insert` puts a new step on the edges into (`before`) or out of (`after`) a step.
@@ -196,7 +212,7 @@ export function applyRunEdit(definition: WorkflowDefinition, edit: RunEdit, star
 			}
 			const node = nodeFrom(target, edit.node);
 			fields = changedFields(target, node);
-			next = { ...definition, nodes: definition.nodes.map((candidate) => (candidate.id === target.id ? node : candidate)) };
+			next = runEditUpdate(definition, node, started);
 			break;
 		}
 		case 'delete': {
@@ -244,6 +260,10 @@ export function applyRunEdit(definition: WorkflowDefinition, edit: RunEdit, star
 	}
 
 	const parsed = parseWorkflow(next);
-	if (!parsed.ok) return { ok: false, code: 'WORKFLOW_INVALID', message: 'The run would have problems; see details', issues: parsed.issues };
+	if (!parsed.ok) {
+		const turned = edit.action === 'update' ? next.nodes.find((node) => node.id === target.id && judgeTurns(target, node)) : undefined;
+		const message = (turned && linesLeft(next, turned, parsed.issues)) ?? 'The run would have problems; see details';
+		return { ok: false, code: 'WORKFLOW_INVALID', message, issues: parsed.issues };
+	}
 	return { ok: true, definition: parsed.definition, nodeId, fields };
 }

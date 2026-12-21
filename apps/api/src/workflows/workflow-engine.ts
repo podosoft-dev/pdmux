@@ -140,7 +140,7 @@ import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
-import { agentRunCommand, agentRunWouldSend, hadConversation, HOST_JOB_CAPACITY, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
+import { agentRunCommand, agentRunWouldSend, hadConversation, HELD_BY_EARLIER, HOST_JOB_CAPACITY, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
 import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps, type JobPlace } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
@@ -175,6 +175,7 @@ import { hostsInReach, orderCandidates, PickLook, poolAsk, type HostInReach, typ
 import { readPrefer, type Preference } from "./pick-prefer";
 import { chosenHost, choosesHost, HOST_CHOICES_NOTE, hostChoices, keptOffer, offerOf, onlyHost, type Offer } from "./judge-hosts";
 import { lookAtHosts } from "./session-look";
+import { needsInput, onlyLeadsToInput } from "./input-off";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -1106,6 +1107,8 @@ function responseOutput(response: EgressResponse): Record<string, unknown> {
   return { ...base, text: cutText(text, HTTP_TEXT_KEPT), truncated: response.truncated || textLength(text) > HTTP_TEXT_KEPT };
 }
 
+/** What a step says that would type into a session while the server types into none. */
+const INPUT_OFF_MESSAGE = "Automated input is turned off on this server";
 /** ⚠ NOT "AUTOMATED INPUT IS OFF": it is on by default, and a session can be on and still not be one to choose. */
 const NO_SESSION_MESSAGE =
   "No session was free to choose before the step's timeout. A step chooses only a session somebody switched automated input on for, in its pane menu or with a key that named it; the organization's default is not enough, " +
@@ -3334,15 +3337,12 @@ export class WorkflowEngine {
 
   private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<LookResult> {
     if (node.type.startsWith("trigger.") || node.type === CLEANUP_ENTRY_TYPE) return done("succeeded");
-    const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
-    // `agent.judge` runs a command, `agent.run` a job, `session.check` asks the host a question and `session.look` only reads;
-    // none sends input to a session, so none is held by this switch.
-    if (sessionNode && node.type !== "lease.release" && node.type !== "session.look" && node.type !== "agent.judge" && node.type !== "agent.run" && node.type !== "session.check" && node.type !== "session.tag" && !(await this.deps.flags.automation())) {
-      return fail("AUTOMATION_DISABLED", "Automated input is turned off on this server");
+    if (needsInput(node.type) && !(await this.deps.flags.automation())) {
+      return fail("AUTOMATION_DISABLED", INPUT_OFF_MESSAGE);
     }
     switch (node.type) {
       case "session.look":
-        return this.lookForPick(run, definition, node);
+        return this.lookForPick(run, definition, node, step.pass);
       case "session.pick":
         return this.pick(run, definition, node, step);
       case "agent.start":
@@ -3518,12 +3518,16 @@ export class WorkflowEngine {
     return { reach, look, accounts, candidates, preference };
   }
 
-  /** `session.look`: what the pick it names would find now. It holds nothing and waits for nothing. */
-  private async lookForPick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
+  /**
+   * `session.look`: what the pick it names would find now. It holds nothing and waits for nothing.
+   * ⚠ WHERE THE PICK WOULD BE REFUSED ANYWAY the look says so itself, before a script is sent or a model asked (`onlyLeadsToInput`).
+   */
+  private async lookForPick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, pass: number): Promise<StepResult> {
     const pick = definition.nodes.find((one) => one.id === node.config.pick && one.type === "session.pick");
     if (!pick) return fail("LOOK_PICK_INVALID", `${String(node.config.pick)} is not a session.pick of this workflow`, "never");
     const { reach, accounts, candidates } = await this.pickable(run, definition, pick);
     const { branch, output } = lookAtHosts(node.config, { reach, accounts, candidates, coresOf: (hostId) => this.ports.coresOf(hostId) });
+    if (onlyLeadsToInput(definition, node, branch, pass) && !(await this.deps.flags.automation())) return fail("AUTOMATION_DISABLED", INPUT_OFF_MESSAGE);
     return done("succeeded", { branch, output });
   }
 
@@ -4544,7 +4548,7 @@ export class WorkflowEngine {
     }
     // Beside an earlier job of the workflow that may still run there nothing starts. ⚠ IN LINE FOR THAT JOB TO BE GONE, not for a
     // place: one that came free would wake this step, which cannot use it, and not the one behind it, which can.
-    if (await this.agentRuns.earlier(hostId, run.workflowId)) return { kind: "blocked", wakeKey: jobHostKey(hostId), hostId };
+    if (await this.agentRuns.earlier(hostId, run.workflowId)) return { kind: "blocked", wakeKey: jobHostKey(hostId), hostId, ...(await this.agentRuns.inLine(step, HELD_BY_EARLIER)) };
     return this.agentRuns.start(run, step, hostId, call);
   }
 

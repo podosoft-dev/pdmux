@@ -498,7 +498,7 @@
 
   function openEditor(): void {
     if (!definition || !focusNode) return;
-    editing = { editor: new WorkflowEditor(definition, data.programs, data.connections), nodeId: focusNode };
+    editing = { editor: new WorkflowEditor(definition, data.programs, data.connections, new Set(run.steps.filter((step) => step.started).map((step) => step.nodeId))), nodeId: focusNode };
     sheetOpen = true;
   }
 
