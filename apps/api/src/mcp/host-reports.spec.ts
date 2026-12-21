@@ -109,6 +109,12 @@ describe("[TC-PDMCP-073] sessions and usage", () => {
     for (const extra of [{}, { resetAt: nowSec + 60 }]) expect(report(extra)).toEqual([unread]);
     expect(usageReport({ online: false, lastSeenAt: null, sessions: [], usage: [row({ resetAt: nowSec - 3_600 })] }, NOW).agents).toEqual([]);
   });
+
+  it("[TC-PDAUTO-626] say neither of a budget whose windows have reset since the host last reported: that was read, and not known to be unread", () => {
+    const row = agentUsageSchema.parse({ provider: "codex", processes: 0, ts: nowSec - 600, windows: [{ key: "weekly", usedPct: 98, remainingPct: 2, resetsAt: nowSec - 60 }] });
+    const [agent] = usageReport({ online: true, lastSeenAt: null, sessions: [], usage: [row] }, NOW).agents;
+    expect(agent).toEqual({ provider: "codex", processes: 0, reportedAt: new Date((nowSec - 600) * 1000).toISOString(), windows: [] });
+  });
 });
 
 function point(minutesAgo: number, cpu: number | null): MetricPoint {

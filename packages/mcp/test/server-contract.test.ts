@@ -380,6 +380,15 @@ describe("[TC-PDMCP-073] the read tools say when their answer is not current", (
     expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ online: false, sessions: [] });
   });
 
+  it("[TC-PDAUTO-626] gives every reason why a budget has neither windows nor a reset, and does not call it unread", async () => {
+    const { client } = await connect(true);
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "host_usage")?.description ?? "";
+    const without = description.slice(description.indexOf("Without both"));
+    expect(without).toContain("not known");
+    for (const reason of [/could not be read/, /reset since reportedAt/, /agent does not say .*0\.1\.54/]) expect(without).toMatch(reason);
+    expect(description).not.toContain("nobody could read the budget");
+  });
+
   it("[TC-PDMCP-073] summarises metrics unless the series is asked for", async () => {
     const { client } = await connect(true);
     metricsCalls.length = 0;

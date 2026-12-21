@@ -488,7 +488,7 @@ first three. `jobStart` carries the same `context`.
 | `cause` | The attempt runs because |
 |---|---|
 | `first` | nothing ran for this step before |
-| `retry` | the attempt before failed, and the step is set to try again |
+| `retry` | an attempt before ran, and the step runs again by itself: it failed, was stopped half way at its time limit, or had one of several questions answered (a judge with `votes`) |
 | `lost` | a command was sent and no answer came, so it may have run, in part or whole. Said of every attempt after it until one answers that it is not finished yet, or a person runs the step again |
 | `not-sent` | no attempt before has run: its host was away or had no place for it, or never had the job it was sent |
 | `manual` | a person ran the step again, or continued an ended run in which it had begun. How it ended before is not said: it may have been lost |
@@ -503,6 +503,9 @@ field: the attempt would be that of the step whose questions they are.
 `EXEC_CAUSES`). An agent drops a frame it cannot validate and the server gets no answer, so a closed
 list would keep every installed agent from running a command whose cause was added later. The agent
 hands an unknown word on, and a script treats one it does not know as `lost`, the careful reading.
+
+⚠ **Only `first` and `not-sent` say that nothing has run.** A script that must not do its work twice looks for what it did before on every
+other word, on `retry` too: the attempt before may have been stopped half way through it.
 
 A command does not inherit the variables that configure the agent itself (the list is in
 [`AGENT_GO.md`](AGENT_GO.md), "What a terminal inherits"). Everything else of the agent's

@@ -235,8 +235,9 @@ export interface AgentBudget {
   reportedAt: string | null;
   windows: AgentBudgetWindow[];
   /**
-   * When the last of its windows reset, ISO 8601: every one has, so all of it was left then. Absent while one is open
-   * and when nobody read them.
+   * When the last of its windows reset, ISO 8601: every one has, so all of it was left then. Absent while one is open,
+   * when nobody read them, and when they have reset and the host has not said so: not since its last report, or not at all
+   * (agents up to 0.1.54).
    */
   allResetAt?: string;
 }

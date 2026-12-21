@@ -42,19 +42,23 @@ const NOT_MEASURED = 0.5;
 /**
  * The tightest of the limits a host reports, or null when it reports none.
  *
- * A limit whose reset has passed is whole again, and so is the account when they all have. ⚠ A REPORT WITHOUT A LIMIT IS NO
+ * A limit whose reset has passed is whole again, and so is the account when they all have: the host says so itself (`limitsResetAt`),
+ * or its last report is from before the last of them and the times in it say it. No limit is named then. ⚠ A REPORT WITHOUT A LIMIT IS NO
  * MEASURE unless it says that (`usageMeasure`), not an account with everything left.
  */
 function tightest(usage: AgentUsageInput, now: number): Measure["left"] | null {
   if (limitsResetAt(usage, now) !== null) return { remainingPct: 100, window: null };
   let least: Measure["left"] | null = null;
+  let open = false;
   for (const { key, remainingPct, resetsAt } of usage.windows ?? []) {
+    const reset = typeof resetsAt === "number" && resetsAt > 0 && resetsAt * 1000 <= now;
+    if (!reset) open = true;
     const { pct } = gaugeCell(remainingPct);
     if (pct === null) continue;
-    const left = resetsAt && resetsAt * 1000 <= now ? 100 : pct;
+    const left = reset ? 100 : pct;
     if (least === null || left < least.remainingPct) least = { remainingPct: left, window: key };
   }
-  return least;
+  return least && !open ? { ...least, window: null } : least;
 }
 
 /** The account an AI CLI bills to on a host. */

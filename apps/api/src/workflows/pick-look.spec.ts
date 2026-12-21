@@ -4,6 +4,7 @@ import type { MuxActivity } from "@pdmux/protocol";
 
 import type { HostView } from "../hosts/host-view";
 import type { HostSession } from "../terminal/session-renames";
+import { hostAiFacts } from "../hosts/host-ai-facts";
 import { cleanEngineRuns, ORG, OWNER, type Json } from "./engine-run.fixture";
 import { fleet, MINUTE, type Fleet } from "./pick-fleet.fixture";
 import { hostsInReach, PickLook, SKIPPED_HOSTS_MAX, SKIPPED_NAME_MAX, SKIPPED_SESSIONS_MAX, type SkippedHost, type SkippedOutput } from "./pick-look";
@@ -185,5 +186,33 @@ describe("[TC-PDAUTO-607] a run read through a team share", () => {
     // The same word says something else on another kind of step, and stays there.
     const find = { ...pickOf(run)!, nodeId: "find", nodeType: "issue.find", output: { skipped: { total: 2 } } };
     expect(runForSharedReader({ ...run, steps: [find] }).steps[0]?.output).toEqual({ skipped: { total: 2 } });
+  });
+});
+
+describe("[TC-PDAUTO-625] the account of a pick in a run read through a team share", () => {
+  it("[TC-PDAUTO-625] is not named, nor what it had left, and its owner reads both", async () => {
+    const at = await fleet({ h1: ["w1"], h2: ["w1"] });
+    const next = at.f.clock.now + MINUTE;
+    const measured = { remainingPct: 42, window: "weekly" };
+    for (const [id, remainingPct] of [["h1", 42], ["h2", 7]] as const) {
+      hostAiFacts.noteLabels(id, { claude: `${id}-private@example.com` });
+      at.views[id] = { accountLabels: { claude: `${id}-private@example.com` }, usage: [{ provider: "claude", processes: 1, ts: next / 1000, windows: [{ key: "weekly", remainingPct, usedPct: 100 - remainingPct, resetsAt: next / 1000 + 3_600 }] }] } as never;
+    }
+    try {
+      const run = await at.f.service.getRun(ORG, await at.start(await at.workflow({ order: "mostRemaining", program: "claude" })), OWNER);
+      const pick = run.steps.find((step) => step.nodeId === "pick")!;
+      expect(pick.output).toMatchObject({ account: "h1-private@example.com", usage: measured });
+      const shared = runForSharedReader(run);
+      expect(shared.steps.find((step) => step.nodeId === "pick")?.output).toEqual({ backend: "tmux", sessionName: "w1", leaseId: pick.output?.leaseId });
+      expect(JSON.stringify(shared)).not.toMatch(/private@example|remainingPct|weekly/);
+      // Also in an answer that holds the run, and in each pass of a group the pick is in.
+      const passes = { run: { ...run, steps: [{ ...pick, pass: 1 }, { ...pick, pass: 2 }] } };
+      expect(JSON.stringify(runForSharedReader(passes))).not.toMatch(/private@example|remainingPct|weekly/);
+      // A step that says something else under these names keeps it.
+      const answer = { ...pick, nodeId: "job", nodeType: "agent.run", output: { account: "said", usage: "said" } };
+      expect(runForSharedReader({ ...run, steps: [answer] }).steps[0]?.output).toEqual({ account: "said", usage: "said" });
+    } finally {
+      for (const id of ["h1", "h2"]) hostAiFacts.forget(id);
+    }
   });
 });

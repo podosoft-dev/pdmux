@@ -14,7 +14,7 @@ import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, s
 import { approvalKeyNotAllowed, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
-import { approvalForReadKey, definitionForReadKey, definitionForSharedReader, isReadKey, runForReadKey, runForSharedReader, runsForReader, runsForSharedReader, workflowForReadKey } from "./run-redaction";
+import { approvalForReadKey, definitionForReadKey, definitionForSharedReader, isReadKey, runForReadKey, runForSharedReader, runsForReader, runsForSharedReader, workflowForReadKey, workflowForSharedReader } from "./run-redaction";
 import { actorOf as shareActorOf, sharesFor } from "../shares/shares.http";
 import { asMember, assertHomeReach, listApprovals, listWorkflows, ownWorkflowScope, reachRun, reachRunList, reachStep, reachWorkflow, sharedVia, type WorkflowReach } from "./team-access";
 import { audit, fileSessionFor, hostAccess, sessionFor } from "../pdmux/pdmux.http";
@@ -216,7 +216,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         showCheckOnly: stringOf(query.checkOnly) === "show",
       }), isReadKey(session));
       // Through a team share a queued run's reason is its code alone: the numbers are the owner's.
-      return { ...(reach.shared ? runsForSharedReader(page) : page) };
+      return { ...(reach.shared ? runsForSharedReader(page, await service.unsaid(page.runs.map((run) => run.id))) : page) };
     })
     // The lock groups of the organization: names, states and times, which a read-tier key reads too.
     .get("/workflows/groups", async ({ request }) => {
@@ -435,7 +435,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId");
       const found = await service.get(reach.scope, params.workflowId);
       // Through a share: the definition without the owner's places and people, and the team and level that let the caller in.
-      const workflow = reach.shared ? { ...found, definition: definitionForSharedReader(found.definition), sharing: await sharesFor(context, pdmux).sharingFor(session, reach.shared) } : found;
+      const workflow = reach.shared ? { ...workflowForSharedReader(found, await service.unsaid(found.paused ? [found.paused.runId] : [])), sharing: await sharesFor(context, pdmux).sharingFor(session, reach.shared) } : found;
       const shown = isReadKey(session) ? workflowForReadKey(workflow) : workflow;
       return { workflow: { ...shown, definition: asked(shown.definition) } };
     })

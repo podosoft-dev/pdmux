@@ -329,7 +329,7 @@ describe("[TC-PDAUTO-614] a run read through a team share", () => {
     const of = ({ steps }: RunDetail) => steps.find((step) => step.nodeId === "decide");
     expect(of(run)?.output).toMatchObject({ hostId: MACHINE_2, reason: "secret-machine-2 is idle" });
     const shared = runForSharedReader(run);
-    expect([of(shared)?.branch, of(shared)?.output]).toEqual(["decided", { asked: true, costUsd: realJudgeResult.total_cost_usd, durationMs: realJudgeResult.duration_ms }]);
+    expect([of(shared)?.branch, of(shared)?.output]).toEqual(["decided", { costUsd: realJudgeResult.total_cost_usd, durationMs: realJudgeResult.duration_ms }]);
     expect(JSON.stringify(shared)).not.toMatch(SECRET);
   });
 

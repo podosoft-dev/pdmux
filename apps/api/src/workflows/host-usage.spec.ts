@@ -181,7 +181,7 @@ describe("[TC-PDAUTO-604] old measures, limits that were reset and hosts nobody 
 
   it("[TC-PDAUTO-604] a limit whose reset has passed is whole again, and the others still count", () => {
     const reset = (limits: Record<string, number>) => new AccountUsage([view("h1", [reported(NOW, limits, { ago: HOUR, resets: { session: 0 } })])], "claude", NOW).leftOn("h1");
-    expect(reset({ session: 3 })).toMatchObject({ remainingPct: 100, window: "session" });
+    expect(reset({ session: 3 })).toMatchObject({ remainingPct: 100, window: null });
     expect(reset({ session: 3, weekly: 40 })).toMatchObject({ remainingPct: 40, window: "weekly" });
     const soon = new AccountUsage([view("h1", [reported(NOW, { session: 3 }, { resets: { session: 1_000 } })])], "claude", NOW);
     expect(soon.leftOn("h1")).toMatchObject({ remainingPct: 3 });
@@ -272,5 +272,28 @@ describe("[TC-PDAUTO-617] an account whose limits have all reset has everything 
     // By its own clock, an hour ahead, the reset was measured after h2; by the server's it was before.
     const ahead = off("h1", -HOUR, allReset(MINUTE, { account: "work", ago: 2 * HOUR, behind: -HOUR }));
     expect(tried([ahead, view("h2", [reported(NOW, { weekly: 40 }, { account: "work", ago: 1.5 * HOUR })])])).toEqual(["h1:40", "h2:40"]);
+  });
+});
+
+describe("[TC-PDAUTO-626] an account whose limits have all reset since its host last reported them", () => {
+  const since = (limits: Record<string, number | null>, resets: Record<string, number>) => leftOn("h1", view("h1", [reported(NOW, limits, { ago: HOUR, resets })]));
+
+  it("[TC-PDAUTO-626] names no limit, as when the host says so itself", () => {
+    expect(since({ session: 3, weekly: 0 }, { session: -1_000, weekly: 0 })).toEqual({ remainingPct: 100, window: null, measuredAt: "2026-12-16T08:00:00.000Z", stale: false });
+    expect(since({ session: 3, weekly: null }, { session: -1_000, weekly: -1_000 })).toMatchObject({ remainingPct: 100, window: null });
+  });
+
+  it("[TC-PDAUTO-626] and names one while any is open, the tightest of them", () => {
+    expect(since({ session: 3, weekly: 40 }, { session: -1_000 })).toMatchObject({ remainingPct: 40, window: "weekly" });
+    expect(since({ session: 3, weekly: 0 }, { session: -1_000, weekly: 1_000 })).toMatchObject({ remainingPct: 0, window: "weekly" });
+    expect(since({ session: 3, weekly: null }, { session: -1_000 })).toMatchObject({ remainingPct: 100, window: "session" });
+  });
+
+  it("[TC-PDAUTO-626] in the output of the pick that takes its host", async () => {
+    const at = await three({ h2: { weekly: 60 } });
+    const next = at.f.clock.now + MINUTE;
+    at.views.h1 = { usage: [reported(next, { session: 1, weekly: 2 }, { ago: MINUTE, resets: { session: 0, weekly: -1_000 } })] };
+    const { output } = await at.pick(await at.start(await at.workflow(MOST)));
+    expect([output?.hostId, output?.usage]).toEqual(["h1", { remainingPct: 100, window: null, measuredAt: new Date(next - MINUTE).toISOString(), stale: false }]);
   });
 });

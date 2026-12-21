@@ -18,7 +18,8 @@ import type { DryRunFiles } from "./dry-run-files";
 import { assertFilled, assertNodeRunPerson, onlyNode, putIn, type NodeRunInput } from "./node-run";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
-import { runForReadKey, traceForReadKey } from "./run-redaction";
+import { runForReadKey, traceForReadKey, type Unsaid } from "./run-redaction";
+import { unsaidRuns } from "./unsaid-runs";
 import type { SeenTyping, StoppedLease, TypedSinceEnd } from "./run-leases";
 import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
 import { OPEN_RUNS, runsWhere, type RunStatusFilter } from "./open-runs";
@@ -492,6 +493,11 @@ export class WorkflowsService {
   }
 
   // ---------------------------------------------------------------- workflows
+
+  /** Of `runIds`, those whose sentence a member through a team share is not given (`unsaidRuns`). */
+  unsaid(runIds: readonly string[]): Promise<Unsaid> {
+    return unsaidRuns(this.repos, runIds);
+  }
 
   /** `period` is the days the counts and the median cover: 1, 7 or 30; anything else is refused. */
   async list(organizationId: string, period?: unknown): Promise<WorkflowSummary[]> {

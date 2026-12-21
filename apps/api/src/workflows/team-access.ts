@@ -7,6 +7,7 @@ import { workflowNotFound, type AccessDecision, type AccessService, type NeededL
 import { ROUTE_LEVELS } from "../fleet/access-levels";
 import { resolveScopeId } from "../fleet/session-scope";
 import type { SharesService } from "../shares/shares.service";
+import { workflowForSharedReader } from "./run-redaction";
 import type { WorkflowActor, WorkflowsService, WorkflowSummary } from "./workflows.service";
 
 /**
@@ -144,7 +145,7 @@ type Listed = WorkflowSummary & { sharing: ListSharing };
  * their own saying which teams they are shared with; then the workflows shared to their teams, once each
  * at the best level. A shared entry is read only: editing, deleting and exporting stay the owner's.
  */
-export async function listWorkflows(shares: Pick<SharesService, "sharedOut" | "sharedWorkflows">, service: Pick<WorkflowsService, "list">, session: AuthSession, own: WorkflowSummary[], period: unknown): Promise<WorkflowSummary[] | Listed[]> {
+export async function listWorkflows(shares: Pick<SharesService, "sharedOut" | "sharedWorkflows">, service: Pick<WorkflowsService, "list" | "unsaid">, session: AuthSession, own: WorkflowSummary[], period: unknown): Promise<WorkflowSummary[] | Listed[]> {
   if (!reachesTeamShares(session)) return own;
   const sharedWith = await shares.sharedOut(session, "workflow");
   if (sharedWith === null) return own;
@@ -158,9 +159,13 @@ export async function listWorkflows(shares: Pick<SharesService, "sharedOut" | "s
   for (const homeScope of new Set(shared.map((share) => share.homeScope))) {
     byScope.set(homeScope, new Map((await service.list(homeScope, period)).map((workflow) => [workflow.id, workflow])));
   }
-  for (const share of shared) {
+  const found = shared.flatMap((share) => {
     const workflow = byScope.get(share.homeScope)?.get(share.workflowId);
-    if (workflow) listed.push({ ...workflow, sharing: { origin: "team", share: { teamId: share.teamId, teamName: share.teamName, level: share.level } } });
+    return workflow ? [{ share, workflow }] : [];
+  });
+  const unsaid = await service.unsaid(found.flatMap(({ workflow }) => (workflow.paused ? [workflow.paused.runId] : [])));
+  for (const { share, workflow } of found) {
+    listed.push({ ...workflowForSharedReader(workflow, unsaid), sharing: { origin: "team", share: { teamId: share.teamId, teamName: share.teamName, level: share.level } } });
   }
   return listed;
 }

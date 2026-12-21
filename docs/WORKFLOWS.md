@@ -2532,12 +2532,14 @@ a folder) names the run it belongs to.
   |---|---|
   | `first` | nothing of this step has run |
   | `not-sent` | nothing of it has run either: each time before, its host was away, had no free place, or never got the command |
-  | `retry` | the attempt before failed, and the step's `retry` runs it again |
+  | `retry` | an attempt before ran, and the step runs again by itself: it failed, or was stopped half way at its time limit, or a judge with `votes` had one of its questions answered |
   | `pending` | the command said that it is not finished yet (§3.16.3) and is called again. The number stays |
   | `lost` | an attempt was sent and never answered, so it may have done its work (`retryLost`). Also on the attempts after that one, until a command answers "not finished yet" or a person runs the step again |
   | `manual` | a person ran the step again, or continued an ended run (§5.2) in which it had begun. The attempt before may have failed, or have been lost |
 
-  A script that must not do its work twice looks for what it did before on `lost` and `manual`, and on any word it does not know.
+  Only `first` and `not-sent` say that nothing of the step has run. A script that must not do its work twice looks for what it did
+  before on every other word, one it does not know included: on `lost` and `manual`, and on `retry` as well, which also follows a command
+  that was stopped half way at its time limit.
   An attempt that never reached the host told no command why it was made, so the next one says it: a failure, then a host that is
   away for a moment, is `retry`. Each pass of a repeat group counts from 1 and begins with `first` (`{{ repeat.<id>.pass }}`
   says which pass it is), and a continued run counts from 1. With `votes`, every question of a judge has the number and the cause
@@ -2861,6 +2863,7 @@ and `tags` is not listed, so an empty list without a session means that no host 
 - At most 20 hosts and 10 sessions of each are listed. `skippedMore` and `sessionsMore` say how many more there
   were, and are left out when there were none. A session's name is cut at 64 characters.
 - Who reads the run through a team share gets no `skipped`, and no number of it: those hosts and sessions have no part in the run.
+  Nor `account` and `usage` of the session it took: whose account that is, and how much of it is left, is the owner's.
 
 The lease is renewed while the run holds it — running, paused by a person, or waiting for one
 after `needs-attention`, so the session is still the run's when it is tried again — and released
@@ -3104,9 +3107,11 @@ own, so the one edge to the pick is a `success` one, for the judge as well: a fa
 - ⚠ **A script that lost an answer and gets none in those tries still waits for a person** (`needs-attention`), for as long as it takes
   somebody to try it again or pass it over. Let it run on the host least likely to go away.
 
-A member who reads the run through a team share gets no `hosts`, `hostsMore` or `count`, none of the hosts a judge chose among nor its reason, and no
-`prefer`, in the run and in its definition: they name hosts and accounts of the owner's. What a script printed is shown as any command's
-output is.
+A member who reads the run through a team share gets no `hosts`, `hostsMore` or `count`, none of the hosts a judge chose among nor its reason, not
+whether it was asked, and no `prefer`, in the run and in its definition: they name hosts and accounts of the owner's. The pick after it is
+shown without `account` and `usage`, as every pick is. Of a judge that failed they get the step and the code, and not its words: on the
+run's page, in the list of runs and where a workflow that the run turned off says why (§5.9). What a script printed is shown as any
+command's output is.
 
 ## 5. How a run executes
 

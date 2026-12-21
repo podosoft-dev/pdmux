@@ -1,3 +1,5 @@
+import { CLEANUP_ENTRY_TYPE, type WorkflowDefinition } from "@pdmux/core";
+
 import { HOST_SAID } from "./agent-run";
 import type { KeyBackedSession } from "../auth/key-surface";
 import { withoutWrittenNames } from "../issue-trackers/issue-save-write";
@@ -161,7 +163,7 @@ function withoutOwnerFields(value: unknown): unknown {
  * `definitionForSharedReader` gives it, and no field of the owner's places (`OWNER_FIELD`) in any part of a step
  * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
  * typed into (`stopped`, `typedSinceEnd`). Nor is the place in the line a command reported its conversation with
- * (`withoutTranscripts`), nor which hosts a step found or passed over (`withoutOtherHosts`) or asked a model about (`withoutHostQuestions`). What the steps did and said, their states and the session's name stay,
+ * (`withoutTranscripts`), nor which hosts a step found or passed over and whose account a pick took (`withoutOtherHosts`) or asked a model about (`withoutHostQuestions`). What the steps did and said, their states and the session's name stay,
  * to draw the run and say that somebody typed. A queued run's reason keeps its code alone (`queueReasonForSharedReader`),
  * and its lock group how many are ahead (`groupForSharedReader`).
  * An answer that holds a run (`{ run }`) is given with its run so.
@@ -187,11 +189,12 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
 
 /**
  * What a step says of hosts that have no part in the run: the ones a `session.look` found (`session-look.ts`), and those a `session.pick`
- * did not take (`skippedOutput`) or was to try first (`pick-prefer.ts`). ⚠ BY KIND: an `issue.find` says under `skipped` which issues it passed over.
+ * did not take (`skippedOutput`) or was to try first (`pick-prefer.ts`). Nor the account of the session it took and what that had left:
+ * whose subscription the owner's machines use, and how much of it, is the owner's, as it is on the host's own page. ⚠ BY KIND: an `issue.find` says under `skipped` which issues it passed over.
  */
 const OTHER_HOSTS: Readonly<Record<string, readonly string[]>> = {
   "session.look": ["hosts", "hostsMore", "count"],
-  "session.pick": ["skipped", "skippedMore", "prefer"],
+  "session.pick": ["skipped", "skippedMore", "prefer", "account", "usage"],
 };
 
 /**
@@ -206,28 +209,41 @@ function withoutOtherHosts(step: StepView): StepView {
 
 /**
  * A run without what its judges were asked of hosts (`choicesFrom`, `judge-hosts.ts`): the hosts they chose among, and what the model
- * said, for its reason and the sentence of its failure name hosts in words. Which one was chosen goes as every host does
- * (`OWNER_FIELD`). ⚠ IN SUCH A RUN EVERY SENTENCE THAT QUOTES A CLI GOES (`failureForReadKey`): a repeat group and the run
- * repeat the one of the step that failed. A judge with choices its author wrote stays as it is, and so does a run without another.
+ * said, for its reason and the sentence of its failure name hosts in words. Nor whether it was asked: without a question there was one
+ * host. Which one was chosen goes as every host does (`OWNER_FIELD`). ⚠ IN SUCH A RUN EVERY SENTENCE THAT QUOTES A CLI GOES
+ * (`failureForReadKey`): a repeat group, the run and the first step of its clean-up repeat the one of the step that failed. A judge with
+ * choices its author wrote stays as it is, and so does a run without another.
  */
 function withoutHostQuestions(run: RunDetail): RunDetail {
+  const asked = judgesOfHosts(run);
+  if (asked.size === 0) return run;
+  const outputOf = ({ nodeId, nodeType, output }: StepView): StepView["output"] => {
+    if (asked.has(nodeId)) return withoutAnswers(output);
+    return nodeType === CLEANUP_ENTRY_TYPE && output && "message" in output ? { ...output, message: failureForReadKey({ code: textOf(output.code), message: textOf(output.message) }).message } : output;
+  };
+  return {
+    ...run,
+    message: failureForReadKey({ code: run.code, message: run.message }).message,
+    steps: run.steps.map((step) => ({ ...failureForReadKey(step), output: outputOf(step) })),
+  };
+}
+
+const textOf = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+/** The steps of a run, by id, whose judge is asked about hosts. */
+export function judgesOfHosts(run: { definition: Pick<WorkflowDefinition, "nodes"> | null; steps: ReadonlyArray<Pick<StepView, "nodeId" | "output">> }): Set<string> {
   const asked = new Set((run.definition?.nodes ?? []).filter((node) => node.type === "agent.judge" && choosesHost(node.config)).map((node) => node.id));
   // A run nobody changed is given without its definition, and one somebody did may no longer have the judge whose step it keeps.
   for (const { nodeId, output } of run.steps) {
     const attempts: unknown[] = Array.isArray(output?.previousAttempts) ? output.previousAttempts : [];
     if ([output, ...attempts].some((one) => keptOffer(one as StepView["output"]).offered)) asked.add(nodeId);
   }
-  if (asked.size === 0) return run;
-  return {
-    ...run,
-    message: failureForReadKey({ code: run.code, message: run.message }).message,
-    steps: run.steps.map((step) => ({ ...failureForReadKey(step), output: asked.has(step.nodeId) ? withoutAnswers(step.output) : step.output })),
-  };
+  return asked;
 }
 
 function withoutAnswers(output: StepView["output"]): StepView["output"] {
   if (!output) return output;
-  const { offered: _offered, offeredMore: _more, reason: _reason, verdict: _verdict, previousAttempts, failure, ...rest } = output;
+  const { offered: _offered, offeredMore: _more, asked: _asked, reason: _reason, verdict: _verdict, previousAttempts, failure, ...rest } = output;
   const unsaid = ({ offered: _hosts, offeredMore: _others, ...attempt }: Record<string, unknown>): Record<string, unknown> => ({ ...attempt, message: null, ...(attempt.failure === undefined ? {} : { failure: withoutAnswer(attempt.failure) }) });
   return {
     ...rest,
@@ -270,16 +286,34 @@ export function groupForSharedReader(group: RunGroupView): RunGroupView {
 
 /**
  * A page of runs as a member reads it through a team share (`GET /workflows/runs?workflowId=`): each queued run's reason
- * by its code alone, and its lock group by how many are ahead.
+ * by its code alone, and its lock group by how many are ahead. A run in `unsaid` (`unsaidRuns`) says how it failed by its code.
  */
-export function runsForSharedReader<T extends { runs: Array<{ queueReason?: QueueReason; group?: RunGroupView | null }> }>(page: T): T {
+export function runsForSharedReader<T extends { runs: Array<{ id: string; message: string | null; queueReason?: QueueReason; group?: RunGroupView | null }> }>(page: T, unsaid: Unsaid): T {
   return {
     ...page,
     runs: page.runs.map((run) => ({
       ...run,
+      ...(unsaid.has(run.id) ? { message: null } : {}),
       ...(run.queueReason ? { queueReason: queueReasonForSharedReader(run.queueReason) } : {}),
       ...(run.group ? { group: groupForSharedReader(run.group) } : {}),
     })),
+  };
+}
+
+/** Runs whose sentence a member through a team share is not given, by id, and what is said in its place where nothing else tells how the run failed. */
+export type Unsaid = ReadonlyMap<string, string>;
+
+/**
+ * A workflow as a member reads it through a team share, in the list and on its page: its definition as `definitionForSharedReader`
+ * gives it, and of a run that switched it off and is in `unsaid` how it failed, and not in whose words.
+ */
+export function workflowForSharedReader<T extends { paused: PausedView | null }>(workflow: T, unsaid: Unsaid): T {
+  const { paused } = workflow;
+  const reason = paused && unsaid.get(paused.runId);
+  return {
+    ...workflow,
+    ...("definition" in workflow ? { definition: definitionForSharedReader(workflow.definition) } : {}),
+    ...(reason ? { paused: { ...paused, reason } } : {}),
   };
 }
 
