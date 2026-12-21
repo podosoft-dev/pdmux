@@ -941,7 +941,7 @@ export class WorkflowsService {
     const read = await this.readRun(run, steps);
     return {
       ...view,
-      giveBack: await giveBackView(this.repos.runs.manager, run),
+      giveBack: steps.some((step) => step.nodeType === "issue.move") ? await giveBackView(this.repos.runs.manager, run) : null,
       continuedFrom: view.continuedFrom ? { ...view.continuedFrom, createdAt: earlier?.createdAt.toISOString() ?? null } : null,
       inputs: read.inputs,
       steps: reader ? await this.withAnswers(organizationId, run, read.steps, reader) : read.steps,

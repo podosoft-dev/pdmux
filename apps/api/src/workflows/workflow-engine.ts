@@ -1272,7 +1272,8 @@ export class WorkflowEngine {
     this.now = deps.now ?? Date.now;
     this.savedLook = new SavedFilesLook(deps.repos.runs, deps.repos.steps);
     this.returns = new IssueReturns({
-      db: deps.repos.runs.manager,
+      // A trace constructs the engine with no database access for returning issues.
+      get db() { return deps.repos.runs.manager; },
       now: this.now,
       client: async (run, node, name, deadline) => {
         const tier = await deps.authority.ceilingFor(run.ownerId, run.organizationId);
