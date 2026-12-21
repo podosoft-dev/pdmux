@@ -3715,8 +3715,8 @@ same definition.
   (`CLEANUP_MULTIPLE`, `CLEANUP_NOT_ROOT`), and ordinary steps after it. No edge joins a clean-up
   step and a step of the run (`CLEANUP_CROSSES`). After the entry, only `host.exec` (with its own
   `hostId`, or the `session` below, since a clean-up holds no session: `CLEANUP_HOST_REQUIRED`), `http.request`, `notify`,
-  `condition`, `delay`, `issue.update` and `claim.check`; anything else is refused with a sentence that says what to use instead
-  (`CLEANUP_KIND`). An approval cannot ask a person after the run ended, and a session step cannot
+  `condition`, `delay`, `issue.update`, `issue.move`, `subject.set` and `claim.check` are allowed.
+  Other steps are refused with an explanation and an alternative (`CLEANUP_KIND`). An approval cannot ask a person after the run ended, and a session step cannot
   use a session the run already gave back. A `claim.check` names one of the run's picks in
   `session` (`SESSION_REF_REQUIRED`, `SESSION_REF_INVALID`), as does any clean-up step that takes
   a session; `claim.set` and `claim.release` are refused (§3.11).

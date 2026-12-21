@@ -126,13 +126,13 @@ test("[TC-PDTEAM-191] [TC-PDTEAM-192] a teammate's workflow opens read only, off
     expect(await offered(phone)).toMatchObject({ "workflow-add-node": false, "workflow-save": false, "workflow-more": false, "workflow-start-run": false });
     await phone.screenshot({ path: test.info().outputPath("view-phone.png") });
 
-    // The owner's editor is unchanged.
+    // Only the owner can edit blocks or open the JSON editor.
     await ready(lead_, `/workflows/${flowId}`);
     expect(await offered(lead_)).toEqual({
       "workflow-add-node": true, "workflow-trace": true, "workflow-test-run": true, "workflow-start-run": false,
       "workflow-save": true, "workflow-more": true, "workflow-readonly": false, "workflow-share": false,
     });
-    expect(await menuItems(lead_)).toEqual(["workflow-json-open"]);
+    expect(await menuItems(lead_)).toEqual(["workflow-blocks", "workflow-json-open"]);
 
     // At run: Run is added, and nothing else.
     const raised = await lead_.request.patch(`/api/shares/${share.id}`, { data: { level: "run" }, headers });

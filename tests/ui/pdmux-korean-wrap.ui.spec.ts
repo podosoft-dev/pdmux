@@ -17,17 +17,28 @@ import { text } from "../helpers/catalogue";
 
 const LONG_NAME = "Draft the release notes and have them reviewed, a long workflow name";
 
-async function made(request: APIRequestContext): Promise<{ workflowId: string; runId: string; hostId: string | null }> {
+async function createWorkflow(request: APIRequestContext): Promise<string> {
   const created = await request.post("/api/workflows", {
     data: { definition: { schema: "pdmux.workflow/v1", name: `${LONG_NAME} ${Date.now().toString(36).slice(-4)}`, inputs: [], nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }], edges: [] } },
   });
   expect(created.status(), await created.text()).toBe(201);
-  const workflowId = ((await created.json()) as { id: string }).id;
-  const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: {} });
+  return ((await created.json()) as { id: string }).id;
+}
+
+async function startRun(request: APIRequestContext, workflowId: string): Promise<{ runId: string; hostId: string | null }> {
+  // The server caches the switch for three seconds. Retry only an explicit refusal while it refreshes.
+  const deadline = Date.now() + 5_000;
+  const start = () => request.post(`/api/workflows/${workflowId}/runs`, { data: {} });
+  let started = await start();
+  while (started.status() === 403 && Date.now() < deadline) {
+    if ((await started.json()).error?.code !== "WORKFLOWS_DISABLED") break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    started = await start();
+  }
   expect(started.ok(), await started.text()).toBe(true);
   const body = (await started.json()) as { run?: { id: string }; id?: string };
   const hosts = (await (await request.get("/api/hosts")).json()) as Array<{ id: string }>;
-  return { workflowId, runId: body.run?.id ?? body.id ?? "", hostId: hosts[0]?.id ?? null };
+  return { runId: body.run?.id ?? body.id ?? "", hostId: hosts[0]?.id ?? null };
 }
 
 // A Korean sentence of the catalogue whose words are at most six syllables, so each fits a line of the box whole.
@@ -89,8 +100,8 @@ test("[TC-PDWEB-382] Korean breaks between words, by one rule, and the pages fit
   let workflowId: string | null = null;
   try {
     expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
-    const seed = await made(request);
-    workflowId = seed.workflowId;
+    workflowId = await createWorkflow(request);
+    const seed = await startRun(request, workflowId);
     expect(seed.runId).not.toBe("");
     const pages = ["/", "/workflows", `/workflows/runs/${seed.runId}`, ...(seed.hostId ? [`/hosts/${seed.hostId}`] : []), "/settings"];
     for (const [width, height] of [[320, 568], [1440, 900]] as const) {

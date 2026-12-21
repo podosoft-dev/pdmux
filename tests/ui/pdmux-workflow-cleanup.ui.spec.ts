@@ -39,7 +39,7 @@ const definition = (name: string): Record<string, unknown> => ({
   ],
 });
 
-const CLEANUP_KINDS = ["claim.check", "condition", "delay", "host.exec", "http.request", "issue.update", "notify"];
+const CLEANUP_KINDS = ["claim.check", "condition", "delay", "host.exec", "http.request", "issue.move", "issue.update", "notify", "subject.set"];
 
 type RunBody = { run: { id: string; status: string; cleanup?: { status: string } } };
 

@@ -577,7 +577,7 @@ that turns its start approval off.
 
 A definition may carry a clean-up ([WORKFLOWS.md](WORKFLOWS.md) §5.3): one `cleanup.start` entry
 (`when`: after a failure, a cancel, or a hand-over, which has to be named) with nothing leading into it, and after it only `host.exec` (with its `hostId`), `http.request`,
-`notify`, `condition`, `delay`, `issue.update` and `claim.check` (naming one of the run's picks in
+`notify`, `condition`, `delay`, `issue.update`, `issue.move`, `subject.set` and `claim.check` (naming one of the run's picks in
 `session`; the run's claims ended with its lease, so `claim.set` and `claim.release` are refused), reading how the run ended as `{{ end.status }}`, `end.code`,
 `end.message` and `end.nodeId`. `workflow_create` and `workflow_update` say so in their definition's
 description. `workflow_run_get` and `workflow_runs_list` return the clean-up's outcome as
