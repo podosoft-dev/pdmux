@@ -153,6 +153,9 @@ type dispatcher struct {
 	// still on its way to say whether the key refused a question, and
 	// askHookEvery how often it reads the record meanwhile (refusedAsk).
 	askHookWait, askHookEvery time.Duration
+	// answerHookWait is how long a closed dialog waits for the hook that says how it was
+	// answered (textRow.closed). The CLI stops a hook after 3 s.
+	answerHookWait time.Duration
 	// observer learns of the prompts a dispatch submits and the interrupts and
 	// keys it presses; nil leaves it uninformed.
 	observer *activity.Observer
@@ -161,16 +164,26 @@ type dispatcher struct {
 	mark func(key, profile string)
 	// note takes the run's note of the folder the CLI works in (cwd, or the
 	// session's own folder when ""), before the first byte of a start or a
-	// prompt; nil when the dispatch did not ask for one (noteFolder).
-	note func(ctx context.Context, cwd string)
+	// prompt; nil when the dispatch did not ask for one (noteFolder). Its error is
+	// for a host that could not be asked which folder that is.
+	note func(ctx context.Context, cwd string) error
 }
 
 // noted takes the folder note when the dispatch asked for one. It goes before
 // the first byte, so nothing the run causes is in it.
-func (d dispatcher) noted(ctx context.Context, cwd string) {
-	if d.note != nil {
-		d.note(ctx, cwd)
+//
+// ⚠ NO PROMPT GOES OUT WITHOUT THE NOTE WHEN THE FOLDER COULD NOT BE ASKED FOR. The run's check
+// compares with the note, and without one it cannot tell, after the whole turn. Nothing is typed
+// yet, so the server sends the same again (AGENT_BUSY).
+func (d dispatcher) noted(ctx context.Context, cwd string) error {
+	if d.note == nil {
+		return nil
 	}
+	if err := d.note(ctx, cwd); err != nil {
+		_, message := codeOf(err)
+		return refuse("AGENT_BUSY", "The session's folder could not be read (%s); nothing was typed", message)
+	}
+	return nil
 }
 
 // marked tells the terminal's tool record a prompt of this dispatch goes in
@@ -183,7 +196,7 @@ func (d dispatcher) marked(seen dispatchLook, profile string) {
 }
 
 func newDispatcher(profiles []activity.Profile) dispatcher {
-	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, boxFor: time.Second, sightEvery: 20 * time.Millisecond, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond, askHookWait: 500 * time.Millisecond, askHookEvery: 20 * time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, boxFor: time.Second, sightEvery: 20 * time.Millisecond, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond, askHookWait: 500 * time.Millisecond, askHookEvery: 20 * time.Millisecond, answerHookWait: 3 * time.Second}
 }
 
 // ownPrompt tells the observer a prompt of the dispatch's own is under way in
@@ -387,7 +400,9 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	// From the paste to the end of its confirmation, a prompt the hooks report
 	// is this one, not a person's.
 	defer d.ownPrompt(seen)()
-	d.noted(ctx, "")
+	if err := d.noted(ctx, ""); err != nil {
+		return seen, err
+	}
 	d.marked(seen, seen.profile())
 	if d.observer != nil && seen.key != "" {
 		d.observer.NoteSent(seen.key, text)
@@ -606,6 +621,12 @@ func (d dispatcher) notOwnMenu(look dispatchLook, askID string) error {
 // keysAsked is keys that, with an ask's id, presses nothing unless that ask is
 // still the open one, and types no text into another ask either.
 func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys []string, text string, submit bool, program, askID string) (dispatchLook, error) {
+	entered := &enteredTarget{dispatchTarget: target}
+	seen, err := d.keysInto(ctx, entered, keys, text, submit, program, askID)
+	return seen, entered.half(err, "KEYS_TEXT_UNWRITTEN", "KEYS_NO_EFFECT")
+}
+
+func (d dispatcher) keysInto(ctx context.Context, target dispatchTarget, keys []string, text string, submit bool, program, askID string) (dispatchLook, error) {
 	if len(keys) == 0 && text == "" {
 		return dispatchLook{}, refuse("KEYS_EMPTY", "There are no keys and no text to send")
 	}
@@ -683,7 +704,7 @@ func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys [
 	for {
 		now, err := d.lookAgain(ctx, target)
 		if outOfTime(err) {
-			return seen, refuse("KEYS_NO_EFFECT", "The session still asks the same thing")
+			return seen, refuse("KEYS_NO_EFFECT", "The agent could not confirm the answer before the deadline")
 		}
 		if err != nil {
 			return now, err
@@ -942,7 +963,9 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	if err := emptyShell(seen); err != nil {
 		return seen, err
 	}
-	d.noted(ctx, cwd)
+	if err := d.noted(ctx, cwd); err != nil {
+		return seen, err
+	}
 	d.marked(seen, program)
 	// ⚠ AN EMPTY SHELL IS NOT AN EMPTY LINE. The processes say that nothing runs, not
 	// that nobody left half a command at the prompt: `rm -rf x ` there and this line
@@ -1916,11 +1939,13 @@ func Dispatch(ctx context.Context, observer *activity.Observer, native *nativeSe
 // runNoter is the dispatcher's note for a start or a prompt that asked for one
 // (noteFolder): it notes the folder (cwd, else the session's own, which folder
 // answers) and keeps the note under the dispatch's commandId. nil when the
-// dispatch did not ask, or there is nowhere to keep it.
+// dispatch did not ask, or there is nowhere to keep it. A folder nobody can name
+// leaves no note, and the check says that it cannot tell; a host that gave no
+// answer is an error (PathResolver.base).
 //
 // ⚠ NOTHING OF THE NOTE IS LOGGED: it holds the folder, and file names stay
 // hashes (internal/check/note.go).
-func runNoter(notes check.NoteStore, command protocol.AgentDispatch, folder func(ctx context.Context, session string) (string, bool)) func(ctx context.Context, cwd string) {
+func runNoter(notes check.NoteStore, command protocol.AgentDispatch, folder func(ctx context.Context, session string) (string, error)) func(ctx context.Context, cwd string) error {
 	if !command.NoteFolder || notes.Dir == "" || command.Action != "start" && command.Action != "send" {
 		return nil
 	}
@@ -1928,24 +1953,26 @@ func runNoter(notes check.NoteStore, command protocol.AgentDispatch, folder func
 	if command.Backend == "native" {
 		session = strings.ToLower(deref(command.SessionID))
 	}
-	return func(ctx context.Context, cwd string) {
-		dir, ok := "", false
+	return func(ctx context.Context, cwd string) error {
+		dir, err := "", errNoSession
 		if cwd != "" {
-			resolved, err := namedFolder(cwd)
-			dir, ok = resolved, err == nil
+			dir, err = namedFolder(cwd)
 		} else if folder != nil {
-			dir, ok = folder(ctx, session)
+			if dir, err = folder(ctx, session); err != nil && err != errNoSession {
+				return err
+			}
 		}
-		if !ok || dir == "" {
+		if err != nil || dir == "" {
 			// No note: the check says it cannot tell.
-			return
+			return nil
 		}
 		note, keep := check.TakeNote(ctx, dir, check.DefaultNoteLimits, time.Now())
 		if !keep {
-			return
+			return nil
 		}
 		note.Backend, note.Session = command.Backend, session
 		_ = notes.Write(command.CommandID, note, time.Now())
+		return nil
 	}
 }
 

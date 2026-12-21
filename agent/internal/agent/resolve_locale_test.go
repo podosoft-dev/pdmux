@@ -61,7 +61,7 @@ func TestTmuxOutputWithoutLocale(t *testing.T) {
 
 	t.Run("[TC-PDAGENT-172] a path inside the home resolves", func(t *testing.T) {
 		resolver := PathResolver{Home: home, Tmux: HostTmux}
-		entries := resolver.Resolve(ctx, id, []string{"note.md", filepath.Join(work, "note.md"), "~/\uD55C\uAE00 \uD3F4\uB354/note.md"})
+		entries, _ := resolver.Resolve(ctx, id, []string{"note.md", filepath.Join(work, "note.md"), "~/\uD55C\uAE00 \uD3F4\uB354/note.md"})
 		for _, entry := range entries {
 			if entry.File == nil || *entry.File != "\uD55C\uAE00 \uD3F4\uB354/note.md" {
 				t.Errorf("%q resolved to %v, want \uD55C\uAE00 \uD3F4\uB354/note.md", entry.Path, entry.File)

@@ -582,8 +582,9 @@ class Desk<Run, Step extends DeskStep, Session> {
     if (delivered.kind === "wait" || delivered.kind === "blocked") return delivered;
     const cost = { costUsd: this.desk.verdict?.costUsd ?? null, durationMs: this.desk.verdict?.durationMs ?? null };
     if (delivered.kind === "done" && delivered.status === "failed" && (delivered.code === "ASK_CHANGED" || delivered.code === "NOT_WAITING")) {
-      // Refused: nothing was pressed. A person answered meanwhile, or the CLI moved on.
-      return this.moved(ask, cost, delivered.code);
+      // A person answered meanwhile, or the CLI moved on. `NOT_WAITING` says that nothing was pressed.
+      // `ASK_CHANGED` may come behind the answer's own Enter, when that took another row.
+      return this.moved(ask, cost, delivered.code, delivered.message);
     }
     // The Escape of a refusal went in and its words could not follow: refused all the same, with a note.
     const wordless = delivered.kind === "done" && delivered.status === "failed" && delivered.code === REFUSED_NO_WORDS && press?.answer.act === "refuse";
@@ -614,7 +615,8 @@ class Desk<Run, Step extends DeskStep, Session> {
   }
 
   /**
-   * A person answered (or the CLI moved on) while the judge thought: nothing was pressed.
+   * A person answered (or the CLI moved on) before the AI's answer was confirmed.
+   * ⚠ NEVER ANSWERED AGAIN BY ITSELF ON `ASK_CHANGED`: the AI's keys may be in, with another answer.
    * ⚠ A PERSON'S ANSWER KEEPS THE RUN. The step goes back to waiting for the turn, never out by the
    * `waiting` branch with an ask that is gone.
    * ⚠ `NOT_WAITING` ON THE SAME OCCURRENCE IS TAKEN UP AGAIN ONCE. The agent also says so when its look
@@ -623,8 +625,8 @@ class Desk<Run, Step extends DeskStep, Session> {
    * pressed again, by the usual rules (`asked`). Refused a second time, it is a person's (`held`).
    * `ASK_CHANGED` names another occurrence: the one answered is a person's at once.
    */
-  private async moved(ask: MuxAsk | null, cost: { costUsd: number | null; durationMs: number | null }, code?: string): Promise<DeskResult> {
-    const entry = { ...this.decision(askKind(ask), ask ? askLine(ask) : "", "held", "", HELD_REASON.moved, cost), why: "moved" as const };
+  private async moved(ask: MuxAsk | null, cost: { costUsd: number | null; durationMs: number | null }, code?: string, message?: string): Promise<DeskResult> {
+    const entry = { ...this.decision(askKind(ask), ask ? askLine(ask) : "", "held", "", message ? `${HELD_REASON.moved}: ${message}` : HELD_REASON.moved, cost), why: "moved" as const };
     const id = occurrence(ask);
     const again = code === "NOT_WAITING" && Boolean(ask?.id) && this.desk.moved !== id;
     // ⚠ HELD AS EVERY HOLD IS (`heldOf`): told once, its person's time started once. Saved without a
@@ -690,10 +692,10 @@ export const HELD_REASON: Record<AskHeld, string> = {
   repeated: "The same question, or a permission refused twice already, came a third time in this step",
   max: "This step asked the AI as many times as it may",
   "agent-too-old": "The host's agent is too old to name each question it holds; update it from the dashboard",
-  moved: "A person answered in the terminal, or the CLI went on, before the AI's answer went in, so nothing was pressed",
+  moved: "A person answered in the terminal, or the CLI went on, before the AI's answer was confirmed",
   partial: "The CLI's dialog again showed only a part of the command or of what it writes to a file, after pdmux refused that twice in this step, so a person answers",
   outside: "The AI allowed a write outside the session's working folder again after pdmux refused such writes twice in this step, so a person answers",
-  "not-pressed": "The agent did not press the answer",
+  "not-pressed": "The agent did not press the answer, or could not confirm that it went in",
   "auto-mode": "In auto mode a permission the CLI still asks for is a person's; the AI may not allow it",
   "dry-run": "A dry run: the AI would answer this, and no judge was run",
   rules: "The author's rules name a value this run does not have, so no judge was run",

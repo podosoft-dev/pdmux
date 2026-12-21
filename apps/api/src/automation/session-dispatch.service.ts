@@ -317,8 +317,8 @@ const ATTENTION_CODES = new Set([
 ]);
 
 /**
- * The agent pressed the keys and the answer is not a success: the CLI did not move, the
- * keys answered the question before the text could be typed (`KEYS_TEXT_UNWRITTEN`: the
+ * The agent pressed the keys but could not confirm the intended answer (`KEYS_NO_EFFECT`),
+ * the keys answered the question before the text could be typed (`KEYS_TEXT_UNWRITTEN`: the
  * keys stay pressed, the text was never written), or a `busyOnly` stop key refused a
  * question the CLI opened as it went in (`QUESTION_REFUSED`: the key is in, the question gone).
  */

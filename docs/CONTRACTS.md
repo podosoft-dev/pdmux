@@ -740,7 +740,8 @@ refusals apply unchanged (409 `HOST_FILES_UNSUPPORTED`, 409 `HOST_DISABLED`, 409
 `HOST_OFFLINE`, 429 `HOST_FILES_BUSY`; 503 `DESKTOP_OFFLINE` for a shared desktop host that
 is away). A host that does not answer within 2 s is 504 `HOST_FILES_TIMEOUT`, not a 200 with
 every `file` `null`: a terminal remembers a `null` as "no file", and a host that did not answer
-said nothing. An entry whose `path` is not the one asked at its position is read as `null`.
+said nothing. An agent whose tmux or session engine failed or gave no answer sends no `fsResolved`
+for that reason; a session that they say is not there gets its `null`s. An entry whose `path` is not the one asked at its position is read as `null`.
 
 The terminal asks on hover (one request per line the pointer rests on, each answer cached for
 15 s), so the route has a request budget of its own: `GET /hosts/:hostId/files/resolve` counts
@@ -816,7 +817,9 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   answer to a question that stays open (`activity` is then still `waiting`, with the same ask:
   [AUTOMATION.md](AUTOMATION.md) §2.3), or at `timeoutMs`. Codes: `ok`,
   `NOT_WAITING` (also while a person has a menu of the CLI open), `KEYS_NO_EFFECT`, and the guard
-  codes `send` has.
+  codes `send` has. `NOT_WAITING` and a guard code say that nothing was pressed: once a key or a
+  text went in, the same refusal is `KEYS_NO_EFFECT` (`KEYS_TEXT_UNWRITTEN` when the question was gone
+  before the text) with its reason in `message`.
 - `keys[]` holds at most 32 names from `DISPATCH_KEYS`: `enter`, `escape`, `tab`, `backtab`,
   `up`, `down`, `left`, `right`, `space`, `backspace`, `ctrl-c`, the digits `0`–`9`, `y` and
   `n`. ⚠ **A closed list**: an unknown name rejects the frame, because a key the agent cannot map
@@ -862,7 +865,9 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   folder under the dispatch's `commandId` before it marks and types, for a later `sessionCheck`
   rule on what the run changed (C6-8). The server sets it only on a run's first start or prompt to
   a session that such a rule checks. The note stays on the host ([`AUTOMATION.md`](AUTOMATION.md)
-  §2.4). An agent that does not know the field ignores it, and the check then cannot tell.
+  §2.4). When tmux or the session engine fails to say where the session is, nothing is typed and
+  the answer is `AGENT_BUSY`, so the server sends it again. An agent that does not know the field
+  ignores it, and the check then cannot tell.
 - `folderTrustDeclares` (default `[]`) is why a start left the folder-trust question to a person,
   beside `folderTrustAccepted: false` and `START_WAITING`: words from the closed list
   `FOLDER_TRUST_DECLARES` (`settings`, `hooks`, `mcp`) for what the question named and what the

@@ -98,7 +98,12 @@ func binaryVersion(t *testing.T, binary string) string {
 }
 
 // resolved maps each candidate to its answer, "" for null.
-func resolved(entries []protocol.FsResolvedEntry) map[string]string {
+func resolved(t *testing.T, r agent.PathResolver, ref string, paths []string) map[string]string {
+	t.Helper()
+	entries, err := r.Resolve(context.Background(), ref, paths)
+	if err != nil || len(entries) != len(paths) {
+		t.Fatalf("resolve %q: %v, got %d entries for %d paths", ref, err, len(entries), len(paths))
+	}
 	out := map[string]string{}
 	for _, entry := range entries {
 		out[entry.Path] = ""
@@ -121,7 +126,7 @@ func expectResolved(t *testing.T, label string, r agent.PathResolver, sessionRef
 	var got map[string]string
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		got = resolved(r.Resolve(context.Background(), sessionRef, paths))
+		got = resolved(t, r, sessionRef, paths)
 		same := len(got) == len(want)
 		for path, file := range want {
 			same = same && got[path] == file
@@ -222,7 +227,7 @@ func TestResolveNativeSession(t *testing.T) {
 		hexed := hex.EncodeToString(unknown[:])
 		other := hexed[:8] + "-" + hexed[8:12] + "-" + hexed[12:16] + "-" + hexed[16:20] + "-" + hexed[20:]
 		for _, ref := range []string{other, "$999999", "links", "-t", ""} {
-			got := resolved(r.Resolve(context.Background(), ref, []string{"~/notes.txt", filepath.Join(h.home, "notes.txt")}))
+			got := resolved(t, r, ref, []string{"~/notes.txt", filepath.Join(h.home, "notes.txt")})
 			for path, file := range got {
 				if file != "" {
 					t.Errorf("session %q resolved %q to %q", ref, path, file)
@@ -265,29 +270,26 @@ func TestResolveTmuxSession(t *testing.T) {
 	// without `-L` and with TMUX inherited, tmux would talk to the user's server.
 	socket := "pdmux-f1-" + strconv.Itoa(os.Getpid())
 	env := append(h.env(), "TMUX_TMPDIR="+h.directory)
-	tmux := func(ctx context.Context, args ...string) (string, bool) {
-		command := exec.CommandContext(ctx, tmuxBinary, append([]string{"-L", socket}, args...)...)
-		command.Env = env
-		output, err := command.Output()
-		return string(output), err == nil
+	tmux := func(ctx context.Context, args ...string) sys.Result {
+		return sys.Run(ctx, tmuxBinary, append([]string{"-L", socket}, args...), sys.Options{Env: env, TimeoutMs: 4000})
 	}
-	if _, ok := tmux(context.Background(), "new-session", "-d", "-s", "links", "-c", h.project, "-x", "80", "-y", "24"); !ok {
+	if result := tmux(context.Background(), "new-session", "-d", "-s", "links", "-c", h.project, "-x", "80", "-y", "24"); result.Code != 0 {
 		t.Fatal("could not start a private tmux session")
 	}
-	t.Cleanup(func() { _, _ = tmux(context.Background(), "kill-server") })
-	output, _ := tmux(context.Background(), "display-message", "-p", "-t", "links", "#{session_id}")
-	id := strings.TrimSpace(output)
+	t.Cleanup(func() { tmux(context.Background(), "kill-server") })
+	output := tmux(context.Background(), "display-message", "-p", "-t", "links", "#{session_id}")
+	id := strings.TrimSpace(output.Stdout)
 	r := agent.PathResolver{Home: h.home, Tmux: tmux}
 
 	t.Run("[TC-PDFILE-034] a tmux session resolves against the pane's current path", func(t *testing.T) {
 		expectResolved(t, "started in project", r, id, map[string]string{"src/main.go": "work/project/src/main.go", "only-here.txt": ""})
-		_, _ = tmux(context.Background(), "send-keys", "-t", id, "cd ../other", "Enter")
+		tmux(context.Background(), "send-keys", "-t", id, "cd ../other", "Enter")
 		expectResolved(t, "moved to other", r, id, map[string]string{"only-here.txt": "work/other/only-here.txt", "src/main.go": ""})
-		_, _ = tmux(context.Background(), "send-keys", "-t", id, "sh -c 'cd ../project && exec sleep 30'", "Enter")
+		tmux(context.Background(), "send-keys", "-t", id, "sh -c 'cd ../project && exec sleep 30'", "Enter")
 		expectResolved(t, "program in project", r, id, map[string]string{"src/main.go": "work/project/src/main.go"})
-		_, _ = tmux(context.Background(), "send-keys", "-t", id, "C-c", "")
+		tmux(context.Background(), "send-keys", "-t", id, "C-c", "")
 		// A name is not an id: it is refused rather than matched.
-		if got := resolved(r.Resolve(context.Background(), "links", []string{"~/notes.txt"})); got["~/notes.txt"] != "" {
+		if got := resolved(t, r, "links", []string{"~/notes.txt"}); got["~/notes.txt"] != "" {
 			t.Errorf("a session name resolved: %q", got)
 		}
 	})
@@ -296,17 +298,20 @@ func TestResolveTmuxSession(t *testing.T) {
 		slow := r
 		// A lookup that ignores its deadline, as a helper's socket read can: the
 		// budget has to hold without the slow part's cooperation.
-		slow.Tmux = func(_ context.Context, args ...string) (string, bool) {
+		slow.Tmux = func(_ context.Context, args ...string) sys.Result {
 			time.Sleep(2 * time.Second)
 			return tmux(context.Background(), args...)
 		}
 		started := time.Now()
-		entries := slow.Resolve(context.Background(), id, []string{"src/main.go", "~/notes.txt"})
+		entries, err := slow.Resolve(context.Background(), id, []string{"src/main.go", "~/notes.txt"})
 		elapsed := time.Since(started)
 		if elapsed > 400*time.Millisecond {
 			t.Errorf("answered after %v, the budget is %dms", elapsed, protocol.FsResolveCapsBudgetMs)
 		}
-		if len(entries) != 2 || entries[0].File != nil || entries[1].File != nil || entries[0].Path != "src/main.go" {
+		if err == nil {
+			t.Error("a late session lookup must prevent the agent from sending these null entries")
+		}
+		if len(entries) != 2 || entries[0].File != nil || entries[1].File != nil || entries[0].Path != "src/main.go" || entries[1].Path != "~/notes.txt" {
 			t.Errorf("a late answer is null for every path, in order: %+v", entries)
 		}
 	})

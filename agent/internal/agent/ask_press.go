@@ -261,6 +261,12 @@ func answerRow(answer protocol.DispatchAnswer, ask *protocol.MuxAsk, rows dialog
 // a digit is typed into the rule and the next Enter saves it. So nothing is
 // pressed unless the cursor is on row 1, and no Enter ever decides a permission.
 func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command protocol.AgentDispatch) (dispatchLook, error) {
+	entered := &enteredTarget{dispatchTarget: target}
+	seen, err := d.answerInto(ctx, entered, command)
+	return seen, entered.half(err, "ASK_CHANGED", "ANSWER_STILL_OPEN")
+}
+
+func (d dispatcher) answerInto(ctx context.Context, target dispatchTarget, command protocol.AgentDispatch) (dispatchLook, error) {
 	want := deref(command.AskID)
 	answer := *command.Answer
 	if want == "" || len(command.Keys) > 0 || command.Text != "" && answer.Act != "refuse" && answer.Act != "own" && answer.Act != "revise" {
@@ -408,7 +414,7 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 	for {
 		now, err := d.lookAgain(ctx, target)
 		if outOfTime(err) {
-			return seen, refuse("ANSWER_STILL_OPEN", "The dialog is still open after the answer; nothing more is pressed")
+			return seen, refuse("ANSWER_STILL_OPEN", "The agent could not confirm the answer before the deadline")
 		}
 		if err != nil {
 			return now, err

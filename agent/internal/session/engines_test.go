@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // Engines side by side: an update that finds an older engine still running
@@ -509,4 +511,62 @@ func TestNativeSilentEngine(t *testing.T) {
 			t.Errorf("a pane that was open: %v", err)
 		}
 	})
+}
+
+// An engine that does not answer still holds the names of its sessions, and says them in its record.
+func TestNamesOfASilentEngine(t *testing.T) {
+	ctx := context.Background()
+	open := func(action, name string) func(*Client, string) error {
+		return func(client *Client, _ string) error {
+			view, err := client.Attach(ctx, Request{Action: action, Name: name, Cols: 80, Rows: 24})
+			if err == nil {
+				view.Close()
+			}
+			return err
+		}
+	}
+	rename := func(name string) func(*Client, string) error {
+		return func(client *Client, id string) error {
+			_, err := client.Request(ctx, Request{Action: "rename", ID: id, Name: name})
+			return err
+		}
+	}
+	entry := func(name, boot string) string {
+		return `{"version":1,"entries":[{"uuid":"1f0e0d0c-0b0a-4908-8706-050403020100","name":"` + name + `","cwd":"/","cols":80,"rows":24,"bootId":"` + boot + `","updatedAt":1}]}`
+	}
+	held, unknown := "SESSION_EXISTS", ErrOwnerUnknown.Error()
+	for _, c := range []struct {
+		name, record string
+		ask          func(*Client, string) error
+		want         string
+	}{
+		{"a new session by it", entry("taken", sys.BootID()), open("create", "taken"), held},
+		{"a pane by it", entry("taken", sys.BootID()), open("ensure", "taken"), unknown},
+		{"another session's new name", entry("taken", sys.BootID()), rename("taken"), held},
+		{"a new session by another", entry("taken", sys.BootID()), open("create", "free"), ""},
+		{"another session's new name, not taken", entry("taken", sys.BootID()), rename("free"), ""},
+		{"a name from before the restart", entry("taken", "another-boot"), open("create", "taken"), ""},
+		{"a record nobody can read", "{", open("create", "free"), unknown},
+		{"a record with no version", "{}", open("create", "free"), unknown},
+		{"a record beyond the restore limit", strings.Repeat(" ", maxRestoreFileBytes) + entry("taken", sys.BootID()), open("create", "free"), unknown},
+		{"a record nobody can read, for a new name", "{", rename("free"), unknown},
+		{"no session was ever started there", "", open("create", "free"), ""},
+	} {
+		t.Run("[TC-PDAUTO-691] a name that an engine without an answer holds is not free: "+c.name, func(t *testing.T) {
+			root, _, kept := busyOldEngine(t)
+			silentSlot(t, root)
+			if c.record != "" {
+				if err := os.WriteFile(filepath.Join(root, "slots", strings.Repeat("a", 24), RestoreFile), []byte(c.record), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := ""
+			if err := c.ask(&Client{Root: root, Version: "0.1.0"}, kept.Info.ID); err != nil {
+				got = err.Error()
+			}
+			if got != c.want {
+				t.Errorf("answered %q, want %q", got, c.want)
+			}
+		})
+	}
 }

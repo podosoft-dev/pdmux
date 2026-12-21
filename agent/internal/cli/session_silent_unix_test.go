@@ -64,6 +64,7 @@ func TestSessionCommandWithoutAnAnswer(t *testing.T) {
 		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		for _, c := range []struct{ does, want string }{
 			{"echo \"can't find session: work\" >&2; exit 1", "SESSION_NOT_FOUND"},
+			{"echo \"server exited unexpectedly\" >&2; exit 1", "DISPATCH_FAILED: tmux did not answer"},
 			{"kill -9 $$", "DISPATCH_FAILED: tmux did not answer"},
 		} {
 			if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\n"+c.does+"\n"), 0o755); err != nil {

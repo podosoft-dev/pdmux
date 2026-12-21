@@ -79,7 +79,7 @@ func TestSessionChecker(t *testing.T) {
 		if len(args) > 3 && args[0] == "list-panes" && args[3] == "$4" {
 			return sys.Result{Stdout: panes}
 		}
-		return sys.Result{Code: 1}
+		return sys.Result{Code: 1, Stderr: "can't find session: $9\n"}
 	}
 	var gitIn []string
 	checker := sessionChecker{records: records, tmux: tmux, now: func() time.Time { return now }, newGit: func(dir string) *check.Git {

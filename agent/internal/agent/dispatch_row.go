@@ -74,6 +74,9 @@ type textRow struct {
 	answered []string
 	// plan is whether the dialog asks to approve a plan.
 	plan bool
+	// askID is the ask's occurrence when the CLI's hooks reported it, "" when only the screen
+	// did: then no hook will say how it was answered.
+	askID string
 	// held is whether the row under the cursor had exactly the text right before Enter, and
 	// drawn the look that said so.
 	held  bool
@@ -94,6 +97,9 @@ func (d dispatcher) textRow(asked dispatchLook, text string) *textRow {
 	row.fresh = row.empty(asked.screen) && !row.holds(asked.screen)
 	if ask := asked.activity.Ask; ask != nil {
 		row.questions, row.plan = ask.Questions, ask.Kind == activity.AskPlan
+		if d.observer != nil {
+			row.askID = deref(ask.ID)
+		}
 		if len(ask.Questions) == 1 && (ask.Questions[0].Multi == nil || !*ask.Questions[0].Multi) {
 			row.question = squeezed(ask.Questions[0].Text)
 		}
@@ -204,19 +210,34 @@ func (r *textRow) unmarked(lines []string) (on string, rows []string) {
 // closed judges a dialog that closed, or that asks another thing, after the text's Enter. The
 // CLI may print the answer a moment after its hook, and an earlier one can come back into sight
 // first, so only an answer that is the text ends the looks before keys have had their time to
-// change the screen. Where the CLI's words cannot be read (a long answer has its beginning out
-// of sight), the row right before Enter decides.
+// change the screen.
+//
+// ⚠ THE SCREEN OFTEN CANNOT SAY. A long answer has its beginning out of sight, and with it the row
+// that Enter took. The result of the dialog's own tool call can confirm the answer even after
+// it scrolls out of view. If neither source confirms a question reported by hooks, the answer
+// stays unconfirmed. Without hooks, or for a rejected plan (no result), the last row still counts.
 func (r *textRow) closed(ctx context.Context, d dispatcher, target dispatchTarget, now dispatchLook) (dispatchLook, error) {
 	if r == nil || r.question == "" && !r.plan {
 		return now, nil
 	}
 	another := false
-	for deadline := time.Now().Add(d.keysSettle); ; {
+	for closed := time.Now(); ; {
+		if same, known := r.reported(d, now); known {
+			if same {
+				return now, nil
+			}
+			another = true
+			break
+		}
 		var ours bool
 		if ours, another = r.answer(now.screen.Lines); ours {
 			return now, nil
 		}
-		if !time.Now().Before(deadline) || d.wait(ctx, d.sightEvery) != nil {
+		wait := d.keysSettle
+		if r.askID != "" && !another {
+			wait = max(wait, d.answerHookWait)
+		}
+		if time.Since(closed) >= wait || d.wait(ctx, d.sightEvery) != nil {
 			break
 		}
 		next, err := target.look(ctx)
@@ -228,10 +249,21 @@ func (r *textRow) closed(ctx context.Context, d dispatcher, target dispatchTarge
 	if another {
 		return now, refuse(r.gone, "Enter took another row than the one with the text: somebody went there right before")
 	}
+	if r.askID != "" && !r.plan {
+		return now, refuse(r.gone, "The question is answered, and nothing says whether the text is its answer")
+	}
 	if (r.plan || len(r.questions) > 0) && r.fresh && !r.held {
 		return now, refuse(r.gone, "The question is answered, and nothing on the screen says that the text is its answer")
 	}
 	return now, nil
+}
+
+// reported is what the hooks say of the answer: whether it is the text, once they said it.
+func (r *textRow) reported(d dispatcher, now dispatchLook) (same, known bool) {
+	if r.askID == "" {
+		return false, false
+	}
+	return d.observer.AskAnswered(now.key, nil, r.askID, r.text)
 }
 
 // answer says whether the CLI printed since the text was typed that the question has the text

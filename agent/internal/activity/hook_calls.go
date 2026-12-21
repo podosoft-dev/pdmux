@@ -164,6 +164,9 @@ func askOfCalls(record *HookRecord, previous HookRecord, update HookUpdate) bool
 	switch {
 	case update.Tool && own && update.CallEnds:
 		keep()
+		if update.Answer != nil && previous.Ask.ID != nil {
+			record.Answered = &AnsweredAsk{ID: *previous.Ask.ID, Tag: *update.Answer}
+		}
 		record.Queued = dropCall(previous.Queued, update.Call)
 		if rest := slices.DeleteFunc(slices.Clone(previous.AskCalls), func(id string) bool { return id == update.Call }); len(rest) > 0 {
 			// Another open call runs the same: which one was answered is not

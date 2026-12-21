@@ -35,6 +35,10 @@ type rowTape struct {
 	// taken, with -1: somebody else at the same terminal.
 	person func(look int)
 	looks  int
+	// key names the terminal, and behind is called before every look after Enter: the CLI's
+	// hooks write meanwhile.
+	key    string
+	behind func()
 }
 
 // now is what the CLI shows, and whether it asks.
@@ -55,12 +59,15 @@ func (r *rowTape) look(context.Context) (dispatchLook, error) {
 		r.looks++
 		r.person(r.looks)
 	}
+	if r.submitted && r.behind != nil {
+		r.behind()
+	}
 	screen, asks := r.now()
 	look := at(activity.StateWaiting, "claude")
-	look.paste, look.activity.Ask, look.screen = true, r.ask, screen
+	look.paste, look.activity.Ask, look.screen, look.key = true, r.ask, screen, r.key
 	if !asks {
 		look = at(activity.StateBusy, "claude")
-		look.paste, look.screen = true, screen
+		look.paste, look.screen, look.key = true, screen, r.key
 		if r.after--; r.after >= 0 {
 			look.screen = r.first
 		}

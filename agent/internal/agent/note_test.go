@@ -73,7 +73,7 @@ func TestDispatchNotesTheFolder(t *testing.T) {
 			session.writes = append(session.writes, entry)
 		}
 		d.mark = func(key, profile string) { record("mark:" + key + ":" + profile) }
-		d.note = func(_ context.Context, cwd string) { record("note:" + cwd) }
+		d.note = func(_ context.Context, cwd string) error { record("note:" + cwd); return nil }
 		return d
 	}
 	keyed := func(look dispatchLook) dispatchLook { look.key = "n-s"; return look }
@@ -131,7 +131,7 @@ func TestDispatchNotesTheFolder(t *testing.T) {
 		// A prompt notes the session's own folder, which the resolver answers.
 		send := protocol.AgentDispatch{CommandID: "6f0b8c1e-2a1d-4c3b-9e8f-0a1b2c3d4e5f", Backend: "native", SessionID: &native, Action: "send", NoteFolder: true}
 		var asked string
-		runNoter(store, send, func(_ context.Context, session string) (string, bool) { asked = session; return folder, true })(context.Background(), "")
+		runNoter(store, send, func(_ context.Context, session string) (string, error) { asked = session; return folder, nil })(context.Background(), "")
 		note, err = store.Read(send.CommandID)
 		if err != nil || asked != strings.ToLower(native) || note.Session != strings.ToLower(native) || note.Top != folder {
 			t.Fatalf("send note = %v %+v (asked %q)", err, note, asked)
@@ -140,7 +140,9 @@ func TestDispatchNotesTheFolder(t *testing.T) {
 		// A folder nobody can name: no note, so the check cannot tell.
 		lost := send
 		lost.CommandID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
-		runNoter(store, lost, func(context.Context, string) (string, bool) { return "", false })(context.Background(), "")
+		if err := runNoter(store, lost, func(context.Context, string) (string, error) { return "", errNoSession })(context.Background(), ""); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := store.Read(lost.CommandID); err == nil {
 			t.Fatal("a note of no folder was kept")
 		}
@@ -346,4 +348,34 @@ func TestRunNotesAreNotLogged(t *testing.T) {
 			t.Fatalf("the log names the folder or a file: %s", joined)
 		}
 	})
+}
+
+// A prompt of a run goes out only with the note the run's check compares with.
+func TestNoteOfAFolderNobodyCouldAskFor(t *testing.T) {
+	tmuxID := "$3"
+	command := protocol.AgentDispatch{CommandID: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d", Backend: "tmux", TmuxID: &tmuxID, Action: "send", NoteFolder: true}
+	for _, c := range []struct {
+		name, want string
+		says       sys.Result
+		typed      bool
+	}{
+		{"tmux failed", "AGENT_BUSY", sys.Result{Code: 1, Stderr: "server exited unexpectedly"}, false},
+		{"tmux was stopped", "AGENT_BUSY", sys.Result{Code: -1, TimedOut: true}, false},
+		{"tmux knows no such session", "ok", sys.Result{Code: 1, Stderr: "can't find session: $3"}, true},
+	} {
+		t.Run("[TC-PDAUTO-692] a prompt waits for its run's note when the folder could not be asked for: "+c.name, func(t *testing.T) {
+			folder := PathResolver{Home: t.TempDir(), Tmux: func(context.Context, ...string) sys.Result { return c.says }}.base
+			d := quick()
+			d.note = runNoter(check.NoteStore{Dir: t.TempDir()}, command, folder)
+			target := &scripted{looks: []dispatchLook{at("idle", "claude"), at("idle", "claude"), at("draft", "claude"), at("busy", "claude")}}
+			_, err := d.send(context.Background(), target, "fix the test", true)
+			code := "ok"
+			if err != nil {
+				code, _ = codeOf(err)
+			}
+			if code != c.want || len(target.writes) > 0 != c.typed {
+				t.Errorf("answered %s with %d writes", code, len(target.writes))
+			}
+		})
+	}
 }

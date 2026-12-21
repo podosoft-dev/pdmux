@@ -264,7 +264,11 @@ opening a terminal the updated agent compares its version with each running help
 The agent treats the helpers as one: lists are merged, a session is reached in the helper
 that runs it, names stay unique across helpers, and history, rename and terminate go to
 the right one. A session is gone (`SESSION_NOT_FOUND`) only when every helper said so; one
-that may run it and gave no answer makes it `SESSION_CONNECTION_LOST`.
+that may run it and gave no answer makes it `SESSION_CONNECTION_LOST`. Its names stay taken: the
+agent reads them in that helper's restore record, where every session is written when it starts and
+when it is renamed. A new session or a new name that stands there is `SESSION_EXISTS`, a pane that
+opens by such a name is `SESSION_CONNECTION_LOST` instead of a second session, and so is every new
+name while a record cannot be read.
 An older helper stops by itself a minute after its last program exits, and
 the next helper to start removes its slot. After a restart, the first helper to start
 takes over the restore records of the helpers that stopped, so their sessions reopen too.

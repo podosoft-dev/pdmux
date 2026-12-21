@@ -53,6 +53,9 @@ type HookRecord struct {
 	// kept too, at the Interrupt's own time and with no tool: the reason alone
 	// says a permission question was denied.
 	Refused *RefusedAsk `json:"refused,omitempty"`
+	// Answered is the last question or plan of this run that was answered (hook_answer.go). A
+	// dispatch that typed the answer reads it after the event, so later events keep it.
+	Answered *AnsweredAsk `json:"answered,omitempty"`
 	// Rest is how the main conversation's last turn ended and what it left
 	// running, which a subagent's later events do not change (background.go).
 	Rest TurnRest `json:"rest,omitzero"`
@@ -458,6 +461,7 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 		}
 		record.Calls = nextCalls(previous.Calls, update)
 		record.Rest = previous.Rest.after(update, stamp)
+		record.Answered = previous.Answered
 	} else {
 		record.Calls = nextCalls(nil, update)
 		record.Rest = TurnRest{}.after(update, stamp)

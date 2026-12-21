@@ -223,6 +223,8 @@ const PATTERN_ALLOW = [
 	// Translation catalogues and the specs that assert a translated string.
 	{ file: 'apps/web/src/lib/i18n/locales/ko.json', ids: ['korean'] },
 	{ file: 'apps/web/src/lib/i18n/catalogs/app/ko.json', ids: ['korean'] },
+	// This test rejects Korean wording that claims the agent pressed nothing after an uncertain answer.
+	{ file: 'apps/web/src/lib/i18n/answer-codes.test.ts', ids: ['korean'] },
 	{ file: 'apps/web/src/lib/i18n/catalogs/admin-dashboard/ko.json', ids: ['korean'] },
 	{ file: 'apps/web/test/i18n-placeholders.test.ts', ids: ['korean'] },
 	{ file: 'apps/web/test/layout-store.test.ts', ids: ['korean'] },

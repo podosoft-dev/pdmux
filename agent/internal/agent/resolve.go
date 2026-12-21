@@ -30,9 +30,8 @@ type PathResolver struct {
 	// files under the system temporary folder; nil when the host's setting is off.
 	Temp   *fs.Temp
 	Native *nativeSession.Client
-	// Tmux runs one tmux command and returns its standard output; ok=false when
-	// it failed, which includes "no such session".
-	Tmux func(ctx context.Context, args ...string) (string, bool)
+	// Tmux runs one tmux command.
+	Tmux func(ctx context.Context, args ...string) sys.Result
 	// Budget defaults to FS_RESOLVE_CAPS.budgetMs.
 	Budget time.Duration
 	// ProcessDir and Foreground default to the platform's (sys.ProcessDir,
@@ -48,23 +47,39 @@ func (a *Agent) fsResolvePass(ctx context.Context, id, session string, paths []s
 		Native: a.nativeClient,
 		Tmux:   HostTmux,
 	}
+	if frame := r.frame(ctx, id, session, paths); frame != nil {
+		a.client.Send(frame)
+	}
+}
+
+// frame answers one `fsResolve`.
+//
+// ⚠ NONE WHEN THE HOST COULD NOT BE ASKED WHERE THE SESSION IS. The terminal remembers a path
+// answered `null` as no file. Without an answer the server says that the host did not answer in
+// time, and the terminal asks again later.
+func (r PathResolver) frame(ctx context.Context, id, session string, paths []string) *protocol.FsResolvedFrame {
+	entries, err := r.Resolve(ctx, session, paths)
+	if err != nil {
+		return nil
+	}
 	resolved := protocol.NewFsResolved()
-	resolved.RequestID = id
-	resolved.Entries = r.Resolve(ctx, session, paths)
-	a.client.Send(protocol.NewFsResolvedFrame(resolved))
+	resolved.RequestID, resolved.Entries = id, entries
+	return protocol.NewFsResolvedFrame(resolved)
 }
 
 // HostTmux runs the host's tmux the way every other caller in this agent does:
 // on the default socket of the agent's own environment.
-func HostTmux(ctx context.Context, args ...string) (string, bool) {
-	result := sys.Run(ctx, sys.ResolveBinary("tmux", ""), sys.TmuxUTF8(args...), sys.Options{TimeoutMs: int(resolveBudget / time.Millisecond)})
-	return result.Stdout, result.Code == 0
+func HostTmux(ctx context.Context, args ...string) sys.Result {
+	return sys.Run(ctx, sys.ResolveBinary("tmux", ""), sys.TmuxUTF8(args...), sys.Options{TimeoutMs: int(resolveBudget / time.Millisecond)})
 }
 
 // Resolve answers every path, in order, within the budget. What is not answered
 // in time is null: a link that appears a moment later costs nothing, a pointer
 // that waits a second on a cold disk costs the person's trust.
-func (r PathResolver) Resolve(ctx context.Context, session string, paths []string) []protocol.FsResolvedEntry {
+//
+// The error is for a session whose directory could not be asked for in time, or at all: nothing is
+// known of any path then (base).
+func (r PathResolver) Resolve(ctx context.Context, session string, paths []string) ([]protocol.FsResolvedEntry, error) {
 	if len(paths) > protocol.FsResolveCapsMaxPaths {
 		paths = paths[:protocol.FsResolveCapsMaxPaths]
 	}
@@ -81,13 +96,20 @@ func (r PathResolver) Resolve(ctx context.Context, session string, paths []strin
 	defer cancel()
 
 	var mu sync.Mutex
+	unsaid := timeout("the session's host")
 	answers := make([]*string, len(paths))
 	temps := make([]*string, len(paths))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		base, known := r.base(ctx, session)
-		if !known || r.Home == "" {
+		base, err := r.base(ctx, session)
+		mu.Lock()
+		unsaid = err
+		if err == errNoSession {
+			unsaid = nil
+		}
+		mu.Unlock()
+		if err != nil || r.Home == "" {
 			return
 		}
 		root, err := fs.Open(r.Home)
@@ -123,67 +145,74 @@ func (r PathResolver) Resolve(ctx context.Context, session string, paths []strin
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if unsaid != nil {
+		return entries, unsaid
+	}
 	for i, answer := range answers {
 		entries[i].File = answer
 		entries[i].Temp = temps[i]
 	}
-	return entries
+	return entries, nil
 }
 
-// base is the directory a relative path is read against, and whether the
-// session is known at all. An unknown session answers null for every path,
-// absolute ones included: the request names a session, and one this host does
-// not have is not a place to resolve anything from.
+// base is the directory a relative path is read against. errNoSession is for a
+// session this host does not have: it answers null for every path, absolute
+// ones included, because the request names a session, and one that is not here
+// is not a place to resolve anything from. Any other error says nothing of the
+// session: tmux or an engine could not be asked.
 //
 // The order is the contract's: the foreground program's directory, else the
 // shell's, else the directory the session was started in.
-func (r PathResolver) base(ctx context.Context, session string) (string, bool) {
+func (r PathResolver) base(ctx context.Context, session string) (string, error) {
 	switch {
 	case tmuxSessionID.MatchString(session):
 		return r.tmuxBase(ctx, session)
 	case nativeSessionID.MatchString(session):
 		return r.nativeBase(ctx, strings.ToLower(session))
 	}
-	return "", false
+	return "", errNoSession
 }
 
 // tmuxBase asks tmux, which already answers the question: `pane_current_path`
 // is the directory of the active pane's foreground process (tmux reads it from
 // the terminal it holds), and `session_path` is where the session started.
-func (r PathResolver) tmuxBase(ctx context.Context, id string) (string, bool) {
+func (r PathResolver) tmuxBase(ctx context.Context, id string) (string, error) {
 	if r.Tmux == nil {
-		return "", false
+		return "", errNoSession
 	}
 	// ⚠ THE TARGET IS THE VALIDATED ID, never a name: `$3` cannot be read as an
 	// option or as a pattern, and an exact id cannot match a second session.
-	output, ok := r.Tmux(ctx, "display-message", "-p", "-t", id, "#{session_id}\t#{pane_current_path}\t#{session_path}")
-	if !ok {
-		return "", false
+	result := r.Tmux(ctx, "display-message", "-p", "-t", id, "#{session_id}\t#{pane_current_path}\t#{session_path}")
+	if err := unanswered(ctx, result); err != nil && !result.NotFound {
+		return "", err
 	}
-	fields := strings.Split(strings.TrimRight(output, "\r\n"), "\t")
-	if len(fields) < 3 || fields[0] != id {
-		return "", false
+	fields := strings.Split(strings.TrimRight(result.Stdout, "\r\n"), "\t")
+	if result.Code != 0 || len(fields) < 3 || fields[0] != id {
+		return "", errNoSession
 	}
 	for _, dir := range fields[1:] {
 		if filepath.IsAbs(dir) {
-			return dir, true
+			return dir, nil
 		}
 	}
-	return "", true
+	return "", nil
 }
 
-func (r PathResolver) nativeBase(ctx context.Context, id string) (string, bool) {
+func (r PathResolver) nativeBase(ctx context.Context, id string) (string, error) {
 	if r.Native == nil {
-		return "", false
+		return "", errNoSession
 	}
 	// Find lists the sessions with their activity: every engine of any age answers `list` (an
 	// older one ignores the activity flag and leaves it out), so no action is needed that a
 	// helper started weeks ago would not know.
 	info, err := r.Native.Find(ctx, id)
-	if err != nil {
-		return "", false
+	if err = unheard(ctx, err); err != nil {
+		if code, _ := codeOf(err); code == "SESSION_NOT_FOUND" || code == "SESSION_ENGINE_NOT_RUNNING" {
+			return "", errNoSession
+		}
+		return "", err
 	}
-	return r.nativeDir(ctx, info), true
+	return r.nativeDir(ctx, info), nil
 }
 
 // nativeDir is the directory of a session an engine runs.

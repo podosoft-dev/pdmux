@@ -3856,8 +3856,8 @@ export class WorkflowEngine {
       case "failed": {
         const code = row.code ?? "DISPATCH_FAILED";
         // ⚠ KEYS THAT FAILED MAY HAVE GONE IN. `failed` on a keys dispatch means the agent
-        // pressed them and the CLI did not move (`KEYS_NO_EFFECT`); pressing them again could
-        // pick something else in whatever the first press opened. Never retried, whatever the
+        // pressed them, and the CLI did not move or took another answer (`KEYS_NO_EFFECT`); pressing
+        // them again could pick something else in whatever the first press opened. Never retried, whatever the
         // node's policy says. Refused means the agent pressed nothing: safe under the policy.
         if (row.status === "failed" && action === "keys") {
           // The keys answered the question first and the agent left the text unwritten: say

@@ -106,7 +106,7 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 		// By id, as the server sends it: `=name:` is an exact match, never a prefix.
 		found := sys.Run(ctx, sys.ResolveBinary("tmux", ""), []string{"display-message", "-p", "-t", "=" + parsed.name + ":", "#{session_id}"}, sys.Options{TimeoutMs: 4000})
 		id := strings.TrimSpace(found.Stdout)
-		if found.Code < 0 && !found.NotFound {
+		if found.Code != 0 && !found.NotFound && !sys.TmuxSaysNone(found) {
 			fmt.Fprintln(deps.Stderr, "DISPATCH_FAILED: tmux did not answer")
 			return exitFailed
 		}

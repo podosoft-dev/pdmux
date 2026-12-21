@@ -108,6 +108,27 @@ describe("[TC-PDFLOW-651] an answer never goes to another question, and some que
     expect(h.gates.at(-1)?.settle({ state: "waiting", ask: other } as never)).toBe("desk");
   });
 
+  it("[TC-PDAUTO-690] answers no second time when its Enter may have gone in with another answer, and does not say that nothing was pressed", async () => {
+    const message = "Enter took another row than the one with the text: somebody went there right before";
+    for (const [code, why] of [["ASK_CHANGED", "moved"], ["ANSWER_STILL_OPEN", "not-pressed"]] as const) {
+      const h = harness({ dispatch: { kind: "done", status: "failed", code, message } });
+      h.queue(h.asked(permission));
+      await h.go();
+      h.judgeAnswers(answer("allow"));
+      await h.go();
+      h.queue({ kind: "wait", wakeKind: "session" });
+      await h.go();
+      await h.go();
+      expect(h.calls).toEqual(["judge", "send:keys"]);
+      expect(h.step.output?.desk).toMatchObject({ held: { id: "p1", why } });
+      expect(h.gates.at(-1)?.settle({ state: "waiting", ask: permission } as never)).toBe("branch");
+      const said = JSON.stringify(h.step.output);
+      expect(said).toContain(message);
+      expect(said).not.toContain("nothing was pressed");
+      expect(said).not.toContain("did not press the answer:");
+    }
+  });
+
   it("runs no judge in a dry run, for an agent too old to check, or when the judge says a person decides", async () => {
     for (const options of [{ dryRun: true }, { old: true }]) {
       const h = harness({ ...options, branch: true });

@@ -68,6 +68,11 @@ func TestDeadlineInALook(t *testing.T) {
 			target := &silentTarget{scripted: scripted{looks: []dispatchLook{c.look}}, answers: c.answers}
 			seen, err := c.run(ctx, target)
 			codeIs(t, err, c.want)
+			if c.want == "ANSWER_STILL_OPEN" || c.want == "KEYS_NO_EFFECT" {
+				if _, message := codeOf(err); !strings.Contains(message, "could not confirm") {
+					t.Errorf("an interrupted look cannot confirm the answer: %q", message)
+				}
+			}
 			if len(target.writes) == 0 {
 				t.Error("nothing was written before the deadline")
 			}
@@ -119,13 +124,26 @@ func TestTmuxWithoutAnAnswer(t *testing.T) {
 			t.Errorf("another id: %s", got)
 		}
 		for _, command := range []string{"display-message", "list-panes"} {
-			if got := at(id, command, "echo 'no server running' >&2; exit 1", 10*time.Second); got != "SESSION_NOT_FOUND" {
-				t.Errorf("no server in %s: %s", command, got)
+			for _, says := range []string{"no server running on /tmp/tmux-1000/default", "can't find session: that"} {
+				if got := at(id, command, "echo \""+says+"\" >&2; exit 1", 10*time.Second); got != "SESSION_NOT_FOUND" {
+					t.Errorf("%s in %s: %s", says, command, got)
+				}
 			}
 		}
 	})
 
-	t.Run("[TC-PDAUTO-623] keys whose last look the deadline ended say that the question is still open", func(t *testing.T) {
+	// tmux 3.4's own words (2026-12-20): all of these end with 1, as a missing session does.
+	t.Run("[TC-PDAUTO-692] a tmux that failed did not say that the session is gone", func(t *testing.T) {
+		for _, command := range []string{"display-message", "list-panes"} {
+			for _, says := range []string{"server exited unexpectedly", "error connecting to /tmp/tmux-1000/default (Permission denied)", "lost server", ""} {
+				if got := at(id, command, "echo \""+says+"\" >&2; exit 1", 10*time.Second); got != "DISPATCH_FAILED" {
+					t.Errorf("%q in %s: %s", says, command, got)
+				}
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-623] keys whose last look the deadline ended keep the last observation", func(t *testing.T) {
 		rows := filepath.Join(server.root, "question")
 		if err := os.WriteFile(rows, []byte(strings.Join(recordedScreen(t, "cl353-ask-question", ""), "\r\n")), 0o600); err != nil {
 			t.Fatal(err)
@@ -147,6 +165,9 @@ func TestTmuxWithoutAnAnswer(t *testing.T) {
 		}
 		if got.Code != "KEYS_NO_EFFECT" || got.Activity == nil || got.Activity.State != activity.StateWaiting {
 			t.Errorf("answered %s (%s) with %+v", got.Code, got.Message, got.Activity)
+		}
+		if !strings.Contains(got.Message, "could not confirm") {
+			t.Errorf("the last observation cannot confirm the answer: %q", got.Message)
 		}
 	})
 }

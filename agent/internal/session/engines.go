@@ -11,11 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/semver"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // An engine never gives up a running program, so an update cannot replace an
@@ -330,6 +332,36 @@ func (c *Client) owner(ctx context.Context, id string) (string, error) {
 	return "", notFound(partial)
 }
 
+// heldBySilent says whether an engine left out of lists, which may be running, has a session
+// called name. Such an engine answers nothing, but it writes every session it starts and every new
+// name in its RestoreFile, so the names of this boot there are the ones it holds. One without the
+// file has started none. The error is for a record that cannot be read: then no name is known to
+// be free.
+func (c *Client) heldBySilent(ctx context.Context, lists []engineList, name string) (bool, error) {
+	dirs, all := allEngineDirs(c.Root)
+	boot := sys.BootID()
+	if !all || boot == "" {
+		return false, ErrOwnerUnknown
+	}
+	for _, dir := range dirs {
+		if slices.ContainsFunc(lists, func(list engineList) bool { return list.dir == dir }) || engineGone(ctx, dir) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, RestoreFile))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		var document restoreDocument
+		if err != nil || len(raw) > maxRestoreFileBytes || json.Unmarshal(raw, &document) != nil || document.Version != 1 {
+			return false, ErrOwnerUnknown
+		}
+		if slices.ContainsFunc(document.Entries, func(entry RestoreEntry) bool { return entry.BootID == boot && entry.Name == name }) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // rename keeps names unique across engines: each engine only checks its own.
 func (c *Client) rename(ctx context.Context, r Request) (Reply, error) {
 	unlock, err := c.lockClient(ctx, "session-names.lock")
@@ -356,6 +388,13 @@ func (c *Client) rename(ctx context.Context, r Request) (Reply, error) {
 	}
 	if owner == "" {
 		return Reply{}, notFound(partial)
+	}
+	if partial {
+		if held, err := c.heldBySilent(ctx, lists, r.Name); err != nil {
+			return Reply{}, err
+		} else if held {
+			return Reply{}, fmt.Errorf("SESSION_EXISTS")
+		}
 	}
 	reply, err := c.requestAt(ctx, owner, r)
 	if owner != c.Root {
@@ -453,6 +492,16 @@ func (c *Client) attachName(ctx context.Context, r Request) (*Attachment, error)
 	}
 	if r.Action == "attach" {
 		return nil, notFound(partial)
+	}
+	if partial {
+		switch held, err := c.heldBySilent(ctx, lists, r.Name); {
+		case err != nil:
+			return nil, err
+		case held && r.Action == "create":
+			return nil, fmt.Errorf("SESSION_EXISTS")
+		case held:
+			return nil, ErrOwnerUnknown // it runs, and no other session may stand in for it
+		}
 	}
 	// Under session-names.lock, so the name stays free until the session starts.
 	current, err := c.ensure(ctx)

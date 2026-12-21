@@ -302,3 +302,20 @@ func NoTmuxServer(result Result) bool {
 	return strings.HasPrefix(message, "no server running on ") ||
 		strings.HasPrefix(message, "error connecting to ") && strings.HasSuffix(message, "(No such file or directory)")
 }
+
+// TmuxSaysNone is whether a failed tmux command is tmux's answer that what it was asked about is not
+// there: no server (NoTmuxServer), or none of its sessions, windows or panes.
+//
+// ⚠ THE EXIT CODE DOES NOT SAY SO: tmux 3.4 ends with 1 for every failure. A server that exits while
+// it is asked ("server exited unexpectedly") and a socket this user may not open ("Permission
+// denied") say nothing of the sessions.
+func TmuxSaysNone(result Result) bool {
+	if result.TimedOut || result.Code != 1 {
+		return false
+	}
+	message := strings.TrimSpace(result.Stderr)
+	return NoTmuxServer(result) ||
+		strings.HasPrefix(message, "can't find session: ") ||
+		strings.HasPrefix(message, "can't find window: ") ||
+		strings.HasPrefix(message, "can't find pane: ")
+}

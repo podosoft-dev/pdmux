@@ -40,16 +40,16 @@ type tmuxRunner func(args ...string) (string, error)
 func hostTmux(args ...string) (string, error) {
 	result := sys.Run(context.Background(), sys.ResolveBinary(muxBinary, ""), args,
 		sys.Options{TimeoutMs: tmuxPolicyTimeoutMs, Env: spawnEnv()})
-	if result.Code < 0 && !result.NotFound {
-		return "", fmt.Errorf("tmux %s: %w", args[0], errTmuxSilent)
-	}
-	if result.NotFound || result.Code != 0 {
+	switch {
+	case result.Code == 0 && !result.NotFound:
+		return result.Stdout, nil
+	case result.NotFound || sys.TmuxSaysNone(result):
 		return "", fmt.Errorf("tmux %s failed (code %d)", args[0], result.Code)
 	}
-	return result.Stdout, nil
+	return "", fmt.Errorf("tmux %s (code %d): %w", args[0], result.Code, errTmuxSilent)
 }
 
-// errTmuxSilent is a tmux that was stopped, or ended by a signal, before it could answer.
+// errTmuxSilent is a tmux that was stopped, or that failed, before it could answer.
 var errTmuxSilent = errors.New("tmux did not answer")
 
 // saveWindowSize records the session's current window's own window-size in the

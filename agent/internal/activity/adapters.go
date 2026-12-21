@@ -53,6 +53,9 @@ type HookUpdate struct {
 	// finds the call it asks for (hook_calls.go). Read for Claude Code only.
 	Tool, CallEnds bool
 	Call, CallKey  string
+	// Answer is what the result of a question or a plan says of its answer (answeredBy), nil for
+	// any other event. Read for Claude Code only.
+	Answer *string
 	// Sub says the event happened inside a subagent, not in the main
 	// conversation, and Background is what the main conversation's turn left
 	// running when it ended, nil when the event does not say (background.go).
@@ -169,6 +172,9 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 	}
 	if adapter == "claude" {
 		update.Tool, update.Call, update.CallKey, update.CallEnds = callOf(update.Event, raw)
+		if tag, ok := answeredBy(raw); ok {
+			update.Answer = &tag
+		}
 		update.Sub = stringOf(raw["agent_id"]) != ""
 		if update.Event == "Stop" {
 			update.Background = backgroundOf(raw["background_tasks"])

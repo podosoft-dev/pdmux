@@ -12,6 +12,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/fs"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 func tempResolverFixture(t *testing.T) (r PathResolver, root, home string) {
@@ -29,7 +30,9 @@ func tempResolverFixture(t *testing.T) (r PathResolver, root, home string) {
 	r = PathResolver{
 		Home: home,
 		Temp: fs.NewTemp([]string{root}, uint32(os.Geteuid()), nil),
-		Tmux: func(context.Context, ...string) (string, bool) { return "$3\t" + work + "\t" + work + "\n", true },
+		Tmux: func(context.Context, ...string) sys.Result {
+			return sys.Result{Stdout: "$3\t" + work + "\t" + work + "\n"}
+		},
 	}
 	return r, root, home
 }
@@ -51,7 +54,7 @@ func TestResolveTempFiles(t *testing.T) {
 		r, root, _ := tempResolverFixture(t)
 		scratch := filepath.Join(root, "s", "notes.md")
 		write(t, scratch, "x")
-		entries := r.Resolve(ctx, "$3", []string{scratch, filepath.Join(root, "s", "missing.md"), "s/notes.md"})
+		entries, _ := r.Resolve(ctx, "$3", []string{scratch, filepath.Join(root, "s", "missing.md"), "s/notes.md"})
 		if entries[0].File != nil || entries[0].Temp == nil || *entries[0].Temp != scratch {
 			t.Errorf("entry 0 = %+v, want temp %q and no file", entries[0], scratch)
 		}
@@ -69,7 +72,7 @@ func TestResolveTempFiles(t *testing.T) {
 		scratch := filepath.Join(root, "s", "notes.md")
 		write(t, scratch, "x")
 		r.Temp = nil
-		entries := r.Resolve(ctx, "$3", []string{scratch})
+		entries, _ := r.Resolve(ctx, "$3", []string{scratch})
 		if entries[0].File != nil || entries[0].Temp != nil {
 			t.Errorf("with the setting off the entry = %+v, want both null", entries[0])
 		}
@@ -112,7 +115,7 @@ func TestResolveTempFiles(t *testing.T) {
 		// A name the home's own rules refuse (a leading tilde is not an address) that the temp rules would accept.
 		spaced := filepath.Join(home, "~tilde.md")
 		write(t, spaced, "s")
-		entries := r.Resolve(ctx, "$3", []string{inHome, missing, spaced})
+		entries, _ := r.Resolve(ctx, "$3", []string{inHome, missing, spaced})
 		if entries[2].File != nil || entries[2].Temp != nil {
 			t.Errorf("a name the home refuses = %+v, want both null: the temp rules must not get a second say", entries[2])
 		}
@@ -125,7 +128,7 @@ func TestResolveTempFiles(t *testing.T) {
 		// Outside the home but inside the root it is a temp path.
 		outside := filepath.Join(root, "s", "b.md")
 		write(t, outside, "b")
-		if got := r.Resolve(ctx, "$3", []string{outside}); got[0].Temp == nil {
+		if got, _ := r.Resolve(ctx, "$3", []string{outside}); got[0].Temp == nil {
 			t.Errorf("a file beside the home = %+v, want temp", got[0])
 		}
 	})
@@ -146,8 +149,10 @@ func TestResolveTempFiles(t *testing.T) {
 		r, root, _ := tempResolverFixture(t)
 		scratch := filepath.Join(root, "s", "notes.md")
 		write(t, scratch, "x")
-		r.Tmux = func(context.Context, ...string) (string, bool) { return "", false }
-		if got := r.Resolve(ctx, "$3", []string{scratch}); got[0].Temp != nil || got[0].File != nil {
+		r.Tmux = func(context.Context, ...string) sys.Result {
+			return sys.Result{Code: 1, Stderr: "can't find session: $3"}
+		}
+		if got, _ := r.Resolve(ctx, "$3", []string{scratch}); got[0].Temp != nil || got[0].File != nil {
 			t.Errorf("an unknown session = %+v, want both null", got[0])
 		}
 	})

@@ -713,9 +713,11 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
   It answers a question or a plan: a digit picks an option directly, a dialog of several
   questions ends on a submit row that needs one more `enter`, and on a free-text option the
   text follows the keys with no Enter in between. It works with no `ask` held (a trust dialog
-  on first start is `waiting` from the screen alone). `KEYS_NO_EFFECT` says that the session still
-  asks the same thing and nothing shows a text of it to be in, or that it has another answer than
-  the text. `KEYS_TEXT_UNWRITTEN` says the keys already changed what is asked, so `text` was not
+  on first start is `waiting` from the screen alone). `KEYS_NO_EFFECT` says that the keys
+  were pressed and nothing confirms the answer: the session still asks the same thing and nothing
+  shows a text of it to be in, it has another answer than the text, or the agent had to stop
+  between the keys (a person typed, another program came to the front). Nothing sends such keys
+  again by itself. `KEYS_TEXT_UNWRITTEN` says the keys already changed what is asked, so `text` was not
   typed into whatever came next; the keys stay pressed. Before typing, the agent looks at the
   session for 300 ms after the last key, and types only if the same thing is still asked at
   every look: the CLI redraws after a key it took, and a look taken at once can still show the
@@ -745,11 +747,15 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
   or the text as a prompt): another answer is `KEYS_NO_EFFECT`, and so is a dialog that closed with
   neither the row before Enter nor those words to say that the text is in. For the words of an
   `agent.answer` ([WORKFLOWS.md](WORKFLOWS.md)) it is `ANSWER_STILL_OPEN` when Enter was not pressed
-  and `ASK_CHANGED` when there is another answer. ⚠ What stays open in tmux: 3 to 6 ms lie between the last
-  look and Enter (measured on an idle host; 23 to 33 ms for a plan whose text of 800 letters or more the
-  agent cannot read in its row), and a key in them is seen only in those words. A
-  text longer than the window has their beginning out of sight, and is then called a success as its
-  row had it right before Enter. In pdmux's own engine a person's key in that time refuses the Enter.
+  and `ASK_CHANGED` when another answer went in or the answer could not be confirmed.
+  In tmux a person can change rows between the last look and Enter. On an idle host that gap
+  measured 3 to 6 ms, or 23 to 33 ms for a plan with at least 800 letters out of sight.
+  In pdmux's own engine a person's key in that time refuses the Enter.
+  If a long answer scrolls out of view, the agent waits up to three seconds within the dispatch
+  deadline for the matching tool result. It compares the answer by its hash. A note on another
+  option or an approved plan fails this check. For a question reported by hooks, an unreadable
+  answer with no matching result stays unconfirmed. Without hooks, or when sending back a plan
+  (which produces no result), the agent can only use the screen and the last row before Enter.
 - **A typed answer that ends in a backslash gets Left before Enter.** In the text row of a question,
   of each question in tabs and of a plan, Claude Code reads Enter right behind a backslash as a
   line break too: it takes the backslash out and leaves the question open (2.1.353). So the agent presses
@@ -770,7 +776,9 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
 - Both keep every check of §2: same foreground process group, same input sequence, and the
   session lock. A native session in an engine older than this feature answers
   `SESSION_ENGINE_UPDATE_REQUIRED`; in tmux the keys go through `send-keys` by name.
-- **`SESSION_NOT_FOUND` is what tmux or the session engine said**, in every action. A request whose
+- **`SESSION_NOT_FOUND` is what tmux or the session engine said**, in every action. A tmux that ended
+  with an error of another kind (its server broke off, its socket may not be opened) said nothing
+  about the session, and is `DISPATCH_FAILED` too. A request whose
   time ends while one of them is being asked gets the answer of one whose time ends between two
   looks: `KEYS_NO_EFFECT`, `ANSWER_STILL_OPEN` or `INTERRUPT_NO_EFFECT` after the keys,
   `DISPATCH_TIMEOUT` otherwise. One that gives no answer with time left is `DISPATCH_FAILED`.
@@ -829,7 +837,8 @@ hooks keep, and from git.
   for the session; never in a dry run). The agent takes it after the request's checks pass and
   before the mark and the typing, so a request those checks refuse notes nothing. The server then
   asks on the next start or prompt, as it does after a request that expired in the queue or that it
-  refused before sending; any other refusal keeps the note, since it can come after a keystroke. The note is
+  refused before sending; one whose folder tmux or the session engine failed to name types nothing
+  and is sent again with its note (`AGENT_BUSY`); any other refusal keeps the note, since it can come after a keystroke. The note is
   `<state folder>/run-notes/<request id>.json`, readable only by the agent's account: the
   repository's top folder, `HEAD`, the branch and its upstream, the commits that hold work (local
   branches, stash entries, other worktrees' `HEAD`s), and per changed file its kind and a hash of its content, mode and index state, with file
