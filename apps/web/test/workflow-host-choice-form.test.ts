@@ -141,6 +141,15 @@ describe("[TC-PDWEB-549] a judge that changes over to the hosts of a look, and b
     expect(JSON.stringify(askAboutAnswers(definition, "judge", aside, fresh))).toBe(JSON.stringify(before));
   });
 
+  it("[TC-PDWEB-569] carries every destination of one answer and names the lines of other answers", () => {
+    const before = asked([line("judge", "pick", "yes"), line("judge", "release", "yes", { main: true }), line("judge", "other", "no"), line("judge", "pick", "no")]);
+    const { definition, aside } = askAboutHosts(before, "judge", "look")!;
+    expect(leaving(definition)).toEqual([["pick", "decided"], ["release", "decided", "main"], ["other", "no"]]);
+    const judge = definition.nodes.find((one) => one.id === "judge")!;
+    expect(hangingLines(definition, judge, aside, "en")).toEqual([{ id: "judge-other-no", to: "other", when: "Wait" }]);
+    expect(askAboutAnswers(definition, "judge", aside, fresh)).toEqual(before);
+  });
+
   it("changing back leaves alone what a person did to the lines meanwhile", () => {
     const before = asked([line("judge", "pick", "yes"), line("judge", "pick", "no"), line("judge", "release", "late")]);
     const { definition, aside } = askAboutHosts(before, "judge", "look")!;

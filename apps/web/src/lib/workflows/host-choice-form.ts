@@ -88,8 +88,8 @@ export function choosesHost(config: Readonly<Config>): boolean {
 const hung = (edge: WorkflowEdge, when: string, main: true | undefined): WorkflowEdge => ({ id: edge.id, from: edge.from, to: edge.to, when, ...(main ? { main: true as const } : {}) });
 
 /**
- * A judge asked about the hosts of `lookId` instead of its own answers. The line of its main path, else the one of its first
- * answer, becomes the line of its only branch, and every line to the same step goes into it. One that leads elsewhere stays.
+ * A judge asked about the hosts of `lookId` instead of its own answers. Every destination of the main answer (or the first)
+ * moves to the host branch. Other answers merge only at shared destinations. A line that leads elsewhere stays.
  * `lines: false` where only the step itself can be changed (a run under way).
  */
 export function askAboutHosts(definition: WorkflowDefinition, judgeId: string, lookId: string, lines = true): { definition: WorkflowDefinition; aside: AnswersAside } | null {
@@ -112,13 +112,16 @@ export function askAboutHosts(definition: WorkflowDefinition, judgeId: string, l
   const lead = edges.find((edge) => edge.when === JUDGE_HOST_BRANCH) ?? hanging.find((edge) => edge.main)
     ?? [...hanging].sort((left, right) => order.indexOf(left.when) - order.indexOf(right.when))[0];
   if (!lead) return { definition: next, aside };
-  const same = new Set(hanging.filter((edge) => edge.to === lead.to && edge.id !== lead.id).map((edge) => edge.id));
-  const main = lead.main || edges.some((edge) => same.has(edge.id) && edge.main) || undefined;
-  aside.merged = [...same];
-  return {
-    definition: { ...next, edges: next.edges.filter((edge) => !same.has(edge.id)).map((edge) => (edge.id === lead.id ? hung(edge, JUDGE_HOST_BRANCH, main) : edge)) },
-    aside,
-  };
+  const carried = edges.filter((edge) => edge.when === lead.when);
+  const destinations = new Set(carried.map((edge) => edge.to));
+  const merged = hanging.filter((edge) => edge.when !== lead.when && destinations.has(edge.to));
+  const main = merged.find((edge) => edge.main)?.to;
+  const removed = new Set(merged.map((edge) => edge.id));
+  aside.merged = [...removed];
+  const moved = next.edges.filter((edge) => !removed.has(edge.id)).map((edge) =>
+    edge.from === judgeId && edge.when === lead.when ? hung(edge, JUDGE_HOST_BRANCH, edge.to === main ? true : edge.main) : edge,
+  );
+  return { definition: { ...next, edges: moved }, aside };
 }
 
 function answerIds(choices: unknown): string[] {

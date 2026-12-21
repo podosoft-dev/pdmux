@@ -262,11 +262,70 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 }
 ```
 
+### 2.2 Reusing steps in one workflow
+
+Put a group of steps in `blocks` and add a `block.call` node wherever it belongs.
+Both calls below send a notice. The second includes the title produced by the first.
+
+```json
+{
+  "schema": "pdmux.workflow/v1",
+  "name": "Report progress",
+  "inputs": [],
+  "blocks": [
+    {
+      "id": "report", "name": "Progress", "inputs": ["why"], "entry": "tell",
+      "nodes": [
+        { "id": "tell", "type": "notify", "config": { "title": "{{ block.why }}" } }
+      ],
+      "edges": [],
+      "exits": [{ "from": "tell", "when": "success", "result": "done" }],
+      "outputs": { "title": "nodes.tell.output.title" }
+    }
+  ],
+  "nodes": [
+    { "id": "start", "type": "trigger.manual", "config": {} },
+    { "id": "first", "type": "block.call", "name": "Check", "config": {
+      "block": "report", "inputs": { "why": "Checks passed" }
+    } },
+    { "id": "second", "type": "block.call", "name": "Finish", "config": {
+      "block": "report", "inputs": { "why": "Finished. {{ nodes.first.output.title }}" }
+    } }
+  ],
+  "edges": [
+    { "id": "begin", "from": "start", "to": "first", "when": "success" },
+    { "id": "finish", "from": "first", "to": "second", "when": "done" }
+  ]
+}
+```
+
+Each call starts at `entry`. The block can read its own steps, named inputs, `subject` and
+`run`. Pass an outside value into the call as text or a template. Text that arrives during a run
+stays text. Only the local paths listed in `outputs` are available through the call.
+An exit maps a local branch to a result such as `done`. Connect the call's `failure` branch to
+handle failures the block leaves unhandled. A call can name a picked session in `config.session`.
+Use up to 32 inputs and 32 outputs per block. Block ids and input, output and result names
+start with a letter and take up to 32 letters, digits, underscores or hyphens. Call and
+local step ids take up to 31 characters and cannot contain a double underscore.
+
+A block belongs to this definition only. It cannot contain a trigger, `cleanup.start` or
+another call. The workflow can use a call in a repeat group or in clean-up when all its steps
+are allowed there. The limits are 200 nodes and 400 edges as written (including block bodies
+and exits) and 300 nodes and 600 edges after expansion. Permissions, approvals, retries
+and deadlines apply to each expanded step.
+
+The MCP tools `workflow_create` and `workflow_update` take this same document.
+`workflow_export` keeps the blocks and calls together. Use `workflow_trace` with an unsaved
+definition to check the expanded steps without sending the notices. The trace and run use
+`first__tell` and `second__tell`. A run keeps the version it started from and its timeline
+lets you collapse each call separately. A server without block support cannot load these workflows.
+
 ## 3. Node types
 
 | Type | Does | Output |
 |---|---|---|
 | `trigger.manual` | a person starts it with inputs | `{ type }` |
+| `block.call` | expands a block from this definition at the call site (§2.2) | declared outputs only |
 | `trigger.schedule` | `cron` (5 or 6 fields) in `timezone`; one run per minute of the schedule (§3.1) | `{ type }` |
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |

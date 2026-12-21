@@ -16,6 +16,7 @@
    * ended, read its result, reminded) is listed under its line, smaller, not as steps.
    */
   import type { Snippet } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import type { WorkflowDefinition } from "@pdmux/core";
   import BellRingIcon from "@lucide/svelte/icons/bell-ring";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -28,6 +29,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { edgeConditionLabel, nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
+  import { blockRows } from "../run-blocks";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, tellsEarlierAttempt, TIMELINE_LIMIT, waitsByItself } from "../run-model";
   import { attemptsMade, rowStart } from "../run-rows";
   import { failureWords, stepSaid } from "../error-words";
@@ -121,6 +123,19 @@
     return shown.words ? `${act}: ${shown.words}` : act;
   }
   const view = $derived(timelineEvents(steps, changes, limit));
+  const blocks = $derived(blockRows(original, view.entries));
+  const folded = new SvelteSet<string>();
+  // A graph selection opens a step and moves focus to its line on the next tick.
+  $effect.pre(() => {
+    const group = open && blocks.get(open);
+    if (group) folded.delete(group.first);
+  });
+
+  function toggleBlock(first: string, line: HTMLElement): void {
+    if (folded.delete(first)) return;
+    if (open && blocks.get(open)?.first === first) onToggle?.(open, line);
+    folded.add(first);
+  }
   /** A change's line has one shape whether it leads to a step or not, so the times stand in one column. */
   const CHANGE_ROW = "min-h-7 min-w-0 items-start gap-2 px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:items-center";
   const nodes = $derived(new Map((definition?.nodes ?? []).map((node) => [node.id, node] as const)));
@@ -192,6 +207,27 @@
           </li>
         {:else}
         {@const step = event.step}
+        {@const group = blocks.get(step.id)}
+        {#if group?.first === step.id}
+          <li class="min-w-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              class="bg-surface h-auto min-h-7 w-full min-w-0 justify-start gap-2 px-2 py-1 text-xs pointer-coarse:min-h-11"
+              aria-expanded={!folded.has(group.first)}
+              onclick={(event: MouseEvent) => toggleBlock(group.first, event.currentTarget as HTMLElement)}
+              data-testid="workflow-timeline-block"
+              data-call-id={group.call}
+              data-pass={group.pass}
+            >
+              <ChevronDownIcon class={["size-3.5 shrink-0", folded.has(group.first) && "-rotate-90"]} aria-hidden="true" />
+              <span class="min-w-0 flex-1 truncate text-left">{fmt(copy.runView.blockCall, { number: group.number, name: group.name })}</span>
+              {#if group.pass}<span class="shrink-0">{fmt(copy.runView.passLabel, { pass: group.pass })}</span>{/if}
+              <span class="text-muted-foreground shrink-0">{fmt(copy.runView.blockSteps, { count: group.count })}</span>
+            </Button>
+          </li>
+        {/if}
+        {#if !group || !folded.has(group.first)}
         {@const node = nodes.get(step.nodeId)}
         {@const elapsed = stepElapsedMs(step, now, runEnd)}
         {@const inner = taskActions(step.nodeType, step.output)}
@@ -309,6 +345,7 @@
           {/each}
           {/if}
         </li>
+        {/if}
         {/if}
       {/each}
     </ol>

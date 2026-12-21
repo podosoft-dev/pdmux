@@ -3715,6 +3715,8 @@
       "approvals": "Waiting for an answer",
       "heldQuestion": "The coding CLI asked something a person has to answer. Answer it in the session and the run goes on.",
       "timeline": "Timeline",
+      "blockCall": "Block {number} · {name}",
+      "blockSteps": "Steps {count}",
       "timelineEmpty": "No steps yet.",
       "timelineDropped": "{count} earlier steps are not shown.",
       "step": "Step",

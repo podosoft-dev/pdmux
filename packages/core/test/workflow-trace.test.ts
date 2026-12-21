@@ -810,6 +810,14 @@ describe('[TC-PDFLOW-538] a trace never chooses between named branches: the path
 		],
 		edges: [edge('start', 'pick'), edge('pick', 'p'), edge('p', String(node.id)), ...edges.map(([when, to]) => edge(String(node.id), to, when))],
 	});
+	it('[TC-PDWEB-567] lists a judge’s written answers only once, by id', () => {
+		const judge = { id: 'x', type: 'agent.judge', config: { hostId: BUILD, prompt: 'OK?', choices: [{ id: 'bad', description: 'Bad' }, { id: 'good', description: 'Good' }] } };
+		const definition = parsed(flow(judge, [['bad', 'a'], ['good', 'b']]));
+		const result = traceWorkflow({ definition });
+		const visit = result.visits.find((v) => v.nodeId === 'x');
+		expect(visit?.inputs.filter((input) => input.field === 'choices')).toEqual([{ field: 'choices', value: 'bad, good', kind: 'fixed' }]);
+	});
+
 	const kinds: Array<[string, Record<string, unknown>, Array<[string, string]>]> = [
 		['approval', { id: 'x', type: 'approval', config: { title: 'Go?', options: [{ id: 'stop', label: 'Stop' }, { id: 'go', label: 'Go' }] } }, [['stop', 'a'], ['go', 'b']]],
 		['judge', { id: 'x', type: 'agent.judge', config: { hostId: BUILD, prompt: 'ok?', choices: [{ id: 'bad', description: 'Bad' }, { id: 'good', description: 'Good' }] } }, [['bad', 'a'], ['good', 'b']]],

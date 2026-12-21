@@ -467,6 +467,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			if (named.has(name)) continue;
 			// Filled in below, as the card lists them.
 			if (node.type === 'approval' && name === 'facts') continue;
+			// The judge lists these by answer id alongside its rendered prompt.
+			if (node.type === 'agent.judge' && name === 'choices') continue;
 			const text = fixedText(value);
 			if (text !== null) out.push({ field: name, ...cutValue(text), kind: 'fixed' });
 		}
