@@ -2478,6 +2478,8 @@
       "comments": "Empty reads 10; the most is 50, oldest first. A comment is cut at 8,000 characters and all of them together at 64,000.",
       "choices": "An ID is lowercase letters, digits and dashes. With the label left empty, the graph shows the ID.",
       "recentMinutes": "Empty asks about every open issue. Make it longer than the schedule, since a tracker may show a change late.",
+      "lastCommentBy": "Comments by apps do not count, and an issue without a comment is not found. The connection must be able to read its own account, or the step fails.",
+      "quietMinutes": "An issue without a comment is not found.",
       "timeLimitMinutes": "Leave it empty to wait up to seven days and then fail.",
       "remindTimes": "From 1 to 10. More than one needs the minutes between them.",
       "repo": "owner/name or host/owner/name, as the home page lists it. An address that holds a password or a token is refused.",
@@ -2550,6 +2552,8 @@
       "author": "Opened by",
       "fromMembers": "Only issues members opened",
       "jql": "More JQL (Jira)",
+      "lastCommentBy": "Last comment by",
+      "quietMinutes": "Last comment at least this old (minutes)",
       "peek": "Only look, do not take",
       "recentMinutes": "New in the last (minutes)",
       "order": "Order",
@@ -2624,6 +2628,10 @@
         "info": "Any",
         "warning": "Warning or worse",
         "critical": "Critical only"
+      },
+      "lastCommentBy": {
+        "others": "Someone else",
+        "connection": "The connection's account"
       },
       "order": {
         "oldest": "Oldest first",
@@ -3416,6 +3424,7 @@
         "HTTP_UNCONFIRMED": "No answer was recorded, so the request may or may not have arrived. Check the other side before you try again.",
         "INTERRUPT_NO_EFFECT": "The interrupt was sent but the AI program did not stop. Look at the session.",
         "INVALID_SESSION_ACTION": "The agent does not know this action. Update the agent from the hosts screen.",
+        "ISSUE_ACCOUNT_UNKNOWN": "The connection could not say which account it signs in as, so nobody can tell whose a comment is. Let its token read its own account, or leave “Last comment by” empty.",
         "ISSUE_ASSIGNEE_INVALID": "The assignee is not written the way the tracker takes it. Fix the name.",
         "ISSUE_ASSIGNEE_REFUSED": "The tracker did not change the assignee. Pick someone who can be assigned; if the step clears the assignee, check that the project allows issues without one and that the connection may change it.",
         "ISSUE_KEY_INVALID": "The issue key is not written the way this tracker writes it. Fix the key.",

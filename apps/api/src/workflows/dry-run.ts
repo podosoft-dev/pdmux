@@ -113,6 +113,9 @@ export function dryTracker(client: IssueTrackerClient, options: DryRunOptions): 
     recent: (query, window) => client.recent(query, window),
     // Reading an issue in full changes nothing on the tracker, so a dry run reads it as a real run does.
     get: (key, read) => client.get(key, read),
+    // Whose credentials they are, and who commented last, are reads too.
+    account: () => client.account(),
+    lastComment: (issue, reads) => client.lastComment(issue, reads),
     // The issues a find looks through before it picks one are read the same way.
     candidates: (query, options) => client.candidates(query, options),
     update: async (key, change) => {

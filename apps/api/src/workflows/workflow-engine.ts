@@ -144,7 +144,7 @@ import { agentRunCommand, agentRunWouldSend, hadConversation, HELD_BY_EARLIER, H
 import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps, type JobPlace } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
-import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
+import { issueTrackerClient, systemClock, TrackerFailure, TrackerMemory, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
@@ -176,6 +176,7 @@ import { readPrefer, type Preference } from "./pick-prefer";
 import { chosenHost, choosesHost, HOST_CHOICES_NOTE, hostChoices, keptOffer, offerOf, onlyHost, type Offer } from "./judge-hosts";
 import { lookAtHosts } from "./session-look";
 import { needsInput, onlyLeadsToInput } from "./input-off";
+import { CommentedIssues } from "./issue-commented";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -1236,6 +1237,8 @@ export class WorkflowEngine {
   private readonly interrupting = new Set<Promise<void>>();
   /** Saving steps buffer up to about 51 MiB each: two at a time per organisation in this process. */
   private readonly saveSlots = new SaveSlots(2);
+  /** Who each connection is and the last comments read, kept between steps (`comment-author.ts`). */
+  private readonly trackerMemory = new TrackerMemory();
   private readonly hostOrgs = new Map<string, { organizationId: string; at: number }>();
   private watchedHosts = new Set<string>();
   private watchedOrgs = new Set<string>();
@@ -1332,7 +1335,7 @@ export class WorkflowEngine {
     const hostFiles = this.deps.transfers ? transferWriter(this.deps.transfers) : null;
     const claims = this.deps.claims ?? null;
     const tracker = (connection: ResolvedConnection, timeoutMs: number, deadlineAt?: number, clock?: TrackerClock): IssueTrackerClient | null =>
-      send ? issueTrackerClient(connection, send, timeoutMs, clock, deadlineAt ?? null) : null;
+      send ? issueTrackerClient(connection, send, timeoutMs, clock, deadlineAt ?? null, this.trackerMemory) : null;
     const tags: RunTags = { set: (organizationId, leaseId, runId, list) => this.deps.dispatch.setRunTags(organizationId, leaseId, runId, list) };
     if (!run.dryRun) return { send, tracker, notifier, hostFiles, claims, tags, runJob: (_wouldSend: AgentRunNotSent, start: () => Promise<StepResult>) => start() };
     const options: DryRunOptions = {
@@ -5477,14 +5480,17 @@ export class WorkflowEngine {
       };
       const rule = skipRuleOf(node.config.skip);
       const limit = ISSUE_SKIP_LIMITS.candidates[connection.kind === "jira" ? "jira" : "github"];
+      const commented = CommentedIssues.of(node.config, client, () => this.now());
+      const asked = commented ? { commented, limit } : null;
       operation = async () => {
-        if (findOnlyLooks(node.config)) return peekAt(client, query, node.config.recentMinutes, this.now());
+        await commented?.ready();
+        if (findOnlyLooks(node.config)) return peekAt(client, query, node.config.recentMinutes, this.now(), asked);
         if (!rule) {
-          const { issue, output } = await findFirst(client, query);
+          const { issue, output } = await findFirst(client, query, asked);
           if (issue) await this.setSubject(run, issue);
           return output;
         }
-        return this.findPassingOver(run, client, query, rule, limit);
+        return this.findPassingOver(run, client, query, rule, limit, commented);
       };
     } else if (node.type === "issue.get") {
       const issue = await this.fields(run, node, ["issue"]);
@@ -5645,9 +5651,10 @@ export class WorkflowEngine {
    * `issue.find` with a `skip` block: the issues a query matches, in order, passing over those
    * `QueueMemory` names, until one can be taken. A candidate that cannot be taken because
    * another run took it a moment ago is passed over as `held`, and the next one is tried.
-   * It looks at no more than `limit` candidates and says what it passed over (`SkipReport`).
+   * It looks at no more than `limit` candidates and says what it passed over (`SkipReport`). `commented` reads comments, so it
+   * is asked last.
    */
-  private async findPassingOver(run: WorkflowRun, client: IssueTrackerClient, query: IssueQuery, rule: SkipRule, limit: number): Promise<Record<string, unknown>> {
+  private async findPassingOver(run: WorkflowRun, client: IssueTrackerClient, query: IssueQuery, rule: SkipRule, limit: number, commented: CommentedIssues | null): Promise<Record<string, unknown>> {
     const own = (await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } }))?.subjectKey ?? null;
     const enabled = rule.createdAfterEnabled ? enabledWindow(await this.repos.workflows.findOne({ where: { id: run.workflowId } }), this.now()) : null;
     const since = enabled ? { enabledAt: enabled.after === null ? null : new Date(enabled.after).toISOString() } : {};
@@ -5659,8 +5666,9 @@ export class WorkflowEngine {
       limit,
       passOver: (issue) => {
         const { reason } = memory.judge(issue);
-        if (reason !== null) report.add(issue.key, reason);
-        return reason !== null;
+        if (reason === null) return commented?.passOver(issue) ?? false;
+        report.add(issue.key, reason);
+        return true;
       },
     });
     for await (const issue of search.issues) {
@@ -5671,10 +5679,10 @@ export class WorkflowEngine {
         report.add(issue.key, taken);
         continue;
       }
-      return { found: true, ...issue, ...(reset ? { attemptsReset: true } : {}), ...report.toOutput() };
+      return { found: true, ...issue, ...commented?.foundOutput(issue.key), ...(reset ? { attemptsReset: true } : {}), ...report.toOutput() };
     }
     // ⚠ "NONE" AFTER A SEARCH THAT STOPPED AT ITS BOUND IS NOT "NOTHING TO DO": say the bound was reached.
-    if (search.bounded()) report.reachedBound(search.filtered());
+    if (search.bounded() || commented?.stopped) report.reachedBound(search.filtered() + (commented?.filtered ?? 0));
     return { found: false, ...since, ...report.toOutput() };
   }
 

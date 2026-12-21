@@ -77,6 +77,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   since: "shown", skipped: "shown", skippedMore: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
   text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unanswered: "shown", unconnected: "shown", url: "shown", usage: "shown",
   value: "shown", values: "shown", verdicts: "shown", votes: "shown", waitedMs: "shown", wouldSend: "shown",
+  // Who wrote an issue's last comment, and the account its connection is.
+  lastComment: "shown", connectionAccount: "shown",
   // What `session.look` finds.
   hosts: "shown", count: "shown", hostsMore: "shown", unclear: "shown",
   // What became of the hosts a `session.pick` was to try first.

@@ -13,11 +13,15 @@
  * - `issue.get`: comments come oldest first and are paged, so the latest N are read from
  *   the last page(s) by the issue's comment count. GitHub has no attachment list; the
  *   uploaded files are links in the text (`attachmentsIn`).
+ * - Read from this product's own public repository (2026-12-20): `GET /user` answers `login` and `type`, a comment's `user`
+ *   the same, an app's with `type: "Bot"` and a login that ends in `[bot]`; a page past the last one is an empty list. Not
+ *   read: what an installation token of a GitHub App gets for `/user` (refused, as far as is known).
  */
 import { cutText } from "../common/text-cut";
-import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, githubWebOrigin as webOriginOf, ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, githubWebOrigin as webOriginOf, ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_LAST_COMMENT_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { authorship, enoughHeads, lastCommentOf, TrackerMemory, type AuthorshipContext } from "./comment-author";
 import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, isoTime, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
-import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueToRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
 import { leftOut } from "./github-conditions";
 import { githubRecent } from "./github-recent";
 
@@ -159,14 +163,22 @@ export function githubWebOrigin(target: { origin: string }): string {
   return webOriginOf(target.origin);
 }
 
+/** An open issue as the list answered with it, and how many comments it said there are. */
+interface Listed {
+  issue: TrackedIssue;
+  commentCount: number | null;
+}
+
+const commentCountOf = (item: Record<string, unknown>): number | null => (typeof item.comments === "number" ? item.comments : null);
+
 /** Reads to the end, then gives the last first. */
-async function reversed(issues: AsyncIterable<TrackedIssue>): Promise<TrackedIssue[]> {
-  const read: TrackedIssue[] = [];
+async function reversed(issues: AsyncIterable<Listed>): Promise<Listed[]> {
+  const read: Listed[] = [];
   for await (const issue of issues) read.push(issue);
   return read.reverse();
 }
 
-export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnswer>, webOrigin: string | null = null): IssueTrackerClient {
+export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnswer>, webOrigin: string | null = null, context: AuthorshipContext = { memory: new TrackerMemory(), connection: "", now: () => Date.now() }): IssueTrackerClient {
   /** The login the connection's credentials belong to. */
   async function ownLogin(): Promise<string> {
     const answer = await request({ method: "GET", path: "/user" });
@@ -175,15 +187,52 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
     return login;
   }
 
+  const rows = (json: unknown): RawComment[] =>
+    (Array.isArray(json) ? json : []).filter(isRecord).map((item) => ({
+      id: short(String(item.id ?? ""), ISSUE_FIELD_MAX.id),
+      author: loginOf(item.user),
+      authorId: loginOf(item.user),
+      byApp: isRecord(item.user) && item.user.type === "Bot",
+      createdAt: shortOrNull(stringOf(item.created_at), ISSUE_FIELD_MAX.time),
+      body: stringOf(item.body),
+    }));
+
+  const pathOf = (key: string): string => {
+    const parsed = parseIssueKey("github", key);
+    if (!parsed || parsed.kind !== "github") throw new TrackerFailure("ISSUE_KEY_INVALID", `${cutText(key, 120).text} is not a GitHub issue key (owner/repo#123)`, "never");
+    return `/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/issues/${parsed.number}`;
+  };
+
+  /** Two pages at most: the last holds one comment or more, and the one before it fills up what is looked at. */
+  const PAGES_OF_LAST = 2;
+  const pagesOf = (total: number): number => Math.min(PAGES_OF_LAST, Math.ceil(total / ISSUE_LAST_COMMENT_LIMITS.looked));
+  const whose = authorship(
+    {
+      whoAmI: ownLogin,
+      most: (issue) => (issue.commentCount == null ? PAGES_OF_LAST : pagesOf(issue.commentCount)),
+      async newest(issue: IssueToRead, sending): Promise<RawComment[]> {
+        const path = pathOf(issue.key);
+        let total = issue.commentCount ?? null;
+        if (total === null) {
+          const read = await request({ method: "GET", path });
+          total = isRecord(read.json) ? (commentCountOf(read.json) ?? 0) : 0;
+        }
+        const size = ISSUE_LAST_COMMENT_LIMITS.looked;
+        const last = Math.ceil(total / size);
+        const found: RawComment[] = [];
+        for (let page = last; page > last - pagesOf(total) && !enoughHeads(found); page--) {
+          sending();
+          // Oldest first in a page, so the page is turned round.
+          found.push(...rows((await request({ method: "GET", path: `${path}/comments?per_page=${size}&page=${page}` })).json).reverse());
+        }
+        return found;
+      },
+    },
+    context,
+  );
+
   /** The latest `wanted` comments of an issue with `total`, oldest first. */
   async function latestComments(issuePath: string, total: number, wanted: number): Promise<RawComment[]> {
-    const rows = (json: unknown): RawComment[] =>
-      (Array.isArray(json) ? json : []).filter(isRecord).map((item) => ({
-        id: short(String(item.id ?? ""), ISSUE_FIELD_MAX.id),
-        author: loginOf(item.user),
-        createdAt: shortOrNull(stringOf(item.created_at), ISSUE_FIELD_MAX.time),
-        body: stringOf(item.body),
-      }));
     // Pages of at most `commentPage` comments, so one answer stays well under what a step reads
     // (a comment may be 65,536 characters). Read from the last page back until there are enough.
     const size = Math.min(wanted, ISSUE_GET_LIMITS.commentPage);
@@ -233,7 +282,11 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
   /** The issues to take, in the order asked, without those passed over. */
   async function* candidates(query: IssueQuery, { limit, passOver }: CandidateOptions, ended: (bound: boolean, filtered: number) => void): AsyncGenerator<TrackedIssue> {
     const listed = open(query, limit, ended);
-    for await (const issue of query.createdAfter && query.order !== "newest" ? await reversed(listed) : listed) if (!passOver(issue)) yield issue;
+    for await (const { issue, commentCount } of query.createdAfter && query.order !== "newest" ? await reversed(listed) : listed) {
+      const verdict = await passOver({ key: issue.key, createdAt: issue.createdAt, updatedAt: issue.updatedAt, commentCount });
+      if (verdict === "stop") return;
+      if (!verdict) yield issue;
+    }
   }
 
   /**
@@ -245,7 +298,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
    * An issue the query's own conditions leave out is not one of the `limit`, or a find of one issue would end at the first of
    * them; the pages alone bound how many are looked at.
    */
-  async function* open(query: IssueQuery, limit: number, ended: (bound: boolean, filtered: number) => void): AsyncGenerator<TrackedIssue> {
+  async function* open(query: IssueQuery, limit: number, ended: (bound: boolean, filtered: number) => void): AsyncGenerator<Listed> {
     const { owner, repo, base, filters } = listOf(query);
     const params = [
       ...filters,
@@ -268,7 +321,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
           filtered += 1;
           continue;
         }
-        yield issue;
+        yield { issue, commentCount: commentCountOf(item) };
         if (++looked >= limit) return ended(true, filtered);
       }
       if (before || answer.json.length < PER_PAGE) return ended(false, filtered);
@@ -277,6 +330,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
   }
 
   return {
+    ...whose,
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
       const parsed = parseIssueKey("github", key);
       if (!parsed || parsed.kind !== "github") throw new TrackerFailure("ISSUE_KEY_INVALID", `${cutText(key, 120).text} is not a GitHub issue key (owner/repo#123)`, "never");
@@ -287,7 +341,12 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
       const issue = issueOf(parsed.owner, parsed.repo, item);
       const total = typeof item.comments === "number" ? item.comments : 0;
       const raw = read.comments > 0 && total > 0 ? await latestComments(issuePath, total, read.comments) : [];
-      const { comments, omitted } = capComments(raw, read.comments);
+      const account = (await whose.account()).id;
+      const { comments, omitted } = capComments(raw, read.comments, account);
+      // The comments that were read say it, unless they are few and all of them apps'.
+      const seen = lastCommentOf([...raw].reverse(), account);
+      const deeper = seen === null && raw.length > 0 && raw.length < total && read.comments < ISSUE_LAST_COMMENT_LIMITS.looked;
+      const lastComment = deeper ? await whose.lastComment({ key, commentCount: total }) : seen;
       const shown = new Set(comments.map((comment) => comment.id));
       const origin = webOrigin;
       const found = read.attachments
@@ -297,12 +356,18 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
           ]
         : null;
       const capped = found ? capAttachments(found) : null;
+      const assignee = loginOf(item.assignee) ?? (Array.isArray(item.assignees) ? loginOf(item.assignees[0]) : null);
       return {
         ...issue,
         ...descriptionOf(stringOf(item.body)),
-        assignee: loginOf(item.assignee) ?? (Array.isArray(item.assignees) ? loginOf(item.assignees[0]) : null),
-        commentCount: typeof item.comments === "number" ? item.comments : null,
+        // On GitHub the login is both the name and the account.
+        authorId: loginOf(item.user),
+        assignee,
+        assigneeId: assignee,
+        connectionAccount: account,
+        commentCount: commentCountOf(item),
         comments,
+        ...(read.comments > 0 ? { lastComment: lastComment === "unread" ? null : lastComment } : {}),
         commentsOmitted: omitted,
         attachments: capped?.attachments ?? null,
         attachmentsOmitted: capped?.omitted ?? 0,

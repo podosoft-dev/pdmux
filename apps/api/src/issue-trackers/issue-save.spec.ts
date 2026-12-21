@@ -124,10 +124,10 @@ describe("[TC-PDFLOW-437] a folder part is one a desktop system keeps: at most 2
 describe("[TC-PDFLOW-229] issue.md: the issue as text, comments oldest first, cut on a character", () => {
   const detail = (overrides: Partial<TrackedIssueDetail> = {}): TrackedIssueDetail => ({
     kind: "github", key: "acme/app#12", number: 12, title: "Crash on start", body: "It crashes.\n\nSteps: 1, 2.", bodyTruncated: false,
-    url: "https://github.com/acme/app/issues/12", labels: ["bug", "ui"], state: "open", author: "octo", createdAt: null, updatedAt: null, assignee: "hana",
+    url: "https://github.com/acme/app/issues/12", labels: ["bug", "ui"], state: "open", author: "octo", createdAt: null, updatedAt: null, authorId: "octo", assignee: "hana", assigneeId: "hana", connectionAccount: "hana",
     commentCount: 2, comments: [
-      { id: "1", author: "ann", createdAt: "2026-12-11T18:03:22Z", body: "first words", bodyTruncated: false },
-      { id: "2", author: "bob", createdAt: "2026-12-11T19:05:46Z", body: "second words", bodyTruncated: false },
+      { id: "1", author: "ann", authorId: "ann", byApp: false, byConnection: false, createdAt: "2026-12-11T18:03:22Z", body: "first words", bodyTruncated: false },
+      { id: "2", author: "bob", authorId: "bob", byApp: false, byConnection: false, createdAt: "2026-12-11T19:05:46Z", body: "second words", bodyTruncated: false },
     ], commentsOmitted: 0, attachments: null, attachmentsOmitted: 0, ...overrides,
   });
 
@@ -304,7 +304,7 @@ describe("[TC-PDFLOW-232] the credential goes only with an address the tracker's
   });
 
   it("through a save, GitHub's scanned links carry no token and Jira's listed ones do", async () => {
-    const detail = (kind: "github" | "jira", source: "description" | "issue", ref: string): TrackedIssueDetail => ({ kind, key: kind === "github" ? "acme/app#5" : "OPS-5", number: 5, title: "t", body: "", bodyTruncated: false, url: null, labels: [], state: "open", author: null, createdAt: null, updatedAt: null, assignee: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0, attachments: [{ name: "a.txt", size: null, mediaType: null, ref, source, commentId: null }] } as TrackedIssueDetail);
+    const detail = (kind: "github" | "jira", source: "description" | "issue", ref: string): TrackedIssueDetail => ({ kind, key: kind === "github" ? "acme/app#5" : "OPS-5", number: 5, title: "t", body: "", bodyTruncated: false, url: null, labels: [], state: "open", author: null, createdAt: null, updatedAt: null, authorId: null, assignee: null, assigneeId: null, connectionAccount: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0, attachments: [{ name: "a.txt", size: null, mediaType: null, ref, source, commentId: null }] } as TrackedIssueDetail);
     const run1 = async (connection: ResolvedConnection, issue: TrackedIssueDetail) => {
       const { send, asked } = sender([reply(200, { body: Buffer.from("x") })]);
       await saveIssue({ connection, send, write: transferWriter(fakeTransfers().api), owner: OWNER, host: "build-1", timeoutMs: 1_000, deadlineAt: null }, issue, saveSettings({ attachments: true }, "f"));
@@ -376,7 +376,7 @@ describe("[TC-PDFLOW-234] at most the limit and one byte are read, and no declar
   it("a size the tracker declares only turns a download away: a small one does not shrink what is read", async () => {
     const connection = conn("github", "https://api.github.com");
     const { send } = sender([reply(200, { body: Buffer.alloc(2_000) })]);
-    const detail = { kind: "github", key: "a/b#1", number: 1, title: "t", body: "", bodyTruncated: false, url: null, labels: [], state: "open", author: null, createdAt: null, updatedAt: null, assignee: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0, attachments: [{ name: "a", size: 1, mediaType: null, ref, source: "description", commentId: null }] } as TrackedIssueDetail;
+    const detail = { kind: "github", key: "a/b#1", number: 1, title: "t", body: "", bodyTruncated: false, url: null, labels: [], state: "open", author: null, createdAt: null, updatedAt: null, authorId: null, assignee: null, assigneeId: null, connectionAccount: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0, attachments: [{ name: "a", size: 1, mediaType: null, ref, source: "description", commentId: null }] } as TrackedIssueDetail;
     const transfers = fakeTransfers();
     const settings = { ...saveSettings({ attachments: true }, "f"), maxFileBytes: 1_000 };
     const outcome = await saveIssue({ connection, send, write: transferWriter(transfers.api), owner: OWNER, host: "build-1", timeoutMs: 1_000, deadlineAt: null }, detail, settings);
@@ -626,7 +626,7 @@ describe("[TC-PDFLOW-236] at most two saves per organisation hold their files at
 describe("[TC-PDFLOW-236] the limits: per file, count, and the total of a step", () => {
   const ref = (index: number): string => `https://github.com/user-attachments/files/${index}/f`;
   const detail = (count: number, size: number | null = null): TrackedIssueDetail => ({
-    kind: "github", key: "a/b#1", number: 1, title: "t", body: "b", bodyTruncated: false, url: null, labels: [], state: "open", author: null, createdAt: null, updatedAt: null, assignee: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0,
+    kind: "github", key: "a/b#1", number: 1, title: "t", body: "b", bodyTruncated: false, url: null, labels: [], state: "open", author: null, createdAt: null, updatedAt: null, authorId: null, assignee: null, assigneeId: null, connectionAccount: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0,
     attachments: Array.from({ length: count }, (_, index) => ({ name: `f${index}.txt`, size, mediaType: null, ref: ref(index), source: "description" as const, commentId: null })),
   });
   const context = (send: EgressSender, transfers: SaveTransfers) => ({ connection: conn("github", "https://api.github.com"), send, write: transferWriter(transfers), owner: OWNER, host: "build-1", timeoutMs: 1_000, deadlineAt: null });

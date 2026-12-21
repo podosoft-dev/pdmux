@@ -51,13 +51,14 @@ describe("[TC-PDFLOW-119] a cut never leaves half of a character", () => {
         expect(lone(description.body), `description ${shift}`).toBe(false);
         expect(textLength(description.body)).toBeLessThanOrEqual(ISSUE_GET_LIMITS.description);
 
-        const one = capComments([{ id: "1", author: "a", createdAt: "2026-12-01T00:00:00Z", body: pad + unit.repeat(ISSUE_GET_LIMITS.commentBody) }], 1);
+        const one = capComments([{ id: "1", author: "a", authorId: "a", byApp: false, createdAt: "2026-12-01T00:00:00Z", body: pad + unit.repeat(ISSUE_GET_LIMITS.commentBody) }], 1, null);
         expect(lone(one.comments[0]?.body ?? ""), `comment ${shift}`).toBe(false);
 
         // Many comments at the cap: the total is a limit on whole comments, each already cut on a character.
         const many = capComments(
-          Array.from({ length: 12 }, (_, index) => ({ id: String(index), author: "a", createdAt: `2026-12-01T00:00:${String(index).padStart(2, "0")}Z`, body: pad + unit.repeat(ISSUE_GET_LIMITS.commentBody) })),
+          Array.from({ length: 12 }, (_, index) => ({ id: String(index), author: "a", authorId: "a", byApp: false, createdAt: `2026-12-01T00:00:${String(index).padStart(2, "0")}Z`, body: pad + unit.repeat(ISSUE_GET_LIMITS.commentBody) })),
           12,
+          null,
         );
         for (const comment of many.comments) expect(lone(comment.body)).toBe(false);
         expect(many.comments.reduce((sum, comment) => sum + textLength(comment.body), 0)).toBeLessThanOrEqual(ISSUE_GET_LIMITS.commentsTotal);

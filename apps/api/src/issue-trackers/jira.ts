@@ -23,10 +23,15 @@
  *   `PUT /issue/{key}/assignee` with `{ accountId }` (204, no body; `null` unassigns) answer as
  *   the fixtures do. NOT measured: an attachment entry (the sandbox has none), more than one
  *   comment, and Data Center.
+ * - Who wrote a comment: Cloud's author has `accountId` and `accountType` (`atlassian`, `app`, `customer`, `unknown`; `app` is a
+ *   Connect or OAuth app), read from Atlassian's API description on 2026-12-20 and not from a live Jira. Data Center's author
+ *   has `name` and says nothing of apps.
+ *   https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-comments/
  * - Labels are added and removed with `update` verbs, without reading them first; Jira
  *   refuses a label holding a space.
  */
-import { ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_LAST_COMMENT_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { authorship, lastCommentOf, TrackerMemory, type AuthorshipContext } from "./comment-author";
 import { bodyOf, capAttachments, capComments, descriptionOf, isoTime, ISSUE_FIELD_MAX, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { adfFromText, textFromAdf, wikiFromText } from "./jira-document";
@@ -81,7 +86,7 @@ export function jiraQuery(query: IssueQuery, recent: RecentWindow | null = null)
   return `${clauses.join(" AND ")} ORDER BY created ${query.order === "newest" ? "DESC" : "ASC"}, key ${query.order === "newest" ? "DESC" : "ASC"}`;
 }
 
-export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer>, connection: Pick<ResolvedConnection, "target" | "siteUrl"> & { deployment: JiraDeployment | null }): IssueTrackerClient {
+export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer>, connection: Pick<ResolvedConnection, "target" | "siteUrl"> & { deployment: JiraDeployment | null }, context: AuthorshipContext = { memory: new TrackerMemory(), connection: "", now: () => Date.now() }): IssueTrackerClient {
   const cloud = connection.deployment !== "datacenter";
   const api = `/rest/api/${cloud ? 3 : 2}`;
   const site = connection.siteUrl ?? (connection.target.origin === GATEWAY_ORIGIN ? null : `${connection.target.origin}${connection.target.basePath}`);
@@ -108,9 +113,14 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
     };
   };
 
+  /** The account a person in an answer is: what an assignment takes, and what `/myself` says of the connection's own. */
+  const accountIdOf = (person: unknown): string | null => (isRecord(person) ? shortOrNull(stringOf(cloud ? person.accountId : person.name), ISSUE_FIELD_MAX.person) : null);
+
   const commentOf = (item: Record<string, unknown>): RawComment => ({
     id: short(String(item.id ?? ""), ISSUE_FIELD_MAX.id),
     author: isRecord(item.author) ? shortOrNull(stringOf(item.author.displayName), ISSUE_FIELD_MAX.person) : null,
+    authorId: accountIdOf(item.author),
+    byApp: isRecord(item.author) && item.author.accountType === "app",
     createdAt: shortOrNull(stringOf(item.created), ISSUE_FIELD_MAX.time),
     body: cloud ? textFromAdf(item.body) : stringOf(item.body),
   });
@@ -133,6 +143,34 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       commentId: null,
     };
   };
+
+  /** The account the connection's credentials belong to. */
+  async function ownAccount(): Promise<string> {
+    const me = await request({ method: "GET", path: `${api}/myself` });
+    const mine = accountIdOf(me.json);
+    if (mine === null) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not say which account the connection is", "never", me.status);
+    return mine;
+  }
+
+  /** A page of an issue's comments, newest first, and how many Jira says there are. */
+  async function commentPage(issuePath: string, size: number, from: number): Promise<{ comments: RawComment[]; total: number | null }> {
+    const listed = await request({ method: "GET", path: `${issuePath}/comment?orderBy=-created&maxResults=${size}${from === 0 ? "" : `&startAt=${from}`}` });
+    if (!isRecord(listed.json) || !Array.isArray(listed.json.comments)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not answer with a list of comments", "never", listed.status);
+    return { comments: listed.json.comments.filter(isRecord).map(commentOf), total: typeof listed.json.total === "number" ? listed.json.total : null };
+  }
+
+  const whose = authorship(
+    {
+      whoAmI: ownAccount,
+      most: () => 1,
+      async newest(issue, sending): Promise<RawComment[]> {
+        if (!JIRA_ISSUE_KEY_PATTERN.test(issue.key)) throw new TrackerFailure("ISSUE_KEY_INVALID", `${short(issue.key, 120)} is not a Jira issue key (ABC-123)`, "never");
+        sending();
+        return (await commentPage(`${api}/issue/${encodeURIComponent(issue.key)}`, ISSUE_LAST_COMMENT_LIMITS.looked, 0)).comments;
+      },
+    },
+    context,
+  );
 
   async function search(jql: string, limit: number, fields: readonly string[], page: Record<string, string | number> = {}): Promise<{ issues: Record<string, unknown>[]; answer: Record<string, unknown> }> {
     const more = Object.entries(page).map(([name, value]) => `&${name}=${encodeURIComponent(value)}`).join("");
@@ -170,7 +208,10 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         listed += 1;
         const key = stringOf(item.key);
         const fields = isRecord(item.fields) ? item.fields : {};
-        if (!JIRA_ISSUE_KEY_PATTERN.test(key) || options.passOver({ key, createdAt: isoTime(fields.created), updatedAt: isoTime(fields.updated) })) continue;
+        if (!JIRA_ISSUE_KEY_PATTERN.test(key)) continue;
+        const verdict = await options.passOver({ key, createdAt: isoTime(fields.created), updatedAt: isoTime(fields.updated) });
+        if (verdict === "stop") return;
+        if (verdict) continue;
         const read = await request({ method: "GET", path: `${api}/issue/${encodeURIComponent(key)}?fields=${FIELDS.join(",")}`, accept: [404] });
         // Deleted since it was listed.
         if (read.status === 404 || !isRecord(read.json)) continue;
@@ -187,6 +228,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
   }
 
   return {
+    ...whose,
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
       if (!JIRA_ISSUE_KEY_PATTERN.test(key)) throw new TrackerFailure("ISSUE_KEY_INVALID", `${short(key, 120)} is not a Jira issue key (ABC-123)`, "never");
       const issuePath = `${api}/issue/${encodeURIComponent(key)}`;
@@ -203,25 +245,31 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         // times the size of its text, and one answer must stay well under what a step reads.
         const size = Math.min(read.comments, ISSUE_GET_LIMITS.commentPage);
         while (raw.length < read.comments) {
-          const start = raw.length === 0 ? "" : `&startAt=${raw.length}`;
-          const listed = await request({ method: "GET", path: `${issuePath}/comment?orderBy=-created&maxResults=${size}${start}` });
-          if (!isRecord(listed.json) || !Array.isArray(listed.json.comments)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not answer with a list of comments", "never", listed.status);
-          const got = listed.json.comments.filter(isRecord).map(commentOf);
+          const { comments: got, total: said } = await commentPage(issuePath, size, raw.length);
           raw = [...raw, ...got];
-          total = typeof listed.json.total === "number" ? listed.json.total : total;
+          total = said ?? total;
           if (got.length < size || (total !== null && raw.length >= total)) break;
         }
         raw = raw.slice(0, read.comments);
       }
-      const { comments, omitted } = capComments(raw, read.comments);
+      const account = (await whose.account()).id;
+      const { comments, omitted } = capComments(raw, read.comments, account);
+      // The comments that were read say it, unless they are few and all of them apps'.
+      const seen = lastCommentOf(raw, account);
+      const deeper = seen === null && raw.length > 0 && (total === null || raw.length < total) && read.comments < ISSUE_LAST_COMMENT_LIMITS.looked;
+      const lastComment = deeper ? await whose.lastComment({ key }) : seen;
       const found = read.attachments && Array.isArray(body.attachment) ? body.attachment.filter(isRecord).map(attachmentOf).filter((entry): entry is TrackedAttachment => entry !== null) : [];
       const capped = read.attachments ? capAttachments(found) : null;
       return {
         ...issue,
         ...descriptionOf(cloud ? textFromAdf(body.description) : stringOf(body.description)),
+        authorId: accountIdOf(body.reporter),
         assignee: isRecord(body.assignee) ? shortOrNull(stringOf(body.assignee.displayName), ISSUE_FIELD_MAX.person) : null,
+        assigneeId: accountIdOf(body.assignee),
+        connectionAccount: account,
         commentCount: total,
         comments,
+        ...(read.comments > 0 ? { lastComment: lastComment === "unread" ? null : lastComment } : {}),
         commentsOmitted: omitted,
         attachments: capped?.attachments ?? null,
         attachmentsOmitted: capped?.omitted ?? 0,
@@ -258,12 +306,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         await clearAssignee(issuePath, key);
       } else if (change.assignee != null) {
         let who = change.assignee;
-        if (who === ISSUE_ASSIGNEE_SELF) {
-          const me = await request({ method: "GET", path: `${api}/myself` });
-          const mine = isRecord(me.json) ? stringOf(cloud ? me.json.accountId : me.json.name) : "";
-          if (mine === "") throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not say which account the connection is", "never", me.status);
-          who = mine;
-        }
+        if (who === ISSUE_ASSIGNEE_SELF) who = await ownAccount();
         if (!ISSUE_ASSIGNEE_PATTERN.test(who)) throw new TrackerFailure("ISSUE_ASSIGNEE_INVALID", `An assignee is a Jira ${cloud ? "account id" : "user name"} or @me`, "never");
         const answer = await request({ method: "PUT", path: `${issuePath}/assignee`, body: cloud ? { accountId: who } : { name: who }, accept: [400] });
         if (answer.status === 400) {

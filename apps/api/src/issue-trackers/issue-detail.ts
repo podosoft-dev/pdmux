@@ -7,6 +7,7 @@
  */
 import { ISSUE_BODY_MAX, ISSUE_GET_LIMITS, textLength, type TrackedAttachment, type TrackedComment } from "@pdmux/core";
 import { cutText } from "../common/text-cut";
+import { byConnection } from "./comment-author";
 
 /**
  * The longest each short string a tracker supplies is kept, in characters. A hostile or broken tracker
@@ -87,6 +88,9 @@ export function safeRef(raw: string): string | null {
 export interface RawComment {
   id: string;
   author: string | null;
+  /** The account, as `TrackedCommentHead.authorId` says it. */
+  authorId: string | null;
+  byApp: boolean;
   createdAt: string | null;
   body: string;
 }
@@ -102,9 +106,9 @@ export function descriptionOf(text: string): { body: string; bodyTruncated: bool
 /**
  * The comments to return, oldest first, from the latest ones a tracker gave (any order).
  * Each body is cut; when all of them together are still too much, the oldest are left out
- * first, because the latest is what a workflow acts on.
+ * first, because the latest is what a workflow acts on. `account`: the connection's, null when it is not known.
  */
-export function capComments(raw: RawComment[], wanted: number): { comments: TrackedComment[]; omitted: number } {
+export function capComments(raw: RawComment[], wanted: number, account: string | null): { comments: TrackedComment[]; omitted: number } {
   // Newest first by time; comments made in the same second keep the order the tracker gave them.
   const newestFirst = raw
     .map((comment, index) => ({ comment, index, time: Date.parse(comment.createdAt ?? "") || 0 }))
@@ -124,6 +128,9 @@ export function capComments(raw: RawComment[], wanted: number): { comments: Trac
     kept.push({
       id: short(comment.id, ISSUE_FIELD_MAX.id),
       author: comment.author === null ? null : shortOrNull(comment.author, ISSUE_FIELD_MAX.person),
+      authorId: comment.authorId === null ? null : shortOrNull(comment.authorId, ISSUE_FIELD_MAX.person),
+      byApp: comment.byApp,
+      byConnection: byConnection(comment, account),
       createdAt: comment.createdAt === null ? null : shortOrNull(comment.createdAt, ISSUE_FIELD_MAX.time),
       body: body.text,
       bodyTruncated: body.truncated,

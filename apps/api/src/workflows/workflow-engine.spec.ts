@@ -2837,6 +2837,8 @@ describe("[TC-PDFLOW-116] issue.get reads an issue in full and keeps its words o
     expect(sent).toEqual([
       "GET /repos/acme/app/issues/5",
       "GET /repos/acme/app/issues/5/comments?per_page=5&page=1",
+      // Whose the comments are, and then whom "@me" assigns.
+      "GET /user",
       "GET /user",
       "PATCH /repos/acme/app/issues/5",
       "POST /repos/acme/app/issues/5/comments",
@@ -2869,7 +2871,8 @@ describe("[TC-PDFLOW-116] issue.get reads an issue in full and keeps its words o
 
   it("a tracker that keeps limiting the step is one clear code the node's retry settings act on", async () => {
     let calls = 0;
-    const h = await httpHarness([github()], async () => {
+    const h = await httpHarness([github()], async (request) => {
+      if (request.url.pathname === "/user") return answer(200, { login: "robot" });
       calls += 1;
       return calls <= 2 ? answer(429, { message: "API rate limit exceeded" }, { "retry-after": "0" }) : answer(200, { ...ISSUE, comments: 0 });
     });

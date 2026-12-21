@@ -167,6 +167,7 @@ function withoutOwnerFields(value: unknown): unknown {
  * to draw the run and say that somebody typed. So does why a step waits for its host (`heldFor`: `full`, `earlier`, …): one word of the
  * engine's, which names no host and counts nothing. A queued run's reason keeps its code alone (`queueReasonForSharedReader`),
  * and its lock group how many are ahead (`groupForSharedReader`).
+ * Which tracker account wrote what goes as well (`withoutAccounts`).
  * An answer that holds a run (`{ run }`) is given with its run so.
  *
  * ⚠ NOR ANOTHER PERSON'S ID. An approval step's `approvers`, who decided it (`decision.byId`) and with which key
@@ -179,7 +180,7 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
   return {
     ...run,
     definition: definitionForSharedReader(run.definition),
-    steps: run.steps.map(withoutOtherHosts).map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output, step.nodeType) }) as StepView), hostId: null })),
+    steps: run.steps.map(withoutOtherHosts).map(withoutAccounts).map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output, step.nodeType) }) as StepView), hostId: null })),
     stopped: value.stopped.map(withoutOwnerFields),
     typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
     changes: value.changes.map(({ byId: _byId, ...change }) => change),
@@ -206,6 +207,19 @@ function withoutOtherHosts(step: StepView): StepView {
   const withheld = OTHER_HOSTS[step.nodeType];
   if (!withheld || !step.output) return step;
   return { ...step, output: Object.fromEntries(Object.entries(step.output).filter(([key]) => !withheld.includes(key))) };
+}
+
+/**
+ * What an issue step says of tracker accounts: the account behind a name, and which one the owner's connection is. ⚠ A READER THROUGH A TEAM
+ * GETS OF COMMENTS WHAT THEY GOT BEFORE THESE WERE THERE: the name, the time and the words `issue.get` read. `byConnection` goes too, for it
+ * says beside a name whose credentials the owner uses; and a find's last comment, for a find showed no comment at all.
+ */
+const ISSUE_ACCOUNTS: ReadonlySet<string> = new Set(["authorId", "assigneeId", "connectionAccount", "byConnection"]);
+
+function withoutAccounts(step: StepView): StepView {
+  if (!step.nodeType.startsWith("issue.") || !step.output) return step;
+  const { lastComment: _lastComment, ...found } = step.output;
+  return { ...step, output: withoutKeys(step.nodeType === "issue.find" ? found : step.output, ISSUE_ACCOUNTS) as StepView["output"] };
 }
 
 /**

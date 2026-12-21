@@ -7,7 +7,7 @@
  * internal. A tracker client only chooses paths, and every value in a path is encoded.
  */
 import { cutText } from "../common/text-cut";
-import { connectionRequestUrl, ISSUE_RATE_LIMIT_WAIT_MAX_MS, type IssueFindOrder, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { connectionRequestUrl, ISSUE_RATE_LIMIT_WAIT_MAX_MS, type IssueFindOrder, type TrackedCommentHead, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 
@@ -60,8 +60,22 @@ export interface IssueUpdateResult {
   comment: { id: string; url: string | null } | null;
 }
 
-/** What is known of an issue before it is read in full. */
-export type ListedIssue = Pick<TrackedIssue, "key" | "createdAt" | "updatedAt">;
+/** What is known of an issue before it is read in full. `commentCount`: where the list says it (GitHub). */
+export type ListedIssue = Pick<TrackedIssue, "key" | "createdAt" | "updatedAt"> & { commentCount?: number | null };
+
+/** An issue whose last comment is asked for. With `updatedAt`, an answer from before is used again while that time stays the same. */
+export type IssueToRead = Pick<ListedIssue, "key" | "commentCount"> & { updatedAt?: string | null };
+
+/** How many requests for comments may still be sent. */
+export interface ReadBudget {
+  left: number;
+}
+
+/** The account a connection's credentials belong to, or why that is not known and whether asking again may help. */
+export type AccountAnswer = { id: string } | { id: null; why: string; retry: "policy" | "never" };
+
+/** Whether a caller passes an issue over; `stop` ends the search there, as if there were no more. */
+export type PassOver = boolean | "stop";
 
 /** What a caller that passes issues over asks of `candidates`. */
 export interface CandidateOptions {
@@ -73,7 +87,7 @@ export interface CandidateOptions {
    * `key = X`; for a list of keys it is not measured), and the keys are those of runs remembered for 30 days: one
    * deleted issue could fail every find of its workflow for as long.
    */
-  passOver(issue: ListedIssue): boolean;
+  passOver(issue: ListedIssue): PassOver | Promise<PassOver>;
 }
 
 /**
@@ -110,6 +124,13 @@ export interface IssueTrackerClient {
   candidates(query: IssueQuery, options: CandidateOptions): IssueCandidates;
   get(key: string, read: IssueRead): Promise<TrackedIssueDetail>;
   update(key: string, change: IssueChange): Promise<IssueUpdateResult>;
+  /** The account the credentials belong to, written as `authorId` is. It does not fail: a tracker that does not say is an answer. */
+  account(): Promise<AccountAnswer>;
+  /**
+   * The newest comment that is not an app's, one of the connection's own account included (`TrackedIssueDetail.lastComment`);
+   * null when there is none among the newest few. `unread`: `reads` did not allow the requests it takes, so nothing is known.
+   */
+  lastComment(issue: IssueToRead, reads?: ReadBudget): Promise<TrackedCommentHead | null | "unread">;
 }
 
 /**

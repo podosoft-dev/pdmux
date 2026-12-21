@@ -31,6 +31,8 @@ async function slowServer() {
         const attachment = [{ id: "1", filename: "log.txt", size: 5, mimeType: "text/plain", content: "https://acme.atlassian.net/rest/api/3/attachment/content/slow" }];
         return answer("application/json", JSON.stringify({ id: "1", key: "OPS-1", fields: { summary: "Title", description: null, labels: [], status: { name: "To Do" }, attachment } }));
       }
+      // Whose the connection is: a read beside the issue's, not one of the requests counted here.
+      if (path.endsWith("/myself")) return answer("application/json", JSON.stringify({ accountId: "robot" }));
       asked.push(`${method} ${path}`);
       if (path.includes("slow")) await new Promise<void>((resolve) => open.push(resolve));
       return answer(path.includes("attachment") ? "text/plain" : "application/json", path.includes("attachment") ? "a log" : "{}");

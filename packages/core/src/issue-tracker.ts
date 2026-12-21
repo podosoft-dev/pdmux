@@ -172,6 +172,18 @@ export type IssueSkipCountStatus = (typeof ISSUE_SKIP_COUNT_STATUSES)[number];
  */
 export const ISSUE_RECENT_MINUTES = { min: 5, max: 1_440 } as const;
 
+/** `issue.find`'s `lastCommentBy`: whose the last comment is. `others` is anybody but the connection's account and apps. */
+export const ISSUE_LAST_COMMENT_BY = ['others', 'connection'] as const;
+export type IssueLastCommentBy = (typeof ISSUE_LAST_COMMENT_BY)[number];
+/** `issue.find`'s `quietMinutes`: only an issue whose last comment is at least this old. */
+export const ISSUE_QUIET_MINUTES = { min: 1, max: 1_440 } as const;
+export const ISSUE_LAST_COMMENT_LIMITS = {
+	/** The newest comments among which the last one that is not an app's is looked for. */
+	looked: 10,
+	/** The requests for comments one `issue.find` sends before it stops and says that there may be more. */
+	reads: 30,
+} as const;
+
 /** The one value of `skip.createdBefore`: pass over the issues made before the workflow was last switched on. */
 export const ISSUE_CREATED_BEFORE_ENABLED = 'enabled';
 export const ISSUE_SKIP_LIMITS = {
@@ -267,7 +279,7 @@ export interface IssueSkipped {
 	boundReached?: boolean;
 	/**
 	 * Beside `boundReached`: how many of the issues it looked at the node's own conditions left out (`withoutLabels`,
-	 * `fromMembers`), which are not counted above. Absent when none was.
+	 * `fromMembers`, `lastCommentBy`, `quietMinutes`), which are not counted above. Absent when none was.
 	 */
 	filtered?: number;
 }
@@ -318,13 +330,23 @@ export interface TrackedIssue {
 	updatedAt: string | null;
 }
 
-/** One comment `issue.get` returns, oldest of the chosen ones first. */
-export interface TrackedComment {
+/** Who wrote a comment and when, without what it says. */
+export interface TrackedCommentHead {
 	id: string;
 	/** The GitHub login, or the Jira author's display name. */
 	author: string | null;
+	/** The account: a GitHub login, a Jira Cloud account id or a Jira Data Center user name. Null when the tracker names none. */
+	authorId: string | null;
+	/** Written by an app or a bot, as the tracker says it (GitHub `Bot`, Jira Cloud `app`); Jira Data Center does not say. */
+	byApp: boolean;
+	/** Written by the account the connection's credentials belong to; null when that account, or the comment's, is not known. */
+	byConnection: boolean | null;
 	/** ISO 8601 as the tracker gave it. */
 	createdAt: string | null;
+}
+
+/** One comment `issue.get` returns, oldest of the chosen ones first. */
+export interface TrackedComment extends TrackedCommentHead {
 	body: string;
 	bodyTruncated: boolean;
 }
@@ -348,11 +370,21 @@ export interface TrackedAttachment {
 
 /** What `issue.get` puts in its output. The first fields are `issue.find`'s, so a template reads either the same way. */
 export interface TrackedIssueDetail extends TrackedIssue {
+	/** The account that opened it, written as a comment's `authorId` is. */
+	authorId: string | null;
 	assignee: string | null;
+	assigneeId: string | null;
+	/** The account the connection's credentials belong to; null when the tracker does not say. */
+	connectionAccount: string | null;
 	/** How many comments the issue has, when the tracker says. */
 	commentCount: number | null;
 	/** The latest comments, oldest first. */
 	comments: TrackedComment[];
+	/**
+	 * The newest comment that is not an app's (one of the connection's own account counts, an app or not), among the newest
+	 * `ISSUE_LAST_COMMENT_LIMITS.looked`; null when there is none. Absent when the node asked for no comments: none was looked at.
+	 */
+	lastComment?: TrackedCommentHead | null;
 	/** Comments among the latest ones asked for that were left out to stay within the total. */
 	commentsOmitted: number;
 	/** Null when the node did not ask for them. */

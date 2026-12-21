@@ -54,7 +54,7 @@ const ON_THE_PAGE: Record<string, readonly string[]> = {
   handoff: ["nodeRules/handoff"],
   approval: ["sheet/optionGrantsHint", "sheet/approversHint", "fieldRules/timeLimitMinutes", "sheet/languagesEmpty"],
   "issue.find+look": ["fieldRules/peek", "fieldRules/recentMinutes"],
-  "issue.find": ["fieldRules/fromMembers", "sheet/skipCountHint", "sheet/skipResetHint", "sheet/skipCreatedHint"],
+  "issue.find": ["fieldRules/fromMembers", "fieldRules/lastCommentBy", "fieldRules/quietMinutes", "sheet/skipCountHint", "sheet/skipResetHint", "sheet/skipCreatedHint"],
   "issue.get": ["sheet/saveGate", "sheet/saveFolderHint"],
   "issue.update": ["fieldRules/assignee"],
   "session.tag": ["typeFieldRules/session.tag/tags"],

@@ -18,6 +18,7 @@ import {
 } from "@pdmux/core";
 
 import type { IssueQuery, IssueTrackerClient } from "../issue-trackers";
+import type { CommentedIssues } from "./issue-commented";
 import type { WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
 
 const OPEN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -173,9 +174,22 @@ export class SkipReport {
   }
 }
 
+/** How a find asks about last comments, and the most issues it then looks at. */
+export interface AskedComments {
+  commented: CommentedIssues;
+  limit: number;
+}
+
 /** The first issue a query matches, for a find that passes none over, and the step's output: with none, whether there may be more than was looked at. */
-export async function findFirst(client: Pick<IssueTrackerClient, "find">, query: IssueQuery): Promise<{ issue: TrackedIssue | null; output: Record<string, unknown> }> {
+export async function findFirst(client: Pick<IssueTrackerClient, "find" | "candidates">, query: IssueQuery, asked: AskedComments | null = null): Promise<{ issue: TrackedIssue | null; output: Record<string, unknown> }> {
   const report = new SkipReport();
+  if (asked) {
+    const { commented, limit } = asked;
+    const search = client.candidates(query, { limit, passOver: (issue) => commented.passOver(issue) });
+    for await (const issue of search.issues) return { issue, output: { found: true, ...issue, ...commented.foundOutput(issue.key) } };
+    if (commented.stopped || search.bounded()) report.reachedBound(search.filtered() + commented.filtered);
+    return { issue: null, output: { found: false, ...report.toOutput() } };
+  }
   const issue = await client.find(query, (filtered) => report.reachedBound(filtered));
   return { issue, output: issue ? { found: true, ...issue } : { found: false, ...report.toOutput() } };
 }

@@ -38,6 +38,9 @@ function fakeTracker(routes: Record<string, Reply | ((sent: Sent, n: number) => 
   return { send, sent };
 }
 
+/** The calls about the issue itself: whose the connection is is asked beside them (`issue-comment-author.spec.ts`). */
+const ofIssue = (sent: Sent[]): Sent[] => sent.filter((entry) => !/\/(user|myself)$/.test(entry.path));
+
 /** A clock that records what it was asked to wait and does not wait. */
 function fakeClock(now = 1_800_000_000_000): TrackerClock & { slept: number[] } {
   const slept: number[] = [];
@@ -118,16 +121,16 @@ describe("[TC-PDFLOW-108] GitHub issue.get: the issue in full, the latest commen
       ["2", "hana", "2026-12-11T18:38:40Z", "second"],
       ["3", "octo", "2026-12-11T19:05:46Z", "third "],
     ]);
-    expect(sent.map((entry) => entry.method)).toEqual(["GET", "GET"]);
+    expect(ofIssue(sent).map((entry) => entry.method)).toEqual(["GET", "GET"]);
   });
 
   it("reads no comments when none are asked for or none exist, and says an unreadable answer is not an issue", async () => {
     const none = fakeTracker({ "GET /repos/acme/app/issues/47": { status: 200, json: issue47 } });
     expect((await github(none.send).get("acme/app#47", { comments: 0, attachments: false })).comments).toEqual([]);
-    expect(none.sent).toHaveLength(1);
+    expect(ofIssue(none.sent)).toHaveLength(1);
     const bare = fakeTracker({ "GET /repos/acme/app/issues/47": { status: 200, json: { ...issue47, comments: 0 } } });
     expect((await github(bare.send).get("acme/app#47", { comments: 10, attachments: false })).comments).toEqual([]);
-    expect(bare.sent).toHaveLength(1);
+    expect(ofIssue(bare.sent)).toHaveLength(1);
     const odd = fakeTracker({ "GET /repos/acme/app/issues/47": { status: 200, json: [] } });
     expect((await failure(github(odd.send).get("acme/app#47", { comments: 1, attachments: false }))).code).toBe("ISSUE_TRACKER_ANSWER_INVALID");
     expect((await failure(github(odd.send).get("OPS-1", { comments: 1, attachments: false }))).code).toBe("ISSUE_KEY_INVALID");
@@ -148,13 +151,13 @@ describe("[TC-PDFLOW-109] issue.get: the latest N of a paged comment list, howev
     });
     const detail = await github(send).get("acme/app#47", { comments: 3, attachments: false });
     expect(detail.comments.map((entry) => entry.body)).toEqual(["c5", "c6", "c7"]);
-    expect(sent).toHaveLength(3);
+    expect(ofIssue(sent)).toHaveLength(3);
     const exact = fakeTracker({
       "GET /repos/acme/app/issues/47": { status: 200, json: { ...issue47, comments: 6 } },
       "GET /repos/acme/app/issues/47/comments?per_page=3&page=2": { status: 200, json: many(4, 6) },
     });
     expect((await github(exact.send).get("acme/app#47", { comments: 3, attachments: false })).comments.map((entry) => entry.body)).toEqual(["c4", "c5", "c6"]);
-    expect(exact.sent).toHaveLength(2);
+    expect(ofIssue(exact.sent)).toHaveLength(2);
   });
 
   it("asks for at most 20 comments in a call, so one answer stays under what a step reads", async () => {
@@ -167,7 +170,7 @@ describe("[TC-PDFLOW-109] issue.get: the latest N of a paged comment list, howev
     });
     const detail = await github(send).get("acme/app#47", { comments: 30, attachments: false });
     expect(detail.comments.map((entry) => entry.body)).toEqual(Array.from({ length: 30 }, (_, index) => `c${index + 16}`));
-    expect(sent.slice(1).map((entry) => entry.path.split("?")[1])).toEqual(["per_page=20&page=3", "per_page=20&page=2", "per_page=20&page=1"]);
+    expect(ofIssue(sent).slice(1).map((entry) => entry.path.split("?")[1])).toEqual(["per_page=20&page=3", "per_page=20&page=2", "per_page=20&page=1"]);
   });
 
   it("an empty last page (a comment was deleted since the count) is skipped, not the end of the read", async () => {
@@ -179,7 +182,7 @@ describe("[TC-PDFLOW-109] issue.get: the latest N of a paged comment list, howev
     });
     const detail = await github(send).get("acme/app#47", { comments: 3, attachments: false });
     expect(detail.comments.map((entry) => entry.body)).toEqual(["c4", "c5", "c6"]);
-    expect(sent).toHaveLength(3);
+    expect(ofIssue(sent)).toHaveLength(3);
   });
 
   it("returns fewer than asked when the issue has fewer", async () => {
@@ -194,8 +197,8 @@ describe("[TC-PDFLOW-109] issue.get: the latest N of a paged comment list, howev
 describe("[TC-PDFLOW-110] issue.get: every cut is made and reported", () => {
   it("cuts the description and each comment, and keeps the newest comments within the total", () => {
     const big = "x".repeat(ISSUE_GET_LIMITS.commentBody + 1);
-    const raw = Array.from({ length: 20 }, (_, index) => ({ id: String(index), author: "a", createdAt: `2026-12-11T10:${String(index).padStart(2, "0")}:00Z`, body: big }));
-    const { comments, omitted } = capComments(raw, 20);
+    const raw = Array.from({ length: 20 }, (_, index) => ({ id: String(index), author: "a", authorId: "a", byApp: false, createdAt: `2026-12-11T10:${String(index).padStart(2, "0")}:00Z`, body: big }));
+    const { comments, omitted } = capComments(raw, 20, null);
     // 8 comments of 8,000 characters fit in 64,000; the 12 oldest of the 20 are left out.
     expect(comments).toHaveLength(8);
     expect(omitted).toBe(12);
@@ -203,8 +206,8 @@ describe("[TC-PDFLOW-110] issue.get: every cut is made and reported", () => {
     expect(comments.every((entry) => entry.body.length === ISSUE_GET_LIMITS.commentBody && entry.bodyTruncated)).toBe(true);
     expect(comments.reduce((sum, entry) => sum + entry.body.length, 0)).toBeLessThanOrEqual(ISSUE_GET_LIMITS.commentsTotal);
     // Asking for fewer than there are takes the newest; comments in one second keep the tracker's order.
-    const same = ["a", "b", "c"].map((id) => ({ id, author: null, createdAt: "2026-12-11T10:00:00Z", body: id }));
-    expect(capComments(same, 2).comments.map((entry) => entry.id)).toEqual(["b", "c"]);
+    const same = ["a", "b", "c"].map((id) => ({ id, author: null, authorId: null, byApp: false, createdAt: "2026-12-11T10:00:00Z", body: id }));
+    expect(capComments(same, 2, null).comments.map((entry) => entry.id)).toEqual(["b", "c"]);
   });
 
   it("cuts a long description and says so; a short one is whole", async () => {
@@ -297,14 +300,14 @@ describe("[TC-PDFLOW-112] Jira issue.get: description, latest comments and the i
       { name: "trace.log", size: 2048, mediaType: "text/plain", ref: files[0]?.content, source: "issue", commentId: null },
       { name: "shot.png", size: 9000, mediaType: "image/png", ref: files[1]?.content, source: "issue", commentId: null },
     ]);
-    expect(sent).toHaveLength(2);
+    expect(ofIssue(sent)).toHaveLength(2);
   });
 
   it("does not ask for attachments or comments that were not wanted, and Data Center reads text on v2", async () => {
     const { send, sent } = fakeTracker({ "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,created,updated,assignee": { status: 200, json: jiraIssue(adf("x"), files) } });
     const detail = await jira(send).get("OPS-7", { comments: 0, attachments: false });
     expect([detail.attachments, detail.comments, detail.commentCount]).toEqual([null, [], null]);
-    expect(sent).toHaveLength(1);
+    expect(ofIssue(sent)).toHaveLength(1);
     const dc = fakeTracker({
       "GET /jira/rest/api/2/issue/OPS-7?fields=summary,description,labels,status,reporter,created,updated,assignee,attachment": { status: 200, json: jiraIssue("Plain *text*", []) },
       "GET /jira/rest/api/2/issue/OPS-7/comment?orderBy=-created&maxResults=2": { status: 200, json: jiraComments((text) => `wiki ${text}`) },
@@ -340,7 +343,7 @@ describe("[TC-PDFLOW-112] Jira issue.get: description, latest comments and the i
     });
     const detail = await jira(send).get("OPS-7", { comments: 25, attachments: false });
     expect(detail.comments.map((entry) => entry.body)).toEqual(Array.from({ length: 25 }, (_, index) => `n${24 - index}`));
-    expect(sent).toHaveLength(3);
+    expect(ofIssue(sent)).toHaveLength(3);
   });
 
   it("applies the same caps as GitHub", async () => {
@@ -470,7 +473,7 @@ describe("[TC-PDFLOW-115] a limited tracker: wait as long as it asks, once, then
     const update = fakeTracker({ "POST /repos/acme/app/issues/5/comments": (_, n) => (n === 0 ? limited({ "retry-after": "1" }) : { status: 201, json: { id: 3 } }) });
     expect((await github(update.send, clock).update("acme/app#5", { addLabels: [], removeLabels: [], status: null, comment: "hi" })).comment?.id).toBe("3");
     expect(clock.slept).toEqual([4_000, 10_000, 1_000]);
-    expect([find.sent.length, get.sent.length, update.sent.length]).toEqual([2, 2, 2]);
+    expect([find.sent.length, ofIssue(get.sent).length, update.sent.length]).toEqual([2, 2, 2]);
   });
 
   it("fails with ISSUE_TRACKER_RATE_LIMITED when it is still limited after waiting, when the wait is over a minute, and when no time is given", async () => {
@@ -514,7 +517,7 @@ describe("[TC-PDFLOW-216] a tracker's own claims bound nothing: comment paging a
       ...Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`GET /repos/acme/app/issues/47/comments?per_page=3&page=${3_333_334 - index}`, { status: 200, json: [comment(index + 1, "2026-12-11T10:00:00Z", `c${index}`)] }])),
     });
     await github(answering.send).get("acme/app#47", { comments: 3, attachments: false });
-    expect(answering.sent.length - 1).toBeLessThanOrEqual(Math.ceil(3 / 3) + 1);
+    expect(ofIssue(answering.sent).length - 1).toBeLessThanOrEqual(Math.ceil(3 / 3) + 1);
   });
 
   it("[TC-PDFLOW-217] a count that is not true costs the pages the request needs and one more, and no more", async () => {
@@ -525,7 +528,7 @@ describe("[TC-PDFLOW-216] a tracker's own claims bound nothing: comment paging a
     });
     const detail = await github(send).get("acme/app#47", { comments: 50, attachments: false });
     expect(detail.comments).toEqual([]);
-    expect(sent).toHaveLength(1 + Math.ceil(50 / 20) + 1);
+    expect(ofIssue(sent)).toHaveLength(1 + Math.ceil(50 / 20) + 1);
   });
 
   it("[TC-PDFLOW-218] sends nothing once the step's time is up, and says so with a code the retry setting acts on", async () => {

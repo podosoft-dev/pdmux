@@ -45,7 +45,7 @@ export const FULL: Record<string, Record<string, unknown>> = {
   condition: { left: "{{ inputs.target }}", op: "equals", right: "web" },
   delay: { ms: 1_000 },
   "http.request": { connection: "deploy", method: "POST", path: "/deploys" },
-  "issue.find": { connection: "github", project: "acme/app", withoutLabels: ["hold"], fromMembers: true, skip: { held: "any", maxAttempts: 3, cooldownMinutes: 60, resetOnChange: true, createdBefore: "enabled" } },
+  "issue.find": { connection: "github", project: "acme/app", withoutLabels: ["hold"], fromMembers: true, lastCommentBy: "others", quietMinutes: 10, skip: { held: "any", maxAttempts: 3, cooldownMinutes: 60, resetOnChange: true, createdBefore: "enabled" } },
   "issue.find+look": { connection: "github", project: "acme/app", fromMembers: true, peek: true, recentMinutes: 30 },
   "issue.get": { connection: "github", issue: "acme/app#7", comments: 5, attachments: true, save: { attachments: true } },
   "issue.update": { connection: "github", issue: "acme/app#7", assignee: "@me", comment: "Done" },

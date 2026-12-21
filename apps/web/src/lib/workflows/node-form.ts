@@ -189,6 +189,8 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
   // `skip` chooses an issue to take, and a find that only looks takes none; "lately" is asked only of such a look.
   if (type === "issue.find" && name === "skip") return findOnlyLooks(config);
   if (type === "issue.find" && name === "recentMinutes") return !findOnlyLooks(config);
+  // Asking what is new reads no comment, and the definition is refused with both.
+  if (type === "issue.find" && (name === "lastCommentBy" || name === "quietMinutes")) return config.recentMinutes !== undefined;
   // Where an issue is saved to means nothing to a node that does not save, and a host that is named is the whole answer.
   if (type === "issue.get" && (name === "session" || name === "hostId") && config.save === undefined) return true;
   if (type === "issue.get" && name === "session" && config.hostId !== undefined) return true;

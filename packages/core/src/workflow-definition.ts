@@ -19,6 +19,8 @@ import {
 	ISSUE_AUTHOR_PATTERN,
 	ISSUE_COMMENT_MAX,
 	ISSUE_FIND_ORDERS,
+	ISSUE_LAST_COMMENT_BY,
+	ISSUE_QUIET_MINUTES,
 	ISSUE_GET_LIMITS,
 	ISSUE_SAVE_KEEPS,
 	ISSUE_SAVE_LIMITS,
@@ -765,6 +767,10 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			fromMembers: { kind: 'boolean' },
 			/** Jira only: JQL joined to the rest with AND. Plain text, not a template: a value a webhook sent never becomes query syntax. */
 			jql: { kind: 'string', maxLength: 2_000 },
+			/** Only an issue whose last comment somebody else wrote, or the connection's own account (`TrackedIssueDetail.lastComment`). */
+			lastCommentBy: { kind: 'enum', values: ISSUE_LAST_COMMENT_BY },
+			/** Only an issue whose last comment is at least this many minutes old. */
+			quietMinutes: { kind: 'number', min: ISSUE_QUIET_MINUTES.min, max: ISSUE_QUIET_MINUTES.max },
 			order: { kind: 'enum', values: ISSUE_FIND_ORDERS },
 			/** Which issues to pass over (see `ISSUE_SKIP_LIMITS`); absent, none. */
 			skip: { kind: 'skip' },

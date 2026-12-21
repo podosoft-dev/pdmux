@@ -74,6 +74,8 @@ describe("[TC-PDFLOW-269] a dry run's way out sends what reads and records what 
       candidates: () => {
         throw new Error("not read here");
       },
+      account: async () => ({ id: "octo" }),
+      lastComment: async () => null,
       update: async () => {
         throw new Error("a dry run changed an issue");
       },
@@ -82,6 +84,8 @@ describe("[TC-PDFLOW-269] a dry run's way out sends what reads and records what 
     const client = dryTracker(real, { textMax: 8, told: (wouldSend) => told.push(wouldSend) });
     const query = { project: "acme/app", labels: [], author: null, jql: null, order: "oldest" as const };
     expect(await client.find(query)).toBeNull();
+    // Whose the connection is and who wrote last are read for real too.
+    expect([await client.account(), await client.lastComment({ key: "acme/app#5" })]).toEqual([{ id: "octo" }, null]);
     expect(found).toEqual([query]);
     const change = { addLabels: ["working"], removeLabels: ["ready"], assignee: "anna", status: "Done", comment: "Taking it now" };
     const kept = await refusal(client.update("APP-1", change));
