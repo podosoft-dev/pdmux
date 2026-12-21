@@ -1933,6 +1933,7 @@
       "AGENT_STILL_WAITING": "The CLI is still asking something. Answer it in the terminal first, then try again.",
       "SESSION_NOT_READY": "The session is neither the CLI ready for a prompt nor a plain shell. Look at the terminal first.",
       "SESSION_TAKEN": "The session this run used is no longer free.",
+      "SESSION_TAKEN_ACCOUNT_BUSY": "Another run is using the AI account that this run's session works with. Wait for that run to end, then try again.",
       "SESSION_MAY_BE_ANOTHER": "Nothing shows that this is still the terminal session the run used. After the computer or tmux restarts, a new session can have its place. If it is the same session, switch automated input off and on again in its pane menu, then try again. Otherwise start a new run.",
       "RUN_LIMIT_REACHED": "This workflow already has as many open runs as it may have. Try again once one of them has ended.",
       "GROUP_BUSY": "Another run holds this run's lock group, or is waiting for it. Try again once that run has ended.",

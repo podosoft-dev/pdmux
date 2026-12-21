@@ -1612,7 +1612,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
         "templates that read it, and a session it picked is taken again now. nodeId and every step after it run again. " +
         "Refused, making nothing: a step before nodeId did not finish (CONTINUE_NOT_READY), another branch the old run did not finish would run " +
         "(CONTINUE_BRANCH_OPEN), nodeId reads something nothing carried supplies (CONTINUE_REFERENCE_UNRESOLVED), or a carried session is gone or " +
-        "held by someone else (SESSION_TAKEN), may be another tmux session with the same number by now (SESSION_MAY_BE_ANOTHER: the message says what a person can do) or a person typed into it, while the run held it or since (LEASE_INTERVENED: only a person can go on, on the run's page; tell them). " +
+        "held by someone else (SESSION_TAKEN), has its AI account in use by another run (SESSION_TAKEN with details.reason ACCOUNT_BUSY: wait for that run to end, then try again), may be another tmux session with the same number by now (SESSION_MAY_BE_ANOTHER: the message says what a person can do) or a person typed into it, while the run held it or since (LEASE_INTERVENED: only a person can go on, on the run's page; tell them). " +
         "A nodeId that types into a session or starts a program there needs confirm — without it you get the session it would type into and the " +
         "arguments to confirm with. A run whose clean-up is still running is refused (CLEANUP_RUNNING), and one whose Claude (agent.run) is still being stopped (AGENT_RUN_STOPPING); one whose clean-up ran is continued without it. Accepted is not finished: poll workflow_run_get.",
       inputSchema: {

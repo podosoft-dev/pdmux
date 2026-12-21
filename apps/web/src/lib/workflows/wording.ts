@@ -34,7 +34,16 @@ export function workflowErrorWords(cause: unknown, copy: Copy, locale = "", defi
     return { text: fmt(copy.errors.TEXT_NOT_STORABLE, { field }), detail: null };
   }
   if (code === "FLEET_ADMIN_REQUIRED") return { text: adminSettingText(cause, copy) ?? copy.errors.FLEET_ADMIN_REQUIRED, detail: null };
+  // The session itself is free: another run works with its account, and that ends by itself.
+  if (code === "SESSION_TAKEN" && reasonOf(cause) === "ACCOUNT_BUSY") return { text: copy.errors.SESSION_TAKEN_ACCOUNT_BUSY, detail: null };
   return { text: known[code] ?? copy.errors.generic, detail: null };
+}
+
+/** Why a refusal with one code for several causes was given (`details.reason`); null when it does not say. */
+function reasonOf(cause: unknown): unknown {
+  if (!(cause instanceof ApiError)) return null;
+  const details: unknown = cause.details;
+  return typeof details === "object" && details !== null && "reason" in details ? details.reason : null;
 }
 
 /** Which of the settings only an administrator saves a refusal is about, as a sentence; null when it does not say. */
