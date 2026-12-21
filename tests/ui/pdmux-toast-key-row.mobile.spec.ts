@@ -34,9 +34,17 @@ test.afterEach(async ({ request }) => {
 
 /** Ask for the pane's output, which is refused, close the reader, and keep the toast up. */
 async function raiseToast(page: Page): Promise<void> {
+  // Before the session paints its first screen, xterm can still be in the normal buffer.
+  // Opening the reader then uses local history and never asks the host.
+  const rows = page.locator("[data-pdmux-pane]:not([hidden]) [data-pdmux-surface] .xterm-rows").first();
+  await expect(rows).toHaveText(/\S/, { timeout: 20_000 });
   const button = page.locator("button[data-pdmux-history]");
   if (!(await button.isVisible())) await page.getByTestId("pane-actions").locator("button").last().click();
-  await page.locator("[data-pdmux-history]").last().click();
+  const [history] = await Promise.all([
+    page.waitForResponse("**/api/terminal/*/history"),
+    page.locator("[data-pdmux-history]").last().click(),
+  ]);
+  expect(history.status()).toBe(500);
   await expect(page.locator("[data-sonner-toast]")).toBeVisible();
   await page.getByTestId("terminal-history-close").click();
   await expect(page.getByTestId("terminal-history")).toBeHidden();
