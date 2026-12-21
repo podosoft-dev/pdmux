@@ -1,4 +1,4 @@
-import { edgeConditions, type WorkflowBlock, type WorkflowDefinition, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
+import { edgeConditions, isAgainEdge, type WorkflowBlock, type WorkflowDefinition, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
 
 export const BLOCK_CALL = "block.call";
 
@@ -58,14 +58,23 @@ export function resultPorts({ nodes, edges }: WorkflowBlock): { node: WorkflowNo
 
 /** A new block with a straight path returns done at its end. Preserve named returns as the path grows. */
 export function withBody(block: WorkflowBlock, { nodes, edges }: WorkflowDefinition): WorkflowBlock {
-  const starts = nodes.filter((node) => !node.group && !edges.some((edge) => edge.to === node.id));
+  const incoming = new Set(edges.filter((edge) => !isAgainEdge({ nodes }, edge)).map((edge) => edge.to));
+  const starts = nodes.filter((node) => !node.group && !incoming.has(node.id));
   const entry = starts.find((node) => node.id === block.entry)?.id ?? starts[0]?.id ?? nodes[0]?.id ?? "";
   const next = { ...block, nodes, edges, entry };
   const ports = resultPorts(next);
-  const exits = block.exits.filter((exit) => ports.some(({ node, when }) => exit.from === node.id && exit.when === when));
-  if (!exits.length && (block.exits.length || !block.nodes.length)) {
-    const leaf = ports.find(({ node, when }) => when === "success" && !edges.some((edge) => edge.from === node.id && edge.when !== "failure"));
-    if (leaf) exits.push({ from: leaf.node.id, when: leaf.when, result: block.exits[0]?.result ?? "done" });
+  const canReturn = (from: string, branch: string): boolean => ports.some(({ node, when }) => node.id === from && when === branch);
+  const exits = block.exits.flatMap((exit) => {
+    if (canReturn(exit.from, exit.when)) return [exit];
+    // Only an unambiguous extension can carry this result. A sibling or a join would change which path returns it.
+    const added = edges.filter((edge) => edge.from === exit.from && edge.when === exit.when);
+    const target = added[0]?.to;
+    if (!target || added.length !== 1 || block.nodes.some((node) => node.id === target)) return [];
+    if (edges.some((edge) => (edge.to === target && edge !== added[0]) || edge.from === target)) return [];
+    return canReturn(target, "success") ? [{ from: target, when: "success", result: exit.result }] : [];
+  });
+  if (!block.nodes.length && nodes.length === 1 && canReturn(entry, "success")) {
+    exits.push({ from: entry, when: "success", result: "done" });
   }
   return { ...next, exits };
 }

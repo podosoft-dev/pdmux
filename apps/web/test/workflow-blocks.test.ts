@@ -36,6 +36,46 @@ describe("local blocks in the editor", () => {
     expect(editorIssue({ nodeId: one.id + "__notify", code: "FIELD_INVALID", message: "", path: "nodes[1]" }, two.definition, report)?.nodeId).toBe("notify");
   });
 
+  it("[TC-PDAUTO-703] extends only the named exit's own branch, never a sibling or a joined path", () => {
+    const fork: WorkflowBlock = {
+      ...report,
+      entry: "choose",
+      nodes: [
+        { id: "choose", type: "condition", position, config: { left: "{{ block.why }}", op: "exists" } },
+        ...report.nodes,
+        { id: "other", type: "delay", position, config: { ms: 1000 } },
+      ],
+      edges: [
+        { id: "first", from: "choose", to: "notify", when: "true" },
+        { id: "second", from: "choose", to: "other", when: "false" },
+      ],
+      exits: [{ from: "notify", when: "success", result: "sent" }],
+    };
+    const body = bodyOf(fork, document);
+    const more = addNode(body, "delay", { position, after: "notify" });
+    const moved = { from: more.id, when: "success", result: "sent" };
+    expect(withBody(fork, more.definition).exits).toEqual([moved]);
+    const both = withResult(fork, "other", "success", "skipped");
+    expect(withBody(both, more.definition).exits).toEqual([moved, both.exits[1]]);
+    expect(withBody(fork, removeNodes(body, ["notify"])).exits).toEqual([]);
+    const join = { id: "join", from: "notify", to: "other", when: "success" };
+    expect(withBody(fork, { ...body, edges: [...body.edges, join] }).exits).toEqual([]);
+  });
+
+  it("[TC-PDAUTO-703] keeps a repeat entry when an inner step asks for another pass", () => {
+    const loop: WorkflowBlock = {
+      ...report,
+      entry: "group",
+      nodes: [
+        ...report.nodes.map((node) => ({ ...node, group: "group" })),
+        { id: "group", type: "repeat", position, config: { max: 2 } },
+      ],
+      edges: [{ id: "again", from: "notify", to: "group", when: "success" }],
+      exits: [{ from: "group", when: "done", result: "done" }],
+    };
+    expect(withBody(loop, bodyOf(loop, document))).toEqual(loop);
+  });
+
   it("[TC-PDAUTO-703] inserts calls on lines, respects cleanup constraints and checks approvers inside", () => {
     const end = addNode(setBlock(document, report), "delay", { position, after: "start" });
     const inserted = insertBetween(end.definition, end.definition.edges[0]!.id, BLOCK_CALL, undefined, report)!;
