@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"os"
+	"os/signal"
 	"strings"
 	"syscall"
 	"testing"
@@ -66,6 +67,11 @@ func (h *harness) openShell(termID string) {
 // session in an engine of its own, as on a host.
 func realShells(t *testing.T, script string) (*harness, *hostsession.Client) {
 	t.Helper()
+	// Started under nohup, this process ignores SIGHUP and gives that to what it starts. A signal
+	// with a handler is back at its default in a child.
+	hups := make(chan os.Signal, 1)
+	signal.Notify(hups, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(hups) })
 	// A socket path has a length limit that t.TempDir can pass.
 	root, err := os.MkdirTemp("/tmp", "pdx-end-")
 	if err != nil {
