@@ -1,0 +1,48 @@
+# cursor 7 11 Claude Code 2.1.353, 58x15, one-first: the row reached, 2026-12-20
+
+❯ ASKONE 7 please
+
+──────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+    1. one
+       the first
+    2. two
+       the second
+  ❯ 3. Type something else
+
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 2 7 Claude Code 2.1.353, 58x15, one-first: before Enter, 2026-12-20
+
+❯ ASKONE 7 please
+
+──────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+  ❯ 1. one
+       the first
+    2. two
+       the second
+    3. use the cache
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+
+# cursor 2 11 Claude Code 2.1.353, 58x15, one-first: after Enter, 2026-12-20
+
+❯ ASKONE 7 please
+
+● Answered Claude's questions:
+  ⎿  · Which folder? → one · note: use the cache
+
+● ok
+
+✻ Churned for 0s · done 9:24 AM
+
+──────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────
+
+  ⏸ manual mode on

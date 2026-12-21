@@ -106,6 +106,10 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 		// By id, as the server sends it: `=name:` is an exact match, never a prefix.
 		found := sys.Run(ctx, sys.ResolveBinary("tmux", ""), []string{"display-message", "-p", "-t", "=" + parsed.name + ":", "#{session_id}"}, sys.Options{TimeoutMs: 4000})
 		id := strings.TrimSpace(found.Stdout)
+		if found.Code < 0 && !found.NotFound {
+			fmt.Fprintln(deps.Stderr, "DISPATCH_FAILED: tmux did not answer")
+			return exitFailed
+		}
 		if found.Code != 0 || id == "" {
 			fmt.Fprintln(deps.Stderr, "SESSION_NOT_FOUND")
 			return exitFailed
@@ -113,22 +117,12 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 		command.TmuxID = &id
 	} else {
 		command.Backend = "native"
-		reply, err := client.Request(ctx, session.Request{Action: "list"})
+		info, err := client.Find(ctx, parsed.name)
 		if err != nil {
 			fmt.Fprintln(deps.Stderr, err)
 			return exitFailed
 		}
-		for _, item := range reply.Sessions {
-			if item.Name == parsed.name || item.ID == parsed.name {
-				id := item.ID
-				command.SessionID = &id
-				break
-			}
-		}
-		if command.SessionID == nil {
-			fmt.Fprintln(deps.Stderr, "SESSION_NOT_FOUND")
-			return exitFailed
-		}
+		command.SessionID = &info.ID
 	}
 	observer := activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: activity.DefaultHookDir()}})
 	result := agent.Dispatch(ctx, observer, client, command)

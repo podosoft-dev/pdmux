@@ -36,9 +36,12 @@ func (d dispatcher) offBackslash(ctx context.Context, target dispatchTarget, see
 // ⚠ NOT THE SPACE OF offBackslash. A question submits the spaces at the end of its text too
 // (2.1.353).
 //
-// row, when there is one, looks right before Enter at whether the text is in its row.
+// row, when there is one, looks right before Enter at whether the text is in its row, and
+// refuses an Enter that would pick another one.
 func (d dispatcher) enterRow(ctx context.Context, target dispatchTarget, seen dispatchLook, text string, row *textRow) error {
-	row.shown(ctx, d, target)
+	if err := row.shown(ctx, d, target); err != nil {
+		return err
+	}
 	if breaksLine(seen, text) {
 		for range len(text) - len(strings.TrimRight(text, `\`)) {
 			if err := pressBehind(ctx, target, seen, "left"); err != nil {
@@ -48,9 +51,11 @@ func (d dispatcher) enterRow(ctx context.Context, target dispatchTarget, seen di
 				return err
 			}
 		}
-		row.still(ctx, target)
+		if err := row.shown(ctx, d, target); err != nil {
+			return err
+		}
 	}
-	return target.write(ctx, seen, "\r", false, false)
+	return row.enter(ctx, d, target, seen)
 }
 
 // pressBehind presses a key behind a text that is typed and not submitted.

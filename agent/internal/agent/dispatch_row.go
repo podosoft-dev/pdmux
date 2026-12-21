@@ -24,6 +24,13 @@ import (
 //
 // An Enter that broke the line, or that came after a person had moved to another row, shows
 // neither.
+//
+// A dialog of one question with one answer closes with any answer, and what the CLI asks is
+// another thing then whichever row Enter took. It prints the answer where the dialog was, and
+// a text in the text row goes along with another row as its note:
+//
+//	⎿  · Which folder? → use the cache
+//	⎿  · Which folder? → two · note: use the cache
 
 // rowTick is the tick of an answered tab and of a chosen row.
 const rowTick = "✔"
@@ -39,38 +46,61 @@ var (
 	// listedRow is the first row of an answer on the page that lists them, behind its tab's name.
 	listedRow = regexp.MustCompile(`^ *[^ :][^:]*: +(.*)$`)
 	ruleRow   = regexp.MustCompile(`^─{8,}$`)
+	// headerRow names the one question of a dialog that has no row of tabs.
+	headerRow = regexp.MustCompile(`^ {2}Ask · \S`)
+	// answeredRow begins what the CLI prints of a dialog that was answered; the rows under it
+	// that belong to it have the indent of answeredMore. The CLI writes a no-break space there.
+	answeredRow = regexp.MustCompile(`^ *⎿[ \x{a0}]+·(.*)$`)
+	rejectedRow = regexp.MustCompile(`^ *⎿[ \x{a0}]+Rejected Claude's plan:$`)
 )
 
-// textRow is a text on its way into a row of a question that stays open when it is in.
+const answeredMore = "    "
+
+// textRow is a text on its way into a row of a dialog.
 type textRow struct {
 	text, cursor string
-	// asked is the screen before the text was typed, questions what the CLI asks there.
+	// asked is the screen before the text was typed, questions what the CLI asks there, and
+	// before all of it as askSignature says it.
 	asked     []string
 	questions []protocol.MuxAskQuestion
+	before    string
+	// fresh is whether the row had no words of its own then: with some, what it says
+	// afterwards proves nothing about the text to come.
+	fresh bool
+	// question is the one question with one answer that the text is for, squeezed, and answered
+	// what the CLI had printed of answered dialogs before the text (answeredOf). "" for any
+	// other dialog.
+	question string
+	answered []string
+	// plan is whether the dialog asks to approve a plan.
+	plan bool
 	// held is whether the row under the cursor had exactly the text right before Enter, and
-	// drawn the screen that said so.
+	// drawn the look that said so.
 	held  bool
-	drawn []string
+	drawn dispatchLook
+	// open and gone are the codes for a text that did not go in: the dialog still asks, on
+	// another row that somebody went to, or it has another answer.
+	open, gone string
 }
 
-// textRow follows a text into the dialog asked. It is nil for a dialog that closes, or
-// changes what is asked, with its answer, and every method says no for nil.
+// textRow follows a text into the dialog asked. It is nil for a CLI whose dialogs the agent
+// cannot read, and every method says no for nil.
 func (d dispatcher) textRow(asked dispatchLook, text string) *textRow {
 	profile, ok := d.profile(asked.profile())
 	if !ok || profile.Answers == nil || profile.Answers.Cursor == "" {
 		return nil
 	}
-	row := &textRow{text: text, cursor: profile.Answers.Cursor, asked: asked.screen.Lines}
+	row := &textRow{text: text, cursor: profile.Answers.Cursor, asked: asked.screen.Lines, before: askSignature(asked), open: "KEYS_NO_EFFECT", gone: "KEYS_NO_EFFECT"}
+	row.fresh = row.empty(asked.screen) && !row.holds(asked.screen)
 	if ask := asked.activity.Ask; ask != nil {
-		row.questions = ask.Questions
-		several := len(ask.Questions) == 1 && ask.Questions[0].Multi != nil && *ask.Questions[0].Multi
-		if len(ask.Questions) < 2 && !several {
-			return nil
+		row.questions, row.plan = ask.Questions, ask.Kind == activity.AskPlan
+		if len(ask.Questions) == 1 && (ask.Questions[0].Multi == nil || !*ask.Questions[0].Multi) {
+			row.question = squeezed(ask.Questions[0].Text)
 		}
+	} else if head := headOf(row.asked); len(head.tabs) == 0 {
+		row.question = head.front // the CLI's hooks did not say, and there is one question at most
 	}
-	if !row.empty(asked.screen) || row.holds(asked.screen) {
-		return nil // what the row says afterwards would prove nothing about the text to come
-	}
+	row.answered = answeredOf(row.asked)
 	return row
 }
 
@@ -88,33 +118,185 @@ func (r *textRow) empty(screen activity.Screen) bool {
 }
 
 // shown waits until the row under the cursor has the text, for as long as keys get to change
-// the screen. ⚠ ENTER IS PRESSED EITHER WAY, as before; without this look, a screen that
-// moved on is not called the text's doing: a person can have gone to another row meanwhile,
-// and Enter then picks that one.
-func (r *textRow) shown(ctx context.Context, d dispatcher, target dispatchTarget) {
+// the screen. Keys that only move the cursor inside the row leave every row of the screen as it
+// was. It refuses Enter when somebody took the dialog elsewhere meanwhile: Enter would pick
+// the row they went to, or answer what the CLI asks next.
+//
+// ⚠ A SCREEN THAT SAYS NEITHER GETS ITS ENTER, as before: a loaded host draws late, and the CLI
+// takes the text and Enter in order. But nothing is called the text's doing then without a
+// word of the CLI's own (in, closed).
+func (r *textRow) shown(ctx context.Context, d dispatcher, target dispatchTarget) error {
 	if r == nil {
-		return
+		return nil
 	}
 	for deadline := time.Now().Add(d.keysSettle); ; {
 		now, err := target.look(ctx)
 		if err != nil {
-			return // Enter's own answer says what is wrong
+			r.held = false
+			return nil // Enter's own answer says what is wrong
 		}
-		r.held, r.drawn = r.holds(now.screen), now.screen.Lines
-		if r.held || !time.Now().Before(deadline) || d.wait(ctx, d.sightEvery) != nil {
-			return
+		r.held = r.fresh && r.holds(now.screen) || r.drawn.screen.Lines != nil && slices.Equal(now.screen.Lines, r.drawn.screen.Lines)
+		if r.held {
+			r.drawn = now
+			return nil
 		}
+		if time.Now().Before(deadline) && d.wait(ctx, d.sightEvery) == nil {
+			continue
+		}
+		switch {
+		case askSignature(now) != r.before:
+			return refuse(r.gone, "The question was answered, or another one came, before Enter; the text was typed and Enter was not pressed")
+		case r.away(now.screen):
+			return refuse(r.open, "Somebody went to another row of the question before Enter; the text is typed and Enter was not pressed")
+		}
+		return nil
 	}
 }
 
-// still looks again after keys that only move the cursor inside the row: every row of the
-// screen has to be what it was.
-func (r *textRow) still(ctx context.Context, target dispatchTarget) {
-	if r == nil || !r.held {
-		return
+// enter presses Enter on the screen that showed the text in its row, and looks again when that
+// one changed since. A screen that keeps changing gets its Enter after a few tries.
+//
+// ⚠ IN TMUX A FEW MILLISECONDS STAY OPEN between the last look at the screen and Enter, and a
+// key the CLI has read and not drawn yet is in no look at all. closed looks at what the CLI
+// says afterwards.
+func (r *textRow) enter(ctx context.Context, d dispatcher, target dispatchTarget, seen dispatchLook) error {
+	for try := 0; r != nil && r.held && try < queuedPressTries; try++ {
+		guarded := seen
+		guarded.screen, guarded.outputSeq = r.drawn.screen, r.drawn.outputSeq
+		err := target.write(ctx, guarded, "\r", false, true)
+		if err == nil {
+			return nil
+		}
+		if code, _ := codeOf(err); code != "SEND_OUTPUT_CHANGED" {
+			return err
+		}
+		if err := r.shown(ctx, d, target); err != nil {
+			return err
+		}
 	}
-	now, err := target.look(ctx)
-	r.held = err == nil && slices.Equal(now.screen.Lines, r.drawn)
+	return target.write(ctx, seen, "\r", false, false)
+}
+
+// away says whether the cursor is on another row of the dialog than the one the text goes to.
+// That row has the words it had before the text, and either it is not the row the cursor was
+// on, or the text shows elsewhere: pasted over an option, it takes the cursor to its own row.
+func (r *textRow) away(screen activity.Screen) bool {
+	on, rows := r.unmarked(screen.Lines)
+	was, before := r.unmarked(r.asked)
+	return on != "" && was != "" && slices.Contains(before, on) && (on != was || !slices.Equal(rows, before))
+}
+
+// unmarked gives the rows of a screen without the cursor before one of them, and the row that
+// has it, "" for none.
+func (r *textRow) unmarked(lines []string) (on string, rows []string) {
+	at := r.marked(lines)
+	for y, line := range lines {
+		line = strings.TrimSpace(line)
+		if y == at {
+			line = strings.TrimSpace(strings.TrimPrefix(line, r.cursor))
+			on = line
+		}
+		rows = append(rows, line)
+	}
+	return on, rows
+}
+
+// closed judges a dialog that closed, or that asks another thing, after the text's Enter. The
+// CLI may print the answer a moment after its hook, and an earlier one can come back into sight
+// first, so only an answer that is the text ends the looks before keys have had their time to
+// change the screen. Where the CLI's words cannot be read (a long answer has its beginning out
+// of sight), the row right before Enter decides.
+func (r *textRow) closed(ctx context.Context, d dispatcher, target dispatchTarget, now dispatchLook) (dispatchLook, error) {
+	if r == nil || r.question == "" && !r.plan {
+		return now, nil
+	}
+	another := false
+	for deadline := time.Now().Add(d.keysSettle); ; {
+		var ours bool
+		if ours, another = r.answer(now.screen.Lines); ours {
+			return now, nil
+		}
+		if !time.Now().Before(deadline) || d.wait(ctx, d.sightEvery) != nil {
+			break
+		}
+		next, err := target.look(ctx)
+		if err != nil {
+			break
+		}
+		now = next
+	}
+	if another {
+		return now, refuse(r.gone, "Enter took another row than the one with the text: somebody went there right before")
+	}
+	if (r.plan || len(r.questions) > 0) && r.fresh && !r.held {
+		return now, refuse(r.gone, "The question is answered, and nothing on the screen says that the text is its answer")
+	}
+	return now, nil
+}
+
+// answer says whether the CLI printed since the text was typed that the question has the text
+// as its answer, or the one of another row.
+func (r *textRow) answer(rows []string) (ours, another bool) {
+	if r.plan {
+		return r.planned(rows)
+	}
+	all := answeredOf(rows)
+	if n, had := len(all), len(r.answered); n == 0 || n <= had && slices.Equal(all, r.answered[had-n:]) {
+		return false, false // those from before
+	}
+	given, ok := strings.CutPrefix(all[len(all)-1], r.question+"→")
+	if !ok {
+		return false, false
+	}
+	text := squeezed(r.text)
+	if given == text {
+		return true, false
+	}
+	if strings.HasSuffix(given, "·note:"+text) {
+		return false, true
+	}
+	for _, question := range r.questions {
+		for _, option := range question.Options {
+			another = another || given == squeezed(option.Label)
+		}
+	}
+	return false, another
+}
+
+// planned is answer for a plan. The text sends it back, which the CLI prints under the plan's
+// tool. Its other rows approve it, and the text then goes in as a prompt of its own: the last
+// one above the input box, with no plan sent back under it.
+func (r *textRow) planned(rows []string) (ours, another bool) {
+	prompt, open := "", false
+	for _, row := range rows {
+		words, begins := strings.CutPrefix(row, r.cursor+" ")
+		switch {
+		case rejectedRow.MatchString(row):
+			ours, prompt, open = true, "", false
+		case begins && strings.TrimSpace(words) != "":
+			ours, prompt, open = false, squeezed(words), true
+		case open && strings.HasPrefix(row, "  ") && strings.TrimSpace(row) != "":
+			prompt += squeezed(row)
+		default:
+			open = open && strings.TrimSpace(row) == ""
+		}
+	}
+	return ours, prompt != "" && prompt == squeezed(r.text)
+}
+
+// answeredOf is what the CLI printed of each answered dialog in rows, squeezed, top to bottom.
+func answeredOf(rows []string) (all []string) {
+	open := false
+	for _, row := range rows {
+		if match := answeredRow.FindStringSubmatch(row); match != nil {
+			all, open = append(all, squeezed(match[1])), true
+			continue
+		}
+		if open = open && (strings.HasPrefix(row, answeredMore) || strings.TrimSpace(row) == ""); open {
+			all[len(all)-1] += squeezed(row)
+		}
+	}
+	return all
 }
 
 // holds says whether the row with the terminal's cursor in it has exactly the text: from the
@@ -299,6 +481,9 @@ func headOf(lines []string) dialogHead {
 		if numberedRow.MatchString(strings.TrimRight(line, " ")) {
 			head.front = front.String()
 			break
+		}
+		if headerRow.MatchString(line) {
+			continue
 		}
 		front.WriteString(squeezed(strings.TrimPrefix(strings.TrimLeft(line, " "), "│")))
 	}

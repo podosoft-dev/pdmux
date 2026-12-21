@@ -68,16 +68,10 @@ func hostTmuxSessions() (map[string]string, bool) {
 }
 
 func parseTmuxSessions(result sys.Result) (map[string]string, bool) {
-	if result.TimedOut {
-		return nil, false
-	}
-	if result.NotFound {
+	if result.NotFound || sys.NoTmuxServer(result) {
 		return map[string]string{}, true
 	}
 	if result.Code != 0 {
-		if strings.Contains(result.Stderr, "no server running") || strings.Contains(result.Stderr, "error connecting to") {
-			return map[string]string{}, true
-		}
 		return nil, false
 	}
 	sessions := make(map[string]string)

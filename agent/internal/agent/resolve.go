@@ -176,26 +176,21 @@ func (r PathResolver) nativeBase(ctx context.Context, id string) (string, bool) 
 	if r.Native == nil {
 		return "", false
 	}
-	// `list` with activity: every engine of any age answers `list` (an older one
-	// ignores the activity flag and leaves it out), so no action is needed that a
+	// Find lists the sessions with their activity: every engine of any age answers `list` (an
+	// older one ignores the activity flag and leaves it out), so no action is needed that a
 	// helper started weeks ago would not know.
-	reply, err := r.Native.Request(ctx, nativeSession.Request{Action: "list", Activity: true})
+	info, err := r.Native.Find(ctx, id)
 	if err != nil {
 		return "", false
 	}
-	var info *nativeSession.Info
-	for i := range reply.Sessions {
-		if strings.EqualFold(reply.Sessions[i].ID, id) {
-			info = &reply.Sessions[i]
-			break
-		}
-	}
-	if info == nil {
-		return "", false
-	}
+	return r.nativeDir(ctx, info), true
+}
+
+// nativeDir is the directory of a session an engine runs.
+func (r PathResolver) nativeDir(ctx context.Context, info nativeSession.Info) string {
 	started, _ := r.Native.StartedDirectory(info.ID)
 	if runtime.GOOS == "windows" || info.PID == nil {
-		return r.startedOrHome(started), true
+		return r.startedOrHome(started)
 	}
 	processDir, foreground := r.ProcessDir, r.Foreground
 	if processDir == nil {
@@ -216,13 +211,13 @@ func (r PathResolver) nativeBase(ctx context.Context, id string) (string, bool) 
 	// stands in.
 	if pgid > 0 && pgid != *info.PID {
 		if dir := processDir(ctx, pgid); dir != "" {
-			return dir, true
+			return dir
 		}
 	}
 	if dir := processDir(ctx, *info.PID); dir != "" {
-		return dir, true
+		return dir
 	}
-	return r.startedOrHome(started), true
+	return r.startedOrHome(started)
 }
 
 func (r PathResolver) startedOrHome(started string) string {

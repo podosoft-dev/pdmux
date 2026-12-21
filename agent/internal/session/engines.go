@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"syscall"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/semver"
@@ -113,13 +114,8 @@ type engineList struct {
 	reply Reply
 }
 
-// lists asks every engine for its sessions, Root's shown by catalog name.
-func (c *Client) lists(ctx context.Context) ([]engineList, error) {
-	lists, _, err := c.listsWith(ctx, false)
-	return lists, err
-}
-
-// listsWith is lists, asking for each session's Activity when activity is set.
+// listsWith asks every engine for its sessions, Root's shown by catalog name, and for each
+// session's Activity when activity is set.
 // An engine older than Activity answers without it.
 //
 // partial says that an engine left out of the answer may be running: what it holds is
@@ -217,7 +213,7 @@ func (c *Client) listAll(ctx context.Context, activity bool) (Reply, error) {
 		return Reply{}, err
 	}
 	if len(lists) == 0 {
-		return Reply{}, fmt.Errorf("SESSION_ENGINE_NOT_RUNNING")
+		return Reply{Partial: partial}, fmt.Errorf("SESSION_ENGINE_NOT_RUNNING")
 	}
 	merged := Reply{Protocol: Protocol, Type: "result", Partial: partial}
 	seen := make(map[string]bool)
@@ -285,9 +281,35 @@ func (c *Client) shutdownAll(ctx context.Context) (Reply, error) {
 	return reply, busy
 }
 
-// ErrOwnerUnknown is the SESSION_NOT_FOUND of a session that no engine that answered has,
-// while another engine, which may run it, did not answer.
-var ErrOwnerUnknown = errors.New("SESSION_NOT_FOUND")
+// ErrOwnerUnknown is for a session that no engine that answered has, while another engine,
+// which may run it, did not answer.
+//
+// ⚠ IT IS NOT SESSION_NOT_FOUND. That code says that the session is gone: ending it then
+// counts as done, and a pane offers a new session under its name.
+var ErrOwnerUnknown = errors.New("SESSION_CONNECTION_LOST")
+
+// notFound is the error for a session that no engine that answered has; partial as listsWith
+// says it.
+func notFound(partial bool) error {
+	if partial {
+		return ErrOwnerUnknown
+	}
+	return fmt.Errorf("SESSION_NOT_FOUND")
+}
+
+// Find is the session that name names, by its name or its ID, with its Activity.
+func (c *Client) Find(ctx context.Context, name string) (Info, error) {
+	reply, err := c.listAll(ctx, true)
+	for _, info := range reply.Sessions {
+		if info.Name == name || strings.EqualFold(info.ID, name) {
+			return info, nil
+		}
+	}
+	if err != nil && !reply.Partial {
+		return Info{}, err
+	}
+	return Info{}, notFound(reply.Partial)
+}
 
 // owner is the directory of the engine running session id.
 func (c *Client) owner(ctx context.Context, id string) (string, error) {
@@ -305,10 +327,7 @@ func (c *Client) owner(ctx context.Context, id string) (string, error) {
 			}
 		}
 	}
-	if partial {
-		return "", ErrOwnerUnknown
-	}
-	return "", fmt.Errorf("SESSION_NOT_FOUND")
+	return "", notFound(partial)
 }
 
 // rename keeps names unique across engines: each engine only checks its own.
@@ -318,7 +337,7 @@ func (c *Client) rename(ctx context.Context, r Request) (Reply, error) {
 		return Reply{}, err
 	}
 	defer unlock()
-	lists, err := c.lists(ctx)
+	lists, partial, err := c.listsWith(ctx, false)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -336,7 +355,7 @@ func (c *Client) rename(ctx context.Context, r Request) (Reply, error) {
 		}
 	}
 	if owner == "" {
-		return Reply{}, fmt.Errorf("SESSION_NOT_FOUND")
+		return Reply{}, notFound(partial)
 	}
 	reply, err := c.requestAt(ctx, owner, r)
 	if owner != c.Root {
@@ -368,7 +387,7 @@ func (c *Client) Attach(ctx context.Context, request Request) (*Attachment, erro
 // passive viewer: it only joins what is running, and no engine is asked, or
 // started, to bring back a shell nobody would sit at.
 func (c *Client) attachID(ctx context.Context, r Request) (*Attachment, error) {
-	lists, err := c.lists(ctx)
+	lists, partial, err := c.listsWith(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +399,7 @@ func (c *Client) attachID(ctx context.Context, r Request) (*Attachment, error) {
 		}
 	}
 	if r.Passive {
-		return nil, fmt.Errorf("SESSION_NOT_FOUND")
+		return nil, notFound(partial)
 	}
 	current, err := c.ensure(ctx)
 	if err != nil {
@@ -400,11 +419,12 @@ func (c *Client) attachID(ctx context.Context, r Request) (*Attachment, error) {
 		case err.Error() == "SESSION_NOT_FOUND":
 		case dir != current && c.skippable(dir, err):
 			// An older engine that stopped meanwhile, or a stale slot.
+			partial = partial || !engineGone(ctx, dir)
 		default:
 			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("SESSION_NOT_FOUND")
+	return nil, notFound(partial)
 }
 
 // attachName resolves a visible name across every engine, so one name never
@@ -415,7 +435,7 @@ func (c *Client) attachName(ctx context.Context, r Request) (*Attachment, error)
 		return nil, err
 	}
 	defer unlock()
-	lists, err := c.lists(ctx)
+	lists, partial, err := c.listsWith(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +452,7 @@ func (c *Client) attachName(ctx context.Context, r Request) (*Attachment, error)
 		}
 	}
 	if r.Action == "attach" {
-		return nil, fmt.Errorf("SESSION_NOT_FOUND")
+		return nil, notFound(partial)
 	}
 	// Under session-names.lock, so the name stays free until the session starts.
 	current, err := c.ensure(ctx)

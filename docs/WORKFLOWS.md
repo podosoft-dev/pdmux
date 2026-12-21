@@ -1164,7 +1164,9 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   an idle, empty input box, then sends one line: `Refused by the workflow: ` and the words, with
   line breaks and control characters removed (a first `!` in that box would run a shell command).
   A question's option is the row with its label; own words open the free-text row, then are typed
-  and submitted. A plan is approved with `Yes, manually approve edits`, so the CLI keeps asking
+  and submitted. When somebody went to another row before Enter, Enter is not pressed
+  (`ANSWER_STILL_OPEN`); when the dialog closed with another answer, the step hears `ASK_CHANGED`,
+  and both go to a person. A plan is approved with `Yes, manually approve edits`, so the CLI keeps asking
   before edits; a row that switches to auto mode, accept-edits or bypass only when the session was
   started in that mode and the workflow may use it (`allowBypass` for bypass, §6). The rows a
   `planBypass` start shows were never read, so such an approval goes to a person. Send back is
@@ -1808,7 +1810,9 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
   build of it, see the older agent above; a rule with `input` needs 0.1.51, and an older agent is
   not asked, because it would ignore the conditions and count any call of the tool), `CHECK_PROMPT_NOT_SENT`
   (the `since` step has not sent a prompt in this run), `SESSION_NOT_FOUND`, `CHECK_UNANSWERED`
-  (no answer in time; the node's `retry` decides). A host that is offline or busy is asked again.
+  (no answer in time; the node's `retry` decides). A host that is offline or busy is asked again,
+  and so is one whose tmux or session engine did not answer (`AGENT_BUSY`): only a session they said
+  is not there is `SESSION_NOT_FOUND`.
 - **Who may, and notices.** The same tier as the session steps (`operate`). It only reads, so it
   runs with the automation switch off and a run of looking steps stays quiet.
 

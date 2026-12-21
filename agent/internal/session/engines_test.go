@@ -1,7 +1,10 @@
 package session
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -384,6 +387,126 @@ func TestNativeActivityAcrossEngines(t *testing.T) {
 		}
 		if _, err := client.Request(ctx, Request{Action: "tail", ID: "missing"}); err == nil || err.Error() != "SESSION_NOT_FOUND" {
 			t.Fatalf("tail of a missing session: %v", err)
+		}
+	})
+}
+
+// silentSlot puts an engine beside the one in root that may run and cannot be asked.
+func silentSlot(t *testing.T, root string) {
+	t.Helper()
+	dir := filepath.Join(root, "slots", strings.Repeat("a", 24))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNativeSilentEngine(t *testing.T) {
+	const missing = "1f0e0d0c-0b0a-4908-8706-050403020100"
+	ctx := context.Background()
+	ask := func(request Request) func(*Client) error {
+		return func(client *Client) error {
+			_, err := client.Request(ctx, request)
+			return err
+		}
+	}
+	attach := func(request Request) func(*Client) error {
+		return func(client *Client) error {
+			request.Action, request.Cols, request.Rows = "attach", 80, 24
+			view, err := client.Attach(ctx, request)
+			if err == nil {
+				view.Close()
+			}
+			return err
+		}
+	}
+	find := func(name string) func(*Client) error {
+		return func(client *Client) error {
+			_, err := client.Find(ctx, name)
+			return err
+		}
+	}
+	for _, c := range []struct {
+		name string
+		ask  func(*Client) error
+		// kept is the same of the session that the engine which answers has.
+		kept func(id string) func(*Client) error
+	}{
+		{"its rows", ask(Request{Action: "history", ID: missing}), func(id string) func(*Client) error { return ask(Request{Action: "history", ID: id}) }},
+		{"its name", ask(Request{Action: "rename", ID: missing, Name: "other"}), func(id string) func(*Client) error { return ask(Request{Action: "rename", ID: id, Name: "other"}) }},
+		{"a pane that only looks", attach(Request{ID: missing, Passive: true}), func(id string) func(*Client) error { return attach(Request{ID: id, Passive: true}) }},
+		{"a pane that was open", attach(Request{ID: missing}), func(id string) func(*Client) error { return attach(Request{ID: id}) }},
+		{"a pane by its name", attach(Request{Name: "missing"}), func(string) func(*Client) error { return attach(Request{Name: "kept"}) }},
+		{"a search by its name", find("missing"), func(string) func(*Client) error { return find("kept") }},
+		{"a search by its ID", find(missing), func(id string) func(*Client) error { return find(strings.ToUpper(id)) }},
+		{"its end", ask(Request{Action: "terminate", ID: missing}), func(id string) func(*Client) error { return ask(Request{Action: "terminate", ID: id}) }},
+	} {
+		t.Run("[TC-PDAUTO-640] a session is gone only when every engine that may run it has said so: "+c.name, func(t *testing.T) {
+			root, _, kept := busyOldEngine(t)
+			client := &Client{Root: root, Version: "0.1.0"}
+			if err := c.ask(client); err == nil || err.Error() != "SESSION_NOT_FOUND" {
+				t.Errorf("with every engine heard: %v", err)
+			}
+			silentSlot(t, root)
+			if err := c.ask(client); !errors.Is(err, ErrOwnerUnknown) || err.Error() == "SESSION_NOT_FOUND" {
+				t.Errorf("with one that gave no answer: %v", err)
+			}
+			if err := c.kept(kept.Info.ID)(client); err != nil {
+				t.Errorf("a session the other engine has: %v", err)
+			}
+		})
+	}
+
+	t.Run("[TC-PDAUTO-640] a host where no engine runs is told from one whose only engine gives no answer", func(t *testing.T) {
+		root := t.TempDir()
+		client := &Client{Root: root, Version: "0.1.0"}
+		if err := find(missing)(client); err == nil || err.Error() != "SESSION_ENGINE_NOT_RUNNING" {
+			t.Errorf("without an engine: %v", err)
+		}
+		silentSlot(t, root)
+		if err := find(missing)(client); !errors.Is(err, ErrOwnerUnknown) {
+			t.Errorf("with a silent one: %v", err)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-640] an engine that answered the list and drops the pane's request may still have the session", func(t *testing.T) {
+		root, _, _ := busyOldEngine(t)
+		dir := filepath.Join(root, "slots", strings.Repeat("b", 24))
+		if err := secureDirectory(dir); err != nil {
+			t.Fatal(err)
+		}
+		listener, address, err := listen(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workers sync.WaitGroup
+		t.Cleanup(func() { listener.Close(); workers.Wait() })
+		encoded, _ := json.Marshal(endpoint{Protocol: Protocol, Address: address, Secret: strings.Repeat("a", 64), Version: "0.1.0"})
+		if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), encoded, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		workers.Go(func() {
+			for {
+				connection, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				var request Request
+				line, _ := bufio.NewReader(connection).ReadBytes('\n')
+				if json.Unmarshal(line, &request) == nil && request.Action == "list" {
+					_ = sendReply(connection, Reply{Protocol: Protocol, Type: "result", Version: "0.1.0"})
+				}
+				connection.Close()
+			}
+		})
+		client := &Client{Root: root, Version: "0.1.0"}
+		if err := attach(Request{ID: missing, Passive: true})(client); err == nil || err.Error() != "SESSION_NOT_FOUND" {
+			t.Errorf("a pane that only looks asks for the list alone: %v", err)
+		}
+		if err := attach(Request{ID: missing})(client); !errors.Is(err, ErrOwnerUnknown) {
+			t.Errorf("a pane that was open: %v", err)
 		}
 	})
 }

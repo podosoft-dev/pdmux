@@ -174,7 +174,7 @@ func ReadSessions(ctx context.Context, timeoutMs int) SessionReading {
 	}
 	// Exit 1 with "no server running" is the ordinary state of a fresh host —
 	// tmux IS installed, there is simply nothing running under it.
-	if result.Code != 0 && noTmuxServer(result) {
+	if result.Code != 0 && sys.NoTmuxServer(result) {
 		return SessionReading{Sessions: []protocol.MuxSession{}, Present: true}
 	}
 	// ⚠ ANY OTHER FAILURE IS NOT AN EMPTY LIST. The server ends what a person
@@ -190,18 +190,6 @@ func ReadSessions(ctx context.Context, timeoutMs int) SessionReading {
 		return SessionReading{Sessions: []protocol.MuxSession{}, Present: true, TmuxUnknown: true, TmuxError: reason}
 	}
 	return SessionReading{Sessions: parseSessions(result.Stdout), Present: true, Bells: parseBells(result.Stdout), TmuxServer: parseServer(result.Stdout)}
-}
-
-// noTmuxServer is whether a failed list is tmux saying there is no server: a
-// socket nobody listens on, or none at all. tmux 3.4 words them so, in English
-// whatever the locale (it sets no LC_MESSAGES).
-func noTmuxServer(result sys.Result) bool {
-	if result.TimedOut || result.Code != 1 {
-		return false
-	}
-	message := strings.TrimSpace(result.Stderr)
-	return strings.HasPrefix(message, "no server running on ") ||
-		strings.HasPrefix(message, "error connecting to ") && strings.HasSuffix(message, "(No such file or directory)")
 }
 
 var tmuxServerPattern = regexp.MustCompile(`^[0-9]{1,10}:[0-9]{1,20}$`)

@@ -54,6 +54,10 @@ const MissingMultiplexerMessage = "This host has no terminal multiplexer, so a s
 // same code the native helper gives, which the browser already turns into a sentence.
 const SessionNotFoundMessage = "SESSION_NOT_FOUND"
 
+// TmuxSilentMessage is the refusal of a passive open when tmux gave no answer: the session may
+// be there, so it is not the one above, on which a browser offers a new session.
+const TmuxSilentMessage = "The terminal multiplexer on this host did not answer, so the session was not opened. It may still be running; open it again."
+
 // InvalidTargetError is a target the agent refuses to start.
 type InvalidTargetError struct {
 	// Name is the offending session name, already truncated: it is echoed to the

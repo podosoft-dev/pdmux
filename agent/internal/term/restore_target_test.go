@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -207,6 +208,7 @@ func TestRestoreSavedTmuxTarget(t *testing.T) {
 			{"no socket", sys.Result{Code: 1, Stderr: "error connecting to /tmp/tmux-1000/default (No such file or directory)\n"}, map[string]string{}, true},
 			{"no binary", sys.Result{Code: -1, NotFound: true}, map[string]string{}, true},
 			{"timeout", sys.Result{Code: -1, TimedOut: true}, nil, false},
+			{"a socket this user may not open", sys.Result{Code: 1, Stderr: "error connecting to /tmp/tmux-1000/default (Permission denied)\n"}, nil, false},
 			{"other failure", sys.Result{Code: 1, Stderr: "lost server\n"}, nil, false},
 		}
 		for _, c := range cases {
@@ -233,4 +235,16 @@ func TestRestoreSavedTmuxTarget(t *testing.T) {
 			t.Fatalf("ready = %+v", ready)
 		}
 	})
+}
+
+// silentSlot puts an engine beside the one in root that may run and cannot be asked.
+func silentSlot(t *testing.T, root string) {
+	t.Helper()
+	dir := filepath.Join(root, "slots", strings.Repeat("a", 24))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "endpoint.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

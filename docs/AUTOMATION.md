@@ -714,7 +714,8 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
   questions ends on a submit row that needs one more `enter`, and on a free-text option the
   text follows the keys with no Enter in between. It works with no `ask` held (a trust dialog
   on first start is `waiting` from the screen alone). `KEYS_NO_EFFECT` says that the session still
-  asks the same thing, and that nothing shows a text of it to be in. `KEYS_TEXT_UNWRITTEN` says the keys already changed what is asked, so `text` was not
+  asks the same thing and nothing shows a text of it to be in, or that it has another answer than
+  the text. `KEYS_TEXT_UNWRITTEN` says the keys already changed what is asked, so `text` was not
   typed into whatever came next; the keys stay pressed. Before typing, the agent looks at the
   session for 300 ms after the last key, and types only if the same thing is still asked at
   every look: the CLI redraws after a key it took, and a look taken at once can still show the
@@ -731,8 +732,24 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
   answer, the submit row or page an `enter`. Anything else stays `KEYS_NO_EFFECT`: a person who went
   to another row before Enter, a text that went behind words the row already had, a text without
   `submit`, and keys without a text. ⚠ In tmux nothing counts a person's keys. One that goes to
-  another row in the few milliseconds between the look at the row and Enter is not seen, and where
+  another row in the 3 to 6 ms between the look at the row and Enter is not seen, and where
   another question comes next the screen does not show which row Enter took.
+- **A dialog that closed is a success only with the text as its answer.** One question with one
+  answer, and a plan, close with whichever row Enter takes. Somebody who goes to another row behind the
+  paste gets that row picked with the text as its note, or the plan approved and the text sent as the
+  next prompt (Claude Code 2.1.353). So Enter goes only to the screen that shows the text in the row
+  under the cursor: when another row has the cursor, or the question changed, nothing is pressed and
+  the answer is `KEYS_NO_EFFECT`, with the text left in its row. A screen that shows neither in 300 ms
+  (a loaded host draws late) gets its Enter. Afterwards the agent reads what the CLI printed of the
+  dialog (`Which folder? → use the cache`, or `→ two · note: use the cache`; `Rejected Claude's plan:`,
+  or the text as a prompt): another answer is `KEYS_NO_EFFECT`, and so is a dialog that closed with
+  neither the row before Enter nor those words to say that the text is in. For the words of an
+  `agent.answer` ([WORKFLOWS.md](WORKFLOWS.md)) it is `ANSWER_STILL_OPEN` when Enter was not pressed
+  and `ASK_CHANGED` when there is another answer. ⚠ What stays open in tmux: 3 to 6 ms lie between the last
+  look and Enter (measured on an idle host; 23 to 33 ms for a plan whose text of 800 letters or more the
+  agent cannot read in its row), and a key in them is seen only in those words. A
+  text longer than the window has their beginning out of sight, and is then called a success as its
+  row had it right before Enter. In pdmux's own engine a person's key in that time refuses the Enter.
 - **A typed answer that ends in a backslash gets Left before Enter.** In the text row of a question,
   of each question in tabs and of a plan, Claude Code reads Enter right behind a backslash as a
   line break too: it takes the backslash out and leaves the question open (2.1.353). So the agent presses
@@ -757,6 +774,8 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
   time ends while one of them is being asked gets the answer of one whose time ends between two
   looks: `KEYS_NO_EFFECT`, `ANSWER_STILL_OPEN` or `INTERRUPT_NO_EFFECT` after the keys,
   `DISPATCH_TIMEOUT` otherwise. One that gives no answer with time left is `DISPATCH_FAILED`.
+  `pdmux-agent session state|send|start` finds its session the same way: a tmux that gives no answer
+  is `DISPATCH_FAILED`, an engine that gives none `SESSION_CONNECTION_LOST`.
 
 ### 2.4 What a session did: the record of tool calls
 

@@ -178,7 +178,7 @@ func TestTmuxServer(t *testing.T) {
 		// once can reach the dying one ("server exited unexpectedly").
 		for wait := 0; wait < 100; wait++ {
 			out, err := exec.Command(tmux, "-S", socket, "list-sessions").CombinedOutput()
-			if err != nil && noTmuxServer(sys.Result{Code: 1, Stderr: string(out)}) {
+			if err != nil && sys.NoTmuxServer(sys.Result{Code: 1, Stderr: string(out)}) {
 				break
 			}
 			time.Sleep(20 * time.Millisecond)

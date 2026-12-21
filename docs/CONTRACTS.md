@@ -306,6 +306,10 @@ Native viewers receive `screen` frames containing rendered ANSI rows, sequence,
 viewport dimensions, canonical dimensions, offsets and cursor-follow state. They send
 `viewport` frames to pan, follow or move through history. Host-scoped `session-control`
 requests retrieve history or explicitly terminate a UUID and receive `session-result`.
+Its `error` is `SESSION_NOT_FOUND` when every engine of the host said so (ending such a session
+is then done, with no error), and `SESSION_CONNECTION_LOST` when an engine that may run the
+session gave no answer: it was not ended, renamed or read, and asking again is right. An `open`
+of a session answers the same two.
 `clipboard(termId, text)` is text a program copied with OSC 52: 1 to 262,144 characters, sent
 once and only to the viewer a person has just used (see [Native sessions](NATIVE-SESSIONS.md)).
 The server does not pass it to a view-only pane, and nothing on the way may log or store it.
@@ -807,7 +811,8 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `keys` answers an AI CLI that is `waiting` (the profile named by `program`, when given), with
   no typing by a person since the agent looked. It presses `keys` in order, then, if `text` is
   not empty, types it (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
-  answers when the state or the asked question changed, when the screen shows the text as the
+  answers when the state or the asked question changed (`KEYS_NO_EFFECT` when that is with another
+  answer than the text), when the screen shows the text as the
   answer to a question that stays open (`activity` is then still `waiting`, with the same ask:
   [AUTOMATION.md](AUTOMATION.md) §2.3), or at `timeoutMs`. Codes: `ok`,
   `NOT_WAITING` (also while a person has a menu of the CLI open), `KEYS_NO_EFFECT`, and the guard
@@ -1091,7 +1096,10 @@ agent  -> server  { type: 'sessionCheckResult', result: { commandId, code, messa
   open string) and an optional `count`. ⚠ **Codes and counts only**: no command, path, branch
   name or output leaves the host in a verdict or in `message`.
 - `code` is `ok` with the verdicts, or why nothing was checked (`SESSION_NOT_FOUND`,
-  `AGENT_BUSY`, `CHECK_INVALID`), an open string as a dispatch's is.
+  `AGENT_BUSY`, `CHECK_INVALID`), an open string as a dispatch's is. `SESSION_NOT_FOUND` is what
+  tmux or every session engine said. When one of them gave no answer, or the check's time ended
+  while it was asked, the code is `AGENT_BUSY`: the session may run, and a check only reads, so
+  asking again is safe.
 - An agent older than 0.1.49 does not know the frame; a server checks the version first and
   fails the step with `AGENT_TOO_OLD`.
 

@@ -1,0 +1,48 @@
+# cursor 7 11 Claude Code 2.1.353, 58x15, one-long: the row reached, 2026-12-20
+
+❯ ASKONE 2 please
+
+──────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+    1. one
+       the first
+    2. two
+       the second
+  ❯ 3. Type something else
+
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 35 11 Claude Code 2.1.353, 58x15, one-long: the text typed, 2026-12-20
+       word018 word019 word020 word021 word022 word023
+       word024 word025 word026 word027 word028 word029
+       word030 word031 word032 word033 word034 word035
+       word036 word037 word038 word039 word040 word041
+       word042 word043 word044 word045 word046 word047
+       word048 word049 word050 word051 word052 word053
+       word054 word055 word056 word057 word058 word059
+       word060 word061 word062 word063 word064 word065
+       word066 word067 word068 word069 word070 word071
+       word072 word073 word074 word075 word076 word077
+       word078 word079 word080 word081 word082 word083
+       word084 word085 word086 wor.
+ ↑ 7 more lines · +2 more options
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 2 11 Claude Code 2.1.353, 58x15, one-long: after Enter, 2026-12-20
+     word058 word059 word060 word061 word062 word063
+     word064 word065 word066 word067 word068 word069
+     word070 word071 word072 word073 word074 word075
+     word076 word077 word078 word079 word080 word081
+     word082 word083 word084 word085 word086 wor.
+
+● ok
+
+✻ Baked for 0s · done 9:24 AM
+
+──────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────
+
+  ⏸ manual mode on

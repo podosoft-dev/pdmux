@@ -251,7 +251,7 @@ func (t tmuxDispatch) press(ctx context.Context, seen dispatchLook, key string) 
 	return nil
 }
 
-func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string, paste, _ bool) error {
+func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string, paste, guardOutput bool) error {
 	if _, err := nativeSession.CheckSendText(text, paste); err != nil {
 		return err
 	}
@@ -265,6 +265,9 @@ func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string,
 	}
 	options := sys.Options{TimeoutMs: 4000}
 	if !paste {
+		if seen.guardOutput = guardOutput; t.moved(ctx, seen, pane) {
+			return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; Enter was not pressed")
+		}
 		t.made.wrote()
 		if result := sys.Run(ctx, t.tmux, []string{"send-keys", "-t", pane.ID, "Enter"}, options); result.Code != 0 {
 			return refuse("DISPATCH_FAILED", "tmux did not take the key")

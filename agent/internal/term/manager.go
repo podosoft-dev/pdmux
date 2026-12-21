@@ -511,25 +511,28 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 
 	// Resolve an existing legacy name once, before attachment, so rename and
 	// reconnect cannot select a new program that later reuses its old name.
+	missing := SessionNotFoundMessage
 	if target.Kind != protocol.TerminalShell && target.TmuxID == nil && m.tmux != nil {
 		name := DefaultSession
 		if target.Session != nil {
 			name = *target.Session
 		}
 		if SessionNamePattern.MatchString(name) {
-			if value, err := m.tmux("display-message", "-p", "-t", "="+name+":", "#{session_id}"); err == nil {
-				id := strings.TrimSpace(value)
-				if tmuxSessionIDPattern.MatchString(id) {
-					target.TmuxID = &id
-				}
+			value, err := m.tmux("display-message", "-p", "-t", "="+name+":", "#{session_id}")
+			if id := strings.TrimSpace(value); err == nil && tmuxSessionIDPattern.MatchString(id) {
+				target.TmuxID = &id
+			}
+			if errors.Is(err, errTmuxSilent) {
+				missing = TmuxSilentMessage
 			}
 		}
 	}
 	if passiveTarget(target) && target.Kind != protocol.TerminalShell && target.TmuxID == nil && m.tmux != nil {
 		// The lookup found no session of that name: it ended after the host's last report.
 		// A passive pane does not create it (ResolveTarget gives it an attach only), and the
-		// browser is told the session is gone rather than shown tmux's own refusal.
-		m.fail(termID, SessionNotFoundMessage)
+		// browser is told the session is gone rather than shown tmux's own refusal. A tmux that
+		// gave no answer said nothing of the kind.
+		m.fail(termID, missing)
 		return
 	}
 	resolved, err := ResolveTarget(target, nil)

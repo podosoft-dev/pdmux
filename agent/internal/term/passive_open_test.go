@@ -3,6 +3,7 @@ package term
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -253,6 +254,66 @@ func TestPassiveOpenCreatesNothing(t *testing.T) {
 		rig.manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "v2", Target: passive(target)})
 		if got := rig.failureOf(t, "v2"); got != "" {
 			t.Fatalf("a passive open of a running session failed: %q", got)
+		}
+	})
+}
+
+func TestSessionWithoutAnAnswer(t *testing.T) {
+	native, attach, missing := "native", "attach", "00000000-0000-4000-8000-000000000003"
+	result := func(t *testing.T, rig *restoreRig, termID, action string) *protocol.TerminalSessionResult {
+		t.Helper()
+		rig.manager.Handle(&protocol.TerminalSessionControl{Type: protocol.TermSessionControl, TermID: termID, SessionID: missing, Action: action})
+		var got *protocol.TerminalSessionResult
+		waitFor(t, 2*time.Second, "the answer to "+action, func() bool {
+			rig.mu.Lock()
+			defer rig.mu.Unlock()
+			for _, frame := range rig.frames {
+				if f, ok := frame.(*protocol.TerminalSessionResult); ok && f.TermID == termID {
+					got = f
+				}
+			}
+			return got != nil
+		})
+		return got
+	}
+
+	t.Run("[TC-PDAUTO-640] ending a session that a silent engine may run is not done", func(t *testing.T) {
+		rig := newRestoreRig(t, "", muxInstalled, nil)
+		if got := result(t, rig, "c1", "terminate"); got.Error != "" {
+			t.Errorf("one that every engine says is gone: %q", got.Error)
+		}
+		silentSlot(t, rig.client.Root)
+		for _, action := range []string{"terminate", "history"} {
+			if got := result(t, rig, "c2-"+action, action); got.Error != "SESSION_CONNECTION_LOST" {
+				t.Errorf("%s: %q", action, got.Error)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-640] a pane on such a session is not told that it is gone", func(t *testing.T) {
+		rig := newRestoreRig(t, "", muxInstalled, nil)
+		silentSlot(t, rig.client.Root)
+		target := protocol.TerminalTarget{Kind: protocol.TerminalSession, Backend: &native, Intent: &attach, SessionID: &missing, Cols: 80, Rows: 24}
+		for termID, target := range map[string]protocol.TerminalTarget{"v1": passive(target), "p1": target} {
+			rig.manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: termID, Target: target})
+			if got := rig.failureOf(t, termID); got != "SESSION_CONNECTION_LOST" {
+				t.Errorf("%s: %q", termID, got)
+			}
+		}
+		if sessions := rig.nativeSessions(t); len(sessions) != 0 {
+			t.Errorf("a session was created: %+v", sessions)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-640] a pane that only looks is not told so by a tmux that gave no answer", func(t *testing.T) {
+		rig := newTmuxRig(t, nil)
+		rig.manager.tmux = func(...string) (string, error) { return "", fmt.Errorf("tmux display-message: %w", errTmuxSilent) }
+		rig.manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "v1", Target: passive(named("w1"))})
+		if got := rig.failureOf(t, "v1"); got != TmuxSilentMessage {
+			t.Errorf("answer = %q", got)
+		}
+		if spawns := rig.spawned(); len(spawns) != 0 {
+			t.Errorf("a passive open started tmux: %+v", spawns)
 		}
 	})
 }

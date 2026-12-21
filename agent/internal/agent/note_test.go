@@ -21,6 +21,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/check"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // noteGit runs git for a fixture, without the GIT_ variables a pre-push hook
@@ -165,11 +166,11 @@ func TestSessionCheckerRunScope(t *testing.T) {
 			t.Fatal(err)
 		}
 		server := strconv.Itoa(os.Getpid())
-		tmux := func(_ context.Context, args ...string) (string, bool) {
+		tmux := func(_ context.Context, args ...string) sys.Result {
 			if len(args) > 3 && args[0] == "list-panes" && args[3] == "$4" {
-				return "$4\t%1\t1\t1\t/tmp/sock\t" + folder + "\t" + server + "\n", true
+				return sys.Result{Stdout: "$4\t%1\t1\t1\t/tmp/sock\t" + folder + "\t" + server + "\n"}
 			}
-			return "", false
+			return sys.Result{Code: 1}
 		}
 		records := activity.ToolRecord{Dir: filepath.Join(state, "activity")}
 		checker := sessionChecker{records: records, tmux: tmux, notes: store, now: time.Now}

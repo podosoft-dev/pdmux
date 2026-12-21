@@ -14,6 +14,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/check"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 func TestDispatchMarksThePrompt(t *testing.T) {
@@ -74,11 +75,11 @@ func TestSessionChecker(t *testing.T) {
 	// Two panes of $4: %1 is active, %2 got the prompt and the person moved on.
 	server := strconv.Itoa(os.Getpid())
 	panes := "$4\t%1\t1\t1\t/tmp/sock\t/nowhere\t" + server + "\n$4\t%2\t0\t1\t/tmp/sock\t" + folder + "\t" + server + "\n"
-	tmux := func(_ context.Context, args ...string) (string, bool) {
+	tmux := func(_ context.Context, args ...string) sys.Result {
 		if len(args) > 3 && args[0] == "list-panes" && args[3] == "$4" {
-			return panes, true
+			return sys.Result{Stdout: panes}
 		}
-		return "", false
+		return sys.Result{Code: 1}
 	}
 	var gitIn []string
 	checker := sessionChecker{records: records, tmux: tmux, now: func() time.Time { return now }, newGit: func(dir string) *check.Git {

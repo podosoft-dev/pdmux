@@ -41,17 +41,21 @@ func unanswered(ctx context.Context, result sys.Result) error {
 // did not.
 func (n nativeDispatch) request(ctx context.Context, request nativeSession.Request) (nativeSession.Reply, error) {
 	reply, err := n.client.Request(ctx, request)
-	if err == nil {
-		return reply, nil
-	}
+	return reply, unheard(ctx, err)
+}
+
+// unheard is unanswered for an error of the session engines.
+func unheard(ctx context.Context, err error) error {
 	unknown := errors.Is(err, nativeSession.ErrOwnerUnknown)
-	if ctx.Err() != nil && (unknown || err.Error() == "SESSION_ENGINE_NOT_RUNNING") {
-		return reply, timeout("the session engine")
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil && (unknown || err.Error() == "SESSION_ENGINE_NOT_RUNNING"):
+		return timeout("the session engine")
+	case unknown:
+		return refuse("DISPATCH_FAILED", "A session engine that may run the session did not answer")
 	}
-	if unknown {
-		return reply, refuse("DISPATCH_FAILED", "A session engine that may run the session did not answer")
-	}
-	return reply, err
+	return err
 }
 
 // lookAgain waits a moment, then looks.

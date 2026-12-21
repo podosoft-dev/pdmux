@@ -1,0 +1,48 @@
+# cursor 8 11 Claude Code 2.1.353, 58x15, plan-moved: the row reached, 2026-12-20
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Ready to code?
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Plan
+                                                         ↓
+  ──────────────────────────────────────────────────────
+   Would you like to proceed?
+     1. Yes, and use auto mode
+     2. Yes, manually approve edits
+   ❯ 3. Tell Claude what to change
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in Vim · …duckling.md · esc to cancel
+# cursor 3 10 Claude Code 2.1.353, 58x15, plan-moved: before Enter, 2026-12-20
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Ready to code?
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Plan
+                                                         ↓
+  ──────────────────────────────────────────────────────
+   Would you like to proceed?
+     1. Yes, and use auto mode
+   ❯ 2. Yes, manually approve edits
+     3. use the cache
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in Vim · …duckling.md · esc to cancel
+# cursor 2 11 Claude Code 2.1.353, 58x15, plan-moved: after Enter, 2026-12-20
+     Plan
+
+     Add a line to notes.txt (ASKPLAN 10).
+
+❯ use the cache
+
+● ok
+
+✻ Crunched for 0s · done 9:24 AM
+
+──────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────
+
+  ⏸ manual mode on

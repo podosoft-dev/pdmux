@@ -14,9 +14,9 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
-// rowTape is Claude Code 2.1.353 with a question that is open before and after: what it
-// showed with the cursor on a row, with the text typed there, and after Enter. The three were
-// recorded one after the other (testdata/rows, 2026-12-20).
+// rowTape is Claude Code 2.1.353 with a question: what it showed with the cursor on a row,
+// with the text typed there, and after Enter. The three were recorded one after the other
+// (testdata/rows, 2026-12-20).
 type rowTape struct {
 	ask                   *protocol.MuxAsk
 	asked, typed, entered activity.Screen
@@ -24,28 +24,64 @@ type rowTape struct {
 	pasted, submitted     bool
 	// leftTo is what the screen shows from the Left key on, when that is another one.
 	leftTo *activity.Screen
+	// closes says that the dialog is over with Enter; first is what the screen shows for the next
+	// after looks, before the CLI prints the answer.
+	closes bool
+	first  activity.Screen
+	after  int
+	// opened is the screen before the first key, when that is another one.
+	opened *activity.Screen
+	// person is called before every look at the text, with its number, and before Enter is
+	// taken, with -1: somebody else at the same terminal.
+	person func(look int)
+	looks  int
+}
+
+// now is what the CLI shows, and whether it asks.
+func (r *rowTape) now() (activity.Screen, bool) {
+	switch {
+	case r.submitted:
+		return r.entered, !r.closes
+	case r.pasted:
+		return r.typed, true
+	case r.opened != nil:
+		return *r.opened, true
+	}
+	return r.asked, true
 }
 
 func (r *rowTape) look(context.Context) (dispatchLook, error) {
+	if r.pasted && !r.submitted && r.person != nil {
+		r.looks++
+		r.person(r.looks)
+	}
+	screen, asks := r.now()
 	look := at(activity.StateWaiting, "claude")
-	look.paste, look.activity.Ask, look.screen = true, r.ask, r.asked
-	switch {
-	case r.submitted:
-		look.screen = r.entered
-	case r.pasted:
-		look.screen = r.typed
+	look.paste, look.activity.Ask, look.screen = true, r.ask, screen
+	if !asks {
+		look = at(activity.StateBusy, "claude")
+		look.paste, look.screen = true, screen
+		if r.after--; r.after >= 0 {
+			look.screen = r.first
+		}
 	}
 	return look, nil
 }
 
-func (r *rowTape) write(_ context.Context, _ dispatchLook, text string, paste, _ bool) error {
+func (r *rowTape) write(_ context.Context, seen dispatchLook, text string, paste, guardOutput bool) error {
+	if !paste && r.person != nil {
+		r.person(-1)
+	}
+	if now, _ := r.now(); !paste && guardOutput && !slices.Equal(now.Lines, seen.screen.Lines) {
+		return refuse("SEND_OUTPUT_CHANGED", "the screen changed")
+	}
 	r.writes = append(r.writes, text)
 	r.pasted, r.submitted = r.pasted || paste, r.submitted || !paste
 	return nil
 }
 
 func (r *rowTape) press(_ context.Context, _ dispatchLook, key string) error {
-	r.writes = append(r.writes, "key:"+key)
+	r.writes, r.opened = append(r.writes, "key:"+key), nil
 	if key == "left" && r.leftTo != nil {
 		r.typed = *r.leftTo
 	}
@@ -105,11 +141,7 @@ func TestTypedRow(t *testing.T) {
 	big := questionsOf("Which storage back end should the service use for the uploaded files, given that most of them are larger than a few hundred megabytes?",
 		"*Which checks should run before a file is accepted?", "How long should a file be kept after its last download?")
 	const text, lines, wide = "use the cache", "first\n\nthird", "use\tthe ❤️ 缓存 🙂 now"
-	var words strings.Builder
-	for i := 0; words.Len() < 700; i++ {
-		fmt.Fprintf(&words, "word%03d ", i)
-	}
-	long := words.String()[:699] + "."
+	long := rowWords(700)
 
 	run := func(tape *rowTape, text string, submit bool) (dispatchLook, error) {
 		// A question that only stays open is looked at until the time is over.
@@ -189,8 +221,6 @@ func TestTypedRow(t *testing.T) {
 		ask                 *protocol.MuxAsk
 		change              func(*rowTape)
 	}{
-		{"a person moved to another row before Enter, which picked that one", "tabs-moved-58", text, tabs, nil},
-		{"a person moved to another row of several before Enter", "several-moved-58", text, several, nil},
 		{"Enter broke the line in a tab", "tabs-broken-58", `D:\dir\`, tabs, nil},
 		{"Enter broke the line in one of several answers", "several-broken-58", `D:\dir\`, several, nil},
 		{"the row has other words", "tabs-first-58", "use the cash", tabs, nil},
@@ -255,6 +285,207 @@ func TestTypedRow(t *testing.T) {
 			t.Fatalf("read %+v", head)
 		}
 	})
+}
+
+// A dialog that closes with its answer, whichever row Enter took.
+func TestTypedAnswer(t *testing.T) {
+	const text, lines, wide = "use the cache", "first\n\nthird", "use\tthe ❤️ 缓存 🙂 now"
+	long := rowWords(700)
+	folder := questionsOf("Which folder?")
+	plan := protocol.NewMuxAsk()
+	plan.Kind, plan.ID = activity.AskPlan, folder.ID
+	none := func(*rowTape) {}
+	tape := func(t *testing.T, screens string, ask *protocol.MuxAsk, change func(*rowTape)) *rowTape {
+		tape := tapeOf(t, screens, ask)
+		tape.closes = true
+		change(tape)
+		return tape
+	}
+	run := func(tape *rowTape, command protocol.AgentDispatch, text string) error {
+		ctx, stop := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer stop()
+		command.Text, command.Submit = text, true
+		_, err := quick().run(ctx, tape, command)
+		return err
+	}
+	keys := protocol.AgentDispatch{Action: "keys"}
+	wrote := func(t *testing.T, tape *rowTape, want ...string) {
+		t.Helper()
+		if !slices.Equal(tape.writes, want) {
+			t.Errorf("wrote %q, want %q", tape.writes, want)
+		}
+	}
+	// goes is a person who moves to the row above the text (rowTape.person).
+	goes := func(look int) func(*rowTape) {
+		return func(r *rowTape) {
+			moved := rowScreens(t, "one-moved-58")[1]
+			r.person = func(now int) {
+				if now == look {
+					r.typed = moved
+				}
+			}
+		}
+	}
+	another := func(r *rowTape) { r.entered = rowScreens(t, "one-moved-58")[2] }
+	earlier := func(answers ...string) func(*rowTape) {
+		return func(r *rowTape) {
+			for i, answer := range answers {
+				answers[i] = "  ⎿ \u00a0· Which folder? → " + answer
+			}
+			r.asked.Lines = append(slices.Clone(answers), r.asked.Lines...)
+			r.asked.CursorY += len(answers)
+			r.entered.Lines = append(slices.Clone(answers), r.entered.Lines...)
+		}
+	}
+
+	for _, c := range []struct {
+		name, screens, text string
+		ask                 *protocol.MuxAsk
+		change              func(*rowTape)
+	}{
+		{"58 columns", "one-58", text, folder, none},
+		{"100 columns", "one-100", text, folder, none},
+		{"no hook named the question", "one-58", text, nil, none},
+		{"typed over an option", "one-option-58", text, folder, none},
+		{"longer than the window", "one-long-58", long, folder, none},
+		{"longer than the window, and no hook", "one-long-58", long, nil, none},
+		{"three lines", "one-lines-100", lines, folder, none},
+		{"wide letters and a tab", "one-wide-58", wide, folder, none},
+		{"the CLI prints it a few looks later", "one-58", text, folder, func(r *rowTape) { r.after = 4 }},
+		{"the host draws the text only after Enter", "one-58", text, folder, func(r *rowTape) { r.typed = r.asked }},
+		{"the CLI prints nothing, and the text was in its row", "one-58", text, folder, func(r *rowTape) { r.after = 1 << 30 }},
+		{"the same question had another answer before", "one-58", text, folder, earlier("two · note: use the cache")},
+		{"the same question had the same answer before", "one-58", text, folder, earlier("two", text)},
+		{"an earlier answer of the same question comes into sight first", "one-58", text, folder, func(r *rowTape) {
+			r.after, r.first.Lines = 4, []string{"  ⎿ \u00a0· Which folder? → two", ""}
+		}},
+		{"a plan sent back with words", "plan-100", text, &plan, none},
+		{"a plan sent back, and the words that say so out of sight", "plan-58", text, &plan, none},
+		{"a plan sent back with the words of an earlier prompt", "plan-100", text, &plan, func(r *rowTape) {
+			r.entered.Lines = append([]string{"❯ " + text, "", "● ok", ""}, r.entered.Lines...)
+		}},
+	} {
+		t.Run("[TC-PDAUTO-639] a text that became the answer is a success: "+c.name, func(t *testing.T) {
+			tape := tape(t, c.screens, c.ask, c.change)
+			codeIs(t, run(tape, keys, c.text), "ok")
+			wrote(t, tape, c.text, "\r")
+		})
+	}
+
+	for _, c := range []struct {
+		name   string
+		change func(*rowTape)
+	}{
+		{"before the first look at the text", goes(1)},
+		{"between the last look and Enter", goes(-1)},
+		{"to the first row", func(r *rowTape) { r.typed = rowScreens(t, "one-first-58")[1] }},
+		{"back to the option it was typed over", func(r *rowTape) {
+			r.asked, r.typed = rowScreens(t, "one-option-58")[0], rowScreens(t, "one-first-58")[1]
+		}},
+		{"a person answered it", func(r *rowTape) { r.person = func(int) { r.submitted = true } }},
+	} {
+		t.Run("[TC-PDAUTO-639] no Enter for a person who took the question elsewhere: "+c.name, func(t *testing.T) {
+			for _, ask := range []*protocol.MuxAsk{folder, nil} {
+				tape := tape(t, "one-58", ask, c.change)
+				codeIs(t, run(tape, keys, text), "KEYS_NO_EFFECT")
+				wrote(t, tape, text)
+			}
+		})
+	}
+
+	t.Run("[TC-PDAUTO-639] no Enter for a person who went to another row after the key that leaves a backslash behind", func(t *testing.T) {
+		const behind = text + `\`
+		moved := rowScreens(t, "one-moved-58")[1]
+		moved.Lines = reworded(moved.Lines, text, behind)
+		tape := tape(t, "one-58", folder, func(r *rowTape) {
+			r.typed.Lines, r.leftTo = reworded(r.typed.Lines, text, behind), &moved
+		})
+		codeIs(t, run(tape, keys, behind), "KEYS_NO_EFFECT")
+		wrote(t, tape, behind, "key:left")
+	})
+
+	t.Run("[TC-PDAUTO-639] no Enter for a person who went to another row of a question that stays open, or of a plan", func(t *testing.T) {
+		for screens, ask := range map[string]*protocol.MuxAsk{"tabs-moved-58": questionsOf("Which folder?", "Which drive?"), "several-moved-58": questionsOf("*Which folder?"), "plan-moved-58": &plan} {
+			tape := tape(t, screens, ask, none)
+			codeIs(t, run(tape, keys, text), "KEYS_NO_EFFECT")
+			wrote(t, tape, text)
+		}
+	})
+
+	for _, c := range []struct {
+		name   string
+		change func(*rowTape)
+	}{
+		{"the CLI names the other row, with the text as its note", another},
+		{"it names it a few looks later", func(r *rowTape) { another(r); r.after = 4 }},
+		{"it had the text as the answer of the same question before", func(r *rowTape) { another(r); earlier(text)(r) }},
+		{"it shows only that earlier answer at first", func(r *rowTape) {
+			another(r)
+			earlier(text)(r)
+			r.after, r.first.Lines = 4, r.asked.Lines[:1]
+		}},
+		{"it names the other row alone", func(r *rowTape) {
+			another(r)
+			r.entered.Lines = reworded(r.entered.Lines, " · note: "+text, "")
+		}},
+		{"the text never showed, and the CLI prints nothing", func(r *rowTape) { r.typed, r.after = r.asked, 1<<30 }},
+		{"an earlier answer of the same question comes into sight first, which was the text", func(r *rowTape) {
+			another(r)
+			r.entered.Lines = append([]string{"  ⎿ \u00a0· Which folder? → " + text, ""}, r.entered.Lines...)
+		}},
+	} {
+		t.Run("[TC-PDAUTO-639] no success when Enter took another row after all: "+c.name, func(t *testing.T) {
+			tape := tape(t, "one-58", folder, c.change)
+			codeIs(t, run(tape, keys, text), "KEYS_NO_EFFECT")
+			wrote(t, tape, text, "\r")
+		})
+	}
+
+	t.Run("[TC-PDAUTO-639] an answer is read whole over blank rows, and ends where the CLI goes on", func(t *testing.T) {
+		const text = "one line\n\nanother 缓存 line that is longer than the window has room for, so that the CLI breaks it"
+		asked, _ := tape(t, "one-58", folder, none).look(context.Background())
+		row := quick().textRow(asked, text)
+		for _, behind := range []string{"", "\n", "\n\n✻ Cooked for 0s\n     of another thing", "\n● Next\n"} {
+			screen := strings.Split("● Answered Claude's questions:\n  ⎿ \u00a0· Which folder? → one line\n\n     another 缓存 line that is longer than\n     the window has room for, so that the\n     CLI breaks it"+behind, "\n")
+			if ours, another := row.answer(screen); !ours || another {
+				t.Errorf("read %q", answeredOf(screen))
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-639] without a hook the CLI's own words say it too", func(t *testing.T) {
+		codeIs(t, run(tape(t, "one-58", nil, another), keys, text), "KEYS_NO_EFFECT")
+	})
+
+	t.Run("[TC-PDAUTO-639] no success for a plan that Enter approved after all, with the text as the next prompt", func(t *testing.T) {
+		for _, size := range []string{"58", "100"} {
+			tape := tape(t, "plan-"+size, &plan, func(r *rowTape) { r.entered = rowScreens(t, "plan-moved-"+size)[2] })
+			codeIs(t, run(tape, keys, text), "KEYS_NO_EFFECT")
+			wrote(t, tape, text, "\r")
+		}
+	})
+
+	t.Run("[TC-PDAUTO-639] the answer of a judge says which of the two it was", func(t *testing.T) {
+		opened := func(r *rowTape) { first := rowScreens(t, "one-option-58")[0]; r.opened = &first }
+		for code, change := range map[string]func(*rowTape){"ok": none, "ANSWER_STILL_OPEN": goes(-1), "ASK_CHANGED": another} {
+			tape := tape(t, "one-58", folder, func(r *rowTape) { opened(r); change(r) })
+			codeIs(t, run(tape, answerOf("own", nil), text), code)
+			want := []string{"key:3", text, "\r"}
+			if code == "ANSWER_STILL_OPEN" {
+				want = want[:2]
+			}
+			wrote(t, tape, want...)
+		}
+	})
+}
+
+// rowWords is a text of size bytes without two equal words.
+func rowWords(size int) string {
+	var words strings.Builder
+	for i := 0; words.Len() < size; i++ {
+		fmt.Fprintf(&words, "word%03d ", i)
+	}
+	return words.String()[:size-1] + "."
 }
 
 // reworded is a screen with words in place of others.

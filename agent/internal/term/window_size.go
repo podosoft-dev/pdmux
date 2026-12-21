@@ -40,11 +40,17 @@ type tmuxRunner func(args ...string) (string, error)
 func hostTmux(args ...string) (string, error) {
 	result := sys.Run(context.Background(), sys.ResolveBinary(muxBinary, ""), args,
 		sys.Options{TimeoutMs: tmuxPolicyTimeoutMs, Env: spawnEnv()})
-	if result.NotFound || result.TimedOut || result.Code != 0 {
+	if result.Code < 0 && !result.NotFound {
+		return "", fmt.Errorf("tmux %s: %w", args[0], errTmuxSilent)
+	}
+	if result.NotFound || result.Code != 0 {
 		return "", fmt.Errorf("tmux %s failed (code %d)", args[0], result.Code)
 	}
 	return result.Stdout, nil
 }
+
+// errTmuxSilent is a tmux that was stopped, or ended by a signal, before it could answer.
+var errTmuxSilent = errors.New("tmux did not answer")
 
 // saveWindowSize records the session's current window's own window-size in the
 // marker unless an earlier viewer already did. Failure only means there is

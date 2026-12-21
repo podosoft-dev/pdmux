@@ -371,6 +371,7 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 	if d.observer != nil && seen.key != "" {
 		d.observer.NoteKeys(seen.key)
 	}
+	var row *textRow
 	switch {
 	case answer.Act == "refuse":
 		refused, _ := dialogShown(seen.screen.Lines, answers.Cursor)
@@ -393,10 +394,13 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 		if seen, err = d.settleOn(ctx, target, ready); err != nil {
 			return seen, err
 		}
+		if row = d.textRow(seen, words); row != nil {
+			row.open, row.gone = "ANSWER_STILL_OPEN", "ASK_CHANGED"
+		}
 		if seen, err = d.paste(ctx, target, seen, words, lookFor(target, ready)); err != nil {
 			return seen, err
 		}
-		if err := d.enterRow(ctx, target, seen, words, nil); err != nil {
+		if err := d.enterRow(ctx, target, seen, words, row); err != nil {
 			return seen, err
 		}
 		before = askSignature(seen)
@@ -411,7 +415,7 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 		}
 		seen = now
 		if askSignature(now) != before {
-			return now, nil
+			return row.closed(ctx, d, target, now)
 		}
 	}
 }

@@ -569,7 +569,8 @@ func askSignature(seen dispatchLook) string {
 // keys answers an AI CLI that is waiting: it presses keys in order, then types
 // text (pasted where the CLI takes a paste) and, with submit, presses Enter, and
 // waits until the state or the question changed, or until the text is in a row of
-// a question that stays open (textRow).
+// a question that stays open (textRow). A question that closed with another answer than
+// the text is no success (textRow.closed).
 //
 // ⚠ WHAT A KEY MEANS IS THE CLI'S BUSINESS. The agent checks only that the
 // same program is still in front and nobody typed (the guard every write
@@ -688,7 +689,10 @@ func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys [
 			return now, err
 		}
 		seen = now
-		if askSignature(now) != before || row.in(now) {
+		if askSignature(now) != before {
+			return row.closed(ctx, d, target, now)
+		}
+		if row.in(now) {
 			return now, nil
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -288,4 +289,16 @@ func Which(name string) (string, bool) {
 // depend on how the agent was started.
 func TmuxUTF8(args ...string) []string {
 	return append([]string{"-u"}, args...)
+}
+
+// NoTmuxServer is whether a failed list is tmux saying there is no server: a
+// socket nobody listens on, or none at all. tmux 3.4 words them so, in English
+// whatever the locale (it sets no LC_MESSAGES).
+func NoTmuxServer(result Result) bool {
+	if result.TimedOut || result.Code != 1 {
+		return false
+	}
+	message := strings.TrimSpace(result.Stderr)
+	return strings.HasPrefix(message, "no server running on ") ||
+		strings.HasPrefix(message, "error connecting to ") && strings.HasSuffix(message, "(No such file or directory)")
 }

@@ -97,19 +97,15 @@ func commandSessions(ctx context.Context, argv []string, deps Deps) int {
 		fmt.Fprint(deps.Stderr, sessionHelp)
 		return exitRefused
 	}
-	reply, err := client.Request(ctx, session.Request{Action: "list"})
-	if err != nil && action != "list" {
-		fmt.Fprintln(deps.Stderr, err)
-		return exitFailed
-	}
-	if err != nil && err.Error() != "SESSION_ENGINE_NOT_RUNNING" {
-		fmt.Fprintln(deps.Stderr, err)
-		return exitFailed
-	}
-	if reply.Sessions == nil {
-		reply.Sessions = []session.Info{}
-	}
 	if action == "list" {
+		reply, err := client.Request(ctx, session.Request{Action: "list"})
+		if err != nil && err.Error() != "SESSION_ENGINE_NOT_RUNNING" {
+			fmt.Fprintln(deps.Stderr, err)
+			return exitFailed
+		}
+		if reply.Sessions == nil {
+			reply.Sessions = []session.Info{}
+		}
 		if jsonOutput {
 			_ = json.NewEncoder(deps.Stdout).Encode(reply.Sessions)
 		} else {
@@ -119,18 +115,12 @@ func commandSessions(ctx context.Context, argv []string, deps Deps) int {
 		}
 		return exitOK
 	}
-	id := ""
-	for _, item := range reply.Sessions {
-		if item.Name == name || item.ID == name {
-			id = item.ID
-			break
-		}
-	}
-	if id == "" {
-		fmt.Fprintln(deps.Stderr, "SESSION_NOT_FOUND")
+	info, err := client.Find(ctx, name)
+	if err != nil {
+		fmt.Fprintln(deps.Stderr, err)
 		return exitFailed
 	}
-	reply, err = client.Request(ctx, session.Request{Action: action, ID: id})
+	reply, err := client.Request(ctx, session.Request{Action: action, ID: info.ID})
 	if err != nil {
 		fmt.Fprintln(deps.Stderr, err)
 		return exitFailed
