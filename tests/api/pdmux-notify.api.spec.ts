@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { anonState, userState } from "../helpers/accounts";
 import { expect, test } from "../helpers/pdmux-test";
+import { startAfterEnabling } from "../helpers/workflows-switch";
 
 /**
  * A workflow's approval reaches a notification target with one-time buttons, and a button
@@ -85,7 +86,7 @@ test("[TC-PDNOTIFY-006] an approval's notification decides once, and only for it
     });
     expect(created.status(), await created.text()).toBe(201);
     workflowId = ((await created.json()) as { id: string }).id;
-    const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+    const started = await startAfterEnabling(request, workflowId, { inputs: {} });
     expect(started.status(), await started.text()).toBe(202);
     const runId = ((await started.json()) as { run: { id: string } }).run.id;
 
