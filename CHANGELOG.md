@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+## 0.28.0
+
+### Upgrade notes
+
+- Hosts with automatic updates enabled install **agent 0.1.55** when they reconnect. The
+  server updates one host first and then up to three at a time. Keep the service manager
+  running so a failed update can roll back.
+- **Review automated input and wake on notes before upgrading.** Where nobody has made
+  a choice, sessions now follow the organization defaults, which start on. Existing
+  choices carry over when recorded. The application automation switch remains off by
+  default. A fleet pause or a host that disallows dispatch still blocks automated input.
+  Notes that were waiting before the upgrade do not wake a session.
+- Back up the database and let running work finish before applying the eight migrations.
+  They preserve session creation times, automation choices, workflow usage and start
+  notices, issue history, webhook identifiers and note destinations.
+- Allow **11 MiB** requests through the web server and any upstream proxy for terminal
+  pictures up to 10 MiB. Existing overrides of `BODY_SIZE_LIMIT` can limit image paste.
+- When upgrading a SQLite installation, check the path if startup reports two database
+  files. Verify which file holds your accounts before continuing.
+
+### Workflows and issues
+
+- Reuse a named block of steps within the same workflow. A run keeps the expansion it
+  started with. Trace block calls, outputs and branch decisions in the editor and MCP.
+- Choose hosts using an ordered preference, a script or a judge. Compare remaining
+  account usage and reset times. Inspect which candidates were available and why
+  a choice was refused.
+- Resume a previous conversation, wait for a command, or run it as a detached host
+  job. A run tracks attempts, cleanup and pending results through a pause or restart.
+- Work with GitHub and Jira stages, claim an issue, inspect its last comment and
+  remember values across runs. Return unfinished issues or reopen them while keeping
+  ownership. Signed Jira webhooks are deduplicated.
+- Hold new runs during an upgrade, review workflow costs and start notifications, and
+  page through older conversation entries.
+
+### Terminals, mobile and desktop
+
+- Paste text or pictures from the phone key row, use the iOS system paste control and
+  send images to the session host. The desktop app cleans up clipboard text. The iOS
+  client supports copying from a terminal with OSC 52.
+- Keep notes and automatic input tied to the original session when tmux reuses a number.
+  Protect unfinished drafts, process long prompts and handle clicks in wide terminals.
+- Keep touch controls large enough on phones, wrap long names and empty table messages,
+  and keep pagination in view. Resize panes and reopen the sidebar without repeated
+  layout notifications.
+- Serialize competing SQLite writes and migrations. Keep completed job results and
+  account changes when other desktop saves are in progress.
+
 ## 0.27.0
 
 ### Upgrade notes
