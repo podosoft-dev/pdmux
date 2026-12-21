@@ -1,0 +1,15 @@
+# cursor 25 11 Claude Code 2.1.353, 58 columns and 15 rows, a session with a name, a letter typed into the text, 2026-12-19
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/w/box-named-1797725194737620896
+
+
+❯ The first prompt
+                Jump to bottom (ctrl+end) ↓
+                                      ◐ medium · /effort
+─── ↑ 1 more ─────────────────────────── build the thing ─
+  word006 word007 word008 word009 word010 word011
+  word012 word013 word01x4 word015 word016 word017
+  word018 word019 word020 word021 word022 word023
+─── ↓ 13 more ────────────────────────────────────────────

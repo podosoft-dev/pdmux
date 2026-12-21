@@ -41,11 +41,14 @@ const noticeRows = 3
 // and its streamed answer, 2.1.346 at 50 columns).
 func interruptedOnScreen(profile Profile, screen Screen) bool {
 	notice := interruptNotices[profile.ID]
-	input := inputRow(profile, screen)
-	if notice == nil || input < 0 {
+	top, _ := hiddenTop(screen)
+	if top < 0 {
+		top = inputRow(profile, screen) - 1
+	}
+	if notice == nil || top < 0 {
 		return false
 	}
-	y := input - 2 // above the box's frame, which may hold the session's name
+	y := top - 1 // above the box's frame, which may hold the session's name
 	for y >= 0 && (strings.TrimSpace(screen.Lines[y]) == "" || border(screen.Lines[y])) {
 		y--
 	}

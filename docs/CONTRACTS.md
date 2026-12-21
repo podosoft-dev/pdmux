@@ -950,10 +950,13 @@ parsing a newer agent's heartbeat:
   key, while `state` is `draft`: whether the text in the AI CLI's input box is exactly the last text
   the agent typed into that terminal (the prompt mark taken off, the rows the CLI wrapped joined).
   `true` says the CLI put back what was sent; `false` says it is something else, if only by a
-  character. Absent in heartbeats, on every other answer, when the agent remembers no text it sent
-  there, and from older agents. The server trusts it only from an agent of 0.1.52 or newer, and only
-  while the later report it decides on shows the same draft: the same `since`, and the same
-  `lastOutputAt` where the session engine reports one. Otherwise it judges by `humanInputAt` alone.
+  character. Where the box has the beginning of a long text out of sight, every character that shows
+  and the number of rows out of sight have to fit what was sent; a change up there that leaves that
+  number as it is cannot be seen. Absent in heartbeats, on every other answer, when the agent
+  remembers no text it sent there, and from older agents. The server trusts it only from an agent of
+  0.1.52 or newer, and only while the later report it decides on shows the same draft: the same
+  `since`, and the same `lastOutputAt` where the session engine reports one. Otherwise it judges by
+  `humanInputAt` alone.
 
 ## C6-7. Local request frames (`local` / `localResult`)
 

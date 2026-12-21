@@ -116,9 +116,12 @@ what the agent checks before it writes into a session (§2) does not apply to it
 The server decides **whether** a request may run. The agent decides whether the session is
 still in a state where writing is safe, and writes nothing otherwise:
 
-- **`send` goes only to an AI CLI that is idle.** A shell, another program (an editor, a dev
-  server) or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is
-  never typed into a shell prompt.
+- **`send` goes only to an AI CLI that is idle.** A shell, another program (an editor, a dev server)
+  or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is never typed
+  into a shell prompt. A long text whose first rows Claude Code has out of sight, under a rule such
+  as `─── ↑ 6 more ───`, is a draft too; an older agent read it as unknown, or as idle where an
+  older prompt showed above it, and the check of the input box below was what kept a dispatch out of
+  it.
 - **The CLI's own input box has to be on the screen.** A menu a person opened in the CLI (`/config`,
   `/permissions`, `/help`, `/hooks`, `/resume`) takes the box's place, and the session still reads
   `idle`, because the prompts echoed above the menu look like the box's row. A text pasted then
@@ -180,10 +183,11 @@ still in a state where writing is safe, and writes nothing otherwise:
   mode, and multi-line text is refused when it did not. Control characters other than newline
   are refused. The limit is 4084 bytes, a terminal's unread-input buffer less the paste markers.
 - **Enter is confirmed.** After the paste shows in the input box the agent presses Enter, and
-  presses it once more only while the text is still visible (some CLIs drop an Enter that
-  arrives with a paste). `PASTE_UNCONFIRMED` and `SUBMIT_UNCONFIRMED` say which step did not
-  happen. Claude Code's input box shows at most half the window's rows less five (three at least) and
-  hides the beginning of a longer text. Then what it does show has to be the end of the text that was
+  presses it once more only while the box still holds that text (some CLIs drop an Enter that
+  arrives with a paste); another text there is a person's, and gets no Enter.
+  `PASTE_UNCONFIRMED` and `SUBMIT_UNCONFIRMED` say which step did not happen. Claude Code's
+  input box shows at most half the window's rows less five (three at least) and hides the
+  beginning of a longer text. Then what it does show has to be the end of the text that was
   sent, to the character, before Enter is pressed, and the prompt counts as taken only once the CLI
   works, asks, or shows its empty box.
 - **One at a time.** One dispatch per session and four per host; more get `SESSION_BUSY` or
@@ -463,7 +467,10 @@ that state stands (`source: hook`) until one of these says the turn is over:
 
 - an end event: `Stop`, `StopFailure` or `Interrupt` (Escape, or a declined permission or
   plan; these fire no `Stop`);
-- the CLI's own `Interrupted ·` notice as the last thing above its input box;
+- the CLI's own `Interrupted ·` notice as the last thing above its input box. A notice that was
+  there before the last hook event ends nothing in the first 2 seconds after that event: the
+  screen can have been read just before the prompt the hook reports, with the last turn's
+  notice still on it;
 - keys the agent pressed (an `interrupt` or `keys` dispatch) after the last hook event;
 - while the hook says `waiting`: the CLI's input box, idle, for 3 seconds. A question, a
   permission or a plan dialog takes the box's place while it is open, so the box coming back
@@ -483,12 +490,17 @@ that state stands (`source: hook`) until one of these says the turn is over:
 An end event sets `ended` itself; the notice, the keys and the box end the turn as `interrupt`
 with `source: screen`.
 
+**A turn found over this way stays over.** While the hook says `busy`, the end stands until the hook
+speaks again or the screen shows work. An older agent judged each look anew: a letter typed and deleted,
+another window size or a dispatch's own look changed the quiet screen, the old `busy` came back for 90
+seconds, and a dispatch into the idle session answered `NOT_READY`.
+
 **A draft does not end a running turn either.** A person often types the next prompt
 while the turn runs, and a screen that shows no mark of work then reads `draft`. While the hook says
 `busy`, the session stays `busy`; the notice, the keys and the 90 quiet seconds above end the turn,
-and then it reads `draft`, until the hook speaks again or the screen shows work. Nothing is typed into
-a `busy` session, as into a `draft` one. While the hook says `waiting`, the screen's `draft` stands: a
-box with text in it is no open question, and the keys of an answer would land in that text.
+and then it reads `draft`. Nothing is typed into a `busy` session, as into a `draft` one. While the
+hook says `waiting`, the screen's `draft` stands: a box with text in it is no open question, and the
+keys of an answer would land in that text.
 
 When the main conversation's turn had already ended and only a subagent's hooks said busy or
 waiting since, the keys, the box and the 90 quiet seconds keep the end the CLI gave (`stop` or

@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -124,10 +125,37 @@ func drafting(profile Profile, screen Screen) bool {
 	return strings.TrimSpace(left[prefix[1]:]) != ""
 }
 
+// DraftText is what stands in the CLI's input box up to the cursor, as it is drawn: the
+// rows from the prompt to the cursor's. "" when the cursor is in no such text. Two looks
+// at one text give the same, also where the CLI shows a paste as `[Pasted text #1]`.
+func DraftText(profile Profile, screen Screen) string {
+	if !drafting(profile, screen) {
+		return ""
+	}
+	rows := []string{ansi.Truncate(cursorRow(screen), screen.CursorX, "")}
+	for y := screen.CursorY; y >= 0; y-- {
+		if y < screen.CursorY {
+			rows = append(rows, strings.TrimRight(screen.Lines[y], " "))
+		}
+		if prefix := profile.Prompt.FindStringIndex(screen.Lines[y]); prefix != nil && prefix[0] == 0 || y < screen.CursorY && (border(screen.Lines[y]) || moreAbove.MatchString(strings.TrimRight(screen.Lines[y], " "))) {
+			break
+		}
+	}
+	slices.Reverse(rows)
+	return strings.TrimRight(strings.Join(rows, "\n"), " \n")
+}
+
 // belowPrompt is whether the cursor is on a continuation row of the input: the
 // rows up to the prompt are all indented or blank, as a wrapped or multi-line
 // draft is drawn. A border, or anything else at the left edge, ends the input.
+//
+// ⚠ THE PROMPT'S ROW CAN BE OUT OF SIGHT. Claude Code shows the last rows of a long text
+// under a rule that counts the others (hiddenTop), and where an older prompt's echo stood
+// above, a person's text read as idle (2.1.353, 2026-12-19).
 func belowPrompt(profile Profile, screen Screen) bool {
+	if HiddenAbove(screen) {
+		return true
+	}
 	for y := screen.CursorY; y >= 0 && screen.CursorY-y <= draftRows; y-- {
 		row := screen.Lines[y]
 		if y < screen.CursorY {
