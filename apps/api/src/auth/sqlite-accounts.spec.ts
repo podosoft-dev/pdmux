@@ -95,6 +95,24 @@ describe("accounts on SQLite while the application writes to the same file", () 
     expect([users, application.writes]).toEqual([1, 1]);
   });
 
+  it("[TC-PDADMIN-069] signs up and in while the application has a transaction open, and the server goes on meanwhile", async () => {
+    const file = join(folder(), "auth.sqlite");
+    const database = await migrated(file);
+    const { connection } = other(file);
+    let held = 0;
+    // ⚠ THE END IS ON A TIMER OF THIS THREAD. A wait that slept on it, as SQLite's own does, would keep it from ending.
+    const hold = (): void => {
+      held += 1;
+      connection.run("BEGIN IMMEDIATE");
+      setTimeout(() => connection.run("COMMIT"), 100);
+    };
+    const auth = betterAuth(options(database, { hashing: hold, userStored: hold }));
+    const { user } = await signUp(auth, "person@example.com");
+    expect((await signIn(auth, "person@example.com")).user.id).toBe(user.id);
+    // Before the person is stored, and before each of the two sessions.
+    expect(held).toBe(3);
+  });
+
   it("[TC-PDADMIN-064] refuses an address that has an account, and makes one account of two sign-ups at once", async () => {
     const database = await migrated(join(folder(), "auth.sqlite"));
     const auth = betterAuth(options(database));

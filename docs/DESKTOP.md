@@ -42,7 +42,10 @@ TypeORM entities. PostgreSQL JSON, timestamp, and array entity metadata is trans
 driver adapter, keeping repository and service code shared. SQLite has one connection, and the adapter
 lets a transaction have it from its beginning to its end while other queries wait for their turn, as if
 each had a connection of its own; code inside a transaction uses only the manager it is given. A
-transaction still open when the code that began it is done with it is rolled back. Raw SQL writes bind JSON strings and
+transaction still open when the code that began it is done with it is rolled back. Settings, jobs and the
+sign-in library write to the same file through connections of their own. SQLite lets one of them write at a
+time; a write that meets another is asked again on a timer for up to five seconds, never by SQLite's own
+busy timeout, which would stop the whole server for as long. Raw SQL writes bind JSON strings and
 ISO timestamps explicitly, including audit metadata and runtime authentication settings.
 Desktop startup is idempotent: Better
 Auth migrations and application schema synchronization can run again after an interrupted update.

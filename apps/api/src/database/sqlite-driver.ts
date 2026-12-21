@@ -7,8 +7,10 @@ import {
 } from "typeorm";
 import { BetterSqlite3Driver } from "typeorm/driver/better-sqlite3/BetterSqlite3Driver.js";
 import { BetterSqlite3QueryRunner } from "typeorm/driver/better-sqlite3/BetterSqlite3QueryRunner.js";
+import { QueryRunnerAlreadyReleasedError } from "typeorm/error/QueryRunnerAlreadyReleasedError.js";
 import type { ColumnMetadata } from "typeorm/metadata/ColumnMetadata.js";
 import { ApplyValueTransformers } from "typeorm/util/ApplyValueTransformers.js";
+import { beginSqliteTransaction, whileSqliteBusy } from "./sqlite-wait";
 
 interface DatabaseOptions {
   readonly readonly?: boolean;
@@ -51,6 +53,9 @@ class BunStatementAdapter {
     return this.statement.run(...parameters.map(binding));
   }
 }
+
+/** What TypeORM says to begin a transaction that is not inside another. */
+const BEGIN = "BEGIN TRANSACTION";
 
 /** Exposes Bun's built-in SQLite implementation through the small synchronous
  * surface TypeORM's better-sqlite3 query runner expects. */
@@ -128,6 +133,10 @@ class ConnectionTurns {
  * two transactions of one moment (two steps claiming a place, a `save()` beside them) both said BEGIN, and what
  * others wrote during a transaction that was rolled back was rolled back with it.
  *
+ * The rest of the API writes to the same file through connections of its own: `database.sql` (settings, jobs,
+ * notifications) and the sign-in library. What is refused because one of them holds the write lock is asked again on
+ * a timer (`sqlite-wait.ts`), and the turn is given back until then, so that whoever only reads is not kept waiting.
+ *
  * ⚠ WHAT RUNS INSIDE A TRANSACTION USES ONLY THE MANAGER IT IS GIVEN. Awaiting another repository there waits for
  * this very transaction to end, for good; on PostgreSQL it waits for a connection of the pool in the same way.
  */
@@ -145,7 +154,7 @@ class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
 
   override async query(query: string, parameters?: unknown[], useStructuredResult?: boolean): ReturnType<BetterSqlite3QueryRunner["query"]> {
     if (this.endTurn) {
-      const asked = super.query(query, parameters, useStructuredResult);
+      const asked = this.ask(query, parameters, useStructuredResult);
       this.inside.add(asked);
       try {
         return await asked;
@@ -153,9 +162,26 @@ class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
         this.inside.delete(asked);
       }
     }
+    return whileSqliteBusy(() => this.inTurn(() => super.query(query, parameters, useStructuredResult)));
+  }
+
+  /** Runs one statement of this runner's own transaction. */
+  private async ask(query: string, parameters?: unknown[], useStructuredResult?: boolean): ReturnType<BetterSqlite3QueryRunner["query"]> {
+    if (query === BEGIN) {
+      // `startTransaction` has begun it already.
+      if (this.isReleased) throw new QueryRunnerAlreadyReleasedError();
+      return undefined;
+    }
+    // Where the file system has no WAL mode a reader keeps a COMMIT out. Its transaction stays open, so it can be asked again.
+    if (query === "COMMIT") return whileSqliteBusy(() => super.query(query, parameters, useStructuredResult));
+    return super.query(query, parameters, useStructuredResult);
+  }
+
+  /** Runs `work` in a turn of its own. */
+  private async inTurn<T>(work: () => Promise<T>): Promise<T> {
     const end = await this.turns.take();
     try {
-      return await super.query(query, parameters, useStructuredResult);
+      return await work();
     } finally {
       end();
     }
@@ -164,7 +190,18 @@ class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
   override async startTransaction(isolationLevel?: Parameters<BetterSqlite3QueryRunner["startTransaction"]>[0]): Promise<void> {
     // One inside this runner's own transaction is a savepoint of it, in the same turn.
     if (this.endTurn) return super.startTransaction(isolationLevel);
-    this.endTurn = await this.turns.take();
+    // ⚠ IMMEDIATE, NOT TYPEORM'S PLAIN BEGIN: that one takes the write lock at its first write, and where another
+    // connection stored something since the transaction first read, SQLite refuses that write for good.
+    await beginSqliteTransaction(async () => {
+      const end = await this.turns.take();
+      try {
+        await super.query("BEGIN IMMEDIATE");
+        this.endTurn = end;
+      } catch (error: unknown) {
+        end();
+        throw error;
+      }
+    });
     try {
       await super.startTransaction(isolationLevel);
     } catch (error: unknown) {
@@ -229,6 +266,16 @@ export class PdmuxSqliteDriver extends BetterSqlite3Driver {
   /** A runner for each caller, as a pooled driver gives, all on the one connection (`PdmuxSqliteQueryRunner`). */
   override createQueryRunner(): QueryRunner {
     return new PdmuxSqliteQueryRunner(this, this.turns, this.statements);
+  }
+
+  /**
+   * ⚠ NO BUSY TIMEOUT ONCE THE DATABASE IS OPEN. TypeORM asks for five seconds, and SQLite waits them by sleeping on the
+   * server's one thread, where the transaction it waits for cannot end: the API stood still, and the write was refused
+   * after that all the same. The runners wait on a timer.
+   */
+  override async connect(): Promise<void> {
+    await super.connect();
+    (this.databaseConnection as BunSqliteDatabaseAdapter).pragma("busy_timeout = 0");
   }
 
   override async disconnect(): Promise<void> {
