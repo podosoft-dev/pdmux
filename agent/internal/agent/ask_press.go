@@ -396,16 +396,16 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 		if seen, err = d.paste(ctx, target, seen, words, lookFor(target, ready)); err != nil {
 			return seen, err
 		}
-		if err := target.write(ctx, seen, "\r", false, false); err != nil {
+		if err := d.enterRow(ctx, target, seen, words, nil); err != nil {
 			return seen, err
 		}
 		before = askSignature(seen)
 	}
 	for {
-		if err := d.wait(ctx, d.pollEvery); err != nil {
+		now, err := d.lookAgain(ctx, target)
+		if outOfTime(err) {
 			return seen, refuse("ANSWER_STILL_OPEN", "The dialog is still open after the answer; nothing more is pressed")
 		}
-		now, err := target.look(ctx)
 		if err != nil {
 			return now, err
 		}

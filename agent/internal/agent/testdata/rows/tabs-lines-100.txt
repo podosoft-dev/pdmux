@@ -1,0 +1,93 @@
+# cursor 7 27 Claude Code 2.1.353, 100x30, tabs-first-lines: the row reached, 2026-12-20
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 1 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 2 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 3 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder   Drive   Submit
+
+  Which folder?
+    1. one
+       the first
+    2. two
+       the second
+  ❯ 3. Type something else
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel
+# cursor 12 27 Claude Code 2.1.353, 100x30, tabs-first-lines: the text typed, 2026-12-20
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 1 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 2 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 3 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder   Drive   Submit
+
+  Which folder?
+    1. one
+       the first
+    2. two
+       the second
+  ❯ 3. first
+
+       third
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel
+# cursor 2 21 Claude Code 2.1.353, 100x30, tabs-first-lines: after Enter, 2026-12-20
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 1 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 2 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 3 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder ✔   Drive   Submit
+
+  Which drive?
+  ❯ 1. red
+       the first
+    2. blue
+       the second
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+
+

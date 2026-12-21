@@ -713,14 +713,33 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
   It answers a question or a plan: a digit picks an option directly, a dialog of several
   questions ends on a submit row that needs one more `enter`, and on a free-text option the
   text follows the keys with no Enter in between. It works with no `ask` held (a trust dialog
-  on first start is `waiting` from the screen alone). `KEYS_NO_EFFECT` says the screen did not
-  change. `KEYS_TEXT_UNWRITTEN` says the keys already changed what is asked, so `text` was not
+  on first start is `waiting` from the screen alone). `KEYS_NO_EFFECT` says that the session still
+  asks the same thing, and that nothing shows a text of it to be in. `KEYS_TEXT_UNWRITTEN` says the keys already changed what is asked, so `text` was not
   typed into whatever came next; the keys stay pressed. Before typing, the agent looks at the
   session for 300 ms after the last key, and types only if the same thing is still asked at
   every look: the CLI redraws after a key it took, and a look taken at once can still show the
   question the keys answered. Claude Code 2.1.346 in tmux showed the idle prompt 40 to 50 ms
   after the Enter that rejected a plan, and moved the cursor to a question's text row in under
   20 ms.
+- **A typed answer can be in while the question stays open.** A dialog of several questions, and a
+  question that takes several answers, ask the same thing until the whole of it is submitted (Claude
+  Code 2.1.353). `keys` with `text` and `submit` then succeeds when the screen shows the text as the
+  answer. Before Enter, the row held exactly that text. After it, the question has its tick and the
+  next one is in front; after the last question, the page that lists the answers ends with the text;
+  and with several answers, the ticked row holds the text and the cursor is on the row under it
+  (`Submit`, in tabs `Next`). The result says `waiting` with the same ask: the rest still needs an
+  answer, the submit row or page an `enter`. Anything else stays `KEYS_NO_EFFECT`: a person who went
+  to another row before Enter, a text that went behind words the row already had, a text without
+  `submit`, and keys without a text. ⚠ In tmux nothing counts a person's keys. One that goes to
+  another row in the few milliseconds between the look at the row and Enter is not seen, and where
+  another question comes next the screen does not show which row Enter took.
+- **A typed answer that ends in a backslash gets Left before Enter.** In the text row of a question,
+  of each question in tabs and of a plan, Claude Code reads Enter right behind a backslash as a
+  line break too: it takes the backslash out and leaves the question open (2.1.353). So the agent presses
+  the left arrow once for each backslash at the end, by `keys` with `text` and by an answer in words
+  alike, and then Enter, which submits the whole row from anywhere in it. It is not the space a prompt
+  gets (§2): a question would hand that space to the model. No other text and no other CLI gets the
+  key. An engine that cannot press it answers `SUBMIT_UNCONFIRMED`, as for a prompt.
 - **`interrupt`** stops a busy or waiting AI CLI with the profile's interrupt key (`escape`
   unless the profile names another) and waits for it to be idle (`INTERRUPT_NO_EFFECT`
   otherwise). An idle CLI is answered at once. With `busyOnly` (agent 0.1.51) a waiting one gets
@@ -734,6 +753,10 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
 - Both keep every check of §2: same foreground process group, same input sequence, and the
   session lock. A native session in an engine older than this feature answers
   `SESSION_ENGINE_UPDATE_REQUIRED`; in tmux the keys go through `send-keys` by name.
+- **`SESSION_NOT_FOUND` is what tmux or the session engine said**, in every action. A request whose
+  time ends while one of them is being asked gets the answer of one whose time ends between two
+  looks: `KEYS_NO_EFFECT`, `ANSWER_STILL_OPEN` or `INTERRUPT_NO_EFFECT` after the keys,
+  `DISPATCH_TIMEOUT` otherwise. One that gives no answer with time left is `DISPATCH_FAILED`.
 
 ### 2.4 What a session did: the record of tool calls
 

@@ -129,6 +129,9 @@ func openLine(ctx context.Context, target lineTarget, shells shellTable, waits c
 	line := prompts{shells: shells, waits: waits}
 	for deadline := time.Now().Add(waits.open); ; {
 		now, err := target.look(ctx)
+		if outOfTime(err) {
+			return now, noFreshLine()
+		}
 		if err != nil {
 			return now, err
 		}
@@ -157,6 +160,9 @@ func lineAfter(ctx context.Context, target lineTarget, shells shellTable, before
 			return before, false, err
 		}
 		now, err := target.look(ctx)
+		if outOfTime(err) {
+			return before, false, noFreshLine()
+		}
 		if err != nil {
 			return now, false, err
 		}
@@ -181,12 +187,17 @@ func lineAfter(ctx context.Context, target lineTarget, shells shellTable, before
 	}
 }
 
+// noFreshLine is the refusal for a dispatch whose time ended before the shell had one.
+func noFreshLine() error {
+	return refuse("NOT_SHELL", "The shell did not come to a fresh line in time; nothing was typed")
+}
+
 func pause(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return refuse("NOT_SHELL", "The shell did not come to a fresh line in time; nothing was typed")
+		return noFreshLine()
 	case <-timer.C:
 		return nil
 	}

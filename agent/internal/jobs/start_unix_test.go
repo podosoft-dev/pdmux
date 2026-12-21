@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -132,6 +133,12 @@ func TestJobSlowStart(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("read from /proc")
 		}
+		// Started under nohup, this process ignores SIGHUP and gives that to what it starts; a job's
+		// command gets it from the supervisor, which listens for it. A signal with a handler is back
+		// at its default in a child.
+		hups := make(chan os.Signal, 1)
+		signal.Notify(hups, syscall.SIGHUP)
+		t.Cleanup(func() { signal.Stop(hups) })
 		b := newBench(t)
 		const script = `echo "$0" "$#" "$1"; ulimit -n; pwd; echo "$PWD"; grep -E '^Sig(Blk|Ign|Cgt)' /proc/self/status; ls /proc/self/fd | wc -l; cat; tr '\0' '\n' </proc/self/environ | sort; cat /proc/$$/comm`
 		input := "the input\n"

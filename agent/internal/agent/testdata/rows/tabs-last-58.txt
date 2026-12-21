@@ -1,0 +1,48 @@
+# cursor 7 11 Claude Code 2.1.353, 58x15, tabs-last: the row reached, 2026-12-20
+
+❯ ASKTABS 1 please
+
+──────────────────────────────────────────────────────────
+  Ask  Folder ✔   Drive   Submit
+
+  Which drive?
+    1. red
+       the first
+    2. blue
+       the second
+  ❯ 3. Type something else
+
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 20 11 Claude Code 2.1.353, 58x15, tabs-last: the text typed, 2026-12-20
+
+❯ ASKTABS 1 please
+
+──────────────────────────────────────────────────────────
+  Ask  Folder ✔   Drive   Submit
+
+  Which drive?
+    1. red
+       the first
+    2. blue
+       the second
+  ❯ 3. use the cache
+
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 2 9 Claude Code 2.1.353, 58x15, tabs-last: after Enter, 2026-12-20
+
+❯ ASKTABS 1 please
+
+──────────────────────────────────────────────────────────
+  Ask  Folder ✔   Drive ✔   Submit
+
+  Folder:  one
+  Drive:   use the cache
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ←/→ to switch · enter to select · esc to cancel
+
+

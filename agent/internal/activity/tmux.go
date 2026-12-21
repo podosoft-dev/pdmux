@@ -40,19 +40,27 @@ func (p Pane) Key() string {
 
 // ListPanes lists every pane of the tmux server the agent talks to.
 func ListPanes(ctx context.Context, tmux string) ([]Pane, bool) {
+	panes, result := AskPanes(ctx, tmux)
+	return panes, result.Code == 0
+}
+
+// AskPanes is ListPanes with how tmux ended, for a caller that has to tell a tmux that says
+// there is no server from one that gave no answer.
+func AskPanes(ctx context.Context, tmux string) ([]Pane, sys.Result) {
 	return listPanes(ctx, tmux, "-a")
 }
 
 // ListSessionPanes lists the panes of tmux session id alone.
 func ListSessionPanes(ctx context.Context, tmux, id string) ([]Pane, bool) {
-	return listPanes(ctx, tmux, "-s", "-t", id)
+	panes, result := listPanes(ctx, tmux, "-s", "-t", id)
+	return panes, result.Code == 0
 }
 
-func listPanes(ctx context.Context, tmux string, scope ...string) ([]Pane, bool) {
+func listPanes(ctx context.Context, tmux string, scope ...string) ([]Pane, sys.Result) {
 	args := append(append([]string{"list-panes"}, scope...), "-F", PaneFormat)
 	result := sys.Run(ctx, tmux, sys.TmuxUTF8(args...), sys.Options{TimeoutMs: tmuxTimeoutMs})
 	if result.Code != 0 {
-		return nil, false
+		return nil, result
 	}
 	panes := ParsePanes(result.Stdout)
 	servers := map[int]string{}
@@ -64,7 +72,7 @@ func listPanes(ctx context.Context, tmux string, scope ...string) ([]Pane, bool)
 		}
 		panes[i].ServerID = id
 	}
-	return panes, true
+	return panes, result
 }
 
 // ParsePanes reads ListPanes output, skipping lines it cannot read.

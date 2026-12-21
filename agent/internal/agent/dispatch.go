@@ -568,7 +568,8 @@ func askSignature(seen dispatchLook) string {
 
 // keys answers an AI CLI that is waiting: it presses keys in order, then types
 // text (pasted where the CLI takes a paste) and, with submit, presses Enter, and
-// waits until the state or the question changed.
+// waits until the state or the question changed, or until the text is in a row of
+// a question that stays open (textRow).
 //
 // ⚠ WHAT A KEY MEANS IS THE CLI'S BUSINESS. The agent checks only that the
 // same program is still in front and nobody typed (the guard every write
@@ -653,6 +654,7 @@ func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys [
 	if len(keys) > 0 && d.observer != nil && seen.key != "" {
 		d.observer.NoteKeys(seen.key)
 	}
+	var row *textRow
 	if text != "" {
 		if len(keys) > 0 {
 			if seen, err = d.settle(ctx, target, seen, before); err != nil {
@@ -660,6 +662,9 @@ func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys [
 			}
 		}
 		defer d.ownPrompt(seen)()
+		if submit {
+			row = d.textRow(seen, text)
+		}
 		if seen, err = d.paste(ctx, target, seen, text, lookFor(target, waiting)); err != nil {
 			return seen, err
 		}
@@ -669,21 +674,21 @@ func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys [
 					return seen, err
 				}
 			}
-			if err := target.write(ctx, seen, "\r", false, false); err != nil {
+			if err := d.enterRow(ctx, target, seen, text, row); err != nil {
 				return seen, err
 			}
 		}
 	}
 	for {
-		if err := d.wait(ctx, d.pollEvery); err != nil {
+		now, err := d.lookAgain(ctx, target)
+		if outOfTime(err) {
 			return seen, refuse("KEYS_NO_EFFECT", "The session still asks the same thing")
 		}
-		now, err := target.look(ctx)
 		if err != nil {
 			return now, err
 		}
 		seen = now
-		if askSignature(now) != before {
+		if askSignature(now) != before || row.in(now) {
 			return now, nil
 		}
 	}
@@ -757,11 +762,15 @@ func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, progra
 		d.observer.NoteInterrupt(seen.key)
 	}
 	for {
-		if err := d.wait(ctx, d.pollEvery); err != nil {
+		err := d.wait(ctx, d.pollEvery)
+		lookAt := time.Now()
+		var now dispatchLook
+		if err == nil {
+			now, err = target.look(ctx)
+		}
+		if outOfTime(err) {
 			return seen, refuse("INTERRUPT_NO_EFFECT", "The CLI did not stop in time")
 		}
-		lookAt := time.Now()
-		now, err := target.look(ctx)
 		if err != nil {
 			return now, err
 		}
@@ -1005,10 +1014,14 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 		if cli == nil && consented && time.Since(began) < d.settleFor {
 			every = d.sightEvery
 		}
-		if err := d.wait(ctx, every); err != nil {
+		err := d.wait(ctx, every)
+		var now dispatchLook
+		if err == nil {
+			now, err = startLook(ctx, target, cli == nil && consented, prior)
+		}
+		if outOfTime(err) {
 			return finish(seen, refuse("START_TIMEOUT", "%s did not become ready in time", program))
 		}
-		now, err := startLook(ctx, target, cli == nil && consented, prior)
 		if err != nil {
 			return finish(now, err)
 		}
@@ -1729,7 +1742,7 @@ func (n nativeDispatch) read(ctx context.Context, ordered bool) (dispatchLook, e
 	if ordered {
 		early = n.observer.Begin()
 	}
-	reply, err := n.client.Request(ctx, nativeSession.Request{Action: "tail", ID: n.id})
+	reply, err := n.request(ctx, nativeSession.Request{Action: "tail", ID: n.id})
 	if err != nil {
 		return dispatchLook{}, err
 	}
@@ -1785,7 +1798,7 @@ func (n nativeDispatch) press(ctx context.Context, seen dispatchLook, key string
 		guard.OutputSeq = &output
 	}
 	n.made.wrote()
-	_, err := n.client.Request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: bytes, Send: guard})
+	_, err := n.request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: bytes, Send: guard})
 	if err != nil && err.Error() == "SEND_INVALID_KEY" && bytes != "\r" {
 		return refuse("SESSION_ENGINE_UPDATE_REQUIRED", "The session runs in an older session engine, which presses no key but Enter. A session opened now runs in the new one")
 	}
@@ -1799,7 +1812,7 @@ func (n nativeDispatch) write(ctx context.Context, seen dispatchLook, text strin
 		guard.OutputSeq = &output
 	}
 	n.made.wrote()
-	_, err := n.client.Request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: text, Send: guard})
+	_, err := n.request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: text, Send: guard})
 	return err
 }
 

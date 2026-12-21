@@ -1,0 +1,48 @@
+# cursor 7 11 Claude Code 2.1.353, 58x15, big-first: the row reached, 2026-12-20
+  Ask  Storage   Checks   Retention   Submit
+
+  │ Which storage back end should the service use for
+  │ the uploaded files, given that most of them are
+  │ larger than a few hundred megabytes?
+  ↑ 2. Object storage
+       Any S3 compatible store; needs credentials and
+       one more service in development.
+    3. Database
+       One thing to back up, at the price of a large
+       database.
+  ❯ 4. Type something else
+ ↑ 1 more line · +1 more option
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 20 11 Claude Code 2.1.353, 58x15, big-first: the text typed, 2026-12-20
+  Ask  Storage   Checks   Retention   Submit
+
+  │ Which storage back end should the service use for
+  │ the uploaded files, given that most of them are
+  │ larger than a few hundred megabytes?
+  ↑ 2. Object storage
+       Any S3 compatible store; needs credentials and
+       one more service in development.
+    3. Database
+       One thing to back up, at the price of a large
+       database.
+  ❯ 4. use the cache
+ ↑ 1 more line · +1 more option
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 2 3 Claude Code 2.1.353, 58x15, big-first: after Enter, 2026-12-20
+  Ask  Storage ✔   Checks   Retention   Submit
+
+  Which checks should run before a file is accepted?
+  ❯ 1. [ ] Size
+           Refuse files above the limit before reading
+           them.
+    2. [ ] Type
+           Compare the first bytes with the declared
+           type.
+  ↓ 3. [ ] Virus scan
+           Send the file to a scanner and wait for its
+           answer.
+       Next
+ ↑ 1 more line · +1 more option
+  ←/→ to switch · space to toggle · esc to cancel

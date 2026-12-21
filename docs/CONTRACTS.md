@@ -804,7 +804,9 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `keys` answers an AI CLI that is `waiting` (the profile named by `program`, when given), with
   no typing by a person since the agent looked. It presses `keys` in order, then, if `text` is
   not empty, types it (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
-  answers when the state or the asked question changed, or at `timeoutMs`. Codes: `ok`,
+  answers when the state or the asked question changed, when the screen shows the text as the
+  answer to a question that stays open (`activity` is then still `waiting`, with the same ask:
+  [AUTOMATION.md](AUTOMATION.md) §2.3), or at `timeoutMs`. Codes: `ok`,
   `NOT_WAITING` (also while a person has a menu of the CLI open), `KEYS_NO_EFFECT`, and the guard
   codes `send` has.
 - `keys[]` holds at most 32 names from `DISPATCH_KEYS`: `enter`, `escape`, `tab`, `backtab`,

@@ -1,0 +1,93 @@
+# cursor 11 25 Claude Code 2.1.353, 100x30, big-second: the row reached, 2026-12-20
+     Database)
+     · Which checks should run before a file is accepted? (Size / Type / Virus scan)
+     · How long should a file be kept after its last download? (30 days / One year)
+
+❯ ASKBIG 20 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which storage back end should the service use for the uploaded files, given that most of them
+     are larger than a few hundred megabytes? (Local disk (Recommended) / Object storage /
+     Database)
+     · Which checks should run before a file is accepted? (Size / Type / Virus scan)
+     · How long should a file be kept after its last download? (30 days / One year)
+
+❯ ASKBIG 21 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Storage ✔   Checks   Retention   Submit
+
+  Which checks should run before a file is accepted?
+    1. [ ] Size
+           Refuse files above the limit before reading them.
+    2. [ ] Type
+           Compare the first bytes with the declared type.
+    3. [ ] Virus scan
+           Send the file to a scanner and wait for its answer.
+  ❯ 4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel
+
+# cursor 24 25 Claude Code 2.1.353, 100x30, big-second: the text typed, 2026-12-20
+     Database)
+     · Which checks should run before a file is accepted? (Size / Type / Virus scan)
+     · How long should a file be kept after its last download? (30 days / One year)
+
+❯ ASKBIG 20 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which storage back end should the service use for the uploaded files, given that most of them
+     are larger than a few hundred megabytes? (Local disk (Recommended) / Object storage /
+     Database)
+     · Which checks should run before a file is accepted? (Size / Type / Virus scan)
+     · How long should a file be kept after its last download? (30 days / One year)
+
+❯ ASKBIG 21 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Storage ✔   Checks ✔   Retention   Submit
+
+  Which checks should run before a file is accepted?
+    1. [ ] Size
+           Refuse files above the limit before reading them.
+    2. [ ] Type
+           Compare the first bytes with the declared type.
+    3. [ ] Virus scan
+           Send the file to a scanner and wait for its answer.
+  ❯ 4. [✔] use the cache
+       Next
+
+  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel
+
+# cursor 0 29 Claude Code 2.1.353, 100x30, big-second: after Enter, 2026-12-20
+     Database)
+     · Which checks should run before a file is accepted? (Size / Type / Virus scan)
+     · How long should a file be kept after its last download? (30 days / One year)
+
+❯ ASKBIG 20 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which storage back end should the service use for the uploaded files, given that most of them
+     are larger than a few hundred megabytes? (Local disk (Recommended) / Object storage /
+     Database)
+     · Which checks should run before a file is accepted? (Size / Type / Virus scan)
+     · How long should a file be kept after its last download? (30 days / One year)
+
+❯ ASKBIG 21 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Storage ✔   Checks ✔   Retention   Submit
+
+  Which checks should run before a file is accepted?
+    1. [ ] Size
+           Refuse files above the limit before reading them.
+    2. [ ] Type
+           Compare the first bytes with the declared type.
+    3. [ ] Virus scan
+           Send the file to a scanner and wait for its answer.
+    4. [✔] use the cache
+  ❯    Next
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel
+

@@ -1,0 +1,93 @@
+# cursor 11 26 Claude Code 2.1.353, 100x30, mixa-first: the row reached, 2026-12-20
+
+❯ ASKMANY 14 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 15 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 16 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMIXA 17 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder   Drive   Submit
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+  ❯ 3. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel
+# cursor 24 26 Claude Code 2.1.353, 100x30, mixa-first: the text typed, 2026-12-20
+
+❯ ASKMANY 14 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 15 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 16 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMIXA 17 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder ✔   Drive   Submit
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+  ❯ 3. [✔] use the cache
+       Next
+
+  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel
+# cursor 0 29 Claude Code 2.1.353, 100x30, mixa-first: after Enter, 2026-12-20
+
+❯ ASKMANY 14 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 15 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 16 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMIXA 17 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder ✔   Drive   Submit
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+    3. [✔] use the cache
+  ❯    Next
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

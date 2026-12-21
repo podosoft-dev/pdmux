@@ -84,6 +84,9 @@ func (t tmuxDispatch) activePane(ctx context.Context) (activity.Pane, error) {
 		format += " #{session_created}"
 	}
 	result := sys.Run(ctx, t.tmux, []string{"display-message", "-p", "-t", t.id, format}, sys.Options{TimeoutMs: 4000})
+	if err := unanswered(ctx, result); err != nil {
+		return activity.Pane{}, err
+	}
 	id, created, _ := strings.Cut(strings.TrimSpace(result.Stdout), " ")
 	if result.Code != 0 || id == "" {
 		return activity.Pane{}, refuse("SESSION_NOT_FOUND", "There is no tmux session %s", t.id)
@@ -92,8 +95,11 @@ func (t tmuxDispatch) activePane(ctx context.Context) (activity.Pane, error) {
 	if err := t.made.check("tmux", t.id, at); err != nil {
 		return activity.Pane{}, err
 	}
-	panes, ok := activity.ListPanes(ctx, t.tmux)
-	if !ok {
+	panes, result := activity.AskPanes(ctx, t.tmux)
+	if err := unanswered(ctx, result); err != nil {
+		return activity.Pane{}, err
+	}
+	if result.Code != 0 {
 		return activity.Pane{}, refuse("SESSION_NOT_FOUND", "tmux did not list its panes")
 	}
 	for _, pane := range panes {
@@ -140,6 +146,10 @@ func (t tmuxDispatch) read(ctx context.Context, ordered bool) (dispatchLook, err
 		aiBefore = t.observer.Begin().FrontAI(target)
 	}
 	screen, read := activity.CapturePane(ctx, t.tmux, pane)
+	if !read && ctx.Err() != nil {
+		// Not a look: without its screen a question that is still open may read as answered.
+		return dispatchLook{}, timeout("tmux")
+	}
 	pass := t.observer.Begin()
 	target.Screen = func() (activity.Screen, bool) { return screen, read }
 	judged := pass.Observe(target)

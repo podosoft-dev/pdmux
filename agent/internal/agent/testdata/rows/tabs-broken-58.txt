@@ -1,0 +1,48 @@
+# cursor 7 11 Claude Code 2.1.353, 58x15, broken-tabs: the row reached, 2026-12-20
+
+❯ ASKTABS 0 please
+
+──────────────────────────────────────────────────────────
+  Ask  Folder   Drive   Submit
+
+  Which folder?
+    1. one
+       the first
+    2. two
+       the second
+  ❯ 3. Type something else
+
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 14 11 Claude Code 2.1.353, 58x15, broken-tabs: the text typed, 2026-12-20
+
+❯ ASKTABS 0 please
+
+──────────────────────────────────────────────────────────
+  Ask  Folder   Drive   Submit
+
+  Which folder?
+    1. one
+       the first
+    2. two
+       the second
+  ❯ 3. D:\dir\
+
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 7 11 Claude Code 2.1.353, 58x15, broken-tabs: after Enter, 2026-12-20
+
+
+──────────────────────────────────────────────────────────
+  Ask  Folder   Drive   Submit
+
+  Which folder?
+    1. one
+       the first
+    2. two
+       the second
+  ❯ 3. D:\dir
+
+
+  enter to submit · ctrl+g to edit in Vim · esc to
+  cancel

@@ -1,0 +1,48 @@
+# cursor 11 10 Claude Code 2.1.353, 58x15, broken-many: the row reached, 2026-12-20
+
+
+──────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+  ❯ 3. [ ] Type something else
+       Submit
+
+  enter to confirm · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 18 10 Claude Code 2.1.353, 58x15, broken-many: the text typed, 2026-12-20
+
+
+──────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+  ❯ 3. [✔] D:\dir\
+       Submit
+
+  enter to confirm · ctrl+g to edit in Vim · esc to
+  cancel
+# cursor 0 14 Claude Code 2.1.353, 58x15, broken-many: after Enter, 2026-12-20
+
+
+──────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+    3. [✔] D:\dir
+
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

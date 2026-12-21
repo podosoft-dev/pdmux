@@ -285,9 +285,13 @@ func (c *Client) shutdownAll(ctx context.Context) (Reply, error) {
 	return reply, busy
 }
 
+// ErrOwnerUnknown is the SESSION_NOT_FOUND of a session that no engine that answered has,
+// while another engine, which may run it, did not answer.
+var ErrOwnerUnknown = errors.New("SESSION_NOT_FOUND")
+
 // owner is the directory of the engine running session id.
 func (c *Client) owner(ctx context.Context, id string) (string, error) {
-	lists, err := c.lists(ctx)
+	lists, partial, err := c.listsWith(ctx, false)
 	if err != nil {
 		return "", err
 	}
@@ -300,6 +304,9 @@ func (c *Client) owner(ctx context.Context, id string) (string, error) {
 				return list.dir, nil
 			}
 		}
+	}
+	if partial {
+		return "", ErrOwnerUnknown
 	}
 	return "", fmt.Errorf("SESSION_NOT_FOUND")
 }

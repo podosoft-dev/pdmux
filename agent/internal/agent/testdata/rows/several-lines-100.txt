@@ -1,0 +1,93 @@
+# cursor 11 26 Claude Code 2.1.353, 100x30, many-lines: the row reached, 2026-12-20
+
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKMANY 10 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 11 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 12 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+  ❯ 3. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel
+# cursor 16 26 Claude Code 2.1.353, 100x30, many-lines: the text typed, 2026-12-20
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKMANY 10 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 11 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 12 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+  ❯ 3. [✔] first
+
+           third
+       Submit
+
+  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel
+# cursor 0 29 Claude Code 2.1.353, 100x30, many-lines: after Enter, 2026-12-20
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKMANY 10 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 11 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+
+❯ ASKMANY 12 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Folder
+
+  Which folder?
+    1. [ ] one
+           the first
+    2. [ ] two
+           the second
+    3. [✔] first
+
+           third
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

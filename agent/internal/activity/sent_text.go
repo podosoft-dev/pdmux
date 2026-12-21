@@ -207,17 +207,45 @@ func EndShown(screen Screen, text string) bool {
 	if last < 0 || last >= len(screen.Lines) || last+1 < len(screen.Lines) && !border(screen.Lines[last+1]) {
 		return false
 	}
-	rest := strings.TrimRight(wideByStyle.ReplaceAllString(asDrawn(text), "\uFE0F"), " \n")
 	for y := last; y >= 0; y-- {
-		line := strings.TrimRight(screen.Lines[y], " ")
-		if moreAbove.MatchString(line) {
-			return y < last && rest != ""
+		if moreAbove.MatchString(strings.TrimRight(screen.Lines[y], " ")) {
+			rest, ok := beforeRows(screen.Lines[y+1:last+1], text)
+			return ok && y < last && rest != ""
 		}
-		row := wideByStyle.ReplaceAllString(strings.TrimLeft(line, " "), "\uFE0F")
-		if !strings.HasSuffix(rest, row) {
-			return false
-		}
-		rest = strings.TrimRight(rest[:len(rest)-len(row)], " \n")
 	}
 	return false
 }
+
+// beforeRows is what is left of text before the part that rows show, which has to be its
+// end. Rows are joined as BoxHolds joins them; ok is false when a character is another one.
+func beforeRows(rows []string, text string) (rest string, ok bool) {
+	rest = strings.TrimRight(wideByStyle.ReplaceAllString(asDrawn(text), "\uFE0F"), " \n")
+	for i := len(rows) - 1; i >= 0; i-- {
+		row := wideByStyle.ReplaceAllString(strings.Trim(rows[i], " "), "\uFE0F")
+		if !strings.HasSuffix(rest, row) {
+			return "", false
+		}
+		rest = strings.TrimRight(rest[:len(rest)-len(row)], " \n")
+	}
+	return rest, true
+}
+
+// RowsShow says whether rows of a dialog show exactly text, as the CLI wrapped it, or else
+// its end and nothing more, which is what a window too small for it shows. Blank rows alone
+// show nothing.
+//
+// Any run of spaces and tabs counts as one space: a tab is not the box's four spaces in a
+// question's row (five behind three characters, Claude Code 2.1.353, 2026-12-20).
+func RowsShow(rows []string, text string) (whole, end bool) {
+	shown := make([]string, len(rows))
+	for i, row := range rows {
+		shown[i] = blanks.ReplaceAllString(row, " ")
+	}
+	rest, ok := beforeRows(shown, blanks.ReplaceAllString(text, " "))
+	if !ok || strings.TrimSpace(strings.Join(shown, "")) == "" {
+		return false, false
+	}
+	return rest == "", rest != ""
+}
+
+var blanks = regexp.MustCompile(`[ \t]+`)

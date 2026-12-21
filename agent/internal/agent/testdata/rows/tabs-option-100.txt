@@ -1,0 +1,93 @@
+# cursor 2 23 Claude Code 2.1.353, 100x30, tabs-option: the row reached, 2026-12-20
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 5 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 6 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 7 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder   Drive   Submit
+
+  Which folder?
+  ❯ 1. one
+       the first
+    2. two
+       the second
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+# cursor 20 27 Claude Code 2.1.353, 100x30, tabs-option: the text typed, 2026-12-20
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 5 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 6 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 7 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder   Drive   Submit
+
+  Which folder?
+    1. one
+       the first
+    2. two
+       the second
+  ❯ 3. use the cache
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel
+# cursor 2 23 Claude Code 2.1.353, 100x30, tabs-option: after Enter, 2026-12-20
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 5 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 6 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which folder? (one / two)
+     · Which drive? (red / blue)
+
+❯ ASKTABS 7 please
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Folder ✔   Drive   Submit
+
+  Which drive?
+  ❯ 1. red
+       the first
+    2. blue
+       the second
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
