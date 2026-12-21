@@ -103,15 +103,26 @@
 		const element = sidebar;
 		if (!element) return;
 		const measure = (): void => {
+			// A hidden column has no box to measure. Keep its last visible gutter.
+			if (!element.offsetWidth) return;
 			const style = getComputedStyle(element);
 			const borders = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
 			gutter = Math.max(0, element.offsetWidth - element.clientWidth - borders);
 		};
 		measure();
 		if (typeof ResizeObserver === 'undefined') return;
-		const observer = new ResizeObserver(measure);
+		// The gutter changes this column's padding and thus the observed content box.
+		// Apply it outside the current delivery, including the first time a hidden column opens.
+		let frame = 0;
+		const observer = new ResizeObserver(() => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(measure);
+		});
 		observer.observe(element);
-		return () => observer.disconnect();
+		return () => {
+			cancelAnimationFrame(frame);
+			observer.disconnect();
+		};
 	});
 
 	/*

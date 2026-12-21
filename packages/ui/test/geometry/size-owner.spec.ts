@@ -27,6 +27,25 @@ test.describe('size owner', () => {
 		if (!query.includes('tags=0')) await page.locator('[data-pdmux-pane="p1"] [data-pdmux-tags-ready]').waitFor({ state: 'attached' });
 	}
 
+	async function watchResizeErrors(page: Page): Promise<void> {
+		await page.addInitScript(() => {
+			window.addEventListener('error', (event) => {
+				if (event.message.startsWith('ResizeObserver loop')) {
+					document.documentElement.dataset.resizeError = event.message;
+				}
+			});
+		});
+	}
+
+	async function expectResizeDelivered(page: Page, where: string): Promise<void> {
+		// Let the surface's first observation and the following layout both finish.
+		const error = await page.evaluate(async () => {
+			await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			return document.documentElement.dataset.resizeError;
+		});
+		expect.soft(error, where).toBeUndefined();
+	}
+
 	test('[TC-PDUI-289] the control shows only while another screen sets a different size, and pressing it takes the size', async ({ page }) => {
 		for (const size of ['unknown', 'owner', 'same'] as const) {
 			await openHead(page, `w=700&tags=6&name=64&size=${size}`, 700);
@@ -149,6 +168,39 @@ test.describe('size owner', () => {
 	for (const pointer of ['mouse', 'touch'] as const) {
 		test.describe(pointer, () => {
 			test.use({ hasTouch: pointer === 'touch' });
+			test(`[TC-PDUI-344] the initial fit delivers every resize notification (${pointer})`, async ({ page }) => {
+				await watchResizeErrors(page);
+				for (const width of [320, 390, 700]) {
+					await openHead(page, `w=${width}&tags=6&name=64&size=other&theme=light`, width);
+					await page.locator('[data-pdmux-pane="p1"] [data-pdmux-size-take]').waitFor({ state: 'attached' });
+					await expectResizeDelivered(page, `${width}px`);
+				}
+			});
+
+			test(`[TC-PDUI-348] changing the height reports new rows without dropping a heading resize (${pointer})`, async ({ page }) => {
+				await watchResizeErrors(page);
+				for (const width of [320, 390, 700]) {
+					await openHead(page, `w=${width}&tags=6&name=64&size=other&theme=light`, width);
+					const control = page.locator('[data-pdmux-pane="p1"] [data-pdmux-size-take]');
+					await expect(control).toHaveAttribute('aria-label', /180×48/);
+					await expectResizeDelivered(page, `${width}px at rest`);
+					const grid = page.locator('[data-harness="panehead"]');
+					const rows: number[] = [];
+					// Two rows of panes: a 32px grid change gives each surface 16px.
+					for (const height of [392, 360, 392, 360]) {
+						const before = (await sent(page)).length;
+						await grid.evaluate((el, value) => { el.style.height = `${value}px`; }, height);
+						await expectResizeDelivered(page, `${width}px at height ${height}`);
+						const next = (await sent(page)).slice(before).find((frame) => frame.slotId === 'p1' && frame.type === 'resize')?.rows ?? 0;
+						expect(next, 'the resize reached the adapter').toBeGreaterThan(0);
+						rows.push(next);
+					}
+					expect(rows[0]).toBeGreaterThan(rows[1]!);
+					expect(rows.slice(2)).toEqual(rows.slice(0, 2));
+					await expect(control).toHaveAttribute('aria-label', /180×48/);
+				}
+			});
+
 			test(`[TC-PDUI-290] the head keeps one line with the control, a 64-character name and six tags (${pointer})`, async ({ page }, testInfo) => {
 				test.setTimeout(120_000);
 				const numbers: string[] = [];
@@ -255,6 +307,17 @@ test.describe('size owner', () => {
 		const setKeyboard = (page: Page, open: boolean, height: number, width?: number) =>
 			page.evaluate(([o, h, w]) => (globalThis as unknown as Harness).keyboard.set(o as boolean, h as number, w as number | undefined), [open, height, width] as const);
 		const frames = (page: Page): Promise<Sent> => page.evaluate(() => (globalThis as unknown as Harness).keyboard.sent.slice());
+
+		test('[TC-PDUI-345] a detached pane delivers header measurements through a keyboard rotation', async ({ page }) => {
+			await watchResizeErrors(page);
+			await page.setViewportSize({ width: 390, height: 844 });
+			await page.goto('/keyboard.html?h=640&detached');
+			await page.locator('[data-harness="keyboard"] .xterm-rows').waitFor();
+			await expect.poll(async () => (await grid(page)).cursor !== null).toBe(true);
+			await expectResizeDelivered(page, 'portrait');
+			await setKeyboard(page, true, 300, 700);
+			await expectResizeDelivered(page, 'landscape');
+		});
 
 		// A phone's shell pane (with its key row), and the app's detached `/terminal` window (one cell of a
 		// grid, no key row), which feeds the same sensor to the grid.

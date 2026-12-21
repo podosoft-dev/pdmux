@@ -383,8 +383,6 @@
 	);
 	$effect(() => {
 		const heading = headingBox;
-		// What the head's content depends on: a change to any of these is a new measurement.
-		void [headChips, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta, sizeControl !== null, fitLabel];
 		if (!heading) return;
 		const read = (): void => {
 			const measure = heading.querySelector<HTMLElement>('[data-pdmux-measure]');
@@ -473,7 +471,13 @@
 			const same = headFit && headFit.spared === next.spared && headFit.form === next.form && headFit.control === next.control && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && headFit.tight === next.tight && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
 			if (!same) headFit = next;
 		};
-		read();
+		// A surface resize can change the size offer in the same delivery. Refit the
+		// content without disconnecting and observing the same heading again.
+		$effect(() => {
+			void [headChips, run, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta, sizeControl !== null, fitLabel];
+			// The measurement reads its own results (headFit and sparedMarks).
+			untrack(read);
+		});
 		// A test renderer without layout has no observer; it has no widths to react to either.
 		if (typeof ResizeObserver === 'undefined') return;
 		const observer = new ResizeObserver(read);
@@ -766,7 +770,9 @@
 			// the session only when this pane owns it.
 			const refit = (): void => {
 				const next = fitNow(created);
-				ownSize = next;
+				// The first observation can repeat the opening size. Publishing a new object then
+				// refits the heading inside the same ResizeObserver delivery.
+				if (ownSize?.cols !== next.cols || ownSize.rows !== next.rows) ownSize = next;
 				opened.resize(next.cols, next.rows);
 			};
 			// A new font changes how many rows any box holds: the rows kept for the keyboard are void.

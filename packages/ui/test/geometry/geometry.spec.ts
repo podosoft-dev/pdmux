@@ -12,7 +12,7 @@
  * (which sets PDMUX_BROWSER_TEST=1); without the flag these skip and no server runs.
  */
 import { readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
 	FS_CHECK_W,
 	FS_COLUMN_DEFAULTS,
@@ -21,6 +21,16 @@ import {
 	fsColumnRoom,
 	visibleFsColumns,
 } from '@pdmux/core';
+
+async function watchResizeErrors(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		window.addEventListener('error', (event) => {
+			if (event.message.startsWith('ResizeObserver loop')) {
+				document.documentElement.dataset.resizeError = event.message;
+			}
+		});
+	});
+}
 
 const enabled = Boolean(process.env.PDMUX_BROWSER_TEST);
 
@@ -249,7 +259,22 @@ test.describe('pdmux ui geometry', () => {
 	 * against 16px on the left. So the padding is deliberately lopsided now, and the thing
 	 * worth locking is not the declaration but the RESULT.
 	 */
-	test('[TC-PDUI-195] the sidebar leaves the same gap on both sides of its cards', async ({ page }) => {
+	test('[TC-PDUI-195][TC-PDUI-347] the sidebar keeps even gaps and delivers resize notifications after being hidden', async ({ page }) => {
+		const sidebar = page.locator('[data-pdmux-sidebar]');
+		await watchResizeErrors(page);
+		for (const width of [480, 1280, 320, 1280]) {
+			await page.setViewportSize({ width, height: 900 });
+			if (width === 320) {
+				// A first load with no sidebar has no previous gutter to reuse.
+				await page.reload();
+				await sidebar.waitFor({ state: 'attached' });
+				await watchResizeErrors(page);
+			}
+			await expect(sidebar).toBeVisible({ visible: width === 1280 });
+			// Include the resize delivery and the frame that follows it.
+			await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+			expect.soft(await page.evaluate(() => document.documentElement.dataset.resizeError), `${width}px viewport`).toBeUndefined();
+		}
 		const gaps = await page.evaluate(() => {
 			const side = document.querySelector('[data-pdmux-sidebar]') as HTMLElement;
 			const card = side.querySelector('[data-pdmux-host]') as HTMLElement;
@@ -337,7 +362,7 @@ test.describe('pdmux ui geometry', () => {
 		expect(wide).toBeGreaterThan(1);
 	});
 
-	test('[TC-PDUI-174] the lane overlay covers every row, at any row height', async ({ page }) => {
+	test('[TC-PDUI-174][TC-PDUI-346] the lane overlay tracks row heights without dropping resize notifications', async ({ page }) => {
 		/**
 		 * REPORTED ON A PHONE: scrolling the commit list down showed no lanes and no dots
 		 * at all past a point. The SVG is an absolute overlay sized from `GEOM.row` (24),
@@ -349,7 +374,8 @@ test.describe('pdmux ui geometry', () => {
 		 * the media query sets, and this runs on Desktop Chrome. 24 is the desktop value,
 		 * 40 the coarse-pointer one.
 		 */
-		for (const rowHeight of [24, 40]) {
+		await watchResizeErrors(page);
+		for (const rowHeight of [24, 40, 24]) {
 			await page.evaluate((height) => {
 				// EVERY `.pdmux` root, not just the shell: `--pdmux-row` is declared on the
 				// `.pdmux` class itself, and `.pdmux-graph` carries that class too — so the
@@ -416,6 +442,7 @@ test.describe('pdmux ui geometry', () => {
 			expect(probe.dotCount).toBe(probe.rowCount);
 			expect(probe.dotOnLastRow).toBe(true);
 			expect(probe.dotOnFirstRow).toBe(true);
+			expect.soft(await page.evaluate(() => document.documentElement.dataset.resizeError), `${rowHeight}px rows`).toBeUndefined();
 		}
 	});
 

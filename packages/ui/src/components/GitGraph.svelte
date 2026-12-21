@@ -146,8 +146,6 @@
 	$effect(() => {
 		const list = listEl;
 		const lanes = lanesEl;
-		// Rows (and so chips) change with the data; read it so a refresh measures the new ones.
-		void graph.rows;
 		if (!list) return;
 		const read = (): void => {
 			if (lanes) {
@@ -201,7 +199,12 @@
 			const same = keys.length === Object.keys(current).length && keys.every((key) => current[key] === fits[key]);
 			if (!same) shownChips = fits;
 		};
-		read();
+		// A row height change also rebuilds the graph. Remeasure its chips without
+		// replacing the list observer during the rows' resize notification.
+		$effect(() => {
+			void graph.rows;
+			read();
+		});
 		if (typeof ResizeObserver === 'undefined') return;
 		// Folding chips changes layout, so the read runs a frame later: inside the observer's own callback
 		// it would end the frame with "ResizeObserver loop completed with undelivered notifications".
