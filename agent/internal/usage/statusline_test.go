@@ -3,9 +3,11 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -226,6 +228,87 @@ func TestStatuslineSnapshot(t *testing.T) {
 		provider.Windows(context.Background())
 		if want := filepath.Join("/srv/claude-work", ClaudeSnapshotName); asked != want {
 			t.Fatalf("read %q first, want %q", asked, want)
+		}
+	})
+}
+
+func TestStatuslineTime(t *testing.T) {
+	const week = 7 * 24 * 3_600
+	five, seven := testNow+9_000, testNow+400_000
+	// drawn is what Claude Code 2.1.353 hands over (recorded 2026-12-20), cut to what is read.
+	drawn := func(session string, count int, used, weekly int) []byte {
+		return []byte(fmt.Sprintf(`{"session_id":%q,"version":"2.1.353","cost":{"total_cost_usd":0.0002,"total_duration_ms":29326,"total_api_duration_ms":%d},"rate_limits":{"five_hour":{"used_percentage":%d,"resets_at":%d},"seven_day":{"used_percentage":%d,"resets_at":%d}}}`, session, count, used, five, weekly, seven))
+	}
+	type draw struct {
+		after   int64 // seconds since the first one
+		payload []byte
+		at      int64 // the time the file then says, in the same seconds
+	}
+	noCount := []byte(strings.Replace(string(drawn("a", 1, 63, 40)), `"total_api_duration_ms"`, `"other"`, 1))
+	oddCount := []byte(strings.Replace(string(drawn("a", 1, 63, 40)), `"total_api_duration_ms":1`, `"total_api_duration_ms":"1"`, 1))
+	for _, c := range []struct {
+		name  string
+		draws []draw
+	}{
+		{"drawn again while idle", []draw{{0, drawn("a", 308, 63, 40), 0}, {3, drawn("a", 308, 63, 40), 0}, {60, drawn("a", 308, 63, 40), 0}}},
+		{"an answer that used next to nothing", []draw{{0, drawn("a", 308, 63, 40), 0}, {60, drawn("a", 614, 63, 40), 60}, {90, drawn("a", 614, 63, 40), 60}}},
+		{"another number", []draw{{0, drawn("a", 308, 63, 40), 0}, {60, drawn("a", 308, 64, 40), 60}, {90, drawn("a", 308, 64, 40), 60}}},
+		{"a lower one of an idle session", []draw{{0, drawn("a", 308, 82, 40), 0}, {60, drawn("b", 500, 63, 40), 0}}},
+		{"two sessions in turn", []draw{{0, drawn("a", 308, 63, 40), 0}, {5, drawn("b", 500, 63, 40), 5}, {10, drawn("a", 308, 63, 40), 5}, {15, drawn("b", 500, 63, 40), 5}, {20, drawn("a", 614, 63, 40), 20}}},
+		{"/clear, which carries the limits over", []draw{{0, drawn("a", 919, 64, 40), 0}, {5, drawn("b", 0, 64, 40), 0}, {10, drawn("b", 311, 64, 40), 10}}},
+		{"two terminals on one session", []draw{{0, drawn("a", 621, 64, 40), 0}, {5, drawn("a", 500, 64, 40), 0}, {10, drawn("a", 621, 64, 40), 0}}},
+		{"a window that is over", []draw{{0, drawn("a", 308, 63, 40), 0}, {9_500, drawn("a", 308, 63, 40), 0}, {9_600, drawn("a", 614, 63, 41), 9_600}}},
+		{"no counter, as before it was read", []draw{{0, noCount, 0}, {3, noCount, 3}, {6, oddCount, 6}}},
+	} {
+		t.Run("[TC-PDAGENT-548] the time is the one of the last answer: "+c.name, func(t *testing.T) {
+			var file []byte
+			for i, d := range c.draws {
+				if data, ok := SnapshotFromStatusline(d.payload, file, testNow+d.after); ok {
+					file = data
+				}
+				if at := int64(decodeSnapshot(t, file)["ts"].(float64)) - testNow; at != d.at {
+					t.Errorf("draw %d: the file says %d, want %d", i, at, d.at)
+				}
+			}
+		})
+	}
+
+	t.Run("[TC-PDAGENT-548] the file of an older agent is taken once, and an account stays", func(t *testing.T) {
+		file := []byte(fmt.Sprintf(`{"ts":%d,"account":"me","five_hour":{"used_pct":63,"remaining_pct":37,"resets_at":%d},"seven_day":{"used_pct":40,"remaining_pct":60,"resets_at":%d}}`, testNow-60, five, seven))
+		data, ok := SnapshotFromStatusline(drawn("a", 308, 63, 40), file, testNow)
+		if !ok || decodeSnapshot(t, data)["account"] != "me" {
+			t.Fatalf("wrote %v %s", ok, data)
+		}
+		if again, ok := SnapshotFromStatusline(drawn("a", 308, 63, 40), data, testNow+3); ok {
+			t.Errorf("wrote %s", again)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-548] the file remembers few sessions, and none for ever", func(t *testing.T) {
+		var file []byte
+		write := func(session string, count int, at int64) map[string]any {
+			t.Helper()
+			data, ok := SnapshotFromStatusline(drawn(session, count, 63, 40), file, at)
+			if !ok {
+				t.Fatalf("%s wrote nothing", session)
+			}
+			file = data
+			sessions, _ := decodeSnapshot(t, file)["sessions"].(map[string]any)
+			return sessions
+		}
+		var sessions map[string]any
+		for i := 0; i < 3*sessionsMax; i++ {
+			sessions = write(fmt.Sprintf("66956fee-7ca9-4f53-bb1c-%012d", i), 308, testNow+int64(i))
+		}
+		last := fmt.Sprintf("66956fee-7ca9-4f53-bb1c-%012d", 3*sessionsMax-1)
+		if len(sessions) != sessionsMax || sessions[last] == nil || len(file) > 8<<10 {
+			t.Errorf("%d sessions in %d bytes, the last of them %v", len(sessions), len(file), sessions[last])
+		}
+		if sessions = write("another", 1, testNow+week+200); len(sessions) != 1 {
+			t.Errorf("%d sessions a week later", len(sessions))
+		}
+		if sessions = write(strings.Repeat("x", sessionNameMax+1), 1, testNow+week+201); len(sessions) != 1 {
+			t.Errorf("a name of any length is kept: %d", len(sessions))
 		}
 	})
 }

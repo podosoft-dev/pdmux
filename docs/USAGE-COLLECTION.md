@@ -97,7 +97,19 @@ from Claude Code 2.1.341, whose account had `seven_day` and no `five_hour`.
    used a minute after another session had written 28% of the same weekly window. Usage within a
    window only grows, so the wrapper never steps back. A lower number for the same reset, or a number
    for an earlier reset while the stored window is still open, keeps the stored number. A payload
-   that improves on nothing writes nothing, so `ts` stays the time the newest number arrived.
+   that improves on nothing writes nothing.
+
+   **`ts` is the time of the last answer, not of the last drawing.** The same number again can be
+   a new measure, of somebody who used next to nothing, or the old one drawn again. What tells is
+   `cost.total_api_duration_ms` beside `session_id`. Measured with Claude Code 2.1.353 on
+   2026-12-20: it grows with every answer of the API, and stays when an idle session is drawn again
+   and when a call failed. A resumed session goes on from its count and has no `rate_limits` before
+   its first answer; `/clear` starts a session at 0 that carries the limits over. So the same
+   numbers take a new `ts` only when the count of their session grew since that session last wrote,
+   and a number that moved always takes one. One number from before says that the others beside it
+   are from before as well. The file keeps the counts for that in `sessions`:
+   32 sessions at most, each for seven days. A session it does not know (a file of an older agent, or
+   one that was pushed out) is taken as new once, and a payload without the count every time.
 2. It runs the person's own status line command with the same bytes on stdin, through
    `/bin/sh -c`, which is how Claude Code runs it (checked on 2.1.341, Linux). That command's
    stdout, stderr and exit code come back unchanged.
