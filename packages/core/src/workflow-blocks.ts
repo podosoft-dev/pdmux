@@ -29,6 +29,7 @@ type Call = { node: WorkflowNode; block: WorkflowBlock; inputs: Record<string, s
 type Options = { placed?: readonly WorkflowNode[]; placedBlocks?: readonly WorkflowBlock[]; stored?: boolean };
 type Parser = (value: unknown, options: Options & { expanded: true }) => WorkflowParseResult;
 type CheckNode = (node: WorkflowNode, path: string) => WorkflowIssue | undefined;
+type CheckBlock = (block: WorkflowBlock) => WorkflowIssue | undefined;
 const id = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 const shortId = (key: string) => id.test(key) && key.length <= 31 && !key.includes('__');
 const name = (key: unknown): key is string => typeof key === 'string' && id.test(key) && key.length <= 32;
@@ -123,7 +124,8 @@ function readBlock(raw: unknown, index: number, options: Options): WorkflowBlock
 	if (raw.outputs !== undefined) {
 		check(record(raw.outputs) && Object.keys(raw.outputs).length <= 32, at, 'Expected named outputs');
 		for (const [key, path] of Object.entries(raw.outputs)) {
-			check(name(key) && typeof path === 'string' && /^nodes\.[\w-]+\.output(?:\.[\w-]+)+$/.test(path) && byId.has(path.split('.')[1] ?? ''), at, 'An output names a local step output');
+			check(name(key) && typeof path === 'string' && path.length <= 1024 && /^nodes\.[\w-]+\.output(?:\.[\w-]+)+$/.test(path)
+				&& byId.has(path.split('.')[1] ?? '') && templatePaths('{{ ' + path + ' }}').ok, at, 'An output names a local step output');
 		}
 	}
 	place(graph, raw, false, options.placedBlocks?.find((b) => b.id === raw.id)?.nodes);
@@ -190,7 +192,12 @@ function rewriter(outer: Map<string, WorkflowNode>, calls: Map<string, Call>) {
 		const outputs = call.block.outputs;
 		check(root === 'nodes' && kind === 'output' && outputs && Object.hasOwn(outputs, field), key, 'The block has no such public output', 'BLOCK_OUTPUT');
 		const value = outputs[field]!;
-		return '{{ nodes.' + scoped(call, value.slice(6)) + (rest.length ? '.' + rest.join('.') : '') + ' }}';
+		return charge('{{ nodes.' + scoped(call, value.slice(6)) + (rest.length ? '.' + rest.join('.') : '') + ' }}');
+	}
+
+	// A binding may be unused today and become active when its block is edited.
+	for (const call of calls.values()) {
+		for (const text of Object.values(call.inputs)) mapTokens(charge(text), outside);
 	}
 
 	function config(node: WorkflowNode, call?: Call): RecordValue {
@@ -253,7 +260,7 @@ function exitsOf(block: WorkflowBlock, branch: string): { from: string; when: st
 		.map((n) => ({ from: n.id, when: 'failure' }));
 }
 
-function expand(raw: RecordValue, options: Options, parse: Parser, checkNode: CheckNode): WorkflowParseResult {
+function expand(raw: RecordValue, options: Options, parse: Parser, checkNode: CheckNode, checkBlock: CheckBlock): WorkflowParseResult {
 	check(Array.isArray(raw.blocks) && raw.blocks.length <= WORKFLOW_LIMITS.nodes, 'blocks', 'Expected a list of local blocks');
 	const graph = readGraph(raw, '', false);
 	const blocks = new Map<string, WorkflowBlock>();
@@ -305,6 +312,8 @@ function expand(raw: RecordValue, options: Options, parse: Parser, checkNode: Ch
 			const issue = checkNode({ ...node, config: rewrite(node, dummy) }, 'blocks.' + block.id);
 			if (issue) throw new BlockError(issue);
 		}
+		const problem = checkBlock(block);
+		if (problem) throw new BlockError(problem);
 	}
 	place(graph, raw, raw.layout === 'auto', options.placed);
 	const nodes: WorkflowNode[] = [];
@@ -358,9 +367,9 @@ function expand(raw: RecordValue, options: Options, parse: Parser, checkNode: Ch
 	return { ...parsed, source };
 }
 
-export function compileBlocks(value: RecordValue, options: Options, parse: Parser, checkNode: CheckNode): WorkflowParseResult {
+export function compileBlocks(value: RecordValue, options: Options, parse: Parser, checkNode: CheckNode, checkBlock: CheckBlock): WorkflowParseResult {
 	try {
-		return expand(value, options, parse, checkNode);
+		return expand(value, options, parse, checkNode, checkBlock);
 	} catch (error) {
 		if (error instanceof BlockError) return { ok: false, issues: [error.issue] };
 		throw error;

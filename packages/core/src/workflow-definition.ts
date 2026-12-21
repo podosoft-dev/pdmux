@@ -2838,6 +2838,16 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean; place
 			parseNode(node, 0, issues, new Set());
 			const issue = issues.list[0];
 			return issue && { ...issue, path: path + '.' + issue.path };
+		}, (block) => {
+			// Use the same cycle, branch, reachability and repeat checks even before
+			// the first call. The synthetic entry cannot collide with an authored id.
+			const trigger: WorkflowNode = { id: ':entry', type: 'trigger.manual', position: { x: 0, y: 0 }, config: {} };
+			checkGraph({
+				schema: WORKFLOW_SCHEMA, inputs: [], name: block.id, nodes: [trigger, ...block.nodes],
+				edges: [{ id: ':start', from: trigger.id, to: block.entry, when: 'success' }, ...block.edges],
+			}, issues);
+			const issue = issues.list[0];
+			return issue && { ...issue, path: 'blocks.' + block.id + '.' + issue.path };
 		});
 	}
 	const limits = options.expanded ? EXPANDED_WORKFLOW_LIMITS : WORKFLOW_LIMITS;

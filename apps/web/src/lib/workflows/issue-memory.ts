@@ -27,9 +27,16 @@ export function dealsWithIssues(definition: unknown): boolean {
   if (!read) return false;
   if (record(read.issues)) return true;
   const nodes = Array.isArray(read.nodes) ? (read.nodes as unknown[]) : [];
-  return nodes.some((node) => {
+  const touchesIssue = (node: unknown): boolean => {
     const type = record(node)?.type;
     return typeof type === "string" && (type.startsWith("issue.") || type.startsWith("subject."));
+  };
+  if (nodes.some(touchesIssue)) return true;
+  if (!Array.isArray(read.blocks)) return false;
+  const calls = new Set(nodes.filter((node) => record(node)?.type === "block.call").map((node) => record(record(node)?.config)?.block));
+  return read.blocks.some((block: unknown) => {
+    const body = record(block);
+    return body && calls.has(body.id) && Array.isArray(body.nodes) && body.nodes.some(touchesIssue);
   });
 }
 

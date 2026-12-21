@@ -6,7 +6,7 @@
  * `wouldSend` (the engine's `dry-run.ts`). Every field is checked for its shape before it is
  * read, as for any output: a step that does not have this shape is drawn as it always was.
  */
-import { humanSize, ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, type IssueSaveSkipReason, type WorkflowDefinition } from "@pdmux/core";
+import { humanSize, ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, parseWorkflow, type IssueSaveSkipReason, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { WorkflowRunView } from "./types";
@@ -49,11 +49,20 @@ export function temporaryWords(output: Record<string, unknown> | null, run: File
 }
 
 /** Whether a dry run of this workflow has issue files to save, and whether an AI is asked to decide after such a save. */
-export function issueFilesOf(definition: Pick<WorkflowDefinition, "nodes" | "edges">): { saves: boolean; judged: boolean } {
-  const saving = definition.nodes.filter((node) => node.type === "issue.get" && node.config.save !== undefined).map((node) => node.id);
+export function issueFilesOf(definition: Pick<WorkflowDefinition, "nodes" | "edges" | "blocks">): { saves: boolean; judged: boolean } {
+  if (definition.blocks?.length) {
+    const parsed = parseWorkflow(definition, { stored: true });
+    if (parsed.ok) return issueFilesOf(parsed.definition);
+  }
+  // A shared drawing can have its arguments withheld. Count what a call may do
+  // conservatively, without requiring access to its original settings.
+  const steps = (node: WorkflowDefinition["nodes"][number]) => node.type === "block.call"
+    ? definition.blocks?.find((block) => block.id === node.config.block)?.nodes ?? []
+    : [node];
+  const saving = definition.nodes.filter((node) => steps(node).some((step) => step.type === "issue.get" && step.config.save !== undefined)).map((node) => node.id);
   const after = new Set(saving);
   for (const id of after) for (const edge of definition.edges) if (edge.from === id) after.add(edge.to);
-  return { saves: saving.length > 0, judged: definition.nodes.some((node) => node.type === "agent.judge" && after.has(node.id)) };
+  return { saves: saving.length > 0, judged: definition.nodes.some((node) => after.has(node.id) && steps(node).some((step) => step.type === "agent.judge")) };
 }
 
 /** What the step would have sent, when a dry run held it back; null for any other step. */

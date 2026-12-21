@@ -74,6 +74,9 @@ describe('local workflow blocks', () => {
 			({ block }) => { block.edges.push(line('say', 'test', 'failure')); },
 			({ block }) => { block.nodes.push(node('clean', 'cleanup.start')); },
 			({ block }) => { block.entry = 'outside'; },
+			({ block }) => { block.outputs = { value: 'nodes.test.output.' + 'a'.repeat(65) }; },
+			({ definition, block }) => { definition.blocks!.push({ ...block, id: 'unused', edges: [...block.edges, line('say', 'test', 'failure')] }); },
+			({ definition, block }) => { definition.blocks!.push({ ...block, id: 'unused', nodes: [...block.nodes, node('extra', 'delay', { ms: 1000 })] }); },
 		] as ((f: ReturnType<typeof sample>) => void)[]) {
 			const f = sample();
 			mutate(f);
@@ -94,6 +97,10 @@ describe('local workflow blocks', () => {
 		expect(rejected(definition)).toContain('BLOCK_SCOPE');
 		block.nodes[1]!.config.title = '{{ run.id }}';
 		compile(definition);
+		block.inputs.push('unused');
+		definition.nodes[1]!.config.inputs = { why: 'x', unused: '{{ nodes.first__test.output.value }}' };
+		definition.nodes[2]!.config.inputs = { why: 'x', unused: 'y' };
+		expect(rejected(definition)).toContain('BLOCK_SCOPE');
 	});
 
 	it('[TC-PDAUTO-696] maps only declared exits and outputs and forwards unhandled failures', () => {
@@ -132,6 +139,12 @@ describe('local workflow blocks', () => {
 		expect(rejected(definition)).toEqual(expect.arrayContaining(['BYPASS_NOT_ALLOWED', 'SESSION_REF_REQUIRED']));
 		definition.nodes[1]!.group = 'missing';
 		rejected(definition);
+		const repeated = sample().definition;
+		repeated.nodes = [repeated.nodes[0]!, node('retry', 'repeat', { max: 3 }), { ...call('work', 'retrying'), group: 'retry' }, repeated.nodes[3]!];
+		repeated.edges = [line('start', 'retry'), line('work', 'retry', 'empty'), line('retry', 'finish', 'done')];
+		const expanded = compile(repeated).definition;
+		expect(expanded.nodes.filter((n) => n.group === 'retry').map((n) => n.id)).toEqual(['work__test', 'work__say']);
+		expect(expanded.edges).toContainEqual(expect.objectContaining({ from: 'work__test', when: 'false', to: 'retry' }));
 		const f = sample();
 		f.definition.nodes.push(node('clean', 'cleanup.start'), call('final', 'cleaning'));
 		f.definition.edges.push(line('clean', 'final'));

@@ -35,6 +35,9 @@ describe("[TC-PDWEB-561] the issues tab shows what a workflow remembers of each 
     expect(dealsWithIssues({ nodes: [], issues: { state: ["judged"] } })).toBe(true);
     expect(dealsWithIssues({ nodes: [{ type: "trigger.schedule" }, { type: "host.exec" }] })).toBe(false);
     expect(dealsWithIssues(null)).toBe(false);
+    const blocks = [{ id: "report", nodes: [{ type: "issue.get" }] }];
+    expect(dealsWithIssues({ nodes: [], blocks })).toBe(false);
+    expect(dealsWithIssues({ nodes: [{ type: "block.call", config: { block: "report" } }], blocks })).toBe(true);
   });
 
   it("has an address of its own, and so has each issue; another view drops the issue and keeps the rest", () => {

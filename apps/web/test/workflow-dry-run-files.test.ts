@@ -30,6 +30,14 @@ const OUTPUT = {
 };
 
 describe("[TC-PDWEB-427] [TC-PDWEB-428] what the run dialog offers for a workflow's issue files", () => {
+  it("[TC-PDAUTO-701] retains the issue file warning even when call arguments are withheld", () => {
+    const body = graph({ read: { save: { folder: "review" } }, judge: {} }, ["read>judge"]);
+    const call = { id: "review", type: "block.call", config: { block: "fetch" }, position: { x: 0, y: 0 } };
+    const blocks = [{ id: "fetch", inputs: ["key"], entry: "read", exits: [{ from: "judge", when: "yes", result: "done" }], ...body }];
+    expect(issueFilesOf({ nodes: [call], edges: [], blocks })).toEqual({ saves: true, judged: true });
+    expect(issueFilesOf({ nodes: [], edges: [], blocks })).toEqual({ saves: false, judged: false });
+  });
+
   it("[TC-PDWEB-427] only a workflow that saves an issue has files to keep", () => {
     expect(issueFilesOf(graph({ read: { save: {} }, tell: {} }, ["read>tell"]))).toEqual({ saves: true, judged: false });
     expect(issueFilesOf(graph({ plain: {}, judge: {} }, ["plain>judge"]))).toEqual({ saves: false, judged: false });
