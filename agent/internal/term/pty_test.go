@@ -185,6 +185,20 @@ func TestPty(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDTERM-286] a child that has ended says so to somebody who has read none of its output", func(t *testing.T) {
+		p := startShell(t, 80, 24)
+		defer record(p)
+		reader, ok := p.(interface{ Ended() bool })
+		if !ok {
+			t.Fatal("a terminal cannot say that its child has ended")
+		}
+		if reader.Ended() {
+			t.Fatal("a running shell says that it has ended")
+		}
+		_ = p.Write("echo last words; exit 0\r")
+		waitFor(t, ptyTimeout, "the shell's end", reader.Ended)
+	})
+
 	t.Run("[TC-PDTERM-023] passes argv straight to the child, with no shell to quote for", func(t *testing.T) {
 		// The TypeScript's fallback built a `sh -c` command line, which is why it
 		// needed shellQuote() and why the quoting had its own test. Nothing here

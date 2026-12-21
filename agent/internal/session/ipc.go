@@ -266,13 +266,24 @@ func serveConnection(connection net.Conn, metadata endpoint, engine *Engine, shu
 // restore.json. Reading /proc/<pid>/cwd is a readlink per session.
 const restoreRefreshInterval = 30 * time.Second
 
+// Close ends every shell and settles the restore record. Nothing writes that record afterwards.
+//
+// ⚠ IT DOES NOT WAIT FOR THE SHELLS, which may take killGrace to end. What each session's
+// entry becomes is known here already, so it is written here: left to the moment a shell
+// ends, it was written after Serve had returned, when the folder was no longer this engine's
+// (the next engine may read it by then, and a test's folder could not be removed).
 func (e *Engine) Close() {
 	e.mu.Lock()
-	e.closing = true
-	for _, s := range e.sessions {
+	defer e.mu.Unlock()
+	e.markClosing()
+	var gone []string
+	for id, s := range e.sessions {
+		if s.terminated {
+			gone = append(gone, id)
+		}
 		s.process.Kill()
 	}
-	e.mu.Unlock()
+	e.restore.close(gone)
 }
 
 func (c *Client) connectAt(ctx context.Context, dir string, request Request) (net.Conn, *bufio.Scanner, error) {

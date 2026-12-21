@@ -52,7 +52,8 @@ type running struct {
 	input      chan queuedInput
 	inputDone  chan struct{}
 	lastTrim   time.Time
-	// terminated marks an explicit terminate, which must never come back.
+	// terminated marks a session that must never come back: one that was terminated,
+	// or whose shell had ended before the helper began to close (markClosing).
 	terminated bool
 	// restoredAt is when this session was reopened after a reboot; zero otherwise.
 	restoredAt time.Time
@@ -154,8 +155,25 @@ func (e *Engine) EnableRestore(root, bootID string, now func() time.Time) {
 // MarkClosing records that the helper is going down, before it kills anything.
 func (e *Engine) MarkClosing() {
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.markClosing()
+}
+
+// markClosing is MarkClosing for callers that hold e.mu.
+//
+// ⚠ A SHELL CAN HAVE ENDED WITHOUT THE ENGINE HAVING HEARD OF IT. Its exit is told only
+// after its last output, so a session can still be in the list here whose shell ended while
+// the helper ran normally. It ended, not the machine: a restart must not bring it back.
+func (e *Engine) markClosing() {
+	if e.closing {
+		return
+	}
 	e.closing = true
-	e.mu.Unlock()
+	for _, s := range e.sessions {
+		if process, ok := s.process.(EndReader); ok && process.Ended() {
+			s.terminated = true
+		}
+	}
 }
 
 // RefreshRestore copies each live session's size and, where the platform exposes
@@ -256,7 +274,9 @@ func (e *Engine) StopIdle() error {
 func (e *Engine) Open(request Request) (*View, Info, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.stopping {
+	// A connection taken just before the closing can ask here after Close has ended the
+	// shells and the record: a shell started now would be in neither.
+	if e.stopping || e.closing {
 		return nil, Info{}, fmt.Errorf("SESSION_ENGINE_STOPPING")
 	}
 	viewers := 0

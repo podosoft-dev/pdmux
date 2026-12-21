@@ -64,7 +64,9 @@ type restoreDocument struct {
 }
 
 type restoreStore struct {
-	mu      sync.Mutex
+	mu sync.Mutex
+	// closed keeps the file as it is from then on (close).
+	closed  bool
 	path    string
 	bootID  string
 	now     func() time.Time
@@ -187,6 +189,24 @@ func (r *restoreStore) forget(uuid string) {
 	_ = r.saveLocked()
 }
 
+// close forgets the sessions named in gone and writes the file for the last time. It
+// returns after a write that had begun, and no later call writes.
+func (r *restoreStore) close(gone []string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	before := len(r.entries)
+	for _, uuid := range gone {
+		delete(r.entries, uuid)
+	}
+	if len(r.entries) != before {
+		_ = r.saveLocked()
+	}
+	r.closed = true
+}
+
 // restorable returns the entry for uuid when it was recorded in an EARLIER boot.
 func (r *restoreStore) restorable(uuid string) (RestoreEntry, bool) {
 	if r == nil {
@@ -220,6 +240,9 @@ func (r *restoreStore) restorableByName(name string) (RestoreEntry, bool) {
 // owner-only, synced, then renamed over the old one. A crash mid-write leaves the
 // previous file, never half of a new one.
 func (r *restoreStore) saveLocked() error {
+	if r.closed {
+		return nil
+	}
 	return writeRestore(r.path, r.sorted())
 }
 

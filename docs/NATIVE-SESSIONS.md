@@ -61,6 +61,9 @@ is available, restore is off. On Linux the working directory is refreshed from
 
 - A session that exits by itself, or that a person terminates, is removed from the
   record. Only sessions that were alive when the machine went down can come back.
+- A helper that stops settles the record before it says that it has ended, without waiting
+  for its shells, and writes it no more: the sessions it ends stay in it, a terminated one
+  and one whose shell had ended before do not.
 - An attach for a UUID the helper does not have succeeds only when the record holds it
   from an **earlier** boot. The helper then starts a new shell with the same UUID and
   name in the recorded directory (or the home directory when it is gone), once, however

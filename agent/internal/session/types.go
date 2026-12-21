@@ -54,6 +54,12 @@ type ForegroundReader interface {
 	ForegroundPgid() (int, bool)
 }
 
+// EndReader is implemented by a process that knows that its program has ended before
+// Exit says so, which waits for the last output to be read. A test fake need not.
+type EndReader interface {
+	Ended() bool
+}
+
 type Info struct {
 	Cols     int    `json:"cols"`
 	Rows     int    `json:"rows"`

@@ -90,6 +90,16 @@ type windowsProcess struct {
 func (p *windowsProcess) Pid() *int             { pid := p.console.Pid(); return &pid }
 func (p *windowsProcess) Output() <-chan []byte { return p.output }
 func (p *windowsProcess) Exit() <-chan *int     { return p.exit }
+
+// Ended says that the program has ended, which Exit tells only after its last output.
+func (p *windowsProcess) Ended() bool {
+	select {
+	case <-p.ended:
+		return true
+	default:
+		return false
+	}
+}
 func (p *windowsProcess) Write(data string) error {
 	if p.closing.Load() {
 		return os.ErrClosed

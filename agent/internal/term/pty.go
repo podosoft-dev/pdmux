@@ -95,6 +95,9 @@ func (p *ptyProcess) Output() <-chan []byte { return p.output }
 
 func (p *ptyProcess) Exit() <-chan *int { return p.exit }
 
+// Ended says that the child has ended, which Exit tells only after its last output.
+func (p *ptyProcess) Ended() bool { return p.exited.Load() }
+
 func (p *ptyProcess) Write(data string) error {
 	_, err := p.ptmx.WriteString(data)
 	return err
