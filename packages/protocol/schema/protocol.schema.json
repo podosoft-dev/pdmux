@@ -4320,6 +4320,9 @@
         },
         "told": {
           "type": "boolean"
+        },
+        "wakes": {
+          "type": "boolean"
         }
       },
       "required": [

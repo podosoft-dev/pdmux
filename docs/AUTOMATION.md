@@ -197,7 +197,8 @@ that the same pane is active, not in copy mode, and read by the same foreground 
 A tmux server that starts again numbers its sessions from `$0`, so a request can meet another session
 under its id. Where the server sends the time the session was created, the agent compares it with what
 tmux says each time, and a session of another time gets nothing (`SESSION_MAY_BE_ANOTHER`;
-[`CONTRACTS.md`](CONTRACTS.md) C6-6).
+[`CONTRACTS.md`](CONTRACTS.md) C6-6). It compares a native session in the same way: after a restart of
+the machine its id opens a new shell.
 The text reaches tmux on standard input, never on a command line other local users can read.
 
 ### 2.1 How the agent knows an AI CLI: profiles

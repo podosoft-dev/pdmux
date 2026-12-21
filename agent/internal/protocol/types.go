@@ -204,8 +204,9 @@ type MuxSession struct {
 	Name      string  `json:"name"`
 	Attached  int     `json:"attached"`
 	Windows   int     `json:"windows"`
-	// CreatedAt is when a tmux session was created, in seconds: with TmuxID it tells
-	// a session from one a restarted tmux server gave the same id.
+	// CreatedAt is when the session was created, in seconds: it tells a session from one
+	// that has the same id after the tmux server or, for a native session, the machine
+	// started again. nil where the tmux server or the session engine does not say.
 	CreatedAt *int64 `json:"createdAt,omitempty"`
 	// Activity is what the session is doing. Absent — not "unknown" — when the
 	// agent did not look, so an older server and a platform without process
@@ -1363,7 +1364,7 @@ type AgentDispatch struct {
 	Backend   string  `json:"backend"`
 	SessionID *string `json:"sessionId,omitempty"`
 	TmuxID    *string `json:"tmuxId,omitempty"`
-	// SessionCreatedAt is when the server last saw the tmux session created, in
+	// SessionCreatedAt is when the server last saw the session created, in
 	// seconds (MuxSession.CreatedAt); nil compares nothing. A session created at
 	// another time gets nothing typed and answers SESSION_MAY_BE_ANOTHER.
 	SessionCreatedAt *int64 `json:"sessionCreatedAt,omitempty"`
@@ -1648,13 +1649,16 @@ type LocalNoteAckResult struct {
 
 // LocalNoteReceiver is the session a note went to, as the server saw it when it
 // took the note: a snapshot, not a promise. State is nil when nothing there reports
-// one; Told says the program there hears of notes without looking for them.
+// one; Told says the program there hears of notes without looking for them. Wakes says
+// that pdmux asks a resting session there to read them; nil from a server that does not
+// say.
 type LocalNoteReceiver struct {
 	Name      string  `json:"name"`
 	HostLabel string  `json:"hostLabel"`
 	State     *string `json:"state,omitempty"`
 	Connected bool    `json:"connected"`
 	Told      bool    `json:"told"`
+	Wakes     *bool   `json:"wakes,omitempty"`
 }
 
 // LocalNoteSendResult answers `noteSend` with the new note's id. Receiver is nil

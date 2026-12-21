@@ -508,6 +508,10 @@ func New(options Options) *Agent {
 					backend, id := "native", info.ID
 					entry.Backend = &backend
 					entry.SessionID = &id
+					if info.CreatedAt > 0 {
+						created := info.CreatedAt
+						entry.CreatedAt = &created
+					}
 					reading.Sessions = append(reading.Sessions, entry)
 				}
 			}

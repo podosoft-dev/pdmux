@@ -61,6 +61,11 @@ type Info struct {
 	Name     string `json:"name"`
 	Attached int    `json:"attached"`
 	PID      *int   `json:"pid"`
+	// CreatedAt is when this engine started the session's shell, in Unix seconds. The
+	// same id can come back with another shell after the machine restarted, and then
+	// with another time. ⚠ 0 IS "IT DOES NOT SAY": an engine outlives agent updates, and
+	// one from before this field never sets it.
+	CreatedAt int64 `json:"createdAt,omitempty"`
 	// Restored is set only on the info an attach returns, and only when that
 	// session was reopened after the machine restarted (RestoredReboot). Helpers
 	// older than restore never set it, which reads as "not restored".

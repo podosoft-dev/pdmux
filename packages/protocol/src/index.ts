@@ -277,10 +277,11 @@ export const muxSessionSchema = z.object({
 	attached: z.number().int().nonnegative().default(0),
 	windows: z.number().int().nonnegative().default(0),
 	/**
-	 * When a tmux session was created, in seconds. tmux numbers its sessions from `$0` again when
-	 * its server starts again, so a `tmuxId` alone can come to name another session; the two
-	 * together do not. Absent for a native session, which `sessionId` names for good, from an
-	 * older agent, and where tmux does not say.
+	 * When the session was created, in seconds. tmux numbers its sessions from `$0` again when its
+	 * server starts again, and a native session that a restart of the machine ended comes back under
+	 * its `sessionId` with a new shell, so an id alone can come to name another session; the two
+	 * together do not. Absent from an older agent, for a native session in an engine from before the
+	 * field, which lives on under a newer agent, and where tmux does not say.
 	 */
 	createdAt: epochSeconds.optional(),
 	activity: muxActivitySchema.optional(),
@@ -1733,9 +1734,9 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  * `program`, when given, names the AI profile the foreground program must match for
  * `send`, `keys` and `interrupt`.
  *
- * A native session is named by `sessionId`, a tmux session by `tmuxId` (`$3`) and, where the
- * server knows it, `sessionCreatedAt`: a name can change under a running workflow, the id
- * cannot, and a tmux id is given again by the next tmux server.
+ * A native session is named by `sessionId`, a tmux session by `tmuxId` (`$3`), and both, where
+ * the server knows it, by `sessionCreatedAt`: a name can change under a running workflow, the id
+ * cannot, and after a restart of the tmux server or the machine it can name another session.
  */
 export const agentDispatchSchema = z.object({
 	/** The server's id for this request; `dispatchResult` echoes it. */
@@ -1744,12 +1745,12 @@ export const agentDispatchSchema = z.object({
 	sessionId: z.guid().optional(),
 	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
 	/**
-	 * When the server last saw the tmux session created (`muxSession.createdAt`). The agent
-	 * compares it with what tmux says at every look and again before every key and text, and with
-	 * another time, or none it can read, it types nothing and answers `SESSION_MAY_BE_ANOTHER`: a
-	 * tmux server that started again gives `tmuxId` to another session. A session that changes
-	 * after the dispatch typed into it answers `SESSION_NOT_FOUND`. Absent, nothing is compared;
-	 * ignored for a native session and by an agent that predates the field.
+	 * When the server last saw the session created (`muxSession.createdAt`). The agent compares it
+	 * with what tmux or the session engine says at every look, and in tmux again before every key
+	 * and text, and with another time, or none it can read, it types nothing and answers
+	 * `SESSION_MAY_BE_ANOTHER`: the id names another session now. A session that changes after the
+	 * dispatch typed into it answers `SESSION_NOT_FOUND`. Absent, nothing is compared; ignored by an
+	 * agent that predates the field.
 	 */
 	sessionCreatedAt: epochSeconds.optional(),
 	action: z.enum(['send', 'start', 'screen', 'keys', 'interrupt']),
@@ -2212,6 +2213,12 @@ export const localNoteReceiverSchema = z.object({
 	connected: z.boolean(),
 	/** The program there is told that notes wait without being asked; false: it finds out only by looking. */
 	told: z.boolean(),
+	/**
+	 * A person lets pdmux wake this session for notes like this one (`docs/SESSION-NOTES.md` §9):
+	 * once it rests, pdmux asks it to read them, within the limits there. ⚠ ABSENT MEANS UNKNOWN,
+	 * as from a server that predates the field, and is not the same as `false`.
+	 */
+	wakes: z.boolean().optional(),
 });
 export type LocalNoteReceiver = z.infer<typeof localNoteReceiverSchema>;
 
