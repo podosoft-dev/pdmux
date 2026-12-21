@@ -25,6 +25,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import BypassSetting from "./bypass-setting.svelte";
   import ConcurrencySettings from "./concurrency-settings.svelte";
+  import IssueSettings from "./issue-settings.svelte";
   import PauseSettings from "./pause-settings.svelte";
   import { workflowsApi } from "../api";
   import type { WorkflowEditor } from "../editor-state.svelte";
@@ -209,6 +210,8 @@
       {@render problemList(problemsAt("description"))}
     </div>
   </section>
+
+  <IssueSettings {editor} {editable} />
 
   <section class="grid gap-3 border-t pt-6" data-testid="workflow-settings-inputs">
     <div>

@@ -84,6 +84,7 @@
     edges: [{ id: "e1", from: "hook", to: "read", when: "success" }, { id: "e2", from: "read", to: "tell", when: "success" }],
   });
   const whole = hooked.ok ? new WorkflowEditor(hooked.definition) : null;
+  if (whole && query.get("part") === "all-settings") Object.assign(window, { workflowEditor: whole });
   const detail = { id: "w1", name: "Answer an alert", enabled: true, webhook: { configured: true } } as unknown as WorkflowDetail;
   let value = $state<WorkflowConcurrency | undefined>({ maxRuns: 3, group: "release", mode: "shared" });
 

@@ -196,6 +196,9 @@ const WORK = lines(`
   PATCH /workflows/:workflowId
   DELETE /workflows/:workflowId
   GET /workflows/:workflowId/export
+  GET /workflows/:workflowId/issues
+  GET /workflows/:workflowId/issues/moves
+  POST /workflows/:workflowId/issues/forget
   POST /workflows/:workflowId/node-runs
   POST /workflows/:workflowId/runs
   POST /workflows/:workflowId/trace

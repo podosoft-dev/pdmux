@@ -24,7 +24,19 @@ export interface HttpConnectionRow {
 /** A connection as a request carries it: a header without a value keeps the saved one. */
 export type HttpConnectionBody = HttpConnectionInput;
 
+export type StageValues =
+  | { kind: "jira"; statuses: { id: string; name: string; issueTypes: string[] }[] }
+  | { kind: "github"; labels: string[]; fields?: { id: number; name: string; options: { id: string; name: string }[] }[] };
+
 export const connectionsApi = {
+  stageValues(id: string, project: string, board?: { owner: string; number: number }): Promise<StageValues> {
+    const query = new URLSearchParams({ project });
+    if (board) {
+      query.set("owner", board.owner);
+      query.set("number", String(board.number));
+    }
+    return api.get<StageValues>(`/http-connections/${encodeURIComponent(id)}/stage-values?${query}`);
+  },
   list: (): Promise<{ connections: HttpConnectionRow[] }> => api.get<{ connections: HttpConnectionRow[] }>("/http-connections"),
   create: (body: HttpConnectionBody): Promise<HttpConnectionRow> => api.post<HttpConnectionRow>("/http-connections", body),
   update: (id: string, body: HttpConnectionBody): Promise<HttpConnectionRow> => api.put<HttpConnectionRow>(`/http-connections/${encodeURIComponent(id)}`, body),
