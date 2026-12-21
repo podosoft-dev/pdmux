@@ -93,6 +93,6 @@ describe("selects that show a typed name [TC-PDWEB-460]", () => {
   test("SelectName ends a name in an ellipsis in the trigger and breaks it in the list", () => {
     const source = readFileSync(join(SRC, "lib/components/select-name.svelte"), "utf8");
     expect(source).toMatch(/min-w-0[^"]*truncate/);
-    expect(source).toMatch(/break-words[^"]*whitespace-normal/);
+    expect(source).toMatch(/wrap-anywhere[^"]*whitespace-normal/);
   });
 });

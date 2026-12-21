@@ -22,4 +22,7 @@ export const appPaths: Partial<AppPaths> = {
   // would adopt it. `pdmux-admin-theme.ui.spec.ts` covers the same switch on /admin/users with
   // the record kept in the page (TC-PDWEB-123).
   themeToggle: null,
+  // The API answers a key only `/get-session` on `/api/auth/*` (`apps/api/src/auth/key-boundary.ts`).
+  authRouterOpenToKeys: false,
+  memberAddDenials: { organization: undefined, team: "surface" },
 };

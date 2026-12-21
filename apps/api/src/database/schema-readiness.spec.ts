@@ -40,7 +40,7 @@ function source(pending: boolean): Source {
 describe("[TC-PDHOST-029] migration startup and readiness gate", () => {
   it("rejects a data source that loaded fewer migrations than the build lists", async () => {
     await expect(assertMigrationsApplied({ ...source(false), migrations: [] }, built))
-      .rejects.toThrow("Loaded 0 of the 1 migrations");
+      .rejects.toThrow("Loaded 0 of 1 migration in");
     await expect(assertMigrationsApplied(source(false), { ...built, files: [] }))
       .rejects.toThrow("migration list is empty");
   });
