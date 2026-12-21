@@ -406,6 +406,7 @@ func silentSlot(t *testing.T, root string) {
 }
 
 func TestNativeSilentEngine(t *testing.T) {
+	const rename = "its name"
 	const missing = "1f0e0d0c-0b0a-4908-8706-050403020100"
 	ctx := context.Background()
 	ask := func(request Request) func(*Client) error {
@@ -437,7 +438,7 @@ func TestNativeSilentEngine(t *testing.T) {
 		kept func(id string) func(*Client) error
 	}{
 		{"its rows", ask(Request{Action: "history", ID: missing}), func(id string) func(*Client) error { return ask(Request{Action: "history", ID: id}) }},
-		{"its name", ask(Request{Action: "rename", ID: missing, Name: "other"}), func(id string) func(*Client) error { return ask(Request{Action: "rename", ID: id, Name: "other"}) }},
+		{rename, ask(Request{Action: "rename", ID: missing, Name: "other"}), func(id string) func(*Client) error { return ask(Request{Action: "rename", ID: id, Name: "other"}) }},
 		{"a pane that only looks", attach(Request{ID: missing, Passive: true}), func(id string) func(*Client) error { return attach(Request{ID: id, Passive: true}) }},
 		{"a pane that was open", attach(Request{ID: missing}), func(id string) func(*Client) error { return attach(Request{ID: id}) }},
 		{"a pane by its name", attach(Request{Name: "missing"}), func(string) func(*Client) error { return attach(Request{Name: "kept"}) }},
@@ -455,7 +456,17 @@ func TestNativeSilentEngine(t *testing.T) {
 			if err := c.ask(client); !errors.Is(err, ErrOwnerUnknown) || err.Error() == "SESSION_NOT_FOUND" {
 				t.Errorf("with one that gave no answer: %v", err)
 			}
-			if err := c.kept(kept.Info.ID)(client); err != nil {
+			err := c.kept(kept.Info.ID)(client)
+			if c.name == rename && sys.BootID() == "" {
+				// The owner answered, but without a boot identity there is no
+				// restore record to prove that the new name is free.
+				if !errors.Is(err, ErrOwnerUnknown) {
+					t.Errorf("rename without a boot identity: %v", err)
+				}
+				if info, err := client.Find(ctx, kept.Info.ID); err != nil || info.Name != "kept" {
+					t.Errorf("after refusing the rename: %q, %v", info.Name, err)
+				}
+			} else if err != nil {
 				t.Errorf("a session the other engine has: %v", err)
 			}
 		})
@@ -514,8 +525,9 @@ func TestNativeSilentEngine(t *testing.T) {
 }
 
 // An engine that does not answer still holds the names of its sessions, and says them in its record.
-func TestNamesOfASilentEngine(t *testing.T) {
+func TestNativeNamesOfASilentEngine(t *testing.T) {
 	ctx := context.Background()
+	boot := sys.BootID()
 	open := func(action, name string) func(*Client, string) error {
 		return func(client *Client, _ string) error {
 			view, err := client.Attach(ctx, Request{Action: action, Name: name, Cols: 80, Rows: 24})
@@ -540,15 +552,15 @@ func TestNamesOfASilentEngine(t *testing.T) {
 		ask          func(*Client, string) error
 		want         string
 	}{
-		{"a new session by it", entry("taken", sys.BootID()), open("create", "taken"), held},
-		{"a pane by it", entry("taken", sys.BootID()), open("ensure", "taken"), unknown},
-		{"another session's new name", entry("taken", sys.BootID()), rename("taken"), held},
-		{"a new session by another", entry("taken", sys.BootID()), open("create", "free"), ""},
-		{"another session's new name, not taken", entry("taken", sys.BootID()), rename("free"), ""},
+		{"a new session by it", entry("taken", boot), open("create", "taken"), held},
+		{"a pane by it", entry("taken", boot), open("ensure", "taken"), unknown},
+		{"another session's new name", entry("taken", boot), rename("taken"), held},
+		{"a new session by another", entry("taken", boot), open("create", "free"), ""},
+		{"another session's new name, not taken", entry("taken", boot), rename("free"), ""},
 		{"a name from before the restart", entry("taken", "another-boot"), open("create", "taken"), ""},
 		{"a record nobody can read", "{", open("create", "free"), unknown},
 		{"a record with no version", "{}", open("create", "free"), unknown},
-		{"a record beyond the restore limit", strings.Repeat(" ", maxRestoreFileBytes) + entry("taken", sys.BootID()), open("create", "free"), unknown},
+		{"a record beyond the restore limit", strings.Repeat(" ", maxRestoreFileBytes) + entry("taken", boot), open("create", "free"), unknown},
 		{"a record nobody can read, for a new name", "{", rename("free"), unknown},
 		{"no session was ever started there", "", open("create", "free"), ""},
 	} {
@@ -564,8 +576,13 @@ func TestNamesOfASilentEngine(t *testing.T) {
 			if err := c.ask(&Client{Root: root, Version: "0.1.0"}, kept.Info.ID); err != nil {
 				got = err.Error()
 			}
-			if got != c.want {
-				t.Errorf("answered %q, want %q", got, c.want)
+			want := c.want
+			if boot == "" {
+				// Even a well-formed record cannot be tied to this boot.
+				want = unknown
+			}
+			if got != want {
+				t.Errorf("answered %q, want %q", got, want)
 			}
 		})
 	}
