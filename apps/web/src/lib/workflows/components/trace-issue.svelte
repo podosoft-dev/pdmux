@@ -25,18 +25,14 @@
     <p class="text-muted-foreground text-xs" role="status">{copy.loading}</p>
   {:then record}
     {@const stage = record.found.state === "found" ? record.found.issue.stage : null}
-    {#if record.found.state === "unknown"}
-      <p class="text-muted-foreground text-xs wrap-anywhere">{fmt(copy.notSure, { key: issueKey })}</p>
-    {:else}
-      <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs" data-testid="workflow-trace-issue-stage">
-        <span class="text-muted-foreground">{copy.columns.stage}</span>
-        <span class="font-medium wrap-anywhere">{stage ? stageName(stage.id, stages) : copy.stageUnknown}</span>
-        {#if stage}
-          <time class="text-muted-foreground" datetime={stage.seenAt}>{fmt(copy.seen, { age: formatFlowDateTime(stage.seenAt, i18n.locale) })}</time>
-        {/if}
-        <InfoHint label={copy.columns.stage} text={copy.stageHint} />
-      </div>
-    {/if}
+    <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs" data-testid="workflow-trace-issue-stage">
+      <span class="text-muted-foreground">{copy.columns.stage}</span>
+      <span class="font-medium wrap-anywhere">{stage ? stageName(stage.id, stages) : copy.stageUnknown}</span>
+      {#if stage}
+        <time class="text-muted-foreground" datetime={stage.seenAt}>{fmt(copy.seen, { age: formatFlowDateTime(stage.seenAt, i18n.locale) })}</time>
+      {/if}
+      <InfoHint label={copy.columns.stage} text={record.found.state === "unknown" ? fmt(copy.notSure, { key: issueKey }) : copy.stageHint} />
+    </div>
     {#if record.moves?.length}
       <Button
         size="sm"

@@ -106,9 +106,11 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "resume" && type === "agent.run") return "resume";
   // The switch brings its time limit with it (`DRAWN_WITH`).
   if (name === "detached" && type === "host.exec") return "detached";
-  if (type === "issue.find" && (name === "stage" || name === "reopen")) return "issueStage";
-  if (type === "issue.move" && ["from", "to", "giveBack"].includes(name)) return "issueStage";
+  if (type === "issue.find" && name === "stage") return "issueStage";
+  if (type === "issue.move" && (name === "from" || name === "to")) return "issueStage";
   switch (field.kind) {
+    case "stageRule":
+      return "issueStage";
     case "stateValues":
     case "stateFilter":
       return "issueMemory";

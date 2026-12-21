@@ -27,7 +27,9 @@ describe("[TC-PDWEB-560] the editor asks whose the last comment is and how old",
   it("[TC-PDWEB-560] a choice of two and a number, after the query and before the order", () => {
     const fields = nodeFields("issue.find", base);
     const at = names(base).indexOf("jql");
-    expect(names(base).slice(at, at + 4)).toEqual(["jql", "lastCommentBy", "quietMinutes", "order"]);
+    expect(names(base).slice(at, at + 3)).toEqual(["jql", "lastCommentBy", "quietMinutes"]);
+    // The issue filters also come before the sort order.
+    expect(names(base).indexOf("order")).toBeGreaterThan(at + 2);
     expect(fields.find((field) => field.name === "lastCommentBy")).toMatchObject({ widget: "select", field: { values: ["others", "connection"] } });
     expect(fields.find((field) => field.name === "quietMinutes")).toMatchObject({ widget: "number", field: { min: 1, max: 1_440 } });
   });
