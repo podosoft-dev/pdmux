@@ -1499,11 +1499,19 @@ export const EXEC_STDIN_MAX = 64_000;
  * Why a command of a workflow runs, as the server says it in `execContextSchema.cause`:
  *
  * - `first`: nothing ran for this step before.
- * - `retry`: the attempt before failed, and the step is set to try again.
- * - `lost`: the command was sent and no answer came, so it may have run, in part or whole.
- * - `not-sent`: the attempt before never reached the host.
- * - `manual`: a person ran the step again.
+ * - `retry`: an attempt before ran, and the step runs again by itself: it failed, was stopped half way
+ *   at its time limit, or had one of several questions answered. Also when the attempts since then
+ *   never reached the host.
+ * - `lost`: a command was sent and no answer came, so it may have run, in part or whole. Said of every
+ *   attempt after it until one answers that it is not finished yet, or a person runs the step again;
+ *   and where the server cannot tell how an attempt before ended.
+ * - `not-sent`: no attempt before has run: each time its host was away, had no place for it, or never
+ *   had the command.
+ * - `manual`: a person ran the step again, or continued an ended run in which it had begun.
  * - `pending`: the command said that it is not finished yet and is called again to look.
+ *
+ * ⚠ ONLY `first` AND `not-sent` SAY THAT NOTHING HAS RUN. A script that must not do its work twice
+ * looks for what it did before on every other word, on `retry` too.
  */
 export const EXEC_CAUSES = ['first', 'retry', 'lost', 'not-sent', 'manual', 'pending'] as const;
 export type ExecCause = (typeof EXEC_CAUSES)[number];

@@ -2734,7 +2734,8 @@ waits for the host, with that wait's limit. Other workflows on the host are not 
   pass's conversation is meant; outside the group the last pass's. A run that continues another (§5.2) goes on in the conversation of the step it took over.
 - **`bypass` is checked as ever**, in the step that has it: when the workflow is saved and again when the step runs.
 - **One at a time.** The step is refused with `AGENT_RUN_CONVERSATION_BUSY` while another job on the host goes on in that conversation, and while a session there has it open, as the CLI's hooks
-  say. With `retry` it asks again. Without hooks an open session is not seen.
+  say. With `retry` it asks again. Without hooks an open session is not seen. Nor is a conversation that a command inside another conversation goes on in
+  (`claude -p --resume X`): the session says only which conversation it has itself, so this check does not see that X is in use.
 - **Tried again, it goes on in the same conversation**, with its prompt once more, and not in a fork: the attempt before may have worked for hours, and its turns say what it did in the folder.
 - **What it cost** is what the conversation's total grew by. `costUsd` is this step's part, and `totalCostUsd` what the conversation has cost in all, where that is more. The total is remembered per workflow, with
   the ones that commands report, and the same limits hold (§3.16.2). A CLI that starts at zero on every resume (Claude Code before 2.1.277) says less than the conversation had cost: then `costUsd` is 0, and

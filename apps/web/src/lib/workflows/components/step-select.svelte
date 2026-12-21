@@ -33,8 +33,8 @@
     options: readonly StepOption[];
     /** The choice that names no step, where there is one. */
     lead?: string;
-    /** What stands in the list where the workflow has no such step: its name and the reason. */
-    none: { name: string; refused: string };
+    /** What stands in the list where the workflow has no such step: its name and the reason. Left out where `lead` alone says enough. */
+    none?: { name: string; refused: string };
     editable: boolean;
     onChange: (next: string | null) => void;
     testid?: string;
@@ -59,6 +59,6 @@
     {#each options as option (option.id)}
       <Select.Item value={option.id} label={option.name} disabled={option.refused !== null} aria-disabled={option.refused !== null ? true : undefined} class="pointer-coarse:min-h-11 data-[disabled]:opacity-100">{@render row(option.name, option.refused)}</Select.Item>
     {/each}
-    {#if options.length === 0}<Select.Item value="__none__" label={none.name} disabled aria-disabled class="data-[disabled]:opacity-100">{@render row(none.name, none.refused)}</Select.Item>{/if}
+    {#if none && options.length === 0}<Select.Item value="__none__" label={none.name} disabled aria-disabled class="data-[disabled]:opacity-100">{@render row(none.name, none.refused)}</Select.Item>{/if}
   </Select.Content>
 </Select.Root>

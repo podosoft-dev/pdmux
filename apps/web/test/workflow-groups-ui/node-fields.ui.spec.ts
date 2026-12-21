@@ -1,7 +1,7 @@
-import { CHECK_GIT_TESTS, CHECK_RULE_KINDS, WORKFLOW_NODE_TYPES } from "@pdmux/core";
+import { CHECK_GIT_TESTS, CHECK_RULE_KINDS, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { expect, test, type Page } from "@playwright/test";
-import { shot } from "./looks";
-import { CATALOGUE, FULL, openNode, word, WORDS, type Lang } from "./node-panel.fixture";
+import { clipped, shot } from "./looks";
+import { CATALOGUE, FULL, openIn, openNode, word, WORDS, type Lang } from "./node-panel.fixture";
 
 /** How the fields of a node's settings lie beside each other, and what they say of each other: every node type, with every field it can show. */
 const SHAPES = [...Object.keys(WORKFLOW_NODE_TYPES), "issue.find+look"];
@@ -161,6 +161,54 @@ test.describe("the fields of two lines", () => {
     });
   }
 });
+
+/** A check after three steps it may count from, two of them of one name, and what it counts from now. */
+const ASK = "Ask for the fix of the customer portal in every region";
+function counting(since: string): object {
+  const step = (id: string, type: string, config: object, name?: string): object => ({ id, type, config, ...(name ? { name } : {}), position: { x: 0, y: 0 } });
+  const steps = [
+    step("start", "trigger.manual", {}), step("pick", "session.pick", { want: "idle" }), step("open", "agent.start", { program: "claude", session: "pick" }, "Start the CLI"),
+    step("ask", "agent.prompt", { text: "Fix it", session: "pick" }, ASK), step("again", "agent.prompt", { text: "Again", session: "pick" }, ASK),
+    step("check", "session.check", { session: "pick", since, rules: [{ id: "reviewed", kind: "ran", tool: "Skill" }] }),
+  ] as Array<{ id: string }>;
+  return { schema: WORKFLOW_SCHEMA, name: "Nightly fix", inputs: [], nodes: steps, edges: steps.slice(1).map(({ id }, at) => ({ id: `e${at}`, from: steps[at]!.id, to: id, when: "success" })) };
+}
+for (const [width, height, touch] of [[1440, 900, false], [390, 844, true], [320, 568, true]] as const) {
+  test.describe(`what a check counts from, ${width}px`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+    for (const lang of LANGS) {
+      test(`[TC-PDWEB-558] a finger finds every step in the list, and two of one name say their ids (${lang})`, async ({ page }) => {
+        const rows = page.locator('[data-slot="select-item"]');
+        const closed = page.getByTestId("workflow-field-since");
+        const open = async (since: string, count: number): Promise<void> => {
+          await openIn(page, counting(since), "check", `lang=${lang}`);
+          await closed.click();
+          await expect(rows).toHaveCount(count);
+          // The list grows into its place: a row measured before that is a little smaller than it is.
+          await page.locator('[data-slot="select-content"]').evaluate((list) => Promise.all(list.getAnimations({ subtree: true }).map((one) => one.finished)));
+          const heights = await rows.evaluateAll((all) => all.map((row) => row.getBoundingClientRect().height));
+          if (touch) expect(heights.filter((one) => one < 44)).toEqual([]);
+          // A mouse has the row of one line it had.
+          else expect(heights[0]).toBeLessThan(44);
+        };
+        await open("open", 4);
+        await expect(rows).toHaveText([word(lang, "sheet/unset"), "Start the CLI", `${ASK} (ask)`, `${ASK} (again)`]);
+        expect(await clipped(page, "body")).toEqual([]);
+        await shot(page, `since-list-${width}-${lang}`);
+        await rows.nth(3).click();
+        await expect(closed).toHaveText(`${ASK} (again)`);
+        expect(JSON.parse((await page.getByTestId("draft").textContent())!)).toMatchObject({ since: "again" });
+        await closed.click();
+        await rows.first().click();
+        await expect(closed).toHaveText(word(lang, "checkRule/since"));
+        expect(JSON.parse((await page.getByTestId("draft").textContent())!)).not.toHaveProperty("since");
+        // One row more: the step it names, which is not there any more.
+        await open("removed-step", 5);
+        await expect(rows.last()).toHaveText("removed-step");
+      });
+    }
+  });
+}
 
 test("[TC-PDAUTO-538] the two languages have a rule for both kinds of tags", () => {
   for (const lang of LANGS) expect((CATALOGUE[lang].workflows.fieldRules as Record<string, string>).tags, lang).toBeUndefined();

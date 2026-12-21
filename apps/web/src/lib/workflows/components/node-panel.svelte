@@ -672,14 +672,11 @@
     </Select.Root>
   {:else if spec.widget === "since"}
     {@const steps = sinceChoices(editor.draft, current)}
-    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} aria-describedby={described} class="min-w-0 tap-target w-full" data-testid="workflow-field-since" title={text(value) ? titleOf(text(value)) : copy.checkRule.since}><SelectName text={text(value) ? titleOf(text(value)) : copy.checkRule.since} /></Select.Trigger>
-      <Select.Content>
-        <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
-        {#each steps as step (step)}<Select.Item value={step} label={titleOf(step)}><SelectName text={titleOf(step)} wrap /></Select.Item>{/each}
-        {#if text(value) && !steps.includes(text(value))}<Select.Item value={text(value)}>{text(value)}</Select.Item>{/if}
-      </Select.Content>
-    </Select.Root>
+    <!-- A step that is gone stays in the list by its id, so that what the save refuses can be seen there. -->
+    {@const since = [...steps, ...(text(value) && !steps.includes(text(value)) ? [text(value)] : [])].map((step) => ({ id: step }))}
+    {@const nameOf = namesAmong(since)}
+    <StepSelect {id} describedBy={described} value={text(value)} shown={text(value) ? nameOf(text(value)) : copy.checkRule.since} options={since.map((step) => ({ id: step.id, name: nameOf(step.id), refused: null }))}
+      lead={copy.sheet.unset} {editable} onChange={(next) => setField(spec.name, next ?? undefined)} testid="workflow-field-since" />
   {:else if spec.widget === "pick"}
     {@const options = stepOptions(pickChoices(editor.draft, current.id), copy.sheet.pickRefused)}
     <StepSelect {id} describedBy={described} value={text(value)} shown={options.find((option) => option.id === text(value))?.name ?? (text(value) || copy.sheet.pickChoose)} {options}
