@@ -232,8 +232,8 @@ export class WorkflowRun {
   inputs!: Record<string, string | number | boolean>;
 
   /**
-   * The run's own definition once a person changed a step still ahead; null is its
-   * version's. Never a new version: the workflow and its other runs stay as saved.
+   * The run's own graph after block expansion or a change to a step still ahead.
+   * Null means its version's graph. The workflow and its other runs stay as saved.
    */
   @Column({ type: "text", nullable: true })
   definition!: string | null;

@@ -99,6 +99,7 @@ export const workflowModule: PodokitModule = {
     const pdmuxNotices = pdmux.notices;
     const notices = new WorkflowNotices(pdmuxNotices, {
       workflows: repos.workflows,
+      versions: repos.versions,
       steps: repos.steps,
       authority,
       decide: (step, option, by) => engine.decide(step, option, by),

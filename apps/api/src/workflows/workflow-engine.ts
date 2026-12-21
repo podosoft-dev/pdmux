@@ -1234,7 +1234,7 @@ export class WorkflowEngine {
     events: null,
   };
   private changed: (organizationId: string) => void = () => undefined;
-  private readonly definitions = new Map<string, WorkflowDefinition>();
+  private readonly definitions = new Map<string, { definition: WorkflowDefinition; expanded: boolean }>();
   private readonly runDefinitions = new Map<string, { text: string; definition: WorkflowDefinition }>();
   /** Interrupts a cancel sent, still being answered: a cancel never waits on them. */
   private readonly interrupting = new Set<Promise<void>>();
@@ -1390,22 +1390,22 @@ export class WorkflowEngine {
 
   // ---------------------------------------------------------------- definitions
 
-  async definitionOf(versionId: string): Promise<{ definition: WorkflowDefinition; version: WorkflowVersion }> {
+  async definitionOf(versionId: string): Promise<{ definition: WorkflowDefinition; version: WorkflowVersion; expanded: boolean }> {
     const version = await this.repos.versions.findOneOrFail({ where: { id: versionId } });
-    let definition = this.definitions.get(versionId);
-    if (!definition) {
+    let cached = this.definitions.get(versionId);
+    if (!cached) {
       const parsed = parseWorkflow(JSON.parse(version.definition) as unknown, { stored: true });
       // Stored only after it parsed; a row that no longer does is a bug, not input.
       if (!parsed.ok) throw new AppException("WORKFLOW_INVALID", "The stored workflow no longer parses", 500, parsed.issues);
-      definition = parsed.definition;
+      cached = { definition: parsed.definition, expanded: parsed.source !== undefined };
       if (this.definitions.size > 256) this.definitions.clear();
-      this.definitions.set(versionId, definition);
+      this.definitions.set(versionId, cached);
     }
-    return { definition, version };
+    return { ...cached, version };
   }
 
   /**
-   * What a run runs: its own definition once a person changed it, else its version's.
+   * What a run runs: its own graph after expansion or an edit, else its version's.
    *
    * ⚠ READ IT FROM THE RUN ROW THE CALLER ACTS ON. The definition only changes with the
    * run's revision, so a loop that compares that revision when it acts knows it acted on
@@ -1416,7 +1416,7 @@ export class WorkflowEngine {
     if (run.definition === null || run.definition === undefined) return base;
     const cached = this.runDefinitions.get(run.id);
     if (cached && cached.text === run.definition) return { definition: cached.definition, version: base.version };
-    const parsed = parseWorkflow(JSON.parse(run.definition) as unknown, { stored: true });
+    const parsed = parseWorkflow(JSON.parse(run.definition) as unknown, { stored: true, expanded: true });
     if (!parsed.ok) throw new AppException("WORKFLOW_INVALID", "The run's definition no longer parses", 500, parsed.issues);
     if (this.runDefinitions.size > 256) this.runDefinitions.clear();
     this.runDefinitions.set(run.id, { text: run.definition, definition: parsed.definition });
@@ -1452,7 +1452,7 @@ export class WorkflowEngine {
       throw new AppException("DRY_RUN_MANUAL_ONLY", "Only a person or a key starting a run by hand can start a dry run", 400);
     }
     const version = await this.repos.versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
-    const { definition } = await this.definitionOf(version.id);
+    const { definition, expanded } = await this.definitionOf(version.id);
     const approval = startApproval(definition, input.trigger);
     const id = randomUUID();
     const row: Partial<WorkflowRun> = {
@@ -1461,6 +1461,8 @@ export class WorkflowEngine {
       workflowId: workflow.id,
       versionId: version.id,
       version: version.version,
+      // Keep one ordinary graph for every reader of this run, even after a restart or a new version.
+      ...(expanded ? { definition: JSON.stringify(definition) } : {}),
       ownerId: workflow.ownerId,
       ownerName: workflow.ownerName,
       ownerTier: null,

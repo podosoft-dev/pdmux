@@ -4,10 +4,11 @@ import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-name
 import { And, In, Like, MoreThan, Not, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
+import { savedGraph } from "./saved-graph";
 import { assertTraceCaller } from "./trace-input";
 import { firstStartedAt, launchedAt, withoutTranscripts } from "./exec-attempts";
 import { pendingView, type PendingView } from "./exec-pending";
@@ -243,7 +244,7 @@ export interface ApprovalAnswerView {
 export interface RunDetail extends RunView {
   inputs: Record<string, string | number | boolean>;
   steps: StepView[];
-  /** The run's own definition once a person changed it; null means its version's. */
+  /** The run's own graph after expansion or an edit. Null means its version's. */
   definition: WorkflowDefinition | null;
   /** What people changed in it, oldest first. */
   changes: WorkflowRunChange[];
@@ -472,7 +473,7 @@ function stepView(step: WorkflowStep): StepView {
 /**
  * What the text check walks in a definition, or in a step edited into a run. Core's own validation allows a `json` field of a
  * step to nest `WORKFLOW_JSON_DEPTH` deep, and the check never refuses what core accepts: it walks that deep and the few levels
- * that hold it (the definition, `nodes`, a node, its `config`). It counts nothing: the size of the request body bounds the walk.
+ * that hold it (including a block's own list of nodes). It counts nothing: the size of the request body bounds the walk.
  */
 const DEFINITION_WALK: StorableWalk = { depth: WORKFLOW_JSON_DEPTH + 8, count: Number.POSITIVE_INFINITY };
 
@@ -521,9 +522,7 @@ export class WorkflowsService {
   /** Saves a new workflow from a definition; `import` is the same, audited apart. */
   /** Saves a new workflow, on unless `options.enabled` says otherwise (MCP saves one off for a key that may not approve). */
   async create(organizationId: string, actor: WorkflowActor, raw: unknown, options: { enabled?: boolean } = {}): Promise<WorkflowDetail> {
-    const definition = this.check(raw, actor);
-    // A definition is typed text: one string that cannot be stored, anywhere in it, is refused with its path.
-    assertStorable({ definition }, DEFINITION_WALK);
+    const { definition, source } = this.check(raw, actor);
     // ⚠ Only a person on the page writes a grant; a key (an API key here, an MCP key too) does not.
     if (actor.person !== true) assertGrantsKept(NO_WORKFLOW, definition);
     await this.checkPrograms(organizationId, definition);
@@ -546,7 +545,7 @@ export class WorkflowsService {
     // The schedule is checked by the queue before anything is stored: a cron it refuses is a 400.
     await this.schedule(workflow, definition);
     await this.repos.workflows.insert(workflow);
-    await this.repos.versions.insert(this.version(workflow.id, 1, definition, actor));
+    await this.repos.versions.insert(this.version(workflow.id, 1, source, actor));
     return this.get(organizationId, workflow.id);
   }
 
@@ -558,18 +557,16 @@ export class WorkflowsService {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
     const current = await this.current(workflow);
-    const definition = this.check(raw, actor, current.definition.nodes);
-    // A definition is typed text: one string that cannot be stored, anywhere in it, is refused with its path.
-    assertStorable({ definition }, DEFINITION_WALK);
+    const { definition, source } = this.check(raw, actor, current.definition);
     await this.checkPrograms(organizationId, definition);
     await this.checkApprovers(organizationId, definition);
-    if (actor.person !== true) assertGrantsKept(current.definition, definition);
+    if (actor.person !== true) assertGrantsKept(savedGraph(current.definition), definition);
     // ⚠ BY WHAT IT SAYS, NOT BY ITS TEXT: a client may write the keys of an object in another order. That of a list counts.
-    if (isDeepStrictEqual(JSON.parse(current.version.definition), JSON.parse(JSON.stringify(definition)))) return this.detail(workflow);
+    if (isDeepStrictEqual(JSON.parse(current.version.definition), JSON.parse(JSON.stringify(source)))) return this.detail(workflow);
     const trigger = triggerOf(definition);
     const next = { ...workflow, triggerType: trigger?.type ?? workflow.triggerType };
     await this.schedule(next, definition);
-    await this.repos.versions.insert(this.version(id, workflow.currentVersion + 1, definition, actor));
+    await this.repos.versions.insert(this.version(id, workflow.currentVersion + 1, source, actor));
     await this.repos.workflows.update(
       { id, currentVersion: workflow.currentVersion },
       { currentVersion: workflow.currentVersion + 1, name: definition.name, description: definition.description ?? null, triggerType: next.triggerType, updatedAt: new Date(this.now()) },
@@ -696,10 +693,9 @@ export class WorkflowsService {
     assertStorable({ outputs: input.given, inputs: input.inputs, trigger: input.trigger, subject: input.subject });
     let drafted: WorkflowDefinition;
     if (input.definition === undefined) {
-      drafted = await this.definition(organizationId, id, workflow.currentVersion);
+      drafted = savedGraph(await this.definition(organizationId, id, workflow.currentVersion));
     } else {
-      drafted = this.check(input.definition, actor);
-      assertStorable({ definition: drafted }, DEFINITION_WALK);
+      drafted = this.check(input.definition, actor).definition;
       await this.checkPrograms(organizationId, drafted);
       await this.checkApprovers(organizationId, drafted);
     }
@@ -823,7 +819,7 @@ export class WorkflowsService {
       definition = parsed.definition;
     } else {
       version = input.version ?? workflow.currentVersion;
-      definition = await this.definition(organizationId, id, version);
+      definition = savedGraph(await this.definition(organizationId, id, version));
     }
     const refused = givenBranchProblem(definition, input.given ?? []);
     if (refused) throw new AppException("VALIDATION_ERROR", refused, 400);
@@ -1002,7 +998,7 @@ export class WorkflowsService {
     }
     if (actor.person !== true) {
       // Tried on the run's own copy first, as the MCP tool does: an edit the engine refuses goes on for its own answer.
-      const before = run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : await this.definition(organizationId, run.workflowId, run.version);
+      const before = run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : savedGraph(await this.definition(organizationId, run.workflowId, run.version));
       const steps = await this.repos.steps.find({ where: { runId: run.id } });
       const preview = applyRunEdit(before, edit, new Set(steps.filter((step) => stepHasStarted(step)).map((step) => step.nodeId)));
       if (preview.ok) assertGrantsKept(before, preview.definition);
@@ -1252,15 +1248,15 @@ export class WorkflowsService {
   // ---------------------------------------------------------------- internals
 
   /**
-   * The definition parsed, plus the rules that depend on who saves it. `placed`: the nodes of the version it replaces.
+   * The definition parsed, plus the rules that depend on who saves it. `placed`: the version it replaces.
    *
    * ⚠ BYPASS AND UNATTENDED WEBHOOKS ARE A FLEET ADMINISTRATOR'S. A version that lets a
    * CLI ask before nothing, or lets a stranger's request start a run without anyone
    * approving it, is saved only by somebody who may change the fleet — and every later
    * version that keeps it on is too, or editing the prompt would inherit the permission.
    */
-  private check(raw: unknown, actor: WorkflowActor, placed: readonly WorkflowNode[] = []): WorkflowDefinition {
-    const parsed = parseWorkflow(raw, { placed });
+  private check(raw: unknown, actor: WorkflowActor, placed?: WorkflowDefinition): { definition: WorkflowDefinition; source: WorkflowDefinition } {
+    const parsed = parseWorkflow(raw, { placed: placed?.nodes, placedBlocks: placed?.blocks });
     if (!parsed.ok) throw invalid(parsed.issues);
     const definition = parsed.definition;
     const trigger = triggerOf(definition);
@@ -1276,7 +1272,10 @@ export class WorkflowsService {
         .map((input) => ({ path: `inputs`, code: "INPUT_DEFAULT_REQUIRED", message: `${input.key} needs a default: nobody fills in a form for a ${trigger.type}` }));
       if (issues.length > 0) throw invalid(issues);
     }
-    return definition;
+    // The version stores the source, the run stores the expanded steps. Both must fit the database.
+    if (parsed.source) assertStorable({ definition: parsed.source }, DEFINITION_WALK);
+    assertStorable({ definition }, DEFINITION_WALK);
+    return { definition, source: parsed.source ?? definition };
   }
 
   /**

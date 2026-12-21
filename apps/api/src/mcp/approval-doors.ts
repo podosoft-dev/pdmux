@@ -1,8 +1,9 @@
-import { applyRunEdit, parseWorkflow, REPEAT_TYPE, type RunEdit, type RunEditNode } from "@pdmux/core";
+import { applyRunEdit, parseWorkflow, REPEAT_TYPE, type RunEdit, type RunEditNode, type WorkflowDefinition } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
-import type { WorkflowsService } from "../workflows/workflows.service";
+import { savedGraph } from "../workflows/saved-graph";
+import type { RunDetail, WorkflowsService } from "../workflows/workflows.service";
 import { assertGateKept, continuePastApproval, NO_WORKFLOW, skipAroundApproval } from "./approval-gate";
 import { APPROVAL, approvalsIn } from "./approval-groups";
 import { approvalSkipNeedsPerson, branchSkipNeedsPerson, groupSkipNeedsPerson } from "./approval-right";
@@ -22,6 +23,11 @@ import { approvalSkipNeedsPerson, branchSkipNeedsPerson, groupSkipNeedsPerson } 
 /** What these read of the workflows service: a run, and a workflow's definition. */
 type Reader = Pick<WorkflowsService, "getRun" | "definition">;
 
+/** Check the graph the run follows at this revision, including every approval inside a call. */
+async function runGraph(service: Reader, organizationId: string, run: RunDetail): Promise<WorkflowDefinition> {
+  return run.definition ?? savedGraph(await service.definition(organizationId, run.workflowId, run.version));
+}
+
 /** The parts of a run edit both doors take: MCP's tool arguments and the REST body. */
 export interface RunEditAsked {
   revision: number;
@@ -38,7 +44,7 @@ export interface RunEditAsked {
 export async function assertSaveKeepsGate(service: Reader, organizationId: string, workflowId: string | null, raw: unknown): Promise<void> {
   const parsed = parseWorkflow(raw);
   if (!parsed.ok) return;
-  assertGateKept(workflowId === null ? NO_WORKFLOW : await service.definition(organizationId, workflowId), parsed.definition);
+  assertGateKept(workflowId === null ? NO_WORKFLOW : savedGraph(await service.definition(organizationId, workflowId)), parsed.definition);
 }
 
 /**
@@ -52,8 +58,7 @@ export async function assertRunEditKeepsGate(service: Reader, organizationId: st
   // its revision, and the engine applies an edit only at the revision it is given — so
   // when the two agree here, the definition checked is the one the edit will change.
   assertRevision(run, edit.revision);
-  // Null is "as its version has it" — an un-edited run is checked against that, not skipped.
-  const definition = run.definition ?? (await service.definition(organizationId, run.workflowId, run.version));
+  const definition = await runGraph(service, organizationId, run);
   const started = new Set(run.steps.filter((step) => step.started).map((step) => step.nodeId));
   const preview = applyRunEdit(definition, runEditOf(edit), started);
   if (preview.ok) assertGateKept(definition, preview.definition);
@@ -66,7 +71,7 @@ export async function assertRunEditKeepsGate(service: Reader, organizationId: st
  */
 export async function assertContinueKeepsGate(service: Reader, organizationId: string, runId: string, nodeId: string): Promise<void> {
   const run = await service.getRun(organizationId, runId);
-  const definition = run.definition ?? (await service.definition(organizationId, run.workflowId, run.version));
+  const definition = await runGraph(service, organizationId, run);
   const gate = continuePastApproval(definition, run.steps, nodeId);
   if (gate !== null) {
     throw new AppException("APPROVAL_NEEDS_PERSON", `Continuing from ${nodeId} would pass the approval ${gate}, which nobody granted in this run. ${APPROVAL_GATE_NOTE}`, 403, { approval: gate });
@@ -92,7 +97,7 @@ export async function skipRefusal(
   const named = branch === "success" ? undefined : branch;
   if (!step || (step.nodeType !== REPEAT_TYPE && named === undefined) || (await mayApprove())) return null;
   assertRevision(run, skip.revision);
-  const definition = run.definition ?? (await service.definition(organizationId, run.workflowId, run.version));
+  const definition = await runGraph(service, organizationId, run);
   const [approval] = step.nodeType === REPEAT_TYPE ? approvalsIn(definition, step.nodeId) : [];
   if (approval !== undefined) return groupSkipNeedsPerson(step.nodeId, approval);
   const around = named === undefined ? null : skipAroundApproval(definition, step, named, run.steps);

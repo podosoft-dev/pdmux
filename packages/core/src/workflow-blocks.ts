@@ -149,7 +149,28 @@ function readCall(node: WorkflowNode, blocks: Map<string, WorkflowBlock>, outer:
 export const workflowBlockStepId = (callId: string, innerId: string): string => callId + '__' + innerId;
 const scoped = (call: Call, local: string) => workflowBlockStepId(call.node.id, local);
 const refs = ['session', 'resume', 'since', 'choicesFrom', 'pick'];
-const token = /\{\{([\s\S]*?)\}\}/g;
+/** Scan once, just as the template reader does. Even a string full of unmatched
+ * opening braces takes linear time. Replacement text is never scanned again here. */
+function mapTokens(text: string, replace: (raw: string, path: string) => string): string {
+	let at = 0;
+	let out = '';
+	while (at < text.length) {
+		const start = text.indexOf('{{', at);
+		if (start < 0) break;
+		const end = text.indexOf('}}', start + 2);
+		if (end < 0) break;
+		out += text.slice(at, start) + replace(text.slice(start, end + 2), text.slice(start + 2, end));
+		at = end + 2;
+	}
+	return out + text.slice(at);
+}
+
+function collectTokens(value: string, into: string[]): void {
+	mapTokens(value, (match) => {
+		into.push(match);
+		return '';
+	});
+}
 
 /** Rewrite paths only in definition text, never in a rendered value. Keep a single
  * budget across calls: many copies of one long argument must not exhaust the server. */
@@ -181,7 +202,7 @@ function rewriter(outer: Map<string, WorkflowNode>, calls: Map<string, Call>) {
 			if (root === 'subject' || root === 'run') return raw;
 			if (root === 'block') {
 				check(tail.length === 0 && Object.hasOwn(call.inputs, key), id, 'Unknown block input ' + key, 'BLOCK_INPUT');
-				return charge(call.inputs[key]!.replace(token, outside));
+				return mapTokens(charge(call.inputs[key]!), outside);
 			}
 			check((root === 'nodes' || root === 'repeat') && local.has(key), id, 'Pass outside values through declared block inputs', 'BLOCK_SCOPE');
 			return '{{ ' + [root, scoped(call, key), ...tail].join('.') + ' }}';
@@ -189,15 +210,16 @@ function rewriter(outer: Map<string, WorkflowNode>, calls: Map<string, Call>) {
 		function walk(value: unknown, depth: number): unknown {
 			check(depth <= 64, id, 'A configuration is too deeply nested');
 			if (typeof value === 'string') {
-				if (!call || !value.includes('{{')) return charge(value).replace(token, inside);
+				if (!call || !value.includes('{{')) return mapTokens(charge(value), inside);
 				// An argument next to a literal brace must not assemble a new path.
 				const expected: string[] = [];
-				const joined = charge(value).replace(token, (match, path: string) => {
+				const joined = mapTokens(charge(value), (match, path) => {
 					const piece = inside(match, path);
-					expected.push(...(piece.match(token) ?? []));
+					collectTokens(piece, expected);
 					return piece;
 				});
-				const actual = joined.match(token) ?? [];
+				const actual: string[] = [];
+				collectTokens(joined, actual);
 				check(actual.length === expected.length && actual.every((part, i) => part === expected[i]), id, 'Arguments cannot assemble a new template', 'BLOCK_SCOPE');
 				return joined;
 			}

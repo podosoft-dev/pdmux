@@ -68,18 +68,34 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
 /** What an `agent.run` is asked, and where it works. */
 const AGENT_RUN_WITHHELD: ReadonlySet<string> = new Set(["prompt", "hostId", "cwd"]);
 
+/** A call argument can supply a withheld setting under any name. Keep the block id, never its bindings. */
+function redactNodes<T>(definition: T, reader: "key" | "team"): T {
+  if (definition === null || typeof definition !== "object" || !("nodes" in definition) || !Array.isArray(definition.nodes)) return definition;
+  const nodes = definition.nodes.map((node: { type?: unknown; config?: unknown }) => {
+    if (reader === "team" && node.type === "session.pick") return withoutKeys(node, new Set(["prefer"]));
+    if (node.config === null || typeof node.config !== "object") return node;
+    if (node.type === "block.call") {
+      const { inputs: _inputs, ...config } = node.config as Record<string, unknown>;
+      return { ...node, config };
+    }
+    if (reader === "key" && node.type === "agent.run") {
+      return { ...node, config: Object.fromEntries(Object.entries(node.config).filter(([key]) => !AGENT_RUN_WITHHELD.has(key))) };
+    }
+    return node;
+  });
+  const blocks = "blocks" in definition && Array.isArray(definition.blocks)
+    ? definition.blocks.map((block: unknown) => redactNodes(block, reader))
+    : undefined;
+  return { ...definition, nodes, ...(blocks ? { blocks } : {}) };
+}
+
 /**
  * A definition for a read-tier key: as saved, but an `agent.run` says neither its prompt nor its place. ⚠ Whoever does
  * not get what a step printed does not get what Claude was asked to do with a host either. The settings are left out, not
  * emptied, so an export read this way is refused when it is imported instead of running without a prompt.
  */
 export function definitionForReadKey<T>(definition: T): T {
-  if (definition === null || typeof definition !== "object" || !("nodes" in definition) || !Array.isArray(definition.nodes)) return definition;
-  const nodes = definition.nodes.map((node: { type?: unknown; config?: unknown }) =>
-    node.type === "agent.run" && node.config !== null && typeof node.config === "object"
-      ? { ...node, config: Object.fromEntries(Object.entries(node.config).filter(([key]) => !AGENT_RUN_WITHHELD.has(key))) }
-      : node);
-  return { ...definition, nodes };
+  return redactNodes(definition, "key");
 }
 
 /** A trace of a saved definition for a read-tier key: it fills in the texts of an `agent.run` too, so the same ones go. */
@@ -134,13 +150,7 @@ const WITHHELD_DEFINITION_KEYS: ReadonlySet<string> = new Set(["cwd", "hostId", 
  * to draw. Not the owner-only export, which is the document as saved.
  */
 export function definitionForSharedReader<T>(definition: T): T {
-  return withoutPrefer(withoutKeys(definition, WITHHELD_DEFINITION_KEYS)) as T;
-}
-
-/** A definition whose picks do not say what they `prefer`: it may name hosts. Another kind's setting of that name is not a host's. */
-function withoutPrefer(definition: unknown): unknown {
-  if (definition === null || typeof definition !== "object" || !("nodes" in definition) || !Array.isArray(definition.nodes)) return definition;
-  return { ...definition, nodes: definition.nodes.map((node: { type?: unknown }) => (node.type === "session.pick" ? withoutKeys(node, new Set(["prefer"])) : node)) };
+  return redactNodes(withoutKeys(definition, WITHHELD_DEFINITION_KEYS), "team") as T;
 }
 
 /**

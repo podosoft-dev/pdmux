@@ -4,7 +4,7 @@ import type { PdmuxNotice } from "../notifications/pdmux-notices";
 import { WorkflowNotices } from "../notifications/workflow-notices";
 import { cleanEngineRuns, engineRun, flow, HOST, ORG, OWNER, type EngineRun, type Json } from "./engine-run.fixture";
 import type { EngineDependencies, WorkflowEvents } from "./workflow-engine";
-import { Workflow, WorkflowRun, WorkflowStep } from "./workflow.entity";
+import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 /** Who is told when a step fails: nobody when the workflow goes on from it, the run's people when it does not. */
 afterEach(cleanEngineRuns);
@@ -27,6 +27,7 @@ async function told(extra: Parameters<typeof engineRun>[0] = {}): Promise<Told> 
   const sent: PdmuxNotice[] = [];
   const notices = new WorkflowNotices({ emit: async (notice) => { sent.push(notice); } }, {
     workflows: f.db.getRepository(Workflow),
+    versions: f.db.getRepository(WorkflowVersion),
     steps: f.db.getRepository(WorkflowStep),
     authority: { ceilingFor: async () => "admin" },
     decide: (step, option, by) => f.engine.decide(step, option, by),
@@ -78,6 +79,17 @@ const START = "workflow.run.started";
 const STEP = "workflow.step.failed";
 
 describe("a failed step the workflow goes on from is not announced", () => {
+  it("[TC-PDAUTO-700] identifies the call and step without sending the contents of the block", async () => {
+    const one = await ran(flow([{ id: "review", type: "block.call", config: { block: "check" } }], [["start", "review"]], {
+      blocks: [{
+        id: "check", name: "Private work", inputs: [], entry: "bad",
+        nodes: [command("bad", { name: "Private check" })], edges: [], exits: [{ from: "bad", when: "success", result: "done" }],
+      }],
+    }));
+    expect(one.messages[1]).toContain("review › bad");
+    expect(one.messages[1]).not.toContain("Private");
+  });
+
   it("[TC-PDAUTO-489] says nothing of a failure its own edge, a default edge or onError takes, and the run ends as it does", async () => {
     const ways: Array<[string, Json]> = [
       ["an edge of its own", flow([command("bad"), command("mend")], [["start", "bad"], ["bad", "mend", "failure"]])],

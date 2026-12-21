@@ -1,11 +1,11 @@
-import { approvalOptionGrants as optionGrants, approvalOptionLabel, approvalWords, type NotifySeverity } from "@pdmux/core";
+import { approvalOptionGrants as optionGrants, approvalOptionLabel, approvalWords, workflowBlockStepId, type NotifySeverity, type WorkflowDefinition } from "@pdmux/core";
 import type { Repository } from "typeorm";
 import type { McpTier } from "../mcp/mcp-tier";
 import { refuseAction, type NotifyActionHandler } from "../notify/notify-service";
 import { AppException } from "../common/app-exception";
 import { startedThroughShare } from "../workflows/approval-access";
 import type { ApprovalReminder, WorkflowEvents, WorkflowNotice, WorkflowNotifier } from "../workflows/workflow-engine";
-import type { Workflow, WorkflowDecisionVia, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../workflows/workflow.entity";
+import type { Workflow, WorkflowDecisionVia, WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "../workflows/workflow.entity";
 import { durationText, fill, NOTICE_COPY, noticeLabels, noticeLocale, noticeText, type NoticeCopy, type NoticeLocale } from "./notice-copy";
 import type { NoticeAction, PdmuxNotices } from "./pdmux-notices";
 
@@ -29,6 +29,7 @@ interface ApprovalOption {
 
 export interface WorkflowNoticeDependencies {
   workflows: Pick<Repository<Workflow>, "findOne">;
+  versions?: Pick<Repository<WorkflowVersion>, "findOne">;
   steps: Pick<Repository<WorkflowStep>, "findOne">;
   authority: { ceilingFor(userId: string, scopeId: string): Promise<McpTier | null> };
   /** The engine's own decision path, so a button and the approvals page are one decision. */
@@ -123,11 +124,27 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     return this.sendRun(run, status, code, paused);
   }
 
-  stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): Promise<void> {
+  /** Only the ids leave in a failure notice. A double underscore alone may belong to an ordinary step. */
+  private async failedStep(run: WorkflowRun, id: string): Promise<string> {
+    if (!run.definition || !id.includes("__") || !this.deps.versions) return id;
+    const version = await this.deps.versions.findOne({ where: { id: run.versionId }, select: { definition: true } });
+    if (!version) return id;
+    const source = JSON.parse(version.definition) as WorkflowDefinition;
+    for (const call of source.nodes) {
+      if (call.type !== "block.call") continue;
+      const block = source.blocks?.find((item) => item.id === call.config.block);
+      const step = block?.nodes.find((item) => workflowBlockStepId(call.id, item.id) === id);
+      if (step) return `${call.id} › ${step.id}`;
+    }
+    return id;
+  }
+
+  async stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): Promise<void> {
+    const label = await this.failedStep(run, step.nodeId).catch(() => step.nodeId);
     return this.withName(run, (name) => this.notices.emit({
       event: "workflow.step.failed",
       ...noticeText(({ workflow }) => {
-        const values = { workflow: name, step: step.nodeId, type: step.nodeType, ...(code ? { code } : {}) };
+        const values = { workflow: name, step: label, type: step.nodeType, ...(code ? { code } : {}) };
         return {
           title: fill(workflow.step.failed.title, values),
           message: withCode(fill(workflow.step.failed.message, values), code, workflow.run.code),
