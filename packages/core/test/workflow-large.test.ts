@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ancestorsOf, effectiveEdges, graphOrder, parseWorkflow, sessionNodeOf, traceWorkflow, WORKFLOW_LIMITS, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from '../src/index.js';
+import { ancestorsOf, effectiveEdges, graphOrder, parseWorkflow, sessionNodeOf, traceWorkflow, WORKFLOW_LIMITS, WORKFLOW_SCHEMA, type TraceGiven, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from '../src/index.js';
 
 type Raw = Record<string, unknown>;
 const at = { x: 0, y: 0 };
@@ -110,8 +110,54 @@ function looked(run: () => void): number {
 }
 
 const MOST = WORKFLOW_LIMITS.nodes;
+// At 200 nodes both operations read the default 198 times. Rebuilding the graph for every
+// query or visit raised that to 39,798 for ancestors and 79,200 for the trace.
+const MAX_DEFAULT_READS = 3 * MOST;
+
+function successfulSteps(definition: WorkflowDefinition): TraceGiven[] {
+	return definition.nodes.flatMap((node) => {
+		if (node.type === 'trigger.manual' || node.type === 'handoff') return [];
+		const branch = node.type === 'condition' ? 'true' : node.type === 'session.check' ? 'pass' : 'success';
+		return [{ nodeId: node.id, branch, output: { value: 'x' } }];
+	});
+}
+
+// Expanding defaults reads the failure target once per eligible step. Rebuilding the graph at each
+// step makes that count quadratic, which can hide in the total work of a check or trace.
+function countedDefaults(): { definition: WorkflowDefinition; reads: () => number } {
+	const definition = parsed(large(MOST, 'defaults'));
+	const defaults = definition.defaults?.any;
+	if (!defaults?.failure) throw new Error('Expected a default failure target');
+	const target = defaults.failure;
+	let reads = 0;
+	Object.defineProperty(defaults, 'failure', {
+		get(): string {
+			reads++;
+			return target;
+		},
+	});
+	return { definition, reads: () => reads };
+}
 
 describe('[TC-PDAUTO-683] checking and tracing a definition at its limit is within the time there is', () => {
+	it('shares the incoming edges across ancestor queries for all steps', () => {
+		const { definition, reads } = countedDefaults();
+		const order = graphOrder(definition);
+		const afterStart = definition.nodes.filter((node) => order.ancestors(node.id).has('start'));
+		expect(afterStart).toHaveLength(MOST - 1);
+		expect(reads()).toBeLessThan(MAX_DEFAULT_READS);
+	});
+
+	it('shares the default edges across trace visits and follows one at the last step', () => {
+		const { definition, reads } = countedDefaults();
+		const given = successfulSteps(definition);
+		given.at(-1)!.branch = 'failure';
+		const trace = traceWorkflow({ definition, given });
+		expect(trace.visits).toHaveLength(MOST);
+		expect(trace.end).toMatchObject({ kind: 'handed-over', nodeId: 'person' });
+		expect(reads()).toBeLessThan(MAX_DEFAULT_READS);
+	});
+
 	for (const by of ['lines', 'defaults'] as const) {
 		it(`the check of twice the nodes looks at about four times as much, not eight (${by})`, () => {
 			const work = [MOST / 2, MOST].map((count) => {
@@ -125,7 +171,7 @@ describe('[TC-PDAUTO-683] checking and tracing a definition at its limit is with
 
 		it(`the trace of a run through every node there may be ends where the run does, not at its time limit (${by})`, () => {
 			const definition = parsed(large(MOST, by));
-			const given = definition.nodes.flatMap((node) => (node.type === 'trigger.manual' || node.type === 'handoff' ? [] : [{ nodeId: node.id, branch: node.type === 'condition' ? 'true' : node.type === 'session.check' ? 'pass' : 'success', output: { value: 'x' } }]));
+			const given = successfulSteps(definition);
 			let result: ReturnType<typeof traceWorkflow> | null = null;
 			const work = looked(() => {
 				result = traceWorkflow({ definition, given });
