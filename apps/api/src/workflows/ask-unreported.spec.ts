@@ -28,6 +28,7 @@ function harness(opts: { hooked: boolean; absent?: boolean }) {
     save: async (_s, output) => { step.output = output; step.dispatchId = null; return true; },
     purpose: async () => "Make the tests pass",
     rules: async (_r, text) => ({ ok: true, text }),
+    letJudgeGo: async () => { step.dispatchId = null; return step; },
     launchJudge: async () => { calls.push("judge"); step.dispatchId = "exec-1"; return { kind: "wait", wakeKind: "exec", wakeKey: "exec-1" }; },
     send: async () => { calls.push("send"); step.dispatchId = "d-1"; return { kind: "wait", wakeKind: "dispatch", wakeKey: "d-1" }; },
     awaitDispatch: async () => ({ kind: "done", status: "succeeded", output: {} }),

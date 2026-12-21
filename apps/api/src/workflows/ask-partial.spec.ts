@@ -26,6 +26,7 @@ function harness(opts: { absent?: boolean; hookedDesk?: boolean; resultFile?: st
     },
     purpose: async () => "Add a multiply function",
     rules: async (_r, text) => ({ ok: true, text }),
+    letJudgeGo: async () => { step.dispatchId = null; return step; },
     launchJudge: async () => {
       calls.push("judge");
       step.dispatchId = "exec-1";

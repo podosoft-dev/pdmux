@@ -21,6 +21,7 @@ function harness(opts: { waiting?: boolean; delivered?: DeskResult; resultFile?:
     save: async (_s, output) => { step.output = output; step.dispatchId = null; return true; },
     purpose: async () => "Make the tests pass",
     rules: async (_r, text) => ({ ok: true, text }),
+    letJudgeGo: async () => { step.dispatchId = null; return step; },
     launchJudge: async (_r, _s, _h, _c, _a, stdin) => { calls.push("judge"); judged.push(stdin); step.dispatchId = "exec-1"; return { kind: "wait", wakeKind: "exec", wakeKey: "exec-1" }; },
     send: async () => { calls.push("send"); step.dispatchId = "d-1"; return { kind: "wait", wakeKind: "dispatch", wakeKey: "d-1" }; },
     awaitDispatch: async () => opts.delivered ?? { kind: "done", status: "succeeded", output: { sentAt: new Date(now).toISOString() } },

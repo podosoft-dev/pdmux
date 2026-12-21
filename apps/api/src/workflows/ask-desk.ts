@@ -7,6 +7,7 @@ import { viewClock, type HostClock } from "../hosts/host-clock";
 import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OUTSIDE_REASON, outsideWords, OWN_FILE_REASON, OWN_REFUSALS, ownRefusal, ownResultFile, partialRefusal, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict, type OwnRefusal } from "./ask-decide";
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
+import { verdictOn } from "./judge-let-go";
 import { withAnswer, type JudgeApiKey } from "./judge-login";
 import { stands } from "./pause-stand";
 
@@ -151,6 +152,8 @@ export interface DeskPort<Run, Step extends DeskStep, Session> {
   rules(run: Run, text: string, encode: (value: string) => string): Promise<{ ok: true; text: string } | { ok: false; missing: string }>;
   launchJudge(run: Run, step: Step, hostId: string, command: string, args: string[], stdin: string, timeoutMs: number, read: (result: ExecResult) => AskVerdict): Promise<DeskResult>;
   send(run: Run, step: Step, session: Session, action: "keys" | "send", request: { keys?: string[]; text: string; submit: boolean; askId?: string; answer?: AskPress["answer"] }): Promise<DeskResult>;
+  /** Lets go of a judge whose time is over, unless its answer is there: the step as it is then (`judge-let-go.ts`). Null when another loop has it. */
+  letJudgeGo(step: Step): Promise<Pick<DeskStep, "dispatchId" | "output"> | null>;
   awaitDispatch(run: Run, step: Step, session: Session, action: "keys" | "send"): Promise<DeskResult>;
   allowed(run: Run, step: Step, hostId: string, entry: { decision: "allow-once" | "refuse"; subject: string; by: "ai" | "pdmux" }): void;
   /**
@@ -541,12 +544,16 @@ class Desk<Run, Step extends DeskStep, Session> {
       if ((this.desk.judgeUntil ?? 0) <= this.port.now()) return this.hold(ask, "judge-failed", "The judge did not answer in time");
       return this.launch();
     }
-    const got = record(this.step.output?.deskResult);
-    const verdict = got?.commandId === this.step.dispatchId ? (record(got.verdict) as AskVerdict | null) : null;
+    const verdict = verdictOn(this.step);
     if (!verdict) {
       if ((this.desk.judgeUntil ?? 0) + JUDGE_GRACE_MS > this.port.now()) {
         return { kind: "wait", wakeKind: "exec", wakeKey: this.step.dispatchId, hostId: this.context.session.hostId, deadlineAt: this.judgeEnd(), wakeAt: this.judgeEnd() };
       }
+      const left = await this.port.letJudgeGo(this.step);
+      if (!left) return this.conflict();
+      this.step = { ...this.step, ...left };
+      // Its answer came in the last moment: it counts as any other.
+      if (left.dispatchId) return this.judging();
       return this.hold(ask, "judge-failed", "The judge did not answer in time");
     }
     // A failed judge's cost counts as much as an answering one's.

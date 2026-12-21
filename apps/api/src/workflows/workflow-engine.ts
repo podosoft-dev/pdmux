@@ -214,6 +214,8 @@ import { PROMPT_SENDS, STOP_TIMEOUT_MS, stopAgent, stopSendsNext, type StopPort 
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
 import { goesOn, stands, stoodSince } from "./pause-stand";
 import { refusedBusy, resendLook, resendMark, resendOf, type Resend, type WaitedTurn } from "./resend";
+import { letJudgeGo } from "./judge-let-go";
+import { storeAnswer } from "./store-answer";
 import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, deskState, judgeUnsent, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
 import { judgeExec, readDecision } from "./ask-decide";
 
@@ -5042,8 +5044,8 @@ export class WorkflowEngine {
 
   private async finishCheck(stepId: string, commandId: string, result: SessionCheckResult & { sent: boolean }): Promise<void> {
     const answer = { sent: result.sent, commandId: result.commandId, code: result.code, message: cutText(result.message, 512), verdicts: result.verdicts };
-    await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { check: answer }, updatedAt: this.date() });
-    await this.wake(stepId);
+    const output = { check: answer };
+    if (await storeAnswer(this.repos.steps, stepId, commandId, output, this.date())) await this.wake(stepId);
   }
 
   private awaitCheck(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): StepResult {
@@ -5133,6 +5135,7 @@ export class WorkflowEngine {
         return rendered.ok ? { ok: true, text: rendered.value } : { ok: false, missing: rendered.path };
       },
       launchJudge: (run, step, hostId, command, args, stdin, timeoutMs, read) => this.launchExec(run, step, hostId, command, args, undefined, timeoutMs, { stdin, read }),
+      letJudgeGo: (step) => letJudgeGo(this.repos.steps, step, () => this.date()),
       send: (run, step, session, action, request) => this.send(run, step, session, action, request as DispatchRequest),
       awaitDispatch: (run, step, session, action) => this.awaitDispatch(run, step, session, action),
       // ⚠ WHAT WAS ALLOWED, NOT THE WHOLE TEXT: the tool and the program's name (`allowedSubject`).
@@ -5386,7 +5389,8 @@ export class WorkflowEngine {
       const code = error instanceof EgressError ? error.code : "HTTP_FAILED";
       result = { code, message: cutText(error instanceof Error ? error.message : String(error), 512), sent: error instanceof EgressError ? error.sent : true };
     }
-    await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result }, updatedAt: this.date() });
+    const output = { request, result };
+    const asked = await storeAnswer(this.repos.steps, stepId, requestId, output, this.date());
     // ⚠ IDS AND STATUS ONLY. The path and body can carry what a webhook sent, and the
     // response what the other system holds; the run's page shows those to its readers.
     // A request a dry run held back was audited as not sent where it stopped (`outward`).
@@ -5405,7 +5409,7 @@ export class WorkflowEngine {
         code: typeof result.code === "string" ? result.code : null,
       },
     });
-    await this.wake(stepId);
+    if (asked) await this.wake(stepId);
   }
 
   private awaitHttp(step: WorkflowStep, node: WorkflowNode): StepResult {
@@ -5488,10 +5492,10 @@ export class WorkflowEngine {
         if (findOnlyLooks(node.config)) return peekAt(client, query, node.config.recentMinutes, this.now(), asked);
         if (!rule) {
           const { issue, output } = await findFirst(client, query, asked);
-          if (issue) await this.setSubject(run, issue);
+          if (issue) await this.takeSubject(run, requestId, issue, "off");
           return output;
         }
-        return this.findPassingOver(run, client, query, rule, limit, commented);
+        return this.findPassingOver(run, requestId, client, query, rule, limit, commented);
       };
     } else if (node.type === "issue.get") {
       const issue = await this.fields(run, node, ["issue"]);
@@ -5516,7 +5520,7 @@ export class WorkflowEngine {
       }
       operation = async () => {
         const detail = await client.get(target, read);
-        await this.setSubject(run, detail);
+        await this.takeSubject(run, requestId, detail, "off");
         // The addresses are kept whole for the fetch; what the step stores and shows has no query (a signed link's token).
         const shown = <T extends { attachments: Array<{ ref: string }> | null }>(value: T): T => ({ ...value, attachments: value.attachments === null ? null : value.attachments.map((entry) => ({ ...entry, ref: plainRef(entry.ref) })) });
         if (!save) return { ...shown(detail) };
@@ -5634,17 +5638,17 @@ export class WorkflowEngine {
     };
   }
 
-  /** Stores an issue step's answer; if the store refuses it, stores a failure in its place. Returns what was stored. */
-  private async storeIssueResult(stepId: string, requestId: string, request: Record<string, unknown>, result: Record<string, unknown>): Promise<Record<string, unknown>> {
+  /** Stores an issue step's answer; if the store refuses it, stores a failure in its place. Returns what was stored, and whether the step still `asked` for it. */
+  private async storeIssueResult(stepId: string, requestId: string, request: Record<string, unknown>, result: Record<string, unknown>): Promise<{ result: Record<string, unknown>; asked: boolean }> {
     try {
       // Made well-formed by the column (`WELL_FORMED_JSON`), as every step output is.
-      await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result }, updatedAt: this.date() });
-      return result;
+      const output = { request, result };
+      return { result, asked: await storeAnswer(this.repos.steps, stepId, requestId, output, this.date()) };
     } catch (error: unknown) {
       this.logger.warn(`Store issue result failed step=${stepId}: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`);
       const refused = { code: "ISSUE_RESULT_UNSTORABLE", message: "The tracker's answer could not be stored", retry: "never", status: null };
-      await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result: refused }, updatedAt: this.date() });
-      return refused;
+      const output = { request, result: refused };
+      return { result: refused, asked: await storeAnswer(this.repos.steps, stepId, requestId, output, this.date()) };
     }
   }
 
@@ -5655,7 +5659,7 @@ export class WorkflowEngine {
    * It looks at no more than `limit` candidates and says what it passed over (`SkipReport`). `commented` reads comments, so it
    * is asked last.
    */
-  private async findPassingOver(run: WorkflowRun, client: IssueTrackerClient, query: IssueQuery, rule: SkipRule, limit: number, commented: CommentedIssues | null): Promise<Record<string, unknown>> {
+  private async findPassingOver(run: WorkflowRun, requestId: string, client: IssueTrackerClient, query: IssueQuery, rule: SkipRule, limit: number, commented: CommentedIssues | null): Promise<Record<string, unknown>> {
     const own = (await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } }))?.subjectKey ?? null;
     const enabled = rule.createdAfterEnabled ? enabledWindow(await this.repos.workflows.findOne({ where: { id: run.workflowId } }), this.now()) : null;
     const since = enabled ? { enabledAt: enabled.after === null ? null : new Date(enabled.after).toISOString() } : {};
@@ -5675,7 +5679,8 @@ export class WorkflowEngine {
     for await (const issue of search.issues) {
       const verdict = memory.judge(issue);
       const reset = verdict.reason === null && verdict.reset;
-      const taken = await this.takeSubject(run, issue, rule.held, reset);
+      const taken = await this.takeSubject(run, requestId, issue, rule.held, reset);
+      if (taken === "stale") return { found: false };
       if (taken !== true) {
         report.add(issue.key, taken);
         continue;
@@ -5702,11 +5707,6 @@ export class WorkflowEngine {
     return new QueueMemory(rows, rule, { workflowId: run.workflowId, runId: run.id, ownKey, now: this.now(), ...(enabled ? { createdAfter: enabled.after } : {}) });
   }
 
-  /** The issue becomes the run's subject unless the run has one (the first wins). */
-  private async setSubject(run: WorkflowRun, issue: { key: string; url: string | null }): Promise<void> {
-    await this.takeSubject(run, issue, "off");
-  }
-
   /**
    * Makes `issue` the run's subject, and says whether the run may work on it.
    *
@@ -5721,7 +5721,7 @@ export class WorkflowEngine {
    * A run that already has a subject keeps it (the first wins). With a hold rule it may then take that issue and no
    * other, for a second issue would be held by nobody: a plain run could take it too.
    */
-  private async takeSubject(run: WorkflowRun, issue: { key: string; url: string | null }, held: IssueSkipHeld, reset = false): Promise<true | "held" | "subject"> {
+  private async takeSubject(run: WorkflowRun, requestId: string, issue: { key: string; url: string | null }, held: IssueSkipHeld, reset = false): Promise<true | "held" | "subject" | "stale"> {
     const subject = cleanSubject(issue);
     if (!subject) return true;
     const current = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } });
@@ -5733,7 +5733,12 @@ export class WorkflowEngine {
     const write = async (manager: Repository<WorkflowRun>["manager"]): Promise<number> => {
       const builder = manager.createQueryBuilder().update(this.repos.runs.target)
         .set({ subjectKey: subject.key, subjectUrl: subject.url, ...(reset ? { subjectReset: true } : {}) })
-        .where('"id" = :id AND "subjectKey" IS NULL', { id: run.id });
+        .where('"id" = :id AND "subjectKey" IS NULL', { id: run.id })
+        // The subject is written before the answer. The same attempt must still be waiting, even after a lock wait.
+        .andWhere(
+          'EXISTS (SELECT 1 FROM "workflow_steps" WHERE "runId" = :id AND "dispatchId" = :requestId AND "status" IN (:...active))',
+          { requestId, active: [...ACTIVE_STEP] },
+        );
       if (held !== "off") {
         builder.andWhere(
           `NOT EXISTS (SELECT 1 FROM "workflow_runs" "other" WHERE "other"."organizationId" = :org AND "other"."subjectKey" = :key AND "other"."id" <> :id AND "other"."status" IN (:...open) AND NOT "other"."dryRun"${held === "workflow" ? ' AND "other"."workflowId" = :workflow' : ""})`,
@@ -5753,7 +5758,9 @@ export class WorkflowEngine {
       this.changed(run.organizationId);
       return true;
     }
-    // Nothing was written: another loop gave the run a subject first (then it may go on), or another run holds the issue.
+    // A stale search must not keep walking the tracker for more candidates.
+    if (!(await this.repos.steps.existsBy({ runId: run.id, dispatchId: requestId, status: In(ACTIVE_STEP) }))) return "stale";
+    // Another loop gave the run a subject first (then it may go on), or another run holds the issue.
     const after = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } });
     if (after?.subjectKey == null) return "held";
     // ⚠ A SUBJECT SET MEANWHILE (a parallel branch) IS ONE ISSUE: under a hold rule the run may take this issue only if it is that one.
@@ -5780,7 +5787,8 @@ export class WorkflowEngine {
     }
     // ⚠ WHAT IS STORED IS WELL-FORMED, AND A REFUSAL TO STORE IS A RESULT: a tracker's text can hold half of a
     // surrogate pair, which jsonb refuses; a throw here would leave the step waiting out its deadline unconfirmed.
-    result = await this.storeIssueResult(stepId, requestId, request, result);
+    const stored = await this.storeIssueResult(stepId, requestId, request, result);
+    result = stored.result;
     // ⚠ IDS AND CODES ONLY, as for a request: the issue's words are the tracker's to keep.
     // A change a dry run held back was audited as not sent where it stopped (`outward`).
     if (!("notSent" in result)) this.deps.audit({
@@ -5799,7 +5807,7 @@ export class WorkflowEngine {
         ...this.savedCounts(result),
       },
     });
-    await this.wake(stepId);
+    if (stored.asked) await this.wake(stepId);
   }
 
   /** What a save adds to the audit row: counts and bytes. Never a folder, a name or a word of the issue. */

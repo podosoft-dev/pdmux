@@ -32,6 +32,7 @@ function harness(options: { rules?: string; filled?: (text: string, encode: (val
     },
     purpose: async () => "Make the tests pass",
     rules: async (_r, text, encode) => (options.filled ?? ((t: string) => ({ ok: true, text: t })))(text, encode),
+    letJudgeGo: async () => { step.dispatchId = null; return step; },
     launchJudge: async (_r, _s, _h, _c, _a, stdin) => {
       calls.push("judge");
       judged.push(stdin);

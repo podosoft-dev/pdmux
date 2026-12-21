@@ -46,6 +46,7 @@ function desk(output: Json | null) {
     save: async (_s, next) => { step.output = next; step.dispatchId = null; return true; },
     purpose: async () => "Make the tests pass",
     rules: async (_r, text) => ({ ok: true, text }),
+    letJudgeGo: async () => { step.dispatchId = null; return step; },
     launchJudge: async () => { step.dispatchId = "exec-1"; return { kind: "wait", wakeKind: "exec", wakeKey: "exec-1" }; },
     send: async () => { step.dispatchId = "d-1"; return { kind: "wait", wakeKind: "dispatch", wakeKey: "d-1" }; },
     awaitDispatch: async () => ({ kind: "done", status: "succeeded", output: { sentAt: new Date(1_000_000).toISOString() } }),

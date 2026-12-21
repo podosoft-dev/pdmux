@@ -34,6 +34,7 @@ export function harness(options: { personMinutes?: number; resultFile?: string; 
     save: async (_s, output) => { step.output = output; step.dispatchId = null; return true; },
     purpose: async () => "Add a multiply function",
     rules: async (_r, text) => ({ ok: true, text }),
+    letJudgeGo: async () => { step.dispatchId = null; return step; },
     launchJudge: async (_r, _s, _h, _command, _args, stdin) => { calls.push("judge"); stdins.push(stdin); step.dispatchId = "exec-1"; return { kind: "wait", wakeKind: "exec", wakeKey: "exec-1" }; },
     send: async (_r, _s, _session, _action, request) => { calls.push("send"); sent.push({ request, desk: structuredClone(step.output?.desk) as Desk }); step.dispatchId = "d-1"; return { kind: "wait", wakeKind: "dispatch", wakeKey: "d-1" }; },
     awaitDispatch: async () => delivered.shift() ?? { kind: "done", status: "succeeded", output: { sentAt: new Date(now).toISOString() } },
