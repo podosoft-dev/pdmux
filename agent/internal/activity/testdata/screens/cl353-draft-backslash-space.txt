@@ -1,0 +1,15 @@
+# cursor 2 12 Claude Code 2.1.353, 58 columns and 15 rows, a prompt that ends in a backslash, and a space after it, 2026-12-20
+  word039 word040 word041 word042 word043 word044 word045
+  word046 word047 word048 word049 word050 word051
+  word052 word053 word054 word055 word056 word057 word058
+  word059 word060 word061 wor.\
+
+● ok
+
+✻ Cooked for 0s · done 3:44 AM
+                            ctrl+y to paste deleted text
+─── ↑ 6 more ─────────────────────────────────────────────
+  efghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefgh
+  ijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghija\
+
+──────────────────────────────────────────────────────────

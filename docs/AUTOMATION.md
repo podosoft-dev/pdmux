@@ -197,6 +197,13 @@ still in a state where writing is safe, and writes nothing otherwise:
   beginning of a longer text. Then what it does show has to be the end of the text that was
   sent, to the character, before Enter is pressed, and the prompt counts as taken only once the CLI
   works, asks, or shows its empty box.
+- **A prompt that ends in a backslash gets a space before Enter.** Claude Code reads Enter right
+  behind a backslash as a line break: it takes the backslash out of the text and submits nothing
+  (2.1.353). So once such a text shows in the box, the agent presses the space key and then Enter. The
+  CLI takes the spaces off the end of what it submits, and the model gets the text as it was given. A
+  text that is left in the box (`submit: false`) gets no space. A native session whose engine is from
+  agent 0.1.43 to 0.1.46 cannot press that key: Enter is not pressed either, the text stays in the box
+  as it was given, and the answer is `SUBMIT_UNCONFIRMED`.
 - **One at a time.** One dispatch per session and four per host; more get `SESSION_BUSY` or
   `AGENT_BUSY`, which the server retries.
 

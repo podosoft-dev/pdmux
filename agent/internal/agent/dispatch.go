@@ -398,6 +398,9 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	if seen, err = d.drafted(ctx, target, text); err != nil || !submit {
 		return seen, err
 	}
+	if err := d.offBackslash(ctx, target, seen, text); err != nil {
+		return seen, err
+	}
 	return d.submit(ctx, target, seen, text, launch)
 }
 
