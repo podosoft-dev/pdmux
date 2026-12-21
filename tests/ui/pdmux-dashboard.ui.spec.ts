@@ -117,7 +117,6 @@ async function storedSlots(request: APIRequestContext): Promise<string> {
 /** The slice of a saved layout the persistence waits below read. */
 interface SavedLayout {
   payload?: {
-    cards?: Record<string, { open?: boolean } | undefined>;
     dockOpen?: boolean;
     dockRefsHidden?: boolean;
     dockDetailHeight?: number | null;
@@ -308,13 +307,15 @@ test.describe.serial("pdmux dashboard", () => {
     // 0.17.21: every card starts folded and the user opens what they need. The fixture user
     // may have opened it in an earlier run, so start from folded either way.
     if ((await card.getAttribute("data-pdmux-collapsed")) === "false") {
-      const folded = layoutSaved(page, (saved) => saved.cards?.[hostId ?? ""]?.open !== true);
+      const folded = hostPrefSaved(page, hostId ?? "", (widgets) => widgets.open === false);
       await card.locator("[data-pdmux-fold]").click();
       await folded;
     }
     await expect(card).toHaveAttribute("data-pdmux-collapsed", "true");
 
-    const opened = layoutSaved(page, (saved) => saved.cards?.[hostId ?? ""]?.open === true);
+    // A preferences read can pick up the card write before the layout debounce expires.
+    // The server then already has the change and the layout saver skips the redundant PUT.
+    const opened = hostPrefSaved(page, hostId ?? "", (widgets) => widgets.open === true);
     await card.locator("[data-pdmux-fold]").click();
     await expect(card).toHaveAttribute("data-pdmux-collapsed", "false");
     const before = await card.locator("[data-pdmux-sessions] > li").count();

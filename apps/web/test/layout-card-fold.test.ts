@@ -31,6 +31,7 @@ vi.mock("../src/lib/dashboard/api", async (importOriginal) => {
     ...actual,
     prefsApi: {
       ...actual.prefsApi,
+      read: async () => serverPrefs(),
       putLayout: (name: string, payload: Record<string, unknown>, writer: string | null, base: number | null) => putLayout(name, payload, writer, base),
       putHostPref: (hostId: string, widgets: Record<string, unknown>) => putHostPref(hostId, widgets),
     },
@@ -48,6 +49,10 @@ function openOnServer(): PrefsView {
   server.revision = 7;
   server.layout = { mode: "split4", page: 0, slots: [ONE], focusId: null, zoomId: null, cards: { h1: { open: true } } };
   server.hostPrefs = { h1: { open: true } };
+  return serverPrefs();
+}
+
+function serverPrefs(): PrefsView {
   return { layouts: [{ name: "default", isDefault: true, payload: structuredClone(server.layout), updatedAt: "", revision: server.revision }], hostPrefs: structuredClone(server.hostPrefs) } as unknown as PrefsView;
 }
 
@@ -63,6 +68,28 @@ afterEach(() => {
 });
 
 describe("folding a host card and opening it again", () => {
+  it("[TC-PDUI-215] a read after the card write makes a layout write unnecessary and a fresh screen opens the card", async () => {
+    vi.useFakeTimers();
+    openOnServer();
+    server.layout.cards = { h1: { open: false } };
+    server.hostPrefs = { h1: { open: false } };
+    const state = screen(serverPrefs());
+    expect(state.layout.cards.h1?.open).toBe(false);
+    state.toggleCollapsed("h1");
+    expect(putHostPref).toHaveBeenCalledWith("h1", expect.objectContaining({ open: true }));
+    // A stream reconnect reads the authoritative row before the debounced layout save.
+    (state as unknown as { layoutChanged: (notice: null) => void }).layoutChanged(null);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(state.layout.cards.h1?.open).toBe(true);
+    expect(putLayout).not.toHaveBeenCalled();
+    expect(serverOpen()).toEqual({ layout: false, hostPref: true });
+    state.stop();
+
+    const fresh = screen(serverPrefs());
+    expect(fresh.layout.cards.h1?.open).toBe(true);
+    fresh.stop();
+  });
+
   it("inside the debounce writes the card twice and no layout, and the server holds it open", async () => {
     vi.useFakeTimers();
     const state = screen(openOnServer());
