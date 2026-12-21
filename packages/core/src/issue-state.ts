@@ -6,6 +6,7 @@
  * later step as it is, and never read as a template again.
  */
 import { textLength } from './workflow-task.js';
+import { parseIssueStages, type IssueStage } from './issue-stages.js';
 
 export const ISSUE_STATE_LIMITS = {
 	/** Names in one workflow. */
@@ -25,6 +26,7 @@ export const STATE_LAST_COMMENT = '@lastComment';
 
 /** What this workflow decides about the issues its runs are about. */
 export interface WorkflowIssueRules {
+	stages?: IssueStage[];
 	/** The names a value may be remembered under. */
 	state?: string[];
 }
@@ -52,12 +54,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseWorkflowIssues(value: unknown, report: Report): WorkflowIssueRules | undefined {
 	if (value === undefined) return undefined;
 	if (!isRecord(value)) {
-		report('issues', 'FIELD_INVALID', 'issues is { state?: [names] }');
+		report('issues', 'FIELD_INVALID', 'issues is { state?: [names], stages?: [mappings] }');
 		return undefined;
 	}
-	for (const key of Object.keys(value)) if (key !== 'state') report(`issues.${key}`, 'UNKNOWN_FIELD', `${key} is not a field of issues`);
-	const { state } = value;
-	if (state === undefined) return undefined;
+	for (const key of Object.keys(value)) if (key !== 'state' && key !== 'stages') report(`issues.${key}`, 'UNKNOWN_FIELD', `${key} is not a field of issues`);
+	const stages = parseIssueStages(value.stages, report);
+	const { state = [] } = value;
 	if (!Array.isArray(state) || state.length > ISSUE_STATE_LIMITS.names) {
 		report('issues.state', 'FIELD_INVALID', `issues.state is a list of at most ${ISSUE_STATE_LIMITS.names} names`);
 		return undefined;
@@ -69,7 +71,8 @@ export function parseWorkflowIssues(value: unknown, report: Report): WorkflowIss
 		else if (names.includes(name)) report(path, 'SUBJECT_STATE_NAME', `${name} is listed twice`);
 		else names.push(name);
 	});
-	return names.length > 0 ? { state: names } : undefined;
+	if (!stages.length && !names.length) return undefined;
+	return { ...(names.length ? { state: names } : {}), ...(stages.length ? { stages } : {}) };
 }
 
 /** The `values` of a `subject.set`, as `[name, template]`; an entry that is not text is left out. */

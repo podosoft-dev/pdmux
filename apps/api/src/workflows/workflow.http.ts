@@ -484,7 +484,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .get("/workflows/:workflowId/issues/moves", async ({ request, params, query }) => {
       const session = await sessionFor(pdmux, request);
       const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/issues/moves");
-      return service.issueMoves(reach.scope, params.workflowId, query.subject);
+      return service.issueMoves(reach.scope, params.workflowId, query.subject, reach.shared !== null || isReadKey(session));
     })
     .post("/workflows/:workflowId/issues/forget", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);

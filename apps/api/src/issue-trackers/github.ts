@@ -23,6 +23,7 @@ import { authorship, enoughHeads, lastCommentOf, lastCommentOutput, TrackerMemor
 import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, isoTime, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueToRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
 import { leftOut } from "./github-conditions";
+import { githubStages } from "./github-stages";
 import { githubRecent } from "./github-recent";
 
 /** Pages of the list read before deciding there is no issue, only pull requests. */
@@ -271,8 +272,12 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
     }
     if (query.jql) throw new TrackerFailure("ISSUE_QUERY_UNSUPPORTED", "jql is for a Jira connection; GitHub filters by project, labels and author", "never");
     const [owner = "", repo = ""] = query.project.split("/");
+    const states = new Set(query.stages?.map((stage) => {
+      if (!stage.github) throw new TrackerFailure("STAGE_NOT_MAPPED", `The stage ${stage.id} has no GitHub state`, "never");
+      return stage.github.state;
+    }));
     const filters = [
-      "state=open",
+      `state=${states.size > 1 ? "all" : states.has("closed") ? "closed" : "open"}`,
       ...(query.labels.length > 0 ? [`labels=${query.labels.map(encodeURIComponent).join(",")}`] : []),
       ...(query.author ? [`creator=${encodeURIComponent(query.author)}`] : []),
     ];
@@ -329,8 +334,11 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
     ended(true, filtered);
   }
 
-  return {
+  const stages = githubStages(request, webOrigin, (key, change) => client.update(key, change));
+  const client: IssueTrackerClient = {
     ...whose,
+    stageOf: stages.stageOf,
+    moveStage: stages.moveStage,
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
       const parsed = parseIssueKey("github", key);
       if (!parsed || parsed.kind !== "github") throw new TrackerFailure("ISSUE_KEY_INVALID", `${cutText(key, 120).text} is not a GitHub issue key (owner/repo#123)`, "never");
@@ -402,6 +410,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
         throw new TrackerFailure("ISSUE_STATUS_INVALID", `A GitHub issue's status is one of ${GITHUB_ISSUE_STATUSES.join(", ")}`, "never");
       }
       const issuePath = `/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/issues/${parsed.number}`;
+      await stages.protect(key, change);
       let url: string | null = null;
       if (change.addLabels.length > 0) {
         await request({ method: "POST", path: `${issuePath}/labels`, body: { labels: change.addLabels } });
@@ -453,4 +462,5 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
       return { key, url, added: [...change.addLabels], removed, assignee, ...(change.assignee === ISSUE_ASSIGNEE_NONE ? { unassigned: true as const } : {}), status, comment };
     },
   };
+  return client;
 }

@@ -72,6 +72,7 @@ export * from './http-connections.js';
 export * from './issue-tracker.js';
 export { findOnlyLooks } from './issue-find.js';
 export * from './issue-state.js';
+export * from './issue-stages.js';
 export * from './workflow-match.js';
 export * from './workflow-runtime.js';
 export * from './workflow-run-edit.js';

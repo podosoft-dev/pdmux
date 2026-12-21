@@ -9,7 +9,7 @@ import { HttpConnection } from "./http-connection.entity";
  * A connection as every screen and API answer shows it.
  *
  * ⚠ HEADER NAMES, NEVER VALUES. A value goes in once, on a create or an edit, and only
- * the engine reads it back (`resolve`), on its way into a request.
+ * a tracker or workflow request reads it back, on its way to the connection.
  */
 export interface HttpConnectionView {
   id: string;
@@ -170,6 +170,16 @@ export class HttpConnectionsService {
   async resolve(organizationId: string, name: string): Promise<ResolvedConnection | null> {
     const row = await this.connections.findOne({ where: { organizationId, name } });
     if (!row) return null;
+    return this.resolved(row);
+  }
+
+  async resolveById(organizationId: string, id: string): Promise<ResolvedConnection> {
+    const connection = this.resolved(await this.get(organizationId, id));
+    if (!connection) throw new AppException("CONNECTION_INVALID", "Invalid connection target", 400);
+    return connection;
+  }
+
+  private resolved(row: HttpConnection): ResolvedConnection | null {
     const target = connectionTarget(row.baseUrl);
     if (!target) return null;
     return {

@@ -1,6 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
 
 import type { DryRunFiles } from "./dry-run-files";
+import type { IssueClaim } from "./issue-move.entity";
 import type { StepHookNote } from "@pdmux/core";
 import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "../common/text-cut";
 
@@ -576,6 +577,8 @@ export interface FoldedTries {
  * the workflow. ⚠ THE VALUES MAY BE STRANGERS' WORDS: never logged or audited.
  */
 @Entity("workflow_issues")
+@Index("IDX_workflow_issues_claimed", ["organizationId", "subjectKey"], { unique: true, where: '"claimRunId" IS NOT NULL' })
+@Index("IDX_workflow_issues_give_back", ["giveBackDueAt"], { where: '"giveBackDueAt" IS NOT NULL' })
 @Index("IDX_workflow_issues_touched", ["workflowId", "updatedAt"])
 export class WorkflowIssueRecord {
   @PrimaryColumn({ type: "uuid" })
@@ -596,6 +599,36 @@ export class WorkflowIssueRecord {
 
   @Column({ type: "jsonb", default: () => "'{}'", transformer: WELL_FORMED_JSON })
   state!: Record<string, string>;
+
+  @Column({ type: "varchar", length: 32, nullable: true })
+  stage!: string | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  stageSeenAt!: Date | null;
+
+  @Column({ type: "uuid", nullable: true })
+  claimRunId!: string | null;
+
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
+  claim!: IssueClaim | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  ownWriteAt!: Date | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  giveBackDueAt!: Date | null;
+
+  @Column({ type: "integer", default: 0 })
+  giveBackTries!: number;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  giveBackCode!: string | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  seenCommentAt!: Date | null;
+
+  @Column({ type: "varchar", length: 100, nullable: true })
+  seenCommentId!: string | null;
 
   /** Null until a run about the issue was removed for its age. */
   @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })

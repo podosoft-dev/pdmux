@@ -4,6 +4,7 @@ import type { EntityManager } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { assertStorable } from "../common/text-cut";
 import { WorkflowIssueRecord, WorkflowRun, type FoldedTries, type WorkflowRunStatus } from "./workflow.entity";
+import { WorkflowIssueMove } from "./issue-move.entity";
 
 export interface IssueFilter {
   search?: string;
@@ -15,9 +16,9 @@ export interface IssueFilter {
 interface IssueView {
   subject: { key: string; url: string | null };
   state: Record<string, string | null>;
-  stage: null;
-  claim: null;
-  giveBack: null;
+  stage: { id: string; seenAt: string } | null;
+  claim: { runId: string; from: string } | null;
+  giveBack: { state: "waiting" | "left"; code: string | null; nextAt: string | null } | null;
   tries: Omit<FoldedTries, "lastWriteAt"> | null;
   lastRun: { id: string; status: WorkflowRunStatus; finishedAt: string | null } | null;
   updatedAt: string;
@@ -73,11 +74,10 @@ export class IssueLedger {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) invalid("limit is an integer from 1 to 200");
     if ([search, cursor, stage].some((item) => typeof item !== "string" || textLength(item) > RUN_SUBJECT_KEY_MAX)) invalid("Invalid issue filter");
     assertStorable({ search, cursor, stage });
-    // Until stages are declared every issue has a null stage.
-    if (stage) return { issues: [], total: 0, cursor: null };
     const query = this.db.getRepository(WorkflowIssueRecord).createQueryBuilder("i")
       .where("i.workflowId = :id", { id: this.workflowId })
-      .andWhere("(i.state <> '{}' OR i.tries IS NOT NULL)");
+      .andWhere("(i.state <> '{}' OR i.tries IS NOT NULL OR i.stage IS NOT NULL OR i.claimRunId IS NOT NULL)");
+    if (stage) query.andWhere("i.stage = :stage", { stage });
     if (search) query.andWhere("LOWER(i.subjectKey) LIKE LOWER(:search) ESCAPE '!'", { search: "%" + search.replace(/[!%_]/g, "!$&") + "%" });
     const total = await query.getCount();
     // The key is unique in this workflow and never changes when a run updates its values.
@@ -97,17 +97,30 @@ export class IssueLedger {
         .orderBy("last.createdAt", "DESC").addOrderBy("last.id", "DESC").limit(1).getQuery()}`)
       .getMany();
     const latest = new Map(runs.map((run) => [run.subjectKey, run]));
-    return rows.map(({ subjectKey, subjectUrl, state, updatedAt, tries }) => {
+    return rows.map(({ subjectKey, subjectUrl, state, updatedAt, tries, stage, stageSeenAt, claim, claimRunId, giveBackCode, giveBackDueAt }) => {
       const run = latest.get(subjectKey);
       return {
         subject: { key: subjectKey, url: subjectUrl },
         state: readKey ? Object.fromEntries(Object.keys(state).map((name) => [name, null])) : state,
-        stage: null, claim: null, giveBack: null,
+        stage: stage && stageSeenAt ? { id: stage, seenAt: stageSeenAt.toISOString() } : null,
+        claim: claimRunId && claim ? { runId: claimRunId, from: claim.from } : null,
+        giveBack: giveBackDueAt || giveBackCode ? { state: giveBackDueAt ? "waiting" : "left", code: giveBackCode, nextAt: giveBackDueAt?.toISOString() ?? null } : null,
         tries: shownTries(tries),
         lastRun: run ? { id: run.id, status: run.status, finishedAt: run.finishedAt?.toISOString() ?? null } : null,
         updatedAt: updatedAt.toISOString(),
       };
     });
+  }
+
+  async moves(subjectKey: string, withheld: boolean): Promise<{ moves: WorkflowIssueMove[] }> {
+    const moves = await this.db.getRepository(WorkflowIssueMove).find({
+      where: { workflowId: this.workflowId, subjectKey }, order: { createdAt: "DESC", id: "DESC" }, take: 50,
+    });
+    if (withheld) for (const move of moves) {
+      move.assigneeBefore = null;
+      move.assigneeAfter = null;
+    }
+    return { moves };
   }
 
   async forget(input: ForgetIssue, preview: boolean): Promise<Forgotten> {
@@ -116,6 +129,7 @@ export class IssueLedger {
     const repo = this.db.getRepository(WorkflowIssueRecord);
     for (let attempt = 0; attempt < 50; attempt += 1) {
       const row = await repo.findOneBy(where);
+      if (!input.names && row?.claimRunId) throw new AppException("ISSUE_CLAIM_OPEN", "Wait for the run holding this issue to finish", 409);
       if (!row || (!row.tries && !Object.keys(row.state).length)) throw new AppException("ISSUE_MEMORY_NOT_FOUND", "Nothing is remembered of this issue", 404);
       const names = Object.keys(row.state).filter((name) => !input.names || input.names.includes(name));
       if (preview) return { names, issue: null };
@@ -129,7 +143,7 @@ export class IssueLedger {
       const changed = await repo.update({ ...where, revision: row.revision }, patch);
       if (!changed.affected) continue;
       const after = { ...row, ...patch };
-      const issue = after.tries || Object.keys(state).length ? (await this.views([after], false))[0] ?? null : null;
+      const issue = after.stage || after.tries || Object.keys(state).length ? (await this.views([after], false))[0] ?? null : null;
       return { names, issue };
     }
     throw new AppException("SUBJECT_STATE_BUSY", "This issue kept changing. Try again", 409);

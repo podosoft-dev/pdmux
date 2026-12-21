@@ -64,6 +64,7 @@ import { PICTURE_REQUEST_SECONDS } from "../terminal/session-picture.service";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
 import { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
+import { stageValues } from "../issue-trackers/stage-values";
 import { fleetEventResponse, fleetTeamReach, sharedHostCandidates } from "./fleet-events";
 
 function record(value: unknown): Record<string, unknown> {
@@ -472,6 +473,16 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(services, request);
       return { connections: await services.httpConnections.list(resolveScopeId(session)) };
     })
+    .get("/http-connections/:id/stage-values", async ({ request, params, query }) => {
+      const session = await sessionFor(services, request);
+      assertCanOperateFleet(session);
+      const connection = await services.httpConnections.resolveById(resolveScopeId(session), params.id);
+      return stageValues(connection, query);
+    }, { query: t.Object({
+      project: t.Optional(t.String({ maxLength: 255 })),
+      owner: t.Optional(t.String({ maxLength: 39 })),
+      number: t.Optional(t.String({ maxLength: 16 })),
+    }) })
     .post("/http-connections", async ({ request, body, set }) => {
       const session = await sessionFor(services, request);
       assertCanManageFleet(session);

@@ -6,6 +6,7 @@ import { DataSource } from "typeorm";
 import { APP_ENTITIES } from "../database/entities";
 import { AddWorkflowIssues1797401400000 } from "../migrations/1797401400000-AddWorkflowIssues";
 import { expireRuns } from "./issue-retention";
+import { AddWorkflowIssueMoves1797402000000 } from "../migrations/1797402000000-AddWorkflowIssueMoves";
 import { WorkflowIssueMemory } from "./workflow-issues";
 import { WorkflowIssueRecord, WorkflowRun } from "./workflow.entity";
 
@@ -56,6 +57,10 @@ beforeAll(async () => {
     await migration.up(runner);
     await migration.down(runner);
     await migration.up(runner);
+    const moves = new AddWorkflowIssueMoves1797402000000();
+    await moves.up(runner);
+    await moves.down(runner);
+    await moves.up(runner);
   } finally {
     await runner.release();
   }

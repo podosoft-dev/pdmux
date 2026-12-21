@@ -21,6 +21,7 @@ export const PDMUX_HTTP_ROUTES = [
   "PUT /ai-programs/:id",
   "DELETE /ai-programs/:id",
   "GET /http-connections",
+  "GET /http-connections/:id/stage-values",
   "POST /http-connections",
   "PUT /http-connections/:id",
   "DELETE /http-connections/:id",

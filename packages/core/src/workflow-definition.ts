@@ -38,6 +38,7 @@ import { issueFindProblems } from './issue-find.js';
 import { ISSUE_SKIP_CHECKED_KEYS, issueSkipProblems } from './issue-skip.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleLooksAtRun, ruleReadsRecord } from './session-check.js';
 import { ISSUE_STATE_LIMITS, issueStateNames, parseWorkflowIssues, stateFilterProblems, stateValueEntries, stateValuesProblems, type WorkflowIssueRules } from './issue-state.js';
+import { checkStageSettings, ISSUE_STAGE_ID } from './issue-stages.js';
 import { RUN_TAG_LIMITS } from './run-tags.js';
 import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
 import {
@@ -232,6 +233,7 @@ export type WorkflowFieldKind =
 	| 'stateValues'
 	/** `issue.find`: up to `maxLength` names of `issues.state`, each with `{ is }` or `{ isNot }` (`stateFilterProblems`). */
 	| 'stateFilter'
+	| 'stageRule'
 	/** `approval`: up to `maxLength` facts `{ label, labels?, value }`, `value` a template (`approval-facts.ts`). */
 	| 'facts'
 	/** `approval`: up to `maxLength` members by user id, each once; membership is the server's check (`approval-facts.ts`). */
@@ -393,7 +395,7 @@ export type CleanupWhen = 'both' | CleanupEnd | readonly CleanupEnd[];
  * The kinds a clean-up may hold after its entry. No approval (nobody is asked after the
  * end) and nothing that works on a session (the run gave its sessions back when it ended).
  */
-export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update', 'subject.set', 'claim.check'];
+export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update', 'issue.move', 'subject.set', 'claim.check'];
 
 /** The whole clean-up's time limit, in seconds: the default and the most a definition may ask for. */
 export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as const;
@@ -803,6 +805,10 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			quietMinutes: { kind: 'number', min: ISSUE_QUIET_MINUTES.min, max: ISSUE_QUIET_MINUTES.max },
 			/** Only an issue whose remembered values meet these (`issues.state`); `@lastComment` is the newest comment's id. */
 			state: { kind: 'stateFilter', maxLength: ISSUE_STATE_LIMITS.names },
+			stage: { kind: 'strings', maxLength: Number.MAX_SAFE_INTEGER, pattern: ISSUE_STAGE_ID },
+			assignee: { kind: 'string', maxLength: 128, pattern: ISSUE_ASSIGNEE_PATTERN },
+			count: { kind: 'boolean' },
+			reopen: { kind: 'stageRule' },
 			order: { kind: 'enum', values: ISSUE_FIND_ORDERS },
 			/** Which issues to pass over (see `ISSUE_SKIP_LIMITS`); absent, none. */
 			skip: { kind: 'skip' },
@@ -834,6 +840,20 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			hostId: { kind: 'string', pattern: UUID_PATTERN },
 			session: { kind: 'sessionRef' },
 		},
+	},
+	'issue.move': {
+		trigger: false,
+		session: false,
+		fields: {
+			connection: { kind: 'string', required: true, maxLength: 48, pattern: CONNECTION_NAME_PATTERN },
+			issue: { kind: 'template', maxLength: 300 },
+			from: { kind: 'strings', maxLength: Number.MAX_SAFE_INTEGER, pattern: ISSUE_STAGE_ID },
+			to: { kind: 'string', required: true, maxLength: 32, pattern: ISSUE_STAGE_ID },
+			assignee: { kind: 'string', maxLength: 128, pattern: ISSUE_ASSIGNEE_PATTERN },
+			giveBack: { kind: 'stageRule' },
+			comment: { kind: 'template', maxLength: ISSUE_COMMENT_MAX },
+		},
+		branches: () => ['moved', 'elsewhere'],
 	},
 	'issue.update': {
 		trigger: false,
@@ -1702,6 +1722,7 @@ function parseField(
 			for (const [entry, text] of stateValueEntries(value)) checkTemplate(text, `${fieldPath}.${entry}`, issues, at);
 			return;
 		case 'stateFilter':
+		case 'stageRule':
 			return;
 		case 'skip': {
 			if (!isRecord(value)) {
@@ -2356,6 +2377,7 @@ function checkDefaults(definition: WorkflowDefinition, edges: WorkflowEdge[], cl
 function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 	const inputKeys = new Set(definition.inputs.map((input) => input.key));
 	const names = issueStateNames(definition);
+	const hasGiveBack = definition.nodes.some((node) => node.type === 'issue.move' && node.config.giveBack !== undefined);
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
 	const cleanup = cleanupNodeIds(definition);
 	// What runs before a step counts the default branches, as the run does: computed once.
@@ -2487,6 +2509,8 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		if (node.type.startsWith('claim.')) claimIssues(node, path, at, issues);
 		if (node.type === 'issue.update') issueUpdateIssues(node.config, path, at, issues);
+		if (node.type.startsWith('issue.')) checkStageSettings(definition.issues?.stages ?? [], node.type, node.config, cleanup.has(node.id), hasGiveBack,
+			(field, code, message) => issues.add(`${path}.${field}`, code, message, at));
 		if (node.type === 'subject.set' && node.config.values !== undefined) for (const { at: where, code, message } of stateValuesProblems(node.config.values, names)) issues.add(`${path}.values${where}`, code, message, at);
 		if (node.type === 'issue.find' && node.config.state !== undefined) for (const { at: where, code, message } of stateFilterProblems(node.config.state, names)) issues.add(`${path}.state${where}`, code, message, at);
 		if (node.type === 'issue.find') for (const problem of issueFindProblems(node.config, issues.stored)) issues.add(`${path}.${problem.field}`, problem.code ?? 'FIELD_INVALID', problem.message, at);

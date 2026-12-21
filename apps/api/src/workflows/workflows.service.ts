@@ -597,10 +597,10 @@ export class WorkflowsService {
     return new IssueLedger(this.repos.runs.manager, id, this.now).list(filter, readKey);
   }
 
-  async issueMoves(organizationId: string, id: string, subject: unknown): Promise<{ moves: never[] }> {
+  async issueMoves(organizationId: string, id: string, subject: unknown, withheld = false): ReturnType<IssueLedger["moves"]> {
     await this.find(organizationId, id);
     checkIssueKey(subject);
-    return { moves: [] };
+    return new IssueLedger(this.repos.runs.manager, id, this.now).moves(subject, withheld);
   }
 
   async forgetIssue(organizationId: string, id: string, actor: WorkflowActor, input: ForgetIssue, preview = false): Promise<Forgotten> {

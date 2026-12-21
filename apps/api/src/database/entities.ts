@@ -33,6 +33,7 @@ import { UserLayout } from "../prefs/user-layout.entity";
 import { HostVm } from "../vm/host-vm.entity";
 import { VmProvider } from "../vm/vm-provider.entity";
 import { Workflow, WorkflowCostMark, WorkflowIssueRecord, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "../workflows/workflow.entity";
+import { WorkflowIssueMove } from "../workflows/issue-move.entity";
 
 // This owned file is never overwritten by `podo update`. List the
 // application's TypeORM entities here: the migration data source loads them,
@@ -81,6 +82,7 @@ export const APP_ENTITIES = [
   WorkflowNotifyMemory,
   WorkflowCostMark,
   WorkflowIssueRecord,
+  WorkflowIssueMove,
   WorkClaim,
   SessionNote,
   SessionNoteMute,

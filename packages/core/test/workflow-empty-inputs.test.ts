@@ -8,7 +8,7 @@ describe('[TC-PDFLOW-751] every setting that holds a template says what an empty
 	// ⚠ THE WHOLE LIST, NOT A SAMPLE. A setting that becomes a command's argument, a folder, a path or an address is `part` or
 	// `any`; the rest is text somebody reads, or a setting where a missing value has always read as empty. A new template
 	// setting is missing here until somebody decides which it is.
-	const ANY = ['agent.judge.cwd', 'agent.run.cwd', 'agent.start.cwd', 'claim.check.repo', 'claim.release.repo', 'claim.set.repo', 'host.exec.cwd', 'host.exec.outcomes', 'http.request.path', 'issue.get.issue', 'issue.get.save', 'issue.update.addLabels', 'issue.update.issue', 'issue.update.removeLabels', 'issue.update.status'];
+	const ANY = ['agent.judge.cwd', 'agent.run.cwd', 'agent.start.cwd', 'claim.check.repo', 'claim.release.repo', 'claim.set.repo', 'host.exec.cwd', 'host.exec.outcomes', 'http.request.path', 'issue.get.issue', 'issue.get.save', 'issue.move.issue', 'issue.update.addLabels', 'issue.update.issue', 'issue.update.removeLabels', 'issue.update.status'];
 	const PART = ['host.exec.args'];
 	const ALLOW = [
 		'agent.answer.text', 'agent.judge.prompt', 'agent.prompt.text', 'agent.run.prompt', 'agent.task.nudge', 'agent.task.questions', 'agent.task.text', 'agent.wait.questions',
@@ -16,7 +16,7 @@ describe('[TC-PDFLOW-751] every setting that holds a template says what an empty
 		// A claim's other settings are left out when they come to nothing, as they are for an input that has no value.
 		'claim.check.paths', 'claim.set.branch', 'claim.set.issue', 'claim.set.paths',
 		'condition.left', 'condition.right', 'handoff.localized', 'handoff.message',
-		'http.request.body', 'issue.update.comment', 'notify.key', 'notify.message', 'notify.title', 'session.pick.prefer', 'session.tag.tags',
+		'http.request.body', 'issue.move.comment', 'issue.update.comment', 'notify.key', 'notify.message', 'notify.title', 'session.pick.prefer', 'session.tag.tags',
 	];
 	const HOLDS = new Set(['template', 'templates', 'json', 'localized', 'save', 'execOutcomes', 'questions', 'facts']);
 

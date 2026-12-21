@@ -26,6 +26,7 @@ const PERSON_TEXT: Readonly<Record<string, readonly string[]>> = {
 	handoff: ['message', 'localized'],
 	approval: ['title', 'message', 'localized'],
 	'issue.update': ['comment'],
+	'issue.move': ['comment'],
 };
 
 /** Whether the setting `name` of a node of `type` is a text a person reads. */

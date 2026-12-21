@@ -26,6 +26,7 @@ export const KEPT_FOR_WRITE_KEYS: ReadonlySet<string> = new Set(lines(`
   GET /hosts/:hostId/tokens
   GET /hosts/:hostId/mcp-keys
   GET /vm/providers/:providerId/catalog
+  GET /http-connections/:id/stage-values
 `));
 
 /** For anybody, signed in or not, or for a caller with a credential of its own (an agent, a machine, a webhook). */

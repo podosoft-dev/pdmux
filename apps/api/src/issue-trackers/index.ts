@@ -10,6 +10,7 @@ import { jiraClient } from "./jira";
 import { systemClock, trackerRequester, type IssueTrackerClient, type TrackerClock } from "./tracker";
 
 export { TrackerMemory } from "./comment-author";
+export type { IssueStageSnapshot } from "./tracker";
 export { systemClock, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type TrackerClock, type IssueTrackerClient, type IssueUpdateResult, type ListedIssue, type PassOver, type ReadBudget } from "./tracker";
 
 /** `memory`: what this server remembers between steps; without one, nothing is remembered past this client. */

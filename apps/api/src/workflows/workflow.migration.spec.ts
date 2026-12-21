@@ -23,6 +23,8 @@ import { AddWorkflowEnabledAt1793000000100 } from "../migrations/1793000000100-A
 import { AddWorkflowCostMarks1797401200000 } from "../migrations/1797401200000-AddWorkflowCostMarks";
 import { AddRunStartNotice1797401300000 } from "../migrations/1797401300000-AddRunStartNotice";
 import { AddWorkflowIssues1797401400000 } from "../migrations/1797401400000-AddWorkflowIssues";
+import { AddWorkflowIssueMoves1797402000000 } from "../migrations/1797402000000-AddWorkflowIssueMoves";
+import { WorkflowIssueMove } from "./issue-move.entity";
 import { Workflow, WorkflowCostMark, WorkflowIssueRecord, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
@@ -238,10 +240,26 @@ describe("workflow migration", () => {
     expect(up[0]).toContain('PRIMARY KEY ("workflowId", "subjectKey")');
     expect(up[0]).toContain('REFERENCES "workflows"("id") ON DELETE CASCADE');
     expect(up.join("\n")).not.toContain("ALTER TABLE");
-    for (const column of getMetadataArgsStorage().columns.filter((entry) => entry.target === WorkflowIssueRecord)) expect(up[0]).toContain(`"${column.propertyName}" `);
+    const additions: string[] = [];
+    await new AddWorkflowIssueMoves1797402000000().up(recordingRunner(additions));
+    for (const column of getMetadataArgsStorage().columns.filter((entry) => entry.target === WorkflowIssueRecord)) expect(up[0] + additions.join(" ")).toContain(`"${column.propertyName}" `);
     const down: string[] = [];
     await new AddWorkflowIssues1797401400000().down(recordingRunner(down));
     expect(down).toEqual(['DROP TABLE "workflow_issues"']);
+  });
+
+  it("[TC-PDAUTO-666] retains move records independently of runs and allows only one active claim", async () => {
+    const sql: string[] = [];
+    const migration = new AddWorkflowIssueMoves1797402000000();
+    await migration.up(recordingRunner(sql));
+    expect(sql[1]).toContain('UNIQUE INDEX "IDX_workflow_issues_claimed"');
+    expect(sql[1]).toContain('WHERE "claimRunId" IS NOT NULL');
+    for (const column of getMetadataArgsStorage().columns.filter((entry) => entry.target === WorkflowIssueMove)) expect(sql[3]).toContain(`"${column.propertyName}" `);
+    expect(sql[3]).not.toContain('REFERENCES "workflow_runs"');
+    const down: string[] = [];
+    await migration.down(recordingRunner(down));
+    expect(down[0]).toContain('DROP TABLE "workflow_issue_moves"');
+    expect(down[1]).toContain('DROP COLUMN "claimRunId"');
   });
 
   it("[TC-PDAUTO-500] adds what a conversation had cost as a new table that goes with its workflow, and drops it again", async () => {

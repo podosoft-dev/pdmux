@@ -41,6 +41,8 @@ describe("[TC-PDFLOW-030] HTTP connections are defined once and their secrets ne
     expect(row?.headerSecret).toBeString();
     expect(row?.headerSecret).not.toContain("s3cret");
     expect(await connections.list("org-b")).toEqual([]);
+    expect(await connections.resolveById(ORG, created.id)).toMatchObject({ id: created.id, name: "tracker" });
+    expect(await codeOf(connections.resolveById("org-b", created.id))).toBe("CONNECTION_NOT_FOUND");
 
     // An edit that names the header without a value keeps it; a new header needs one.
     const edited = await connections.update(ORG, created.id, input({ baseUrl: "https://tracker.example/v3", headers: [{ name: "Authorization" }, { name: "X-Team", value: "ops" }] }));

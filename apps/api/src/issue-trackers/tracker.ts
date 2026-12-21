@@ -7,12 +7,14 @@
  * internal. A tracker client only chooses paths, and every value in a path is encoded.
  */
 import { cutText } from "../common/text-cut";
-import { connectionRequestUrl, ISSUE_RATE_LIMIT_WAIT_MAX_MS, type IssueFindOrder, type TrackedCommentHead, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { connectionRequestUrl, ISSUE_RATE_LIMIT_WAIT_MAX_MS, type IssueFindOrder, type IssueStage, type TrackedCommentHead, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 
 /** What `issue.find` looks for. Which fields a tracker accepts is the tracker client's to say. */
 export interface IssueQuery {
+  /** Only the selected stages. The caller rechecks each issue against the whole mapping. */
+  stages?: readonly IssueStage[];
   project: string | null;
   labels: string[];
   /** An issue that carries any of them is left out; absent or empty, none is. */
@@ -38,6 +40,8 @@ export interface IssueRead {
 
 /** What `issue.update` changes, in the order it is applied: labels, assignee, status, comment. */
 export interface IssueChange {
+  /** All stages, including those only people may move issues to. */
+  stages?: readonly IssueStage[];
   addLabels: string[];
   removeLabels: string[];
   /** An account identifier, `@me`, or `@none` to clear it; null leaves the assignee alone. */
@@ -109,7 +113,17 @@ export interface RecentWindow {
   minutes: number;
 }
 
+export interface IssueStageSnapshot {
+  stage: string | null;
+  assigneeId: string | null;
+  url: string | null;
+  updatedAt: string | null;
+}
+
 export interface IssueTrackerClient {
+  stageOf?(key: string, stages: readonly IssueStage[]): Promise<IssueStageSnapshot>;
+  /** A null assignee leaves the assignment alone. */
+  moveStage?(key: string, stages: readonly IssueStage[], to: string, assignee: string | null, comment: string | null): Promise<IssueUpdateResult>;
   /**
    * ⚠ NULL MAY BE "NONE AMONG THE FIRST ONES": when the search ended at its bound and the query's own conditions left issues
    * out of it, `bounded` is told how many, before null is answered.
@@ -151,12 +165,30 @@ export class TrackerFailure extends Error {
 export interface TrackerAnswer {
   status: number;
   json: unknown;
+  /** Only the cursor is reused. A tracker cannot choose where a follow-up goes. */
+  after?: string;
+}
+
+export type TrackerRequest = (call: TrackerCall) => Promise<TrackerAnswer>;
+
+function afterCursor(link: string | null): string | undefined {
+  for (const part of link?.split(",") ?? []) {
+    if (!part.includes('rel="next"')) continue;
+    const href = part.trim().split(">")[0];
+    if (href?.startsWith("<") && URL.canParse(href.substring(1))) {
+      const cursor = new URL(href.substring(1)).searchParams.get("after");
+      if (cursor) return cursor;
+    }
+    throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "The project's pagination link is invalid", "never");
+  }
+  return undefined;
 }
 
 export interface TrackerCall {
   method: string;
   /** Under the connection's base path, values already encoded. */
   path: string;
+  projectV2?: boolean;
   body?: unknown;
   /** Statuses the caller reads itself instead of failing on, such as a 404 that means "already gone". */
   accept?: readonly number[];
@@ -244,7 +276,8 @@ export function trackerRequester(
         url,
         method: call.method,
         headers: {
-          accept: "application/json",
+          accept: call.projectV2 ? "application/vnd.github+json" : "application/json",
+          ...(call.projectV2 ? { "x-github-api-version": "2026-03-10" } : {}),
           "user-agent": "pdmux-workflow",
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
           ...connection.headers,
@@ -272,7 +305,8 @@ export function trackerRequester(
       const limit = rateLimitWait(response.status, response.headers, clock.now());
       if (!limit.limited) break;
       const asked = limit.waitMs === null ? "without saying when to come back" : `asking for ${Math.ceil(limit.waitMs / 1000)} s`;
-      if (attempt > 0 || limit.waitMs === null || waited + limit.waitMs > ISSUE_RATE_LIMIT_WAIT_MAX_MS) {
+      if (attempt > 0 || limit.waitMs === null || waited + limit.waitMs > ISSUE_RATE_LIMIT_WAIT_MAX_MS ||
+        (deadlineAt !== null && clock.now() + limit.waitMs >= deadlineAt)) {
         throw new TrackerFailure("ISSUE_TRACKER_RATE_LIMITED", `The tracker is limiting this connection (${response.status}), ${asked}; the step waited at most ${ISSUE_RATE_LIMIT_WAIT_MAX_MS / 1000} s`, "policy", response.status);
       }
       waited += limit.waitMs;
@@ -291,7 +325,7 @@ export function trackerRequester(
     const status = response.status;
     if ((status >= 200 && status < 300) || call.accept?.includes(status)) {
       if (response.truncated) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_TOO_LARGE", "The tracker's answer was larger than a step reads", "never", status);
-      return { status, json };
+      return { status, json, ...(call.projectV2 ? { after: afterCursor(header(response.headers, "link")) } : {}) };
     }
     if (status >= 300 && status < 400) throw new TrackerFailure("HTTP_REDIRECT_NOT_FOLLOWED", `The tracker answered ${status}; redirects are not followed`, "never", status);
     const said = refusal(json);

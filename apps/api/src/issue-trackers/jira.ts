@@ -30,14 +30,16 @@
  * - Labels are added and removed with `update` verbs, without reading them first; Jira
  *   refuses a label holding a space.
  */
-import { ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_LAST_COMMENT_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { type IssueStage, ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_LAST_COMMENT_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
 import { authorship, lastCommentOf, lastCommentOutput, newestFirst, TrackerMemory, type AuthorshipContext } from "./comment-author";
 import { bodyOf, capAttachments, capComments, descriptionOf, isoTime, ISSUE_FIELD_MAX, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { adfFromText, textFromAdf, wikiFromText } from "./jira-document";
-import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { allowMove, invalidAnswer, requireStage, StageGuard } from "./stage-guards";
+import { applyTransition, planTransition, statusOf, type JiraStatus, type JiraTransition } from "./jira-transitions";
+import { type IssueStageSnapshot, isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
 
-const PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,254}$/;
+export const PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,254}$/;
 const FIELDS = ["summary", "description", "labels", "status", "reporter", "created", "updated"];
 /** Atlassian's API gateway, which a scoped token must use; it is not a page a person opens. */
 const GATEWAY_ORIGIN = "https://api.atlassian.com";
@@ -64,7 +66,7 @@ function quotedLabel(label: string): string {
   return quoted(label);
 }
 
-/** The JQL `issue.find` sends: every condition joined with AND, open issues only, in the node's order. */
+/** The JQL `issue.find` sends: every condition joined with AND, selected stages or open issues, in the node's order. */
 export function jiraQuery(query: IssueQuery, recent: RecentWindow | null = null): string {
   const clauses: string[] = [];
   if (query.fromMembers === true) {
@@ -79,7 +81,15 @@ export function jiraQuery(query: IssueQuery, recent: RecentWindow | null = null)
   // https://support.atlassian.com/jira-software-cloud/docs/jql-operators/ and, for labels, .../jql-fields/
   if (query.withoutLabels?.length) clauses.push(`(labels is EMPTY OR labels not in (${query.withoutLabels.map(quotedLabel).join(", ")}))`);
   if (query.author) clauses.push(`reporter = ${quoted(query.author)}`);
-  clauses.push("statusCategory != Done");
+  if (query.stages?.length) {
+    const ids = query.stages.flatMap((stage) => {
+      if (!stage.jira?.statuses.length || stage.jira.statuses.some((id) => !/^\d{1,32}$/.test(id))) {
+        throw new TrackerFailure("STAGE_NOT_MAPPED", `The stage ${stage.id} has no Jira status`, "never");
+      }
+      return stage.jira.statuses;
+    });
+    clauses.push(`status in (${ids.join(", ")})`);
+  } else clauses.push("statusCategory != Done");
   if (query.jql && query.jql.trim() !== "") clauses.push(`(${query.jql.trim()})`);
   if (query.createdAfter) clauses.push(`created >= ${ago(query.createdAfter.minutesAgo)}`);
   if (recent) clauses.push(`(created >= "-${recent.minutes}m" OR status CHANGED AFTER "-${recent.minutes}m")`);
@@ -203,8 +213,9 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
     let listed = 0;
     let page: Record<string, string | number> | null = {};
     while (page !== null && listed < ISSUE_SKIP_LIMITS.listedKeys) {
-      const { issues, answer } = await search(jql, LIST_PAGE, ["created", "updated"], page);
-      for (const item of issues) {
+      const { issues, answer } = await search(jql, Math.min(LIST_PAGE, ISSUE_SKIP_LIMITS.listedKeys - listed), ["created", "updated"], page);
+      for (const [index, item] of issues.entries()) {
+        if (listed >= ISSUE_SKIP_LIMITS.listedKeys) return ended(true);
         listed += 1;
         const key = stringOf(item.key);
         const fields = isRecord(item.fields) ? item.fields : {};
@@ -216,7 +227,10 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         // Deleted since it was listed.
         if (read.status === 404 || !isRecord(read.json)) continue;
         yield issueOf({ ...read.json, key });
-        if (++offered >= options.limit) return ended(true);
+        if (++offered >= options.limit) {
+          const anotherPage = cloud ? Boolean(answer.nextPageToken) : typeof answer.total === "number" && listed < answer.total;
+          return ended(index + 1 < issues.length || anotherPage);
+        }
       }
       // Cloud hands out a token while there is more; Data Center counts from a start. Either may answer with fewer than asked.
       const token = stringOf(answer.nextPageToken);
@@ -227,8 +241,38 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
     ended(page !== null);
   }
 
-  return {
+  const guard = new StageGuard();
+  async function readStage(key: string, stages: readonly IssueStage[]): Promise<{ snapshot: IssueStageSnapshot; current: JiraStatus; path: string }> {
+    if (!JIRA_ISSUE_KEY_PATTERN.test(key)) throw new TrackerFailure("ISSUE_KEY_INVALID", "Use a Jira issue key (ABC-123)", "never");
+    const path = `${api}/issue/${encodeURIComponent(key)}`;
+    const { json } = await request({ method: "GET", path: `${path}?fields=status,assignee,updated` });
+    if (!isRecord(json) || !isRecord(json.fields)) invalidAnswer("Jira did not return an issue");
+    if (json.key && json.key !== key) throw new TrackerFailure("ISSUE_ELSEWHERE", "This Jira issue has a different key now", "never");
+    const current = statusOf(json);
+    const assigneeId = accountIdOf(json.fields.assignee);
+    if (!current.id || (!assigneeId && json.fields.assignee !== null)) invalidAnswer("Jira did not identify the status or assignee");
+    const stage = stages.find((entry) => entry.jira?.statuses.includes(current.id))?.id ?? null;
+    return { path, current, snapshot: { stage, assigneeId, url: browse(key), updatedAt: isoTime(json.fields.updated) } };
+  }
+
+  const client: IssueTrackerClient = {
     ...whose,
+    async stageOf(key, stages): Promise<IssueStageSnapshot> {
+      return guard.remember(key, (await readStage(key, stages)).snapshot);
+    },
+
+    async moveStage(key, stages, to, assignee, comment): Promise<IssueUpdateResult> {
+      const target = requireStage(stages, to, "jira");
+      const { snapshot, current, path } = await readStage(key, stages);
+      guard.check(key, snapshot);
+      allowMove(stages.find((stage) => stage.id === snapshot.stage));
+      const plan = await planTransition(request, path, key, current, stages, target.jira!.statuses);
+      await applyTransition(request, path, plan);
+      // An unreachable or refused transition must not reassign the issue or leave a comment.
+      const result = await client.update(key, { addLabels: [], removeLabels: [], status: null, assignee, comment });
+      return { ...result, status: plan.status };
+    },
+
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
       if (!JIRA_ISSUE_KEY_PATTERN.test(key)) throw new TrackerFailure("ISSUE_KEY_INVALID", `${short(key, 120)} is not a Jira issue key (ABC-123)`, "never");
       const issuePath = `${api}/issue/${encodeURIComponent(key)}`;
@@ -297,6 +341,12 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         if (/\s/.test(label)) throw new TrackerFailure("ISSUE_LABEL_INVALID", "A Jira label holds no spaces", "never");
       }
       const issuePath = `${api}/issue/${encodeURIComponent(key)}`;
+      const planFor = async (name: string): Promise<JiraTransition> => {
+        const current = await request({ method: "GET", path: `${issuePath}?fields=status` });
+        return planTransition(request, issuePath, key, statusOf(current.json), change.stages ?? [], name);
+      };
+      // Resolve protected destinations before labels, assignment or comment can be sent.
+      const checked = change.stages?.length && change.status !== null ? await planFor(change.status) : null;
       if (change.addLabels.length > 0 || change.removeLabels.length > 0) {
         const labels = [...change.addLabels.map((label) => ({ add: label })), ...change.removeLabels.map((label) => ({ remove: label }))];
         await request({ method: "PUT", path: issuePath, body: { update: { labels } } });
@@ -320,26 +370,9 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       }
       let status: IssueUpdateResult["status"] = null;
       if (change.status !== null) {
-        const wanted = change.status.trim().toLowerCase();
-        const current = await request({ method: "GET", path: `${issuePath}?fields=status` });
-        const fields = isRecord(current.json) && isRecord(current.json.fields) ? current.json.fields : {};
-        const from = isRecord(fields.status) ? stringOf(fields.status.name) : "";
-        if (from.toLowerCase() === wanted) {
-          status = { from, to: from, transition: null };
-        } else {
-          const listed = await request({ method: "GET", path: `${issuePath}/transitions` });
-          const transitions = isRecord(listed.json) && Array.isArray(listed.json.transitions) ? listed.json.transitions.filter(isRecord) : [];
-          const target = (transition: Record<string, unknown>): string => (isRecord(transition.to) ? stringOf(transition.to.name) : "");
-          const chosen =
-            transitions.find((transition) => stringOf(transition.name).toLowerCase() === wanted) ??
-            transitions.find((transition) => target(transition).toLowerCase() === wanted);
-          if (!chosen) {
-            const offered = transitions.slice(0, 10).map((transition) => `${stringOf(transition.name)} → ${target(transition)}`).join(", ");
-            throw new TrackerFailure("ISSUE_TRANSITION_NOT_FOUND", `${key} in ${from || "its status"} has no transition named or leading to ${change.status}${offered ? `; it offers ${offered}` : ""}`, "never");
-          }
-          await request({ method: "POST", path: `${issuePath}/transitions`, body: { transition: { id: stringOf(chosen.id) } } });
-          status = { from: from || null, to: target(chosen) || change.status, transition: stringOf(chosen.name) || null };
-        }
+        const plan = checked ?? await planFor(change.status);
+        await applyTransition(request, issuePath, plan);
+        status = plan.status;
       }
       let comment: IssueUpdateResult["comment"] = null;
       if (change.comment !== null && change.comment.trim() !== "") {
@@ -352,4 +385,5 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       return { key, url: browse(key), added: [...change.addLabels], removed: [...change.removeLabels], assignee, ...(change.assignee === ISSUE_ASSIGNEE_NONE ? { unassigned: true as const } : {}), status, comment };
     },
   };
+  return client;
 }
