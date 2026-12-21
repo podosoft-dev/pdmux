@@ -766,8 +766,9 @@ The rules around it (switches, leases, the queue) are in [`AUTOMATION.md`](AUTOM
 is the wire shape.
 
 ```
-server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?|tmuxId?, action,
-                                                  text, submit, keys[], program?, model?, effort?,
+server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?|tmuxId?,
+                                                  sessionCreatedAt?, action, text, submit, keys[],
+                                                  program?, model?, effort?,
                                                   permissionMode, cwd?, timeoutMs,
                                                   acceptBypassWarning, acceptFolderTrust,
                                                   noteFolder, judgeStartQuestions, busyOnly } }
@@ -873,6 +874,17 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   `sessions[].createdAt` in the heartbeat, the second tmux created the session in, tells the two
   apart. It is absent for a native session, from an older agent, and where tmux does not say;
   absent says nothing about whether the session is the same.
+- `sessionCreatedAt` (optional, whole seconds) is the `createdAt` the server knows the tmux session
+  by. The agent compares it with `session_created` at every look, so before the first key, and again
+  before every key, text and Enter. With another time, or one it cannot read, it types nothing, not
+  even the Ctrl-C that clears a shell's line, and answers `SESSION_MAY_BE_ANOTHER`, whatever the
+  `action`. ⚠ **That code always means that nothing was typed**: when the session changes after a part
+  went in, the answer is `SESSION_NOT_FOUND`. Absent, nothing is compared, as before the field. A
+  native session ignores it, and so does an older agent, which types. Two limits: tmux tells whole
+  seconds, so a session created in the same second as the one before it passes for it; and tmux has no
+  compare-then-type, so a server that starts again in the few milliseconds between that look and
+  the key is not seen. `dispatch` is the only frame that types into a session named by its id: a
+  person's keys (`terminal`) go to a pane that is attached already and ends with its tmux server.
 - `text` is at most 4084 UTF-8 bytes (`DISPATCH_TEXT_MAX`). `model` and `effort` become words of
   a command line and match `LAUNCH_VALUE_PATTERN` (`[A-Za-z0-9._:/@-]+`).
 - ⚠ **`code` is an open string**: `ok`, or why nothing (or not everything) was done. A reason a
@@ -880,6 +892,10 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - An agent that can run dispatches says so with `hello.terminal.dispatch: true`; `false` means
   its config turned automated input off. A server sends nothing to an agent that does not
   advertise it (`HOST_DISPATCH_UNSUPPORTED`).
+- `hello.terminal.startClearsLine: true` says that a `start` on this agent empties the shell's line
+  before it types the CLI's command, and answers `NOT_SHELL` with nothing typed where it cannot be
+  sure the line is empty (`AUTOMATION.md` §2). ⚠ An agent that does not say so types after whatever
+  stands at the prompt, and half a command there runs as one with the CLI's.
 - A result can arrive after the agent reconnected: replies go out on whichever connection is
   current, so a dropped socket settles nothing by itself.
 - An older agent answers `keys` and `interrupt` with `DISPATCH_UNSUPPORTED` and an unknown

@@ -13,7 +13,7 @@ import (
 
 // openMenus are the recorded screens that read idle while something of a
 // person's stands where the input box was, or has the cursor: menus, the search
-// of old prompts, shell mode.
+// of old prompts, shell mode, a long text whose beginning the box hides.
 var openMenus = map[string]string{
 	"cl353-menu-config": "claude", "cl353-menu-config-50": "claude",
 	"cl353-menu-permissions": "claude", "cl353-menu-permissions-50": "claude", "cl353-menu-permissions-fullscreen": "claude",
@@ -25,6 +25,7 @@ var openMenus = map[string]string{
 	"cl353-history-search":   "claude", "cl353-shell-mode": "claude",
 	"cx179-menu-status": "codex",
 	"cl353-agents":      "claude", "cl353-agents-50": "claude", "cl353-agents-classic": "claude", "cl353-agents-short": "claude",
+	"cl353-draft-above-110": "claude",
 }
 
 func TestDispatchIntoAnOpenMenu(t *testing.T) {

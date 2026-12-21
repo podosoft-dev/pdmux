@@ -73,6 +73,15 @@ func TestBoxHolds(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-301] a tab in the text sent is the four spaces the CLI draws", func(t *testing.T) {
+		const tabbed = "if x {\n\treturn\t1\n}"
+		for row, same := range map[string]bool{"      return    1": true, "      return   1": false, "      return 1": false} {
+			if got := BoxHolds(claude, returnedScreen("❯ if x {", row, "  }"), tabbed); got != same {
+				t.Errorf("%q: %v, want %v", row, got, same)
+			}
+		}
+	})
+
 	t.Run("[TC-PDAUTO-301] no input box, or one no border closes, holds nothing", func(t *testing.T) {
 		open := returnedScreen("❯ " + sent)
 		open.Lines = open.Lines[:6]

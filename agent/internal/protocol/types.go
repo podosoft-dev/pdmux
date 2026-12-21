@@ -1033,9 +1033,11 @@ type AgentTerminalAbility struct {
 	RenameSessions *bool `json:"renameSessions,omitempty"`
 	// Dispatch says this agent takes dispatch frames; false when the host's owner
 	// turned them off in the local config.
-	Dispatch       *bool `json:"dispatch,omitempty"`
-	NativeSessions bool  `json:"nativeSessions"`
-	ScreenProtocol int   `json:"screenProtocol"`
+	Dispatch *bool `json:"dispatch,omitempty"`
+	// StartClearsLine says a `start` empties the shell's line before it types.
+	StartClearsLine *bool `json:"startClearsLine,omitempty"`
+	NativeSessions  bool  `json:"nativeSessions"`
+	ScreenProtocol  int   `json:"screenProtocol"`
 }
 
 // UpdateStatus is progress AND outcome of a remote update, in one type.
@@ -1361,6 +1363,10 @@ type AgentDispatch struct {
 	Backend   string  `json:"backend"`
 	SessionID *string `json:"sessionId,omitempty"`
 	TmuxID    *string `json:"tmuxId,omitempty"`
+	// SessionCreatedAt is when the server last saw the tmux session created, in
+	// seconds (MuxSession.CreatedAt); nil compares nothing. A session created at
+	// another time gets nothing typed and answers SESSION_MAY_BE_ANOTHER.
+	SessionCreatedAt *int64 `json:"sessionCreatedAt,omitempty"`
 	// Action is send, start, screen, keys or interrupt.
 	Action string `json:"action"`
 	Text   string `json:"text"`

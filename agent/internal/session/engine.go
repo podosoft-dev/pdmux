@@ -762,6 +762,7 @@ func (s *running) activity() *Activity {
 	cursor := s.vt.CursorPosition()
 	a := &Activity{
 		OutputSeq:      s.outputSeq,
+		Scrolled:       s.vt.Scrollback().Pushed(),
 		InputSeq:       s.inputSeq,
 		LastOutputAt:   unixMilli(s.lastOutput),
 		LastInputAt:    unixMilli(s.lastInput),

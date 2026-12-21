@@ -92,6 +92,9 @@ type Activity struct {
 	Alternate    bool  `json:"alternate"`
 	CursorX      int   `json:"cursorX"`
 	CursorY      int   `json:"cursorY"`
+	// Scrolled counts the rows that left the top of the screen. ⚠ 0 ALSO WHERE THE ENGINE
+	// DOES NOT SAY: one from before this field keeps its sessions over agent updates.
+	Scrolled uint64 `json:"scrolled,omitempty"`
 	// BracketedPaste is whether the program asked for pasted text to be marked.
 	BracketedPaste bool `json:"bracketedPaste"`
 	// Pasting is whether a viewer is in the middle of a bracketed paste.

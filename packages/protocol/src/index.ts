@@ -1346,6 +1346,12 @@ export const agentTerminalAbilitySchema = z.object({
 	 * owner turned it off locally, which the server must not override.
 	 */
 	dispatch: z.boolean().optional(),
+	/**
+	 * A `start` empties the shell's line before it types the CLI's command, and types nothing
+	 * where it cannot be sure the line is empty (`NOT_SHELL`). Absent on an agent that types
+	 * after whatever stands at the prompt: half a command there and the CLI's run as one.
+	 */
+	startClearsLine: z.boolean().optional(),
 });
 export type AgentTerminalAbility = z.infer<typeof agentTerminalAbilitySchema>;
 
@@ -1727,8 +1733,9 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  * `program`, when given, names the AI profile the foreground program must match for
  * `send`, `keys` and `interrupt`.
  *
- * A native session is named by `sessionId`, a tmux session by `tmuxId` (`$3`): a
- * name can change under a running workflow, the id cannot.
+ * A native session is named by `sessionId`, a tmux session by `tmuxId` (`$3`) and, where the
+ * server knows it, `sessionCreatedAt`: a name can change under a running workflow, the id
+ * cannot, and a tmux id is given again by the next tmux server.
  */
 export const agentDispatchSchema = z.object({
 	/** The server's id for this request; `dispatchResult` echoes it. */
@@ -1736,6 +1743,15 @@ export const agentDispatchSchema = z.object({
 	backend: z.enum(['native', 'tmux']),
 	sessionId: z.guid().optional(),
 	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
+	/**
+	 * When the server last saw the tmux session created (`muxSession.createdAt`). The agent
+	 * compares it with what tmux says at every look and again before every key and text, and with
+	 * another time, or none it can read, it types nothing and answers `SESSION_MAY_BE_ANOTHER`: a
+	 * tmux server that started again gives `tmuxId` to another session. A session that changes
+	 * after the dispatch typed into it answers `SESSION_NOT_FOUND`. Absent, nothing is compared;
+	 * ignored for a native session and by an agent that predates the field.
+	 */
+	sessionCreatedAt: epochSeconds.optional(),
 	action: z.enum(['send', 'start', 'screen', 'keys', 'interrupt']),
 	text: z.string().max(DISPATCH_TEXT_MAX).default(''),
 	submit: z.boolean().default(true),

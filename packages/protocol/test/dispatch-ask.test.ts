@@ -141,7 +141,7 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 	it('[TC-PDPROTO-021] freezes the key sets of the grown shapes, as additions', () => {
 		expect(Object.keys(agentDispatchSchema.shape).sort()).toEqual([
 			'acceptBypassWarning', 'acceptFolderTrust', 'action', 'answer', 'askId', 'backend', 'busyOnly', 'commandId', 'cwd', 'effort', 'judgeStartQuestions', 'keys', 'model', 'noteFolder',
-			'permissionMode', 'program', 'sessionId', 'submit', 'text', 'timeoutMs', 'tmuxId',
+			'permissionMode', 'program', 'sessionCreatedAt', 'sessionId', 'submit', 'text', 'timeoutMs', 'tmuxId',
 		]);
 		expect(Object.keys(dispatchResultSchema.shape).sort()).toEqual([
 			'activity', 'bypassWarningAccepted', 'bypassWarningWouldAccept', 'code', 'commandId', 'folderTrustAccepted', 'folderTrustDeclares', 'folderTrustFolder',
