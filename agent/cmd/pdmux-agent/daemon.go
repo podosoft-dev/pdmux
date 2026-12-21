@@ -105,5 +105,6 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 	})
 	updater.SetPanes(daemon.TerminalPanes)
 	updater.SetReconnect(daemon.DialNow)
+	updater.SetEnding(daemon.EndTerminals)
 	return daemon.Run(ctx)
 }

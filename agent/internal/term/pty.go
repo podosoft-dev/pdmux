@@ -61,6 +61,7 @@ func Spawn(spec Spec) (Process, error) {
 		pid:    cmd.Process.Pid,
 		output: make(chan []byte, outputQueueDepth),
 		exit:   make(chan *int, 1),
+		ended:  make(chan struct{}),
 	}
 	readerDone := make(chan struct{})
 	go p.read(readerDone)
@@ -75,6 +76,8 @@ type ptyProcess struct {
 
 	output chan []byte
 	exit   chan *int
+	// ended closes when the child has been reaped, whoever still reads its output.
+	ended chan struct{}
 
 	killOnce sync.Once
 	// creack/pty reads File.Fd directly; serialize that ioctl with master close.
@@ -158,8 +161,9 @@ func (p *ptyProcess) Kill() {
 			return
 		}
 		signalGroup(p.pid, syscall.SIGTERM)
-		// The escalation needs no unref (the Node original had one): a pending Go
-		// timer does not hold the process open.
+		// A pending Go timer does not hold the process open: FinishKills does, for
+		// an agent or an engine that exits within killGrace.
+		track(&ending{hangUp: p.hangUp, ended: p.ended})
 		time.AfterFunc(killGrace, func() {
 			// ⚠ Never signal a reaped pid: the number is reusable, and on a busy
 			// host "SIGKILL the group two seconds later" would eventually land on
@@ -172,6 +176,10 @@ func (p *ptyProcess) Kill() {
 	})
 }
 
+// hangUp tells the child that its terminal is gone, as the kernel does when this
+// process exits. Through the child's own handle: once it is reaped this does nothing.
+func (p *ptyProcess) hangUp() { _ = p.cmd.Process.Signal(syscall.SIGHUP) }
+
 // read pumps the master into Output until the child is gone.
 func (p *ptyProcess) read(done chan<- struct{}) { pumpOutput(p.ptmx, p.output, done) }
 
@@ -179,6 +187,7 @@ func (p *ptyProcess) read(done chan<- struct{}) { pumpOutput(p.ptmx, p.output, d
 func (p *ptyProcess) wait(readerDone <-chan struct{}) {
 	err := p.cmd.Wait()
 	p.exited.Store(true)
+	close(p.ended)
 
 	select {
 	case <-readerDone:

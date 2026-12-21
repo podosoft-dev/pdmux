@@ -50,11 +50,12 @@ func Spawn(spec Spec) (Process, error) {
 		go func() { _ = console.Close() }()
 		return nil, err
 	}
-	p := &windowsProcess{console: console, program: program, output: make(chan []byte, outputQueueDepth), exit: make(chan *int, 1)}
+	p := &windowsProcess{console: console, program: program, output: make(chan []byte, outputQueueDepth), exit: make(chan *int, 1), ended: make(chan struct{})}
 	done := make(chan struct{})
 	go pumpOutput(console, p.output, done)
 	go func() {
 		state, waitErr := program.Wait()
+		close(p.ended)
 		// ClosePseudoConsole may wait for its output pipe to drain on Windows 10.
 		// Keep the independent reader running throughout shutdown.
 		p.closeConsole()
@@ -75,8 +76,10 @@ type windowsProcess struct {
 	program *os.Process
 	output  chan []byte
 	exit    chan *int
-	close   sync.Once
-	killed  atomic.Bool
+	// ended closes when the program has ended, whoever still reads its output.
+	ended  chan struct{}
+	close  sync.Once
+	killed atomic.Bool
 	// closing is set before the console's handles are closed. A program can outlive
 	// them by killGrace, and a closed handle's value may name something else by then.
 	closing atomic.Bool
@@ -116,6 +119,8 @@ func (p *windowsProcess) Kill() {
 		return
 	}
 	p.closing.Store(true)
+	// The close below is this terminal's hang-up. FinishKills holds an exiting process for the rest.
+	track(&ending{ended: p.ended})
 	// Not after the close, which may itself wait for the program on Windows 10.
 	// Once the program has ended this does nothing: its Wait released the handle.
 	time.AfterFunc(killGrace, func() { _ = p.program.Kill() })

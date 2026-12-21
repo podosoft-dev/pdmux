@@ -673,7 +673,16 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.passes.Wait()
 	a.terminals.CloseAll()
 	a.cloudflared.Close()
+	term.FinishKills()
 	return nil
+}
+
+// EndTerminals closes every pane and returns once the programs it ended are gone. For a
+// process about to exit while its connection is up: the server is told nothing, so it
+// keeps the panes for the agent that starts next. A native session loses only its viewer.
+func (a *Agent) EndTerminals() {
+	a.terminals.Leave()
+	term.FinishKills()
 }
 
 // HostID is the identity this server assigned, or "" before `welcome`. Read by
