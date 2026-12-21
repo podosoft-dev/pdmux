@@ -1,6 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from "typeorm";
 import { WELL_FORMED_JSON } from "../common/text-cut";
 import type { InterventionBasis } from "./intervention";
+import { EPOCH_SECONDS } from "./same-session";
 
 /** Who holds a slot: a session dispatch, a lease, a workflow step, or a job a step started (`workflows/agent-run-jobs.ts`). */
 export type SlotKind = "dispatch" | "lease" | "flow" | "job";
@@ -60,6 +61,14 @@ export class AutomationSlot {
   /** The dispatch id, the lease's own id, or the workflow step's (an account slot: its lease's). One step can hold a `flow` and a `job` row. */
   @Column({ type: "uuid" })
   holderId!: string;
+
+  /**
+   * Only on a lease: when the session it holds was created, in epoch seconds by the host's clock (`same-session.ts`). ⚠ THE
+   * LEASE IS THAT SESSION'S: the key alone can name a new one after a restart of tmux or of the machine. Null where no
+   * report of the host has said it; then the next one that does is taken to be this session's.
+   */
+  @Column(EPOCH_SECONDS)
+  sessionCreatedAt!: number | null;
 
   /** Who holds a lease: a user id, or an MCP key's id. */
   @Column({ type: "varchar", length: 128, nullable: true })

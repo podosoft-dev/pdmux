@@ -60,6 +60,8 @@ export interface SlotClaim {
   ownerId?: string | null;
   /** A lease a workflow run took: that run (`AutomationSlot.runId`). */
   runId?: string | null;
+  /** A lease: when the session it holds was created, where its host says it (`AutomationSlot.sessionCreatedAt`). */
+  sessionCreatedAt?: number | null;
   expiresAt: Date;
 }
 
@@ -111,6 +113,7 @@ export class AutomationSlots {
             holderId: claim.holderId,
             ownerId: claim.ownerId ?? null,
             runId: claim.runId ?? null,
+            sessionCreatedAt: claim.sessionCreatedAt ?? null,
             runTags: null,
             expiresAt: claim.expiresAt,
             intervenedAt: null,
@@ -242,6 +245,11 @@ export class AutomationSlots {
    */
   async acknowledge(id: string, before: Date, seen: Date): Promise<boolean> {
     return Boolean((await this.slots.update({ id, intervenedAt: LessThan(before) }, { intervenedAt: null, intervenedBy: null, acknowledgedAt: seen })).affected);
+  }
+
+  /** Keeps when the session a lease holds was created, for one taken before its host said it; never another time over one. */
+  async learnSession(id: string, createdAt: number): Promise<void> {
+    await this.slots.update({ id, sessionCreatedAt: IsNull() }, { sessionCreatedAt: createdAt });
   }
 
   async extend(holderId: string, expiresAt: Date): Promise<void> {

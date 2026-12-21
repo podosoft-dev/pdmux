@@ -42,8 +42,8 @@ async function later(h: HeldSession): Promise<void> {
 }
 
 /** A run whose second prompt its host refused, so it ended failed and let its session go. `second`: what else that step is set to. */
-async function failed(tmux?: TmuxMade, second: Json = {}): Promise<{ h: HeldSession; run: WorkflowRun }> {
-  const h = await heldSession({}, tmux ? { tmux } : {});
+async function failed(tmux?: TmuxMade, second: Json = {}, native = false): Promise<{ h: HeldSession; run: WorkflowRun }> {
+  const h = await heldSession({}, { native, ...(tmux ? { tmux } : {}) });
   h.refuses.push(SECOND);
   const run = await h.start(flow(
     [
@@ -110,7 +110,7 @@ describe("[TC-PDAUTO-573] a run's input goes into the session it picked, or nowh
     const step = await stepOf(h, runId, "second");
     expect([(await h.run(runId)).status, step?.status, step?.code]).toEqual(["failed", "failed", "SESSION_MAY_BE_ANOTHER"]);
     // The sentence a person gets whose retry is refused once the server knows.
-    expect(step?.message).toContain("Nothing shows that w1 is still the tmux session this run held");
+    expect(step?.message).toContain("Nothing shows that w1 is still the session this run held");
     expect(step?.message).toContain("start a new run");
     const row = await h.dispatches.get(ORG, step!.dispatchId!);
     expect([row.status, row.code]).toEqual(["refused", "SESSION_MAY_BE_ANOTHER"]);
@@ -212,5 +212,29 @@ describe("[TC-PDAUTO-592] a run takes back a session that is on by the default a
     expect(h.typed().at(-1)).toEqual({ text: SECOND, into: T1 });
     // From here on the run means that one: the next time it is taken back the default is enough.
     expect((await stepOf(h, runId, "pick"))?.output).toMatchObject({ sessionKey: "$1", sessionCreatedAt: T1 });
+  });
+});
+
+describe("[TC-PDAUTO-598] a run goes on in a native session only while its shell is the one the run had", () => {
+  it.each(ways)("[TC-PDAUTO-598] %s after a restart of the machine types nothing, whether the server knows of it or not", async (_name, goOn) => {
+    for (const known of [false, true]) {
+      const { h, run } = await failed({ reported: T1, made: T1 }, {}, true);
+      const before = [h.sent().length, h.typed().length];
+      h.tmux.made = T2;
+      if (known) h.tmux.reported = T2;
+      const code = await codeOf(goOn(h, run));
+      await h.settleAll();
+      expect([known, code, h.sent().length - before[0]!, h.typed().length - before[1]!]).toEqual([known, known ? "SESSION_MAY_BE_ANOTHER" : "accepted", known ? 0 : 1, 0]);
+    }
+  });
+
+  it.each(ways)("[TC-PDAUTO-598] %s goes on in the same one, also where nothing says when it was created", async (_name, goOn) => {
+    for (const [held, now, sent] of [[T1, T1, T1], [null, null, undefined], [null, T1, T1], [T1, null, T1]] as const) {
+      const { h, run } = await failed({ reported: held, made: held }, {}, true);
+      h.tmux.reported = now;
+      expect(await codeOf(goOn(h, run))).toBe("accepted");
+      await h.settleAll();
+      expect([held, now, h.typed().at(-1)?.text, h.sent().at(-1)?.sessionCreatedAt]).toEqual([held, now, SECOND, sent]);
+    }
   });
 });

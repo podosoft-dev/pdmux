@@ -30,7 +30,7 @@ async function harness(): Promise<LocalHarness> {
   const audits: AuditEntry[] = [];
   const hosts = h.db.getRepository(Host);
   const local = new AgentLocalService({ getById: (id) => hosts.findOne({ where: { id } }) }, () => true, undefined, () => h.clock.now);
-  registerNoteOperations(local, h.notes, h.service, async (entry) => { audits.push(entry); }, () => true);
+  registerNoteOperations(local, h.notes, h.service, async (entry) => { audits.push(entry); }, () => true, async () => false);
   return { h, audits, ask: (hostId, request) => local.handle(hostId, { requestId: requestId(), ...request }) };
 }
 

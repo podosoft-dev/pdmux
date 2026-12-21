@@ -1,0 +1,187 @@
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { agentLocalResultSchema, type LocalNoteReceiver, type MuxActivity, type MuxSession } from "@pdmux/protocol";
+
+import { AgentLocalService } from "../agents/agent-local.service";
+import type { SessionDispatch } from "../automation/session-dispatch.entity";
+import { tmux } from "../claims/testing/claims-harness";
+import { Host } from "../hosts/host.entity";
+import { sessionSenderKey } from "./note-session";
+import { WAKE_LIMITS, wakeId } from "./note-wake";
+import { registerNoteOperations } from "./notes-local";
+import { HOST_A, HOST_B, ORG, callsHarness, closeCalls, doing, person, targetOf, writer, type CallsHarness } from "./testing/note-calls-harness";
+import { ref } from "./testing/notes-harness";
+
+/** What a sender is told of the wake, and which tmux session a wake is for. */
+
+const open: CallsHarness[] = [];
+afterEach(() => closeCalls(open));
+
+const A3 = ref(HOST_A, "tmux", "$3");
+const T3 = targetOf(A3);
+const MINUTE = 60_000;
+const T1 = 1_797_000_000;
+const T2 = T1 + 500;
+
+interface Sender {
+  h: CallsHarness;
+  /** `$9` of the other host leaves a note for `$3`; answers how it was told that `$3` is. */
+  leave(text?: string): Promise<LocalNoteReceiver | undefined>;
+}
+
+/** `$3` in `state`, reported once, with the local question wired as the server wires it. */
+async function harness(state = "idle", extra: Partial<MuxActivity> = {}): Promise<Sender> {
+  const h = await callsHarness();
+  open.push(h);
+  await h.beat(HOST_B, [doing(tmux("$9", "w9"), "idle", h.clock.now)]);
+  await h.beat(HOST_A, [state === "" ? tmux("$3", "w3") : doing(tmux("$3", "w3"), state, h.clock.now, extra)]);
+  const local = new AgentLocalService({ getById: (id) => h.db.getRepository(Host).findOne({ where: { id } }) }, () => true, undefined, () => h.clock.now);
+  registerNoteOperations(local, h.notes, h.service, async () => undefined, () => h.state.connected, (organizationId, to, noteId) => h.wake.wakesFor(organizationId, to, noteId));
+  let sequence = 0;
+  const leave: Sender["leave"] = async (text = "rebasing src/api") => {
+    const requestId = `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`;
+    const answer = agentLocalResultSchema.parse(await local.handle(HOST_B, { requestId, session: { backend: "tmux", tmuxId: "$9" }, op: "noteSend", noteSend: { to: { tmuxId: "$3", hostId: HOST_A }, text } }));
+    if (answer.code !== "ok") throw new Error(`${answer.code}: ${answer.message}`);
+    return answer.noteSend?.receiver;
+  };
+  return { h, leave };
+}
+
+/** Two beats that show `$3` idle for a minute, and what they set off; `made`: when tmux made it, for an agent that says so. */
+async function idle(h: CallsHarness, made?: number, extra: Partial<MuxActivity> = {}): Promise<void> {
+  const since = h.clock.now - MINUTE;
+  const session = (): MuxSession => ({ ...doing(tmux("$3", "w3"), "idle", since, extra), ...(made === undefined ? {} : { createdAt: made }) });
+  for (let beat = 0; beat < 2; beat += 1) {
+    h.clock.now += 5_000;
+    await h.beat(HOST_A, [session()]);
+  }
+}
+const codes = async (h: CallsHarness): Promise<unknown[]> => (await h.wakes()).map((row: SessionDispatch) => [row.status, row.code ?? null]);
+
+describe("[TC-PDAUTO-519] who leaves a note is told whether pdmux wakes the session for it", () => {
+  it.each<[string, boolean, (h: CallsHarness) => unknown]>([
+    ["by the organization's default", true, () => undefined],
+    ["switched on for the session, with the default off", true, async (h) => {
+      await h.settings.update(ORG, { automatedInputDefault: false, wakeOnNotesDefault: false });
+      await h.dispatch.setEnabled(ORG, HOST_A, T3, true, person);
+      await h.dispatch.setWakeOnNotes(ORG, HOST_A, T3, true, person);
+    }],
+    ["the organization's default does not wake", false, (h) => h.settings.update(ORG, { wakeOnNotesDefault: false })],
+    ["a person switched its wake off", false, (h) => h.dispatch.setWakeOnNotes(ORG, HOST_A, T3, false, person)],
+    ["automated input is off in it", false, (h) => h.dispatch.setEnabled(ORG, HOST_A, T3, false, person)],
+    ["automated input is off on the server", false, (h) => { h.state.serverOn = false; }],
+    ["paused for the organization", false, (h) => { h.state.paused = true; }],
+    ["its host's agent takes none", false, (h) => { h.state.takesInput = false; }],
+    ["its host's agent is away", false, (h) => { h.state.connected = false; }],
+  ])("[TC-PDAUTO-519] %s: %p, and that is what happens", async (_name, wakes, set) => {
+    const { h, leave } = await harness();
+    await set(h);
+    expect(await leave()).toMatchObject({ name: "w3", state: "idle", wakes });
+    await idle(h);
+    await h.drain();
+    expect(h.typed.map((text) => text.to)).toEqual(wakes ? [sessionSenderKey(A3)] : []);
+  });
+
+  it("[TC-PDAUTO-519] a session at work is woken once it is idle; one that waits for a person, or has no AI CLI, is not said to be", async () => {
+    const said: Record<string, boolean | undefined> = {};
+    for (const state of ["busy", "waiting", "draft", "shell", "program", "unknown", ""]) said[state] = (await (await harness(state)).leave())?.wakes;
+    expect(said).toEqual({ busy: true, waiting: false, draft: false, shell: false, program: false, unknown: false, "": false });
+  });
+
+  it("[TC-PDAUTO-519] not once it was woken as often as it may be, until somebody types there; what only puts a wake off does not count", async () => {
+    const { h, leave } = await harness();
+    const said: (boolean | undefined)[] = [];
+    for (let round = 0; round < WAKE_LIMITS.untilTyped + 1; round += 1) {
+      said.push((await leave(`round ${round}`))?.wakes);
+      await idle(h);
+      await h.drain();
+      await h.notes.ackAll(ORG, A3);
+      // A wake went out a moment ago, so this one would wait ten minutes.
+      if (round === 0) said.push((await leave("again"))?.wakes);
+      h.clock.now += WAKE_LIMITS.apartMs;
+    }
+    expect(said).toEqual([true, true, true, true, false]);
+    expect(h.typed).toHaveLength(WAKE_LIMITS.untilTyped);
+    await idle(h, undefined, { humanInputAt: Math.floor(h.clock.now / 1000) });
+    expect((await leave("after that"))?.wakes).toBe(true);
+  });
+
+  it("[TC-PDAUTO-519] what could not be read is left out, and the note is left all the same", async () => {
+    const { h, leave } = await harness();
+    const read = spyOn(h.dispatch, "switchesWhereInputGoes").mockRejectedValue(new Error("database is locked"));
+    const receiver = await leave();
+    read.mockRestore();
+    expect(receiver).toMatchObject({ name: "w3", connected: true });
+    expect(receiver).not.toHaveProperty("wakes");
+    expect(await h.noteRows()).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDAUTO-573] a wake is for the session the report showed idle", () => {
+  const note = (h: CallsHarness, text: string): Promise<unknown> => h.notes.send(ORG, A3, writer("w9"), text);
+
+  it("[TC-PDAUTO-573] one the agent refused types nothing, is not repeated for that note, and is none of the three", async () => {
+    const { h } = await harness();
+    for (let round = 0; round < WAKE_LIMITS.untilTyped; round += 1) {
+      await note(h, `round ${round}`);
+      await idle(h, T1);
+      // The number is another session's by the time the agent looks.
+      h.made.set(sessionSenderKey(A3), T2);
+      await h.drain();
+      h.clock.now += WAKE_LIMITS.apartMs;
+      await idle(h, T1);
+      await h.drain();
+    }
+    expect([h.typed, await codes(h)]).toEqual([[], Array.from({ length: WAKE_LIMITS.untilTyped }, () => ["refused", "SESSION_MAY_BE_ANOTHER"])]);
+    expect(h.frames.flatMap((frame) => (frame.type === "dispatch" ? [frame.dispatch.sessionCreatedAt] : []))).toEqual([T1, T1, T1]);
+    await note(h, "one more");
+    await idle(h, T1);
+    await h.drain();
+    expect([h.typed.length, (await codes(h)).at(-1)]).toEqual([1, ["done", "ok"]]);
+  });
+
+  it("[TC-PDAUTO-573] the next session with the number is woken for what still waits, and starts with no wake of its own", async () => {
+    const { h } = await harness();
+    for (let round = 0; round < WAKE_LIMITS.untilTyped; round += 1) {
+      await note(h, `round ${round}`);
+      await idle(h, T1);
+      await h.drain();
+      h.clock.now += WAKE_LIMITS.apartMs;
+    }
+    expect(h.typed).toHaveLength(WAKE_LIMITS.untilTyped);
+    await note(h, "left unread");
+    await idle(h, T1);
+    await h.drain();
+    expect(h.typed).toHaveLength(WAKE_LIMITS.untilTyped);
+    // Its host was away when tmux was replaced: no report was without the number.
+    await idle(h, T2);
+    await h.drain();
+    expect([h.typed.length, (await h.wakes()).at(-1)?.request?.sessionCreatedAt]).toEqual([WAKE_LIMITS.untilTyped + 1, T2]);
+  });
+
+  it("[TC-PDAUTO-573] it is the one that was seen idle, also when a newer report is stored by then", async () => {
+    const { h } = await harness();
+    await note(h, "left unread");
+    const seen = { ...doing(tmux("$3", "w3"), "idle", h.clock.now - MINUTE), createdAt: T1 };
+    await h.beat(HOST_A, [seen]);
+    await h.db.getRepository(Host).update({ id: HOST_A }, { lastHeartbeat: { ts: Math.floor(h.clock.now / 1000), sessions: [{ ...seen, createdAt: T2 }] } as never });
+    await h.wake.noteHeartbeat({ id: HOST_A, label: "build-01", organizationId: ORG, reportedAt: Math.floor(h.clock.now / 1000), receivedAt: h.clock.now }, [seen]);
+    expect((await h.wakes()).map((row) => row.request?.sessionCreatedAt)).toEqual([T1]);
+  });
+
+  it("[TC-PDAUTO-573] also for the very note the former one was woken for", async () => {
+    const { h } = await harness();
+    await note(h, "left unread");
+    await idle(h, T1);
+    await h.drain();
+    await idle(h, T1);
+    expect(await codes(h)).toEqual([["done", "ok"]]);
+    await idle(h, T2);
+    await h.drain();
+    expect([h.typed.length, await codes(h)]).toEqual([2, [["done", "ok"], ["done", "ok"]]]);
+  });
+
+  it("[TC-PDAUTO-573] one id for a note and a session, and the one it had before where the host does not say the time", () => {
+    expect(new Set([wakeId("n"), wakeId("n", T1), wakeId("n", T2), wakeId("m", T1)]).size).toBe(4);
+    expect([wakeId("n", null), wakeId("n", T1)]).toEqual([wakeId("n"), wakeId("n", T1)]);
+  });
+});

@@ -52,9 +52,9 @@ const CHANGES = `"action" IN ('session.automation.enable', 'session.automation.d
 /**
  * The sessions whose last recorded change of one switch, since the trail was read before, is an off the older program made.
  * `NULL` is the switch the statement says nothing of. ⚠ WHERE THE OLDER PROGRAM STILL HAS THE SESSION ALLOWED, ITS ROW IS THE
- * LATER WORD: an off took the row away.
+ * LATER WORD: an off took the row away. `timed`: the table keeps when a session was created, which an off from the trail ends.
  */
-function closed(column: Switch, dialect: CarryDialect, unread: string): string {
+function closed(column: Switch, dialect: CarryDialect, unread: string, timed: boolean): string {
   // SQLite keeps the metadata as text, and refuses the whole statement over one that is not JSON.
   const said = (field: string): string =>
     dialect === "postgres" ? `"metadata"->>'${field}'` : `CASE WHEN json_valid("metadata") THEN "metadata"->>'${field}' END`;
@@ -79,7 +79,7 @@ FROM "ranked" JOIN "hosts" ON CAST("hosts"."id" AS text) = "ranked"."targetId"
 WHERE "ranked"."place" = 1 AND "ranked"."off" = 1 AND "ranked"."older" = 1 AND "ranked"."backend" IN ('tmux', 'native') AND length("ranked"."sessionKey") BETWEEN 1 AND 64
   AND NOT EXISTS (SELECT 1 FROM "session_automations" "allowed" WHERE "allowed"."hostId" = "hosts"."id" AND "allowed"."backend" = "ranked"."backend"
     AND "allowed"."sessionKey" = "ranked"."sessionKey"${column === "wakeOnNotes" ? ` AND "allowed"."wakeOnNotes"` : ""})
-ON CONFLICT ("hostId", "backend", "sessionKey") DO UPDATE SET "${column}" = false, "${column}ByKey" = excluded."${column}ByKey", "sessionCreatedAt" = NULL
+ON CONFLICT ("hostId", "backend", "sessionKey") DO UPDATE SET "${column}" = false, "${column}ByKey" = excluded."${column}ByKey"${timed ? `, "sessionCreatedAt" = NULL` : ""}
 WHERE COALESCE("session_automation_choices"."${column}", true)`;
 }
 
@@ -98,14 +98,17 @@ SELECT '${READ_UPTO}', CAST("newest" AS text), CURRENT_TIMESTAMP FROM (SELECT MA
 WHERE "newest" IS NOT NULL
 ON CONFLICT ("key") DO UPDATE SET "value" = excluded."value", "updatedAt" = excluded."updatedAt"`;
 
-/** Brings `session_automation_choices` up to what the older program knows; the caller has the transaction. */
-export async function carryChoices(runner: CarryRunner, dialect: CarryDialect): Promise<void> {
+/**
+ * Brings `session_automation_choices` up to what the older program knows; the caller has the transaction. ⚠ THE MIGRATION THAT
+ * MAKES THE TABLE CALLS IT BEFORE `sessionCreatedAt` IS THERE (`1797401100000`), so only a caller after that one says `timed`.
+ */
+export async function carryChoices(runner: CarryRunner, dialect: CarryDialect, timed = false): Promise<void> {
   await runner.query(ALLOWED);
   if (!(await runner.hasTable("audit_logs")) || !(await runner.hasTable("app_setting"))) return;
   const read = (await runner.query(`SELECT "value" FROM "app_setting" WHERE "key" = '${READ_UPTO}'`)) as unknown[];
   const unread = read.length > 0 ? after(dialect) : "";
-  await runner.query(closed("enabled", dialect, unread));
-  await runner.query(closed("wakeOnNotes", dialect, unread));
+  await runner.query(closed("enabled", dialect, unread, timed));
+  await runner.query(closed("wakeOnNotes", dialect, unread, timed));
   await runner.query(remember(unread));
 }
 
@@ -126,7 +129,7 @@ export async function carryOlderChoices(source: DataSource): Promise<void> {
   try {
     await runner.startTransaction();
     if (dialect === "postgres") await runner.query(`SELECT pg_advisory_xact_lock(hashtextextended('${READ_UPTO}', 0))`);
-    await carryChoices(runner, dialect);
+    await carryChoices(runner, dialect, true);
     await runner.commitTransaction();
   } catch (error: unknown) {
     if (runner.isTransactionActive) await runner.rollbackTransaction();

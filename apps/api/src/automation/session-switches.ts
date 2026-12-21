@@ -170,8 +170,9 @@ export class SessionSwitches {
    * ⚠ WHAT IS WRITTEN DEPENDS ON THE ROW THERE IS, so it is read under its lock: two changes at once would each write over
    * a row they had not seen. SQLite has one writer, and no such lock. A change that is refused leaves nothing behind.
    *
-   * `sessionCreatedAt`: when tmux made the session, as the host's last report says (`tmuxCreatedAt`). What was chosen for an
-   * earlier one with the same number is not this one's: a person's off of that one refuses nobody here.
+   * `sessionCreatedAt`: when tmux made the session, as the host's last report says (`creationTime`); null for a native one, whose
+   * choice outlives its shell. What was chosen for an earlier one with the same number is not this one's: a person's off of
+   * that one refuses nobody here.
    */
   async choose(organizationId: string, ref: SwitchRef, change: SwitchChange, caller: SwitchCaller, sessionCreatedAt: number | null): Promise<void> {
     const session = { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey };
@@ -193,7 +194,7 @@ export class SessionSwitches {
 
   /**
    * What was chosen for the host's tmux sessions that ended goes. `live` is what its report lists, with when tmux made each
-   * (`tmuxCreatedAt`); `end` says what the report proves of the rest (`OffLife`).
+   * (`creationTime`); `end` says what the report proves of the rest (`OffLife`).
    *
    * - The number is another session's now: both switches, whatever was chosen.
    * - It is not listed: an on at once, an off once it is proven that the session ended, or after a day where nothing says when

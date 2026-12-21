@@ -6,6 +6,8 @@ import { DataSource, type DataSourceOptions } from "typeorm";
 
 import { carryChoices, carryOlderChoices } from "../src/automation/carried-choices";
 import { addTrail, CARRIED, OLDER_SESSIONS, olderTrail, replacedInTurn } from "../src/automation/carried-choices.fixture";
+import { AutomationSlot } from "../src/automation/automation-slot.entity";
+import { AutomationSlots, leaseResource } from "../src/automation/automation-slots";
 import { SessionAutomationChoice } from "../src/automation/session-automation-choice.entity";
 import { SessionAutomation } from "../src/automation/session-automation.entity";
 import { SessionSwitches, type SwitchCaller, type SwitchState } from "../src/automation/session-switches";
@@ -17,6 +19,7 @@ import { FleetSettingsService } from "../src/fleet/fleet-settings.service";
 import { FLEET_SETTING_DEFAULTS } from "../src/fleet/fleet-settings";
 import { Host } from "../src/hosts/host.entity";
 import { AutomatedInputByDefault1797401000000 } from "../src/migrations/1797401000000-AutomatedInputByDefault";
+import { KeepSessionCreationTime1797401100000 } from "../src/migrations/1797401100000-KeepSessionCreationTime";
 import { SessionNote } from "../src/notes/session-note.entity";
 
 /**
@@ -55,7 +58,9 @@ async function migrate(direction: "up" | "down"): Promise<void> {
   const runner = db.createQueryRunner();
   try {
     await runner.startTransaction();
-    await new AutomatedInputByDefault1797401000000()[direction](runner);
+    // With the one that adds to the same table, in the order an upgrade runs them, or a way back.
+    const both = [new AutomatedInputByDefault1797401000000(), new KeepSessionCreationTime1797401100000()];
+    for (const migration of direction === "up" ? both : both.reverse()) await migration[direction](runner);
     await runner.commitTransaction();
   } finally {
     await runner.release();
@@ -142,7 +147,7 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
 
     // As the migration reads the trail, and as every start after it does.
     const statements: string[] = [];
-    for (const read of [[], [{ value: "" }]]) await carryChoices({ query: async (sql) => (statements.push(sql), read), hasTable: async () => true }, "postgres");
+    for (const read of [[], [{ value: "" }]]) await carryChoices({ query: async (sql) => (statements.push(sql), read), hasTable: async () => true }, "postgres", read.length > 0);
     const reading = statements.filter((sql) => sql.includes('"audit_logs"'));
     expect(reading).toHaveLength(6);
     for (const sql of reading) {
@@ -258,6 +263,39 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
     await switches().choose(ORG, on("$2"), { enabled: true }, { ...pat, by: "key" }, made + 1);
     expect(await rows()).toEqual([["$2", true, made + 1]]);
     await db.getRepository(Host).delete({ id: only.id });
+  });
+
+  it("[TC-PDAUTO-598] a database the version before it already upgraded gets the creation times, with its leases and choices as they were", async () => {
+    const only = { id: randomUUID(), organizationId: ORG, label: "build-6" };
+    await db.getRepository(Host).insert(only);
+    const migration = new KeepSessionCreationTime1797401100000();
+    const runner = db.createQueryRunner();
+    const columnsOf = async (): Promise<unknown[]> => runner.query(`SELECT table_name, data_type, is_nullable FROM information_schema.columns WHERE column_name = 'sessionCreatedAt' ORDER BY table_name`);
+    try {
+      const added = [{ table_name: "automation_slots", data_type: "bigint", is_nullable: "YES" }, { table_name: "session_automation_choices", data_type: "bigint", is_nullable: "YES" }];
+      expect(await columnsOf()).toEqual(added);
+      await migration.down(runner);
+      expect(await columnsOf()).toEqual([]);
+      // As that version writes them, which knows no such column.
+      const leaseId = randomUUID();
+      await runner.query(`INSERT INTO "automation_slots" ("resource", "organizationId", "hostId", "kind", "holderId", "ownerId", "expiresAt") VALUES ($1, $2, $3, 'lease', $4, 'u1', now() + interval '1 hour')`, [leaseResource(only.id, "tmux", "$1"), ORG, only.id, leaseId]);
+      await runner.query(`INSERT INTO "session_automation_choices" ("hostId", "backend", "sessionKey", "organizationId", "enabled", "decidedById", "decidedByName", "decidedAt") VALUES ($1, 'tmux', '$2', $2, false, 'u1', 'Pat', now())`, [only.id, ORG]);
+      await migration.up(runner);
+      expect(await columnsOf()).toEqual(added);
+      const slots = new AutomationSlots(db, db.getRepository(AutomationSlot));
+      const lease = (await slots.byHolder(leaseId, "lease"))!;
+      const choice = await db.getRepository(SessionAutomationChoice).findOneByOrFail({ hostId: only.id, sessionKey: "$2" });
+      expect([lease.ownerId, lease.sessionCreatedAt, choice.enabled, choice.sessionCreatedAt]).toEqual(["u1", null, false, null]);
+      // Past 2038, and a number again when it is read, so that it equals what a host reports.
+      const made = 4_102_444_800;
+      await slots.learnSession(lease.id, made);
+      await slots.learnSession(lease.id, made + 1);
+      expect((await slots.byHolder(leaseId, "lease"))?.sessionCreatedAt).toBe(made);
+    } finally {
+      await runner.release();
+      await db.getRepository(AutomationSlot).delete({ hostId: only.id });
+      await db.getRepository(Host).delete({ id: only.id });
+    }
   });
 
   it("[TC-PDAUTO-480] the choice and what it takes from the older version are stored together or not at all", async () => {

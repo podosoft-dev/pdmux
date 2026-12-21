@@ -236,7 +236,7 @@ describe("[TC-PDCOORD-127] each way to mark a note read says who did", () => {
   it("[TC-PDCOORD-127] the session through its agent is the session; the dashboard's two marks and an MCP token are a person", async () => {
     const { h, ask } = await app();
     const local = new AgentLocalService({ getById: (id) => h.db.getRepository(Host).findOne({ where: { id } }) }, () => true, undefined, () => h.clock.now);
-    registerNoteOperations(local, h.notes, h.service, async () => undefined, () => true);
+    registerNoteOperations(local, h.notes, h.service, async () => undefined, () => true, async () => false);
     const tools = new ApiFleetGateway(
       { keyId: "tok-1", userId: "user-1", organizationId: ORG, tier: "operate", effectiveTier: "operate", keyName: "laptop", canApprove: false, credential: "mcp-token" },
       { audit: () => undefined, notes: { service: h.notes, nameOf: async () => "Pat" } } as never,

@@ -1,4 +1,5 @@
 import type { MuxSession } from "@pdmux/protocol";
+import type { ColumnOptions } from "typeorm";
 
 import type { SwitchSource } from "./session-switches";
 
@@ -15,15 +16,23 @@ export const MAY_BE_ANOTHER = "SESSION_MAY_BE_ANOTHER";
 export const SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
 
 /**
- * When tmux made the session, in epoch seconds by its host's clock; null when nothing says: an older agent, a native session,
- * a time that could not be read.
+ * When the session was created, in epoch seconds by its host's clock; null when nothing says: an older agent or session
+ * engine, a time that could not be read. ⚠ A NATIVE SESSION HAS ONE TOO: after a restart of its machine it comes back under
+ * the same id with a new shell, and with another time.
  */
-export function tmuxCreatedAt(session: MuxSession): number | null {
-  return session.backend === "native" ? null : session.createdAt ?? null;
+export function creationTime(session: MuxSession): number | null {
+  return session.createdAt ?? null;
 }
 
+/** The column of a creation time. PostgreSQL gives a `bigint` back as text. */
+export const EPOCH_SECONDS: ColumnOptions = {
+  type: "bigint",
+  nullable: true,
+  transformer: { to: (value: unknown) => value, from: (value: string | number | null | undefined) => (value == null ? null : Number(value)) },
+};
+
 /**
- * Whether two creation times under one number are two sessions'. ⚠ ONE THAT IS NOT KNOWN PROVES NOTHING, and both are by the
+ * Whether two creation times under one key are two sessions'. ⚠ ONE THAT IS NOT KNOWN PROVES NOTHING, and both are by the
  * same host's clock: never compare one with a time of the server's or of another host. Two sessions made in the same second
  * look like one.
  */
@@ -46,10 +55,10 @@ export interface HeldBefore {
  * sides know it. Otherwise only an on that was chosen for the session itself counts, by a person or by a key that named it:
  * it ends with the session (`forgetEndedTmux`), and a new session with the number has one only if somebody switched that one
  * on. ⚠ ASKED OF A SESSION THAT TAKES INPUT: an off is chosen for the session too, and may outlive it (`off-life.ts`). The
- * lease the run takes first is refused there. A native key is never used again.
+ * lease the run takes first is refused there. A native key is given to no other session, so only another time says that its
+ * shell is a new one.
  */
 export function sameSession(held: HeldBefore, now: { createdAt: number | null; enabledFrom: SwitchSource | undefined }): boolean {
-  if (held.backend === "native") return true;
   if (held.createdAt !== null && now.createdAt !== null) return held.createdAt === now.createdAt;
-  return now.enabledFrom === "session";
+  return held.backend === "native" || now.enabledFrom === "session";
 }

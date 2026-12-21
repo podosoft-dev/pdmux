@@ -222,7 +222,7 @@ describe("[TC-PDCOORD-168] a note to the holder of a claim that ended", () => {
   async function ask(h: NotesHarness, claimId: string): Promise<{ code: string; message?: string }> {
     const hosts = h.db.getRepository(Host);
     const local = new AgentLocalService({ getById: (id) => hosts.findOne({ where: { id } }) }, () => true, undefined, () => h.clock.now);
-    registerNoteOperations(local, h.notes, h.service, async () => undefined, () => true);
+    registerNoteOperations(local, h.notes, h.service, async () => undefined, () => true, async () => false);
     const request: AgentLocalRequest = { requestId: "00000000-0000-4000-8000-000000000001", op: "noteSend", session: { backend: "tmux", tmuxId: "$4" }, noteSend: { to: { claimId }, text: "x" } };
     return local.handle(HOST_A, request);
   }

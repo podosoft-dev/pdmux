@@ -80,13 +80,17 @@ function invalidTarget(): AppException {
   return new AppException("NOTE_TARGET_INVALID", "Name one session (a session id or a tmux id), one claim or one note.", 400);
 }
 
-/** Registers `noteList`, `noteAck`, `noteTargets`, `noteSend` and `noteSent`. `connected` says whether a host's agent is connected now. */
+/**
+ * Registers `noteList`, `noteAck`, `noteTargets`, `noteSend` and `noteSent`. `connected` says whether a host's agent is
+ * connected now; `wakes` whether pdmux wakes a session for a note by itself (`NoteWake.wakesFor`).
+ */
 export function registerNoteOperations(
   local: AgentLocalService,
   notes: NoteOps,
   claims: NoteClaims,
   audit: (entry: AuditEntry) => Promise<void>,
   connected: (hostId: string) => boolean,
+  wakes: (organizationId: string, to: NoteSessionRef, noteId: string) => Promise<boolean | undefined>,
 ): void {
   local.register("noteList", async (caller, request: AgentLocalRequest): Promise<LocalAnswer> => {
     const input = payload(request.noteList, "noteList");
@@ -124,7 +128,10 @@ export function registerNoteOperations(
       targetId: `${to.hostId}/${to.backend}/${to.sessionKey}`,
       metadata: { via: "agent", hostId: caller.hostId, backend: caller.backend, session: caller.sessionKey, toHostId: to.hostId, kind: sent.kind, length: textLength(sent.text), ...(input.to.noteId !== undefined ? { replyTo: input.to.noteId } : {}) },
     });
-    return { code: "ok", message: "", noteSend: { id: sent.id, ...(receiver ? { receiver } : {}) } };
+    if (!receiver) return { code: "ok", message: "", noteSend: { id: sent.id } };
+    // Asked of the note as it was left: by the organization's default, when it came decides too.
+    const woken = await wakes(caller.organizationId, to, sent.id);
+    return { code: "ok", message: "", noteSend: { id: sent.id, receiver: { ...receiver, ...(woken === undefined ? {} : { wakes: woken }) } } };
   });
 
   local.register("noteSent", async (caller, request) => {

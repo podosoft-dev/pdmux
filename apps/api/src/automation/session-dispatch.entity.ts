@@ -62,7 +62,7 @@ export interface DispatchRequest {
   /** `send`: a person asked the session to read its notes (`isNoteNudge`): judged again when the row goes out, never sent to the agent. */
   noteNudge?: boolean;
   /**
-   * When tmux made the session this is meant for, in epoch seconds by the host's clock (`same-session.ts`). The service sets it
+   * When the session this is meant for was created, in epoch seconds by the host's clock (`same-session.ts`). The service sets it
    * when the request is made (`SessionDispatchService.submit`), never the caller's body; the agent types only into that session.
    */
   sessionCreatedAt?: number;

@@ -53,7 +53,7 @@ async function harness(retentionDays = 30): Promise<SentHarness> {
   const hosts = h.db.getRepository(Host);
   let sequence = 0;
   const local = new AgentLocalService({ getById: (id) => hosts.findOne({ where: { id } }) }, () => true, undefined, () => h.clock.now);
-  registerNoteOperations(local, h.notes, h.service, async (entry) => { audits.push(entry); }, (hostId) => !offline.has(hostId));
+  registerNoteOperations(local, h.notes, h.service, async (entry) => { audits.push(entry); }, (hostId) => !offline.has(hostId), async () => undefined);
   const ask: SentHarness["ask"] = async (session, request, hostId = HOST_A) =>
     agentLocalResultSchema.parse(await local.handle(hostId, { requestId: `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`, session, ...request }));
   return {

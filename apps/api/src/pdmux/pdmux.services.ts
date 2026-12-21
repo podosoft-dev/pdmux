@@ -455,7 +455,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   claims.setNotes(notes);
   agentIngest.setNotes(notes);
   // A note that waits calls a person, lets one ask the session to read it, or wakes the session where that is on.
-  const { nudge: noteNudge } = connectNoteCalls({
+  const { nudge: noteNudge, wake: noteWake } = connectNoteCalls({
     notes, hosts, dispatches: sessionDispatch, notices, ingest: agentIngest, audit: recordAudit,
     defaultSince: wakeDefaultSince(fleetSettings, automationEnabledSince),
     repos: {
@@ -470,7 +470,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const agentLocal = new AgentLocalService(hosts, (hostId, frame) => agentRegistry.sendToHost(hostId, frame));
   registerClaimOperations(agentLocal, claims, recordAudit);
   registerGrantOperations(agentLocal, automationSlots);
-  registerNoteOperations(agentLocal, notes, claims, recordAudit, (hostId) => agentRegistry.isConnected(hostId));
+  registerNoteOperations(agentLocal, notes, claims, recordAudit, (hostId) => agentRegistry.isConnected(hostId), (organizationId, to, noteId) => noteWake.wakesFor(organizationId, to, noteId));
   agentIngest.setLocal(agentLocal);
   agentIngest.setNotices(new SessionNotices(notices, desktop
     // No usage alerts on the desktop: they are an operator event, and it has no notifier.

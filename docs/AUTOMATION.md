@@ -813,11 +813,18 @@ session: the next tmux server numbers its sessions from `$0` again, so an id nam
 while the host keeps reporting it. What was still queued for it is refused as `SESSION_GONE`, so it is
 not typed into the next session with that number. The same happens when the session is still listed but tmux made it at
 another time: tmux was replaced while the agent was away. A tmux that does not answer ends nothing, because the agent
-keeps reporting the last list it read. A native session's id is never reused.
+keeps reporting the last list it read. A native session's id is given to no other session, but after a restart of the machine
+it comes back with a new shell.
 
-**Every request says which tmux session it is for** (`dispatch.sessionCreatedAt`): when tmux made it, as the host reported it
-when the request was made, or when a run's `session.pick` took it. After a restart of tmux the server has the old list for a
-few seconds more, and the numbers on it are new sessions' already. So the agent compares the time with the session it finds,
+**A lease is for one session, not for whichever has its key.** It keeps when its session was created (`createdAt`), and ends with
+the first report that has another time, also where this server was restarted together with tmux or the machine and knows no
+report from before; what comes under it until then goes out with that time, so the agent types it into no other session. A lease taken before the host said the time
+gets it from the first report that does. This holds for a native session as well. What somebody chose for a native session's two
+switches stays when it comes back.
+
+**Every request says which session it is for** (`dispatch.sessionCreatedAt`): when it was created, as the host reported it
+when the request was made, when its lease was taken, or when a run's `session.pick` took it. After a restart of tmux or of the
+machine the server has the old list for a few seconds more, and the keys on it are new sessions' already. So the agent compares the time with the session it finds,
 on every look and right before each key, paste and Enter:
 
 | What it finds | The answer | The request |

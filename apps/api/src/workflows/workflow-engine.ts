@@ -126,7 +126,7 @@ import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
 import { FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
-import { MAY_BE_ANOTHER, SESSION_NOT_FOUND, sameSession, tmuxCreatedAt } from "../automation/same-session";
+import { MAY_BE_ANOTHER, SESSION_NOT_FOUND, creationTime, sameSession } from "../automation/same-session";
 import { chosenFirst, freeSessions, type FreeHostSession, type PoolAsk } from "../automation/session-pool";
 import { interventionBasis } from "../automation/intervention";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
@@ -684,7 +684,7 @@ interface HeldSession {
   backend: DispatchBackend;
   sessionKey: string;
   /**
-   * When tmux made the session the pick took; null where its host did not say. ⚠ SENT WITH EVERY INPUT, and never what the
+   * When the session the pick took was created; null where its host did not say. ⚠ SENT WITH EVERY INPUT, and never what the
    * number has now: the run means the session it chose.
    */
   sessionCreatedAt: number | null;
@@ -715,7 +715,7 @@ export interface PickCandidate {
   backend: DispatchBackend;
   sessionKey: string;
   name: string;
-  /** When tmux made it (`same-session.ts`). Kept with the pick, for a retry or a continue to compare. */
+  /** When it was created (`same-session.ts`). Kept with the pick, for a retry or a continue to compare. */
   createdAt: number | null;
 }
 
@@ -1120,7 +1120,7 @@ function mayBeAnother(name: string, details: Record<string, unknown>): AppExcept
 
 /** Also what a step says whose input the agent refused for it (`awaitDispatch`). */
 function mayBeAnotherWords(name: string): string {
-  return `Nothing shows that ${name} is still the tmux session this run held: tmux gives the number of a session that ended to a new one. ` +
+  return `Nothing shows that ${name} is still the session this run held: after a restart of the computer or of tmux, a new session can have its place. ` +
     "If it is the same one, switch automated input off and on again in its pane menu and try again. Otherwise start a new run.";
 }
 
@@ -1157,7 +1157,7 @@ export function pickCandidates(
   return found.sort(chosenFirst).flatMap(({ view, session }) => {
     const backend: DispatchBackend = session.backend ?? "tmux";
     const sessionKey = sessionKeyOf(session, backend);
-    return sessionKey ? [{ hostId: view.id, hostLabel: view.label, backend, sessionKey, name: session.name, createdAt: tmuxCreatedAt(session) }] : [];
+    return sessionKey ? [{ hostId: view.id, hostLabel: view.label, backend, sessionKey, name: session.name, createdAt: creationTime(session) }] : [];
   });
 }
 
@@ -3067,16 +3067,16 @@ export class WorkflowEngine {
 
   /**
    * Whether the session a run has just taken back is the one its pick held (`same-session.ts`): null when nothing shows it,
-   * and otherwise what its pick keeps of it from now on, the time tmux made it where the pick had none. ⚠ ASKED ONCE IT IS
+   * and otherwise what its pick keeps of it from now on, its creation time where the pick had none. ⚠ ASKED ONCE IT IS
    * HELD: a report that shows the old session gone ends the new lease too. A session that cannot be looked at is not.
    */
   private async sameAsHeld(organizationId: string, hostId: string, { backend, sessionKey }: DispatchTarget, output: Record<string, unknown>): Promise<{ sessionCreatedAt?: number } | null> {
-    if (backend === "native") return {};
     const view = await this.deps.hosts.getView(organizationId, hostId).catch(() => null);
     const now = view?.sessions.find((candidate) => sessionKeyOf(candidate, backend) === sessionKey);
-    if (!now) return null;
+    // A native key is given to no other session: whether its shell is still the same one, the agent sees by the time.
+    if (!now) return backend === "native" ? {} : null;
     const held = heldTarget(output)?.sessionCreatedAt ?? null;
-    const createdAt = tmuxCreatedAt(now);
+    const createdAt = creationTime(now);
     if (!sameSession({ backend, createdAt: held }, { createdAt, enabledFrom: now.automation?.enabledFrom })) return null;
     return createdAt === null ? {} : { sessionCreatedAt: createdAt };
   }
@@ -3571,7 +3571,7 @@ export class WorkflowEngine {
   private async stillFree(run: WorkflowRun, node: WorkflowNode, { hostId, backend, sessionKey, createdAt }: PickCandidate): Promise<boolean> {
     try {
       const view = await this.deps.hosts.getView(run.organizationId, hostId);
-      return freeSessions(view, { ...poolAsk(node.config), held: true }).some((session) => sessionKeyOf(session, backend) === sessionKey && tmuxCreatedAt(session) === createdAt);
+      return freeSessions(view, { ...poolAsk(node.config), held: true }).some((session) => sessionKeyOf(session, backend) === sessionKey && creationTime(session) === createdAt);
     } catch {
       return false;
     }

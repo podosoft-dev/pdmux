@@ -20,6 +20,8 @@ import type { WorkflowRun } from "./workflow.entity";
  * Only the host is: it reports what `beat` says, and takes every request it is sent.
  */
 export const SESSION: DispatchTarget = { backend: "tmux", sessionKey: "$1" };
+/** Its one session where the host is asked for a native one. */
+export const NATIVE_SESSION: DispatchTarget = { backend: "native", sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
 
 /** An AI CLI picked idle, prompted, waited for, and prompted again: the second prompt is what a person's typing stops. */
 export function twoPrompts(nodes: Json[] = [], edges: Array<[string, string, string?]> = [], extra: Json = {}): Json {
@@ -46,7 +48,7 @@ export interface SentDispatch {
 }
 
 /**
- * When tmux made the host's sessions, in epoch seconds. `reported`: what the host says, null for an agent that does not.
+ * When the host's sessions were created, in epoch seconds. `reported`: what the host says, null for an agent that does not.
  * `made`: what the agent finds when it is about to type; null for one that does not look.
  */
 export interface TmuxMade {
@@ -106,9 +108,9 @@ export function stopHeldSessions(): void {
 /**
  * `shells`: the host has this many plain shells (`$1`, `$2`) in place of its one idle CLI. `hostBehindMs`: how far the host's
  * clock is behind the server's; every time the host reports is by it. `tmux`: when tmux made its sessions; without it the
- * host's agent is an older one, which does not say it.
+ * host's agent is an older one, which does not say it. `native`: its one session is pdmux's own (`NATIVE_SESSION`).
  */
-export async function heldSession(extra: Partial<EngineDependencies> = {}, { hostBehindMs = 0, ...options }: { shells?: number; hostBehindMs?: number; tmux?: TmuxMade } = {}): Promise<HeldSession> {
+export async function heldSession(extra: Partial<EngineDependencies> = {}, { hostBehindMs = 0, ...options }: { shells?: number; hostBehindMs?: number; tmux?: TmuxMade; native?: boolean } = {}): Promise<HeldSession> {
   const at = Date.parse("2026-12-16T00:00:00Z") / 1000;
   const hostSec = (serverMs: number): number => Math.floor((serverMs - hostBehindMs) / 1000);
   let activity = (options.shells ? { state: "shell", source: "process" } : { state: "idle", source: "hook", profile: "claude", since: hostSec(at * 1000) - 60 }) as MuxActivity;
@@ -122,7 +124,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
   };
   const tmux: TmuxMade = options.tmux ?? { reported: null, made: null };
   const sessions = (): MuxSession[] => Array.from({ length: options.shells ?? 1 }, (_, index) => ({
-    name: `w${index + 1}`, backend: "tmux", tmuxId: `$${index + 1}`, attached: 1, windows: 1, activity, ...(tmux.reported === null ? {} : { createdAt: tmux.reported }),
+    name: `w${index + 1}`, ...(options.native ? { backend: "native" as const, sessionId: NATIVE_SESSION.sessionKey } : { backend: "tmux" as const, tmuxId: `$${index + 1}` }), attached: 1, windows: 1, activity, ...(tmux.reported === null ? {} : { createdAt: tmux.reported }),
   }));
   const host = { online: true, cpuPct: 5, silent: false };
   const fleet = { paused: false };
@@ -188,7 +190,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
   dispatches.onIntervened((event) => stops.push(event));
   dispatches.onOutcome((row) => void happens("told").then(() => base.engine.noteDispatch(row)));
   dispatches.setRunLook((row) => base.engine.pauseHold(row));
-  for (const { tmuxId } of sessions()) await dispatches.setEnabled(ORG, HOST, { backend: "tmux", sessionKey: String(tmuxId) }, true, { id: "owner", name: "Owner", by: "person" });
+  for (const { tmuxId } of sessions()) await dispatches.setEnabled(ORG, HOST, options.native ? NATIVE_SESSION : { backend: "tmux", sessionKey: String(tmuxId) }, true, { id: "owner", name: "Owner", by: "person" });
 
   let answered = 0;
   const refuses: string[] = [];

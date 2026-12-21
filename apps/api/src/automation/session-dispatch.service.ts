@@ -19,7 +19,7 @@ import { interventionBasis, interventionMessage, type InterventionBasis } from "
 import { isNoteLine, isNoteNudge } from "./note-line";
 import { OffLife } from "./off-life";
 import { submittedByPdmux } from "./own-prompt";
-import { SESSION_NOT_FOUND, anotherSession, tmuxCreatedAt } from "./same-session";
+import { SESSION_NOT_FOUND, anotherSession, creationTime } from "./same-session";
 import type { SessionAutomationChoice } from "./session-automation-choice.entity";
 import type { SessionAutomation } from "./session-automation.entity";
 import type { DispatchRequest, DispatchStatus, SessionDispatch } from "./session-dispatch.entity";
@@ -92,8 +92,8 @@ export interface DispatchSubmit {
   /** A person signed in through the browser asks the session to read its notes: passes the session's own switch alone (`isNoteNudge`). */
   noteNudge?: boolean;
   /**
-   * When tmux made the session this is meant for, where the caller chose it before now: a run's `session.pick`, the report a
-   * wake was read from. Left out or null, the session is the one the host's last report names (`createdAtOf`).
+   * When the session this is meant for was created, where the caller chose it before now: a run's `session.pick`, the report a
+   * wake was read from. Left out or null, it is the one the lease holds, or else the one the host's last report names (`createdAtOf`).
    */
   sessionCreatedAt?: number | null;
   /**
@@ -363,7 +363,7 @@ export class SessionDispatchService {
   private noteLook: NoteLook | null = null;
   private runLook: RunLook | null = null;
   private readonly switchStore: SessionSwitches;
-  /** The tmux sessions each host's last report listed, with when tmux made them (`tmuxCreatedAt`). Missing until the first one after a start. */
+  /** The tmux sessions each host's last report listed, with when tmux made them (`creationTime`). Missing until the first one after a start. */
   private readonly tmuxListed = new Map<string, ReadonlyMap<string, number | null>>();
   private readonly offLife: OffLife;
 
@@ -420,7 +420,7 @@ export class SessionDispatchService {
   /** Turn automated input into one session on or off. Off also ends its lease. */
   async setEnabled(organizationId: string, hostId: string, target: DispatchTarget, enabled: boolean, caller: SwitchCaller): Promise<{ enabled: boolean }> {
     const host = await this.hosts.get(organizationId, hostId, target.backend === "native");
-    await this.switchStore.choose(organizationId, { ...target, hostId }, { enabled }, caller, reportedCreatedAt(host, target));
+    await this.switchStore.choose(organizationId, { ...target, hostId }, { enabled }, caller, chosenFor(host, target));
     if (!enabled) {
       const lease = await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey));
       if (lease) await this.slots.release(lease.holderId);
@@ -435,7 +435,7 @@ export class SessionDispatchService {
     if (wakeOnNotes && !(await this.isEnabled(organizationId, hostId, target))) {
       throw new AppException("SESSION_AUTOMATION_OFF", "Automated input is off for this session. Turn it on first; then notes can wake it.", 409);
     }
-    await this.switchStore.choose(organizationId, { ...target, hostId }, { wakeOnNotes }, caller, reportedCreatedAt(host, target));
+    await this.switchStore.choose(organizationId, { ...target, hostId }, { wakeOnNotes }, caller, chosenFor(host, target));
     this.changed(hostId);
   }
 
@@ -518,11 +518,10 @@ export class SessionDispatchService {
   // ---------------------------------------------------------------- requests
 
   /**
-   * When tmux made the session that has this key by the host's last report; null for a native session and where the host does not
-   * say it. ⚠ THE ONE PLACE THAT READS IT FOR INPUT: whatever else types into a session asks here for the time to send along.
+   * When the session that has this key by the host's last report was created; null where the host does not say it. ⚠ THE ONE PLACE THAT READS IT FOR INPUT: whatever else types into a session asks here for the time to send along.
    */
   async createdAtOf(organizationId: string, hostId: string, target: DispatchTarget): Promise<number | null> {
-    return target.backend === "native" ? null : reportedCreatedAt(await this.hosts.get(organizationId, hostId, false), target);
+    return reportedCreatedAt(await this.hosts.get(organizationId, hostId, target.backend === "native"), target);
   }
 
   /**
@@ -530,8 +529,9 @@ export class SessionDispatchService {
    * off, paused, a session it is off for, a lease held by somebody else, an agent
    * that is offline or cannot take automated input.
    *
-   * ⚠ WHICH SESSION IT IS FOR IS WRITTEN DOWN HERE, not when it goes out. After a restart of tmux the server knows the old
-   * sessions for a few seconds more, and their numbers are the new ones' already: only the agent can tell, by this time.
+   * ⚠ WHICH SESSION IT IS FOR IS WRITTEN DOWN HERE, not when it goes out. After a restart of tmux or of the machine the server
+   * knows the old sessions for a few seconds more, and their keys are the new ones' already: only the agent can tell, by
+   * this time.
    */
   async submit(input: DispatchSubmit): Promise<SessionDispatch> {
     // What a person or an MCP caller typed is typed into the terminal as it is, so it is refused, not cleaned. A workflow step sends
@@ -545,7 +545,8 @@ export class SessionDispatchService {
     const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, { ...readsOnly(input.action), answer, nudge });
     if (refusal) throw refusal;
     await this.assertAgentFloor(input.organizationId, input.hostId, input.target, input.action, input.request);
-    const createdAt = input.sessionCreatedAt ?? (await this.createdAtOf(input.organizationId, input.hostId, input.target));
+    const held = input.leaseId ? (await this.slots.byHolder(input.leaseId, "lease"))?.sessionCreatedAt : null;
+    const createdAt = input.sessionCreatedAt ?? held ?? (await this.createdAtOf(input.organizationId, input.hostId, input.target));
     const { noteNudge: _asked, sessionCreatedAt: _said, ...request } = noteKept(input.action, consentKept(input.action, input.request, input.caller.via), input.caller.via);
     const row: Partial<SessionDispatch> = {
       id: input.id ?? randomUUID(),
@@ -650,7 +651,8 @@ export class SessionDispatchService {
     const leaseId = randomUUID();
     const expiresAt = new Date(this.now() + clampLease(ttlMs));
     const resource = leaseResource(hostId, target.backend, target.sessionKey);
-    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, runId, expiresAt }]);
+    const sessionCreatedAt = await this.createdAtOf(organizationId, hostId, target);
+    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, runId, sessionCreatedAt, expiresAt }]);
     if (!claimed) throw new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
     this.changed(hostId);
     return leaseView(leaseId, hostId, target, expiresAt, { intervenedAt: null, intervenedBy: null });
@@ -764,7 +766,9 @@ export class SessionDispatchService {
    * disconnect ends nothing; only a heartbeat does.
    *
    * ⚠ A NUMBER THAT IS STILL LISTED CAN BE ANOTHER SESSION'S: tmux was replaced while the agent was away, so no beat
-   * was without it. Where the host says when tmux made each session, another time is the proof (`anotherSession`).
+   * was without it. Where the host says when tmux made each session, another time is the proof (`anotherSession`). A lease
+   * has its session's time itself, so also when this server was restarted together with tmux and knows no report from
+   * before. A native session that came back with a new shell loses its lease by it as well, and nothing else.
    *
    * ⚠ THE QUEUE IS EMPTIED HERE, NOT WHEN A REQUEST RUNS. With automated input on by default
    * the next `$0` takes input as well, and a prompt written for the session that ended
@@ -775,15 +779,19 @@ export class SessionDispatchService {
     const live = new Map<string, number | null>();
     for (const session of sessions) {
       const key = sessionKeyOf(session, "tmux");
-      if (key !== null) live.set(key, tmuxCreatedAt(session));
+      if (key !== null) live.set(key, creationTime(session));
     }
     const replaced = (key: string): boolean => anotherSession(listed?.get(key), live.get(key));
     const over = (key: string): boolean => !live.has(key) || replaced(key);
     const forgotten = await this.switchStore.forgetEndedTmux(hostId, live, this.offLife.over(hostId, sessions));
-    const leases = (await this.slots.forHosts([hostId], "lease")).filter((slot) => {
+    const leases: AutomationSlot[] = [];
+    for (const slot of await this.slots.forHosts([hostId], "lease")) {
       const parsed = parseSessionResource(slot.resource, "lease");
-      return parsed?.backend === "tmux" && over(parsed.sessionKey);
-    });
+      if (!parsed) continue;
+      const createdAt = reportedCreatedAt({ lastHeartbeat: { sessions } }, parsed);
+      if (anotherSession(slot.sessionCreatedAt, createdAt) || (parsed.backend === "tmux" && over(parsed.sessionKey))) leases.push(slot);
+      else if (slot.sessionCreatedAt === null && createdAt !== null) await this.slots.learnSession(slot.id, createdAt);
+    }
     // Asked only when one ended, or may have: nothing is known of the reports before a restart.
     const ended = listed === undefined || [...listed.keys()].some(over);
     const waiting = ended ? await this.repos.dispatches.find({ where: { hostId, backend: "tmux", status: "queued" } }) : [];
@@ -1126,7 +1134,10 @@ export class SessionDispatchService {
     if (options.nudge !== true && !(await this.switchStore.of(organizationId, { ...target, hostId }, settings)).enabled) {
       return new AppException("SESSION_AUTOMATION_OFF", "Automated input is off for this session. Turn it on in the pane menu, or for every session in the fleet settings.", 409);
     }
-    const lease = options.lease ? await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey)) : null;
+    const found = options.lease ? await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey)) : null;
+    // One of the session that had this key before keeps nobody out of this one; the report that shows it ends it. What its own
+    // holder sends goes out with the time of the session it holds, so the agent refuses it and says why.
+    const lease = found && found.holderId !== leaseId && anotherSession(found.sessionCreatedAt, reportedCreatedAt(host, target)) ? null : found;
     // ⚠ A PERSON'S ANSWER TO THE QUESTION THE CLI ASKS NOW passes a lease somebody else holds, and is no
     // intervention: the run goes on (`answerAskIdOf`). Checked again when the row goes out.
     const answers = lease ? lease.holderId !== leaseId && (await this.answersAskNow(organizationId, hostId, target, options.answer)) : false;
@@ -1243,10 +1254,15 @@ export function sessionKeyOf(session: MuxSession, backend: DispatchBackend): str
   return backend === "native" ? session.sessionId ?? null : session.tmuxId ?? null;
 }
 
-/** When tmux made the session `target` names, as the host's last report says (`tmuxCreatedAt`). */
-function reportedCreatedAt(host: Pick<Host, "lastHeartbeat">, target: DispatchTarget): number | null {
+/** When the session `target` names was created, as the host's last report says (`creationTime`). */
+function reportedCreatedAt(host: { lastHeartbeat?: { sessions?: readonly MuxSession[] } | null }, target: DispatchTarget): number | null {
   const session = (host.lastHeartbeat?.sessions ?? []).find((candidate) => sessionKeyOf(candidate, target.backend) === target.sessionKey);
-  return session ? tmuxCreatedAt(session) : null;
+  return session ? creationTime(session) : null;
+}
+
+/** The session a switch is chosen for: what is chosen for a native one stays when it comes back with a new shell. */
+function chosenFor(host: Pick<Host, "lastHeartbeat">, target: DispatchTarget): number | null {
+  return target.backend === "native" ? null : reportedCreatedAt(host, target);
 }
 
 export function toView(row: SessionDispatch): DispatchView {

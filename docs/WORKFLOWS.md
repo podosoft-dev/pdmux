@@ -3071,7 +3071,7 @@ instead of changing a run that is no longer the one the person saw.
   same code. If it is the same one, switch
   automated input off and on again in its pane's menu and try again; otherwise start a new run. One that somebody
   switched on is taken then, because that choice ends with the session, and so is a session of pdmux's own
-  engine. The time also goes with everything a step types, presses or reads there ([AUTOMATION.md](AUTOMATION.md) §4): while the server still has the list
+  engine. A native session that was created at another time is refused as well: the machine restarted, and its shell is a new one. The time also goes with everything a step types, presses or reads there ([AUTOMATION.md](AUTOMATION.md) §4): while the server still has the list
   from before a restart of tmux, the agent refuses the input, and the step fails with the same code and nothing typed. No
   retry of the step's own (§5, Retries) follows it, nor one after `SESSION_NOT_FOUND`, where some of the text may have gone in. **A session a person typed into is not taken silently**, whether they typed while the run held it
   or after the run ended, and whatever the run ended of: the run's detail

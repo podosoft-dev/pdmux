@@ -1,6 +1,7 @@
 import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryColumn } from "typeorm";
 
 import { Host } from "../hosts/host.entity";
+import { EPOCH_SECONDS } from "./same-session";
 
 /**
  * What somebody chose for one session: whether automated input may go into it, and whether a note that waits there may
@@ -32,10 +33,11 @@ export class SessionAutomationChoice {
   sessionKey!: string;
 
   /**
-   * When tmux made the session, in epoch seconds by the host's clock (`same-session.ts`). Null for a native session, and
-   * where no report of the host has said it: then the next one that does is taken to be this session's.
+   * When tmux made the session, in epoch seconds by the host's clock (`same-session.ts`). Null where no report of the host
+   * has said it: then the next one that does is taken to be this session's. Always null for a native session: what was
+   * chosen for it stays when its machine restarts and it comes back with a new shell.
    */
-  @Column({ type: "bigint", nullable: true, transformer: { to: (value: unknown) => value, from: (value: string | number | null | undefined) => (value == null ? null : Number(value)) } })
+  @Column(EPOCH_SECONDS)
   sessionCreatedAt!: number | null;
 
   @Column({ type: "varchar", length: 128 })

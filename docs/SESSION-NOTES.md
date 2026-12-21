@@ -317,7 +317,19 @@ send by name is two.
 Where nothing tells such a session of its notes, the last row's sentence stands in place of the one that it
 reads this only if it looks, also while it works, asks or somebody types in it: pdmux asks once it is idle.
 
-pdmux tells a session of its notes by the hook alone (§3), so the second row is every session whose
+Two things bring a note to a session by themselves: the hook (§3), which only tells a program that works or is typed into,
+and pdmux's wake (§9), which makes an idle one read its notes. The server answers both, and the sentence is the agent's:
+
+- `told`: the hook tells the program of it. Only Claude Code can be true.
+- `wakes`: pdmux wakes the session for this very note once it is idle. It is true only where every condition of a wake that
+  does not pass by itself holds: automated input is on for the server and not paused for the organization, the host's agent
+  is connected and takes it, the session's two switches are on (its own, or the organization's default), an AI CLI
+  is idle or at work in it, and it was not woken three times already since somebody typed there. What only puts a
+  wake off is not counted: the thirty seconds, a person who typed a moment ago, the ten minutes between two wakes, a run that
+  holds the session. `false` is also said of a session that waits for a person's answer or draft. Absent: an older server, or the server
+  could not read it.
+
+`told` is false for every session whose
 program is not Claude Code, and every Claude Code in which no hook of pdmux has run yet. Claude Code
 reads its hooks when it starts: one that was running before they were installed hears of nothing until
 it is started again, although its host has them. Hooks that only a project's settings hold count once
@@ -527,9 +539,11 @@ a save of the application settings that includes automated input is one.
 | How many | 3, until a person types there |
 
 The bounds are counted from stored requests, so a restart resets none of them, nor does turning the switch
-off and on. Each is checked again when the sentence goes out: when the notes were read, somebody began to
+off and on. They belong to the session: where the host says when it was created, a new tmux session with the number of one that
+ended starts with none, and can be woken for a note the former one left unread. Each is checked again when the sentence goes out: when the notes were read, somebody began to
 type, or the CLI shows a menu or a half-typed text there ([AUTOMATION.md](AUTOMATION.md) §2), nothing is sent. A wake that
-was refused or did not arrive is not repeated for the same note, and one whose answer was lost still counts.
+was refused or did not arrive is not repeated for the same note, and one whose answer was lost still counts. One the agent
+refused because the number was another session's by then (`SESSION_MAY_BE_ANOTHER`) was heard by nobody, and is none of the three.
 The notice above tells a person, once for each note: it does not come back when the session then worked on
 something else and left the note unread.
 
