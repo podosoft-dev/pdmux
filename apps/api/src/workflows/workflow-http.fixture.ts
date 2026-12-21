@@ -217,10 +217,10 @@ export async function fixture(): Promise<Fixture> {
   return made;
 }
 
-export function mcpOf(f: Fixture, tier: "read" | "admin", key: { keyId: string; keyName: string; canApprove: boolean } = { keyId: "tok-1", keyName: "laptop", canApprove: false }): ApiFleetGateway {
+export function mcpOf(f: Fixture, tier: "read" | "admin", key: { keyId: string; keyName: string; canApprove: boolean } = { keyId: "tok-1", keyName: "laptop", canApprove: false }, audit: (row: unknown) => void = () => undefined): ApiFleetGateway {
   return new ApiFleetGateway(
     { userId: "owner", organizationId: ORG, tier, effectiveTier: tier, credential: "api-key", ...key },
-    { hosts: {} as never, hostServices: {} as never, metrics: {} as never, git: {} as never, enrollments: {} as never, exec: {} as never, updates: {} as never, origin: "https://pdmux.example.test", scopeLabel: "my fleet", audit: () => undefined,
+    { hosts: {} as never, hostServices: {} as never, metrics: {} as never, git: {} as never, enrollments: {} as never, exec: {} as never, updates: {} as never, origin: "https://pdmux.example.test", scopeLabel: "my fleet", audit,
       workflows: { service: f.service, enabled: async () => true, programs: { catalog: async () => [] } as never, connections: { list: async () => [] } as never, nameOf: async () => "Owner" } },
   );
 }

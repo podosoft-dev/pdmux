@@ -56,6 +56,13 @@ export class Workflow {
   @Column({ type: "text", nullable: true })
   webhookSecret!: string | null;
 
+  /**
+   * The API key that made or last replaced the webhook's address; null when a person did, and for an address from before this was
+   * written down. Written with the address, in one statement: the two never tell of different callers. The key may be gone since.
+   */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  webhookKeyId!: string | null;
+
   /** When it was switched off; null while it is on (`workflow-pause.ts`). A run that waited then does not start. */
   @Column({ type: "timestamptz", nullable: true })
   pausedAt!: Date | null;
@@ -260,7 +267,8 @@ export class WorkflowRun {
   startedByName!: string | null;
 
   /**
-   * The MCP key whose call started this run; null when a person or a trigger started it.
+   * The API key whose call started this run, or which made the address of the webhook that did (`Workflow.webhookKeyId`); null when a
+   * person or another trigger started it.
    * A key allowed to approve is refused on a run it started (`WorkflowsService.decide`).
    */
   @Column({ type: "varchar", length: 64, nullable: true })

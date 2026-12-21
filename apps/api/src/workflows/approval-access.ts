@@ -1,3 +1,4 @@
+import { AppException } from "../common/app-exception";
 import { canManageFleet, type ScopedSession } from "../fleet/session-scope";
 
 /** Who is reading, as far as answering an approval goes. */
@@ -19,6 +20,25 @@ export function approvalReaderOf(session: ScopedSession & { user: { id: string }
  */
 export function mayAnswerApproval(ownerId: string, reader: ApprovalReader): boolean {
   return ownerId === reader.id || reader.canManage;
+}
+
+/**
+ * The refusal of an answer that grants a permission, or null. ⚠ SUCH AN ANSWER IS A PERSON'S, ON THE PAGE: not a key's, nor a
+ * notification button's or a link's (`via`). FAIL CLOSED: only a caller that says it is a person gives one, so a new way of deciding
+ * is refused here until it is meant to be allowed.
+ */
+export function grantRefused(by: { person?: boolean; via?: unknown }): AppException | null {
+  if (by.person === true && by.via === undefined) return null;
+  return new AppException(
+    "APPROVAL_GRANT_NEEDS_PERSON",
+    "This answer grants a permission to a session, so only a person signed in to the web app chooses it, on the run's page",
+    403,
+  );
+}
+
+/** The refusal to continue a run that has not ended. One that still waits for its start approval is refused for this too, whoever asks. */
+export function runNotFinished(status: string): AppException {
+  return new AppException("RUN_NOT_FINISHED", "Only a run that has ended can be continued", 409, { status });
 }
 
 /**

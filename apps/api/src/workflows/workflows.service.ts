@@ -4,7 +4,7 @@ import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-name
 import { And, In, IsNull, Like, MoreThan, Not, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, approvalApprovers, approvalGrants, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, REPEAT_TYPE, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
@@ -32,8 +32,9 @@ import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, ty
 import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
 import { heldBack, heldRuns, pausedOf, switchOff, switchOn, type PausedView } from "./workflow-pause";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
-import { mayAnswerApproval, startedThroughShare } from "./approval-access";
-import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
+import { grantRefused, mayAnswerApproval, runNotFinished, startedThroughShare } from "./approval-access";
+import { approvalWeakening, assertGrantsKept, NO_WORKFLOW, settledAnswer, skipsAround, startNotGiven, type Asked } from "../mcp/approval-gate";
+import { APPROVAL, approvalsIn } from "../mcp/approval-groups";
 
 /** The largest webhook body a run keeps; the web proxy refuses more before it gets here. */
 export const WEBHOOK_BODY_MAX = 64 * 1024;
@@ -77,6 +78,12 @@ export interface WorkflowRepositories {
   versions: Repository<WorkflowVersion>;
   runs: Repository<WorkflowRun>;
   steps: Repository<WorkflowStep>;
+}
+
+/** A run as a question about its approvals reads it (`WorkflowsService.pastApproval`). */
+interface RunStanding {
+  definition: WorkflowDefinition;
+  steps: WorkflowStep[];
 }
 
 /** What a trace is asked: a saved version or a draft, the outputs to follow it with, and its bounds. */
@@ -287,6 +294,8 @@ export interface RunDetail extends RunView {
   continuedBy: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
   /** Read through a team share only: whether the reader started this run (`startedById`), which is all a member may cancel. */
   startedByYou?: boolean;
+  /** A webhook started the run, and an API key made its address. Not which key, and not to a member reading through a share. */
+  webhookByKey?: true;
 }
 
 /** What a person may send as a step's settings in a run edit. */
@@ -545,6 +554,7 @@ export class WorkflowsService {
       triggerType: trigger?.type ?? "trigger.manual",
       currentVersion: 1,
       webhookTokenHash: null,
+      webhookKeyId: null,
       webhookSecret: null,
     });
     // The schedule is checked by the queue before anything is stored: a cron it refuses is a 400.
@@ -644,6 +654,9 @@ export class WorkflowsService {
   /**
    * A new webhook URL, and a new signing secret when the trigger asks for one. The old
    * ones stop working. Both are shown here once; only the token's hash is kept.
+   *
+   * ⚠ WHO HAS THE ADDRESS STARTS RUNS WITH IT. The key that asks for it is written down beside it, and the runs it starts are that
+   * key's (`receiveWebhook`): a key that could answer them would start work and wave it through. A person's address clears it.
    */
   async rotateWebhook(organizationId: string, id: string, actor: WorkflowActor): Promise<WebhookCredentials> {
     const workflow = await this.find(organizationId, id);
@@ -653,7 +666,7 @@ export class WorkflowsService {
     if (trigger?.type !== "trigger.webhook") throw new AppException("WORKFLOW_NOT_WEBHOOK", "This workflow does not start from a webhook", 409);
     const token = randomBytes(32).toString("base64url");
     const secret = trigger.config.signature === true ? randomBytes(32).toString("base64url") : null;
-    await this.repos.workflows.update({ id }, { webhookTokenHash: tokenHash(token), webhookSecret: secret ? encryptSecret(secret) : null, updatedAt: new Date(this.now()) });
+    await this.repos.workflows.update({ id }, { webhookTokenHash: tokenHash(token), webhookSecret: secret ? encryptSecret(secret) : null, webhookKeyId: actor.viaKey?.id ?? null, updatedAt: new Date(this.now()) });
     return { url: `/api/workflows/hooks/${token}`, token, secret };
   }
 
@@ -943,7 +956,7 @@ export class WorkflowsService {
       typedSinceEnd: await this.engine.typedSinceEnd(run, steps),
       continuedBy: continuations.map((next) => ({ id: next.id, nodeId: next.continuedFromNodeId ?? "", status: next.status, createdAt: next.createdAt.toISOString() })),
       // A member reading through a share is told whether the run is one they started: only that one is theirs to cancel.
-      ...(reader?.viaTeam ? { startedByYou: run.startedById === reader.id } : {}),
+      ...(reader?.viaTeam ? { startedByYou: run.startedById === reader.id } : run.trigger === "webhook" && run.startedViaKeyId !== null ? { webhookByKey: true as const } : {}),
     };
   }
 
@@ -959,7 +972,7 @@ export class WorkflowsService {
     input: { nodeId: string; confirm?: boolean; typed?: readonly SeenTyping[] },
     options: { allowDisabled?: boolean } = {},
   ): Promise<RunView> {
-    const { from, workflow } = await this.continuable(organizationId, runId, actor, options);
+    const { from, workflow } = await this.continuable(organizationId, runId, actor, input.nodeId, options);
     const run = await this.engine.continueRun({
       from,
       workflow,
@@ -974,15 +987,25 @@ export class WorkflowsService {
 
   /** What `continueRun` would carry over and run again, refused as it would be. Changes nothing. */
   async continuePreview(organizationId: string, runId: string, actor: WorkflowActor, nodeId: string, options: { allowDisabled?: boolean } = {}): Promise<ContinuePreview> {
-    const { from } = await this.continuable(organizationId, runId, actor, options);
+    const { from } = await this.continuable(organizationId, runId, actor, nodeId, options);
     return this.engine.continuePreview(from, nodeId);
   }
 
-  private async continuable(organizationId: string, runId: string, actor: WorkflowActor, options: { allowDisabled?: boolean }): Promise<{ from: WorkflowRun; workflow: Workflow }> {
+  /**
+   * ⚠ CONTINUING A RUN NOBODY LET START LETS IT START, whatever step it goes on from, so only somebody who could answer its start
+   * approval continues it, by the answer's own rule (`mayNotAnswer`). The new run does not ask for that yes again.
+   */
+  private async continuable(organizationId: string, runId: string, actor: WorkflowActor, nodeId: string, options: { allowDisabled?: boolean }): Promise<{ from: WorkflowRun; workflow: Workflow }> {
     const from = await this.findRun(organizationId, runId);
     const workflow = await this.find(organizationId, from.workflowId);
     this.assertMay(workflow, actor);
     if (!workflow.enabled && options.allowDisabled !== true) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
+    if (from.status === "pending") throw runNotFinished(from.status);
+    const start = startNotGiven(await this.repos.steps.find({ where: { runId: from.id } }));
+    const refused = start && (await this.mayNotAnswer(from, actor));
+    if (refused) {
+      throw new AppException("CONTINUE_NEEDS_APPROVER", `Nobody approved the start of this run, and continuing it would start it, which this caller may not approve. ${refused.message}`, 403, { nodeId, approval: start.nodeId, reason: refused.code });
+    }
     return { from, workflow };
   }
 
@@ -1022,12 +1045,16 @@ export class WorkflowsService {
     if (edit.action !== "delete" && !actor.canManage && startAsksNothing(edit.node.config, (await this.programs?.(organizationId)) ?? [])) {
       throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can set a CLI that asks before nothing", 403, { setting: "allowBypass" });
     }
-    if (actor.person !== true) {
-      // Tried on the run's own copy first, as the MCP tool does: an edit the engine refuses goes on for its own answer.
-      const before = run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : savedGraph(await this.definition(organizationId, run.workflowId, run.version));
-      const steps = await this.repos.steps.find({ where: { runId: run.id } });
-      const preview = applyRunEdit(before, edit, new Set(steps.filter((step) => stepHasStarted(step)).map((step) => step.nodeId)));
-      if (preview.ok) assertGrantsKept(before, preview.definition);
+    // Tried on the run's own copy first, as the MCP tool does: an edit the engine refuses goes on for its own answer.
+    const now = await this.standing(organizationId, run);
+    const preview = applyRunEdit(now.definition, edit, new Set(now.steps.filter((step) => stepHasStarted(step)).map((step) => step.nodeId)));
+    if (preview.ok) {
+      if (actor.person !== true) assertGrantsKept(now.definition, preview.definition);
+      const past = await this.pastApproval(run, now, actor, ({ definition, steps }, asked) => {
+        const weakened = approvalWeakening(definition, preview.definition, asked, (id) => settledAnswer(definition, steps, id));
+        return weakened?.approval === undefined ? null : { approval: weakened.approval, how: weakened.reason };
+      });
+      if (past) throw new AppException("EDIT_NEEDS_APPROVER", past.message, 403, { nodeId: edit.nodeId, ...past.details });
     }
     const result = await this.engine.editRun(run, input.revision, edit, actor);
     return { run: await this.getRun(organizationId, runId), nodeId: result.nodeId, fields: result.fields };
@@ -1055,6 +1082,13 @@ export class WorkflowsService {
   async skipStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number, typed: readonly SeenTyping[] = [], branch?: string): Promise<{ run: RunDetail; nodeId: string }> {
     const run = await this.mayChange(organizationId, runId, actor);
     const step = await this.findStep(run, stepId);
+    const past = await this.pastApproval(run, await this.standing(organizationId, run), actor, ({ definition, steps }, asked) => {
+      // The approval itself, or any a group holds: ⚠ WHATEVER IT WAS ANSWERED, a skip of the group ends it another way than its steps do. Then one the way on goes around.
+      const over = step.nodeType === APPROVAL ? [step.nodeId] : step.nodeType === REPEAT_TYPE ? approvalsIn(definition, step.nodeId) : [];
+      const approval = over.find(asked) ?? skipsAround(definition, step, branch, steps, asked)?.approval;
+      return approval === undefined ? null : { approval, how: `Skipping ${step.nodeId} goes past the approval ${approval}` };
+    });
+    if (past) throw new AppException("SKIP_NEEDS_APPROVER", past.message, 403, { nodeId: step.nodeId, ...past.details });
     await this.engine.skipStep(run, step, revision, actor, readBy(actor, typed), branch);
     return { run: await this.getRun(organizationId, runId), nodeId: step.nodeId };
   }
@@ -1138,17 +1172,8 @@ export class WorkflowsService {
     // ⚠ A NAMED APPROVER IS A PERSON ON THE PAGE WHO IS A MEMBER NOW. Not their key, not someone who left.
     const right = await this.answerRight(organizationId, step.run, step.output, actor);
     const byName = right === "named";
-    if (right === null) {
-      throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner, a fleet administrator or a member the approval names can answer it", 403);
-    }
-    if (actor.viaKey && step.run.startedViaKeyId === actor.viaKey.id) {
-      throw new AppException(
-        "APPROVAL_STARTED_BY_THIS_KEY",
-        "This key started the run, so it cannot answer the run's approvals: a person or another key allowed to approve decides",
-        403,
-        { runId: step.run.id },
-      );
-    }
+    const refused = this.answerRefused(step.run, right, actor);
+    if (refused) throw refused;
     await this.engine.decide(step, option, {
       id: actor.id,
       name: actor.name,
@@ -1180,6 +1205,55 @@ export class WorkflowsService {
     if (startedThroughShare(run) && run.startedById === actor.id) return null;
     if (mayAnswerApproval(run.ownerId, actor)) return "owner";
     return (await this.answersByName(organizationId, output, actor)) ? "named" : null;
+  }
+
+  /** The refusal to answer an approval of `run` that `actor`, with the right `answerRight` gave them, gets; null when they may. */
+  private answerRefused(run: Pick<WorkflowRun, "id" | "startedViaKeyId">, right: "owner" | "named" | null, actor: WorkflowActor): AppException | null {
+    if (right === null) return new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner, a fleet administrator or a member the approval names can answer it", 403);
+    if (!actor.viaKey || run.startedViaKeyId !== actor.viaKey.id) return null;
+    return new AppException(
+      "APPROVAL_STARTED_BY_THIS_KEY",
+      "This key started the run, or made the address of the webhook that did, so it cannot answer the run's approvals: a person or another key allowed to approve decides",
+      403,
+      { runId: run.id },
+    );
+  }
+
+  /**
+   * Why `actor`, who may change `run`, may not answer an approval of it, by the rules an answer is held to; null when they may. `grants`
+   * says that one of its answers grants a permission: whoever may not give that one may not give every answer, so not go past it.
+   * Only the run's owner and a fleet administrator change a run, so whom the approval names gives them no right, and is not asked.
+   */
+  private async mayNotAnswer(run: WorkflowRun, actor: WorkflowActor, grants = false): Promise<AppException | null> {
+    const refused = this.answerRefused(run, await this.answerRight(run.organizationId, run, null, actor), actor);
+    return refused ?? (grants ? grantRefused({ person: actor.person, via: actor.viaKey }) : null);
+  }
+
+  /** What a run is following now and how far it came: what a question about its approvals is asked of. */
+  private async standing(organizationId: string, run: WorkflowRun): Promise<RunStanding> {
+    const definition = run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : savedGraph(await this.definition(organizationId, run.workflowId, run.version));
+    return { definition, steps: await this.repos.steps.find({ where: { runId: run.id } }) };
+  }
+
+  /**
+   * ⚠ GOING PAST AN APPROVAL LETS THE RUN GO ON AS ITS ANSWER WOULD, so whoever may not answer it may not go past it: not by a skip,
+   * nor by an edit of the run. ONE PLACE DECIDES, EVERY DOOR ASKS IT: who may is the answer's own rule (`answerRefused`), and `way`
+   * says which of the approvals this caller may not answer (`asked`) its door goes past, by the functions that hold a key to the gate
+   * (`approval-gate.ts`). Null is leave to go on. A continue asks only about the start approval (`continuable`): it starts at a step the
+   * ended run had come to itself (`planRunContinue`), so it gets past no other. Stopping a run or its clean-up asks nothing.
+   */
+  private async pastApproval(
+    run: WorkflowRun, now: RunStanding, actor: WorkflowActor, way: (now: RunStanding, asked: Asked) => { approval: string; how: string } | null,
+  ): Promise<{ message: string; details: { approval: string; reason: string } } | null> {
+    const refusals = new Map<string, AppException>();
+    for (const { id, type, config } of now.definition.nodes) {
+      if (type !== APPROVAL) continue;
+      const refused = await this.mayNotAnswer(run, actor, approvalGrants(config).size > 0);
+      if (refused) refusals.set(id, refused);
+    }
+    const past = refusals.size === 0 ? null : way(now, (id) => refusals.has(id));
+    const refused = past && refusals.get(past.approval);
+    return refused ? { message: `${past.how}, which this caller may not answer. ${refused.message}`, details: { approval: past.approval, reason: refused.code } } : null;
   }
 
   /** The run's steps with, on each approval still waiting for its answer, whether `reader` may answer it and who may. */
@@ -1258,6 +1332,8 @@ export class WorkflowsService {
       triggerData: { body: parsed, receivedAt: new Date(this.now()).toISOString() },
       deliveryId: delivery ? `delivery:${cutText(delivery, 140)}` : null,
       startedBy: null,
+      // Read with the address this delivery came to, so a new address meanwhile changes nothing for it.
+      startedViaKeyId: workflow.webhookKeyId,
     });
     return { workflow, run, duplicate };
   }

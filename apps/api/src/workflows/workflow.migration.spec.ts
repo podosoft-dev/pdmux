@@ -21,6 +21,7 @@ import { AddNotifyMemoryHoldUntil1792940000000 } from "../migrations/17929400000
 import { AddWorkflowRunSubjectReset1793000000000 } from "../migrations/1793000000000-AddWorkflowRunSubjectReset";
 import { AddWorkflowEnabledAt1793000000100 } from "../migrations/1793000000100-AddWorkflowEnabledAt";
 import { AddWorkflowCostMarks1797401200000 } from "../migrations/1797401200000-AddWorkflowCostMarks";
+import { AddWebhookKey1797401700000 } from "../migrations/1797401700000-AddWebhookKey";
 import { AddRunStartNotice1797401300000 } from "../migrations/1797401300000-AddRunStartNotice";
 import { AddWorkflowIssues1797401400000 } from "../migrations/1797401400000-AddWorkflowIssues";
 import { AddWorkflowIssueMoves1797402000000 } from "../migrations/1797402000000-AddWorkflowIssueMoves";
@@ -361,6 +362,17 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowRunLineSince1793030000000().down(recordingRunner(down));
     expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "lockLineSince"']);
+  });
+
+  it("[TC-PDAUTO-641] gives a workflow the key of its webhook's address, null for every address there is, and takes it away again", async () => {
+    const up: string[] = [];
+    await new AddWebhookKey1797401700000().up(recordingRunner(up));
+    expect(up).toEqual(['ALTER TABLE "workflows" ADD COLUMN "webhookKeyId" varchar(64)']);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === Workflow && entry.propertyName === "webhookKeyId");
+    expect(column?.options).toMatchObject({ type: "varchar", length: 64, nullable: true });
+    const down: string[] = [];
+    await new AddWebhookKey1797401700000().down(recordingRunner(down));
+    expect(down).toEqual(['ALTER TABLE "workflows" DROP COLUMN "webhookKeyId"']);
   });
 
   it("[TC-PDAUTO-564] gives a run the times its start was due and told, null for every run there is, and takes them away again", async () => {

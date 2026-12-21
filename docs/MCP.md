@@ -421,8 +421,8 @@ The `workflow_*` tools (§11) record ids, counts and names of fields: a save rec
 version and how many nodes it has, a run start its **input keys** and not their values, a
 run edit the setting names it changed (`fields`) and not what they became. Prompts live in
 all three. A refusal by the approval guards is recorded as well, as
-`refused: "APPROVAL_NEEDS_PERSON"` — an agent that keeps trying to get past a gate is the
-line an operator wants most after a delete. A decision records the step and the option,
+`refused: "APPROVAL_NEEDS_PERSON"` (or `SKIP_NEEDS_APPROVER`, `CONTINUE_NEEDS_APPROVER`, §11) — an agent
+that keeps trying to get past a gate is the line an operator wants most after a delete. A decision records the step and the option,
 and a refused one its code (`APPROVAL_KEY_NOT_ALLOWED`, `APPROVAL_STARTED_BY_THIS_KEY`).
 
 The settings tools (§12) record names, never secrets: a switch's name and value, a
@@ -500,7 +500,9 @@ tier would tell a model nothing about why.
 An allowed key still may not answer **a run it started** (`APPROVAL_STARTED_BY_THIS_KEY`,
 403). Each run records the key that started it (`startedViaKeyId`). Without this, one key
 both starts work and waves it through, and the approval is a formality between the key and
-itself. A person or another allowed key answers instead. The same key reaches the REST API
+itself. A run a webhook started counts as started by the key that made the webhook's address, or
+last replaced it: whoever makes an address is shown it, and can start runs with it. An address a person made
+is nobody's key's, also where a key had made the one before. A person or another allowed key answers instead. The same key reaches the REST API
 (`X-API-Key`), and the rule does not depend on the way: a run the key started over MCP is
 refused to it on `POST /workflows/approvals/:stepId`, and one it started over the REST API is
 refused to it here. A refusal on either way leaves an audit row.
@@ -623,8 +625,21 @@ key, with the `workflow:approve` scope or without it (`POST /workflows`, `POST /
 
 A skip is held to the same two doors (`skipRefusal`): no key skips an approval step, and a key without
 `workflow:approve` does not skip a repeat group that holds an approval, wherever in the group it is. With the
-scope it does, and a group without an approval is skipped by any key that may change the run. Nor does a key without the
-scope name a branch that goes around an approval the run could still have asked (WORKFLOWS.md §5.1).
+scope it does, unless the key started the run: it could not answer that approval either (`SKIP_NEEDS_APPROVER`). The same code refuses every key a group, or a way
+around an approval, where one of the approval's answers grants a permission: a person gives that one. The answer the approval got
+makes no difference, and the same goes for a branch by which a step in the group ends it. What such a key can do is skip the step in
+the group that failed, not the group: the group goes on by itself then. A group without an approval is skipped by any key that may change the run. Nor does a key without the
+scope go on by a branch that goes around an approval the run could still have asked, one it names or the `success` edge of a skip
+that names none (WORKFLOWS.md §5.1); with the scope it does, unless it started the run (`SKIP_NEEDS_APPROVER`).
+
+**A person is held to it as well, where they may not answer.** The service behind both doors asks one question of every skip and
+run edit, whoever sends it: does it go past an approval this caller could not answer (`WorkflowsService.pastApproval`)? It uses the
+functions below, for those approvals only, and refuses with `SKIP_NEEDS_APPROVER` or `EDIT_NEEDS_APPROVER` (403,
+`details.approval`, `details.reason`). Changing the workflow itself is not part of it: its owner or a fleet administrator may save a
+version without the approval, and the runs started from then on follow it.
+
+An approval decides whether the run goes on. Whoever may edit a run can still change what its other steps do, before and after an
+approval, and the answer is not asked for again; a key that should not do this gets no right to change runs.
 
 **Continuing past an approval nobody granted is deciding it.** A continue carries the steps
 before the one it starts from and runs that one and all after it. From past an approval that
@@ -632,7 +647,13 @@ was answered the other way, timed out or never reached in the run it continues, 
 what a person never let run. So a key without the scope is refused that continue with
 `APPROVAL_NEEDS_PERSON` (403), over `workflow_run_continue` (and its plan) and over
 `POST /workflows/runs/:runId/continue` alike. Continuing from the approval itself asks it again,
-and continuing past one somebody granted in that run goes on. An existing approval must:
+and continuing past one somebody granted in that run goes on.
+
+**So is continuing a run nobody let start.** Its start approval was rejected, ran out of time, or the run was cancelled while it
+waited, and a continue from any step would start it. A key without the scope is refused with `APPROVAL_NEEDS_PERSON`; whoever else may
+not answer that approval, the key that started the run among them, with `CONTINUE_NEEDS_APPROVER` (403, WORKFLOWS.md §5.2).
+
+On a save and a run edit, an existing approval must:
 
 1. keep its settings (type, config, timeout, retry, `onError`), apart from its name and
    place on the canvas;

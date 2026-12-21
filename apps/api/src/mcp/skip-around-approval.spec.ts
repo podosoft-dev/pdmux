@@ -238,7 +238,13 @@ function workflow(next: () => number): WorkflowDefinition | null {
   return parsed([...line, ...body], distinct, next() < 0.15 ? { any: { failure: last } } : undefined);
 }
 
-/** Walks a run at random until it stops at a step that can be passed over by a branch. */
+/** Whether a skip of `node` leads anywhere: by a branch it names, or by none where none has to be named. */
+function canBePassedOver(definition: WorkflowDefinition, node: WorkflowNode): boolean {
+  const { branches, required } = skipWays(definition, node);
+  return branches.length > 0 || !required;
+}
+
+/** Walks a run at random until it stops at a step that can be passed over. */
 function stopped(walk: Walk, next: () => number): Stop | null {
   let at = walk.begin();
   const rows: Stop["steps"] = [START];
@@ -250,7 +256,7 @@ function stopped(walk: Walk, next: () => number): Stop | null {
     if (active.length === 0) return null;
     const node = active[Math.floor(next() * active.length)]!;
     const passOf = (one: WorkflowNode): number => (one.group === undefined ? 0 : at.passes.get(one.group)!.pass);
-    if (node.type !== APPROVAL && skipWays(walk.definition, node).branches.length > 0 && next() < 0.45) {
+    if (node.type !== APPROVAL && canBePassedOver(walk.definition, node) && next() < 0.45) {
       // It stopped here. What else is under way may finish, and nothing more starts in the meantime.
       for (const other of active) {
         if (other.id === node.id || next() < 0.4) continue;
@@ -296,8 +302,13 @@ describe("a branch named in a skipped step's place", () => {
     }
     // The pass goes on beside this step, and asks.
     expect(asked(stoppedAt(beside(1), "choose", [["first", null]]), "more")).toBeNull();
-    // Somebody answered it in this pass: the key chooses. In an earlier pass only: it does not.
-    expect(asked(stoppedAt(beside(1), "choose", [["first", null], ["build", null], ["gate", "ok"]]), "enough")).toBeNull();
+    // Somebody answered it in this pass: the key chooses where the pass goes on, and not how the group ends.
+    for (const max of [1, 2]) {
+      const answered = stoppedAt(beside(max), "choose", [["first", null], ["build", null], ["gate", "ok"]]);
+      expect(asked(answered, "more")).toBeNull();
+      expect(asked(answered, "again")).toBe(max === 1 ? "gate" : null);
+      expect(asked(answered, "enough")).toBe("gate");
+    }
     const later = stoppedAt(beside(3), "choose", [["first", null], ["build", null], ["gate", "ok"], ["pack", null], ["choose", "again"], ["first", null]]);
     expect(later.stop.pass).toBe(2);
     expect(asked(later, "enough")).toBe("gate");
@@ -310,10 +321,12 @@ describe("a branch named in a skipped step's place", () => {
     const first = stoppedAt(next(2), "choose", [["once", "true"], ["fix", null]]);
     expect(avoided(first.walk, first.stop, "good")).toEqual(["gate"]);
     expect(asked(first, "good")).toBe("gate");
-    // Towards the pass that asks, in the last pass, and once somebody answered in this one, it may.
+    // Towards the pass that asks, and in the last pass, it may. Once somebody answered in this one it may ask for the next, and not end the group.
     expect(asked(first, "bad")).toBeNull();
     expect(asked(stoppedAt(next(1), "choose", [["once", "true"], ["fix", null]]), "good")).toBeNull();
-    expect(asked(stoppedAt(next(3), "choose", [["once", "false"], ["gate", "ok"], ["fix", null]]), "good")).toBeNull();
+    const answered = stoppedAt(next(3), "choose", [["once", "false"], ["gate", "ok"], ["fix", null]]);
+    expect(asked(answered, "bad")).toBeNull();
+    expect(asked(answered, "good")).toBe("gate");
   });
 
   it("[TC-PDAUTO-560] speaks for the steps beside it when it leaves the group: one of them would have led to the approval", () => {
@@ -328,6 +341,26 @@ describe("a branch named in a skipped step's place", () => {
     }
     // The step beside it has ended another way: nothing leads to the approval any more.
     expect(asked(stoppedAt(beside, "choose", [["first", null], ["check", null]]), "good")).toBeNull();
+  });
+
+  it("[TC-PDAUTO-560] leads to the approval and still goes around it, where a step beside it has left the group by another branch first", () => {
+    const beside = (failure: boolean): WorkflowDefinition | null => parsed(
+      [group("loop", 1), exec("first", { group: "loop" }), choose("check", ["go"], { group: "loop" }), choose("side", ["x"], { group: "loop" }), gate("gate"), exec("deploy")],
+      [["start", "loop"], ["first", "check"], ["first", "side"], ["loop", "deploy", "go"], ["loop", "gate", "x"], ...(failure ? [["loop", "gate", "failure"] as [string, string, string]] : []), ["gate", "deploy", "ok"]]);
+    // Had the step failed, the group would have: the approval. By either name for it the group leaves by `go`, which came first.
+    const left = stoppedAt(beside(true), "side", [["first", null], ["check", "go"]]);
+    for (const branch of ["x", "failure"]) {
+      expect(avoided(left.walk, left.stop, branch)).toEqual(["gate"]);
+      expect(asked(left, branch)).toBe("gate");
+    }
+    // Nothing left the group before it, so the branch leads to the approval and the run asks it.
+    const alone = stoppedAt(beside(true), "side", [["first", null], ["check", null]]);
+    expect(avoided(alone.walk, alone.stop, "x")).toEqual([]);
+    expect(asked(alone, "x")).toBeNull();
+    // Where no other branch leads to the approval, the step could not have asked it either.
+    const only = stoppedAt(beside(false), "side", [["first", null], ["check", "go"]]);
+    expect(avoided(only.walk, only.stop, "x")).toEqual([]);
+    expect(asked(only, "x")).toBeNull();
   });
 
   it("[TC-PDAUTO-560] is never let through where a walk of the run says an approval was avoided", () => {
@@ -349,7 +382,9 @@ describe("a branch named in a skipped step's place", () => {
       if (!stop) continue;
       count.stops += 1;
       if (stop.pass > 0) count.inGroup += 1;
-      for (const branch of skipWays(definition, stop.node).branches) {
+      const ways = skipWays(definition, stop.node);
+      // A step that nothing follows is passed over without a branch.
+      for (const branch of ways.required || ways.branches.includes("success") ? ways.branches : [...ways.branches, "success"]) {
         const lost = avoided(walk, stop, branch);
         if (!lost) {
           count.tooLarge += 1;

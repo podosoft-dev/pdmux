@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { grantRefused, runNotFinished } from "./approval-access";
 import { approvalOpening } from "./approval-named";
 import { In, IsNull, LessThan, LessThanOrEqual, MoreThan, Not, type EntityManager, type FindOptionsWhere, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
 import { personAnswerOutput } from "./person-answer";
@@ -1477,7 +1478,7 @@ export class WorkflowEngine {
     triggerData: Record<string, unknown> | null;
     deliveryId: string | null;
     startedBy: { id: string; name: string } | null;
-    /** The MCP key whose call started it, if one did. */
+    /** The API key whose call started it, or which made the address of the webhook that did. */
     startedViaKeyId?: string | null;
     /** A dry run (`WorkflowRun.dryRun`): only a manual start, by a person or a key, asks for one. */
     dryRun?: boolean;
@@ -1775,7 +1776,7 @@ export class WorkflowEngine {
   private async continuePlan(from: WorkflowRun, nodeId: string): Promise<{ definition: WorkflowDefinition; steps: WorkflowStep[]; preview: ContinuePreview; kept: WorkflowStep[] }> {
     // Its steps hold values a person put in, which no run of the workflow may go on from as if they had happened.
     if (from.onlyNodeId) throw new AppException("CONTINUE_NOT_ALLOWED", "This run ran one node by itself, with values put in for the steps before it; it cannot be continued", 409);
-    if (!FINAL_RUN.includes(from.status)) throw new AppException("RUN_NOT_FINISHED", "Only a run that has ended can be continued", 409, { status: from.status });
+    if (!FINAL_RUN.includes(from.status)) throw runNotFinished(from.status);
     // Its clean-up may be resetting what the continued run would build on.
     if (from.cleanupStatus === "running") throw new AppException("CLEANUP_RUNNING", "This run's clean-up is still running; continue it once the clean-up has ended", 409);
     const { definition } = await this.runDefinition(from);
@@ -2699,16 +2700,8 @@ export class WorkflowEngine {
     if (!chosen) {
       throw new AppException("APPROVAL_OPTION_INVALID", "That is not one of this approval's options", 400);
     }
-    // ⚠ FAIL CLOSED: only a caller that says it is a person signed in to the web app (and is
-    // not a key, a button or a link) may choose an answer that grants something. A new way of
-    // deciding is refused here until it is meant to be allowed.
-    if (optionGrants(chosen).length > 0 && (by.person !== true || by.via !== undefined)) {
-      throw new AppException(
-        "APPROVAL_GRANT_NEEDS_PERSON",
-        "This answer grants a permission to a session, so only a person signed in to the web app chooses it, on the run's page",
-        403,
-      );
-    }
+    const refused = optionGrants(chosen).length > 0 ? grantRefused(by) : null;
+    if (refused) throw refused;
     // ⚠ PAST ITS TIME LIMIT AN APPROVAL TAKES NO ANSWER, even before the engine has looked: the
     // write is conditional on the limit, so an answer and the limit never both win.
     const limited = step.output?.timeLimit === true && step.deadlineAt !== null;

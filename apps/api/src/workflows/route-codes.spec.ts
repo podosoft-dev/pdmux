@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * [TC-PDFLOW-666] Every code the continue, retry, start, node-run and approval routes answer has a sentence in `workflows.errors`,
+ * [TC-PDFLOW-666] Every code the continue, retry, skip, edit, start, node-run and approval routes answer has a sentence in `workflows.errors`,
  * in both languages: the web says a refusal by its code, and a code without a sentence reaches a person as "Something
  * went wrong" (a continue refused because another run held its issue did, until 0.23.0).
  *
@@ -24,7 +24,8 @@ const ROUTES: Record<string, readonly string[]> = {
   "POST /workflows/runs/:runId/continue": [
     "WORKFLOWS_DISABLED", "RUN_NOT_FOUND", "WORKFLOW_NOT_FOUND", "WORKFLOW_FORBIDDEN", "WORKFLOW_DISABLED", "RUN_NOT_FINISHED", "CLEANUP_RUNNING", "AGENT_RUN_STOPPING",
     "NODE_NOT_FOUND", "NODE_IS_TRIGGER", "CONTINUE_FROM_CLEANUP", "CONTINUE_NOT_READY", "CONTINUE_BRANCH_OPEN", "CONTINUE_REFERENCE_UNRESOLVED",
-    "CONTINUE_CONFIRM_REQUIRED", "CONTINUE_NOT_ALLOWED", "SESSION_TAKEN", "SESSION_MAY_BE_ANOTHER", "LEASE_INTERVENED", "CONTINUE_SUBJECT_HELD", "CONTINUE_SAVED_GONE", "CONTINUE_FILES_GONE", "WORKFLOW_INVALID",
+    "CONTINUE_CONFIRM_REQUIRED", "CONTINUE_NOT_ALLOWED", "SESSION_TAKEN", "SESSION_MAY_BE_ANOTHER", "LEASE_INTERVENED", "CONTINUE_SUBJECT_HELD", "CONTINUE_SAVED_GONE",
+    "CONTINUE_FILES_GONE", "WORKFLOW_INVALID", "APPROVAL_NEEDS_PERSON", "CONTINUE_NEEDS_APPROVER",
   ],
   "POST /workflows/runs/:runId/steps/:stepId/retry": [
     "ISSUE_GIVEN_BACK",
@@ -34,8 +35,13 @@ const ROUTES: Record<string, readonly string[]> = {
   ],
   "POST /workflows/runs/:runId/steps/:stepId/skip": [
     "RUN_NOT_FOUND", "WORKFLOW_FORBIDDEN", "STEP_NOT_FOUND", "STEP_NOT_RETRYABLE", "SKIP_BRANCH_REQUIRED", "SKIP_BRANCH_INVALID", "SKIP_DECIDES_APPROVAL",
-    "RUN_REVISION_CHANGED", "RUN_HANDED_OVER", "CLEANUP_RAN", "RUN_NOT_RESUMABLE", "RUN_LIMIT_REACHED", "GROUP_BUSY", "SESSION_TAKEN", "SESSION_NOT_PICKED",
-    "LEASE_INTERVENED", "AGENT_RUN_STOPPING", "SERVER_DRAINING",
+    "SKIP_NEEDS_APPROVER", "RUN_REVISION_CHANGED", "RUN_HANDED_OVER", "CLEANUP_RAN", "RUN_NOT_RESUMABLE", "RUN_LIMIT_REACHED", "GROUP_BUSY", "SESSION_TAKEN",
+    "SESSION_NOT_PICKED", "LEASE_INTERVENED", "AGENT_RUN_STOPPING", "SERVER_DRAINING", "CONTINUE_FILES_GONE", "WORKFLOW_INVALID", "APPROVAL_NEEDS_PERSON",
+  ],
+  // A step's type is not a person's to set on the page, so its two refusals (NODE_TYPE_CHANGED, NODE_TYPE_INVALID) have no sentence.
+  "POST /workflows/runs/:runId/edits": [
+    "RUN_NOT_FOUND", "WORKFLOW_FORBIDDEN", "RUN_FINISHED", "RUN_REVISION_CHANGED", "STEP_STARTED", "NODE_NOT_FOUND", "NODE_IS_TRIGGER", "NODE_BRANCHES", "WORKFLOW_INVALID",
+    "TEXT_TOO_COMPLEX", "FLEET_ADMIN_REQUIRED", "APPROVAL_NEEDS_PERSON", "EDIT_NEEDS_APPROVER",
   ],
   "POST /workflows/runs/:runId/start-now": [
     "WORKFLOWS_DISABLED", "RUN_NOT_FOUND", "WORKFLOW_FORBIDDEN", "APPROVAL_NEEDS_PERSON", "RUN_REVISION_CHANGED", "GROUP_NOT_WAITING", "OWNER_RUN_LIMIT",
@@ -59,14 +65,14 @@ const ROUTES: Record<string, readonly string[]> = {
 };
 
 /**
- * Thrown in this folder, answered only by other routes (save, edit, pause, trace, webhook, clean-up, claims). The conversation's own
+ * Thrown in this folder, answered only by other routes (save, pause, trace, webhook, clean-up, claims). The conversation's own
  * are said where it is shown, and the page's spec asks for each in both languages (TC-PDAUTO-380).
  */
 const OTHER_ROUTES: readonly string[] = [
   "CLAIM_NO_LEASE", "CLEANUP_NOT_RUNNING", "RUN_NOT_PAUSED", "RUN_NOT_RUNNING",
   "CONVERSATION_CHANGED", "CONVERSATION_LINK", "CONVERSATION_MISSING", "CONVERSATION_NONE", "CONVERSATION_NOT_FILE", "CONVERSATION_NOT_JSONL", "CONVERSATION_NO_ANSWER",
   "CONVERSATION_NO_HOME", "CONVERSATION_OUTSIDE_HOME", "CONVERSATION_PROTECTED", "CONVERSATION_SOON", "CONVERSATION_UNREADABLE",
-  "STEP_STARTED", "TIER_INSUFFICIENT", "WEBHOOK_NOT_FOUND", "WEBHOOK_SIGNATURE_INVALID", "WORKFLOW_NOT_WEBHOOK", "WORKFLOW_RUNNING", "WORKFLOW_SCHEDULE_INVALID",
+  "TIER_INSUFFICIENT", "WEBHOOK_NOT_FOUND", "WEBHOOK_SIGNATURE_INVALID", "WORKFLOW_NOT_WEBHOOK", "WORKFLOW_RUNNING", "WORKFLOW_SCHEDULE_INVALID",
 ];
 
 function errorsIn(language: string): Record<string, string> {
@@ -84,7 +90,7 @@ function thrownHere(): Set<string> {
   return codes;
 }
 
-describe("[TC-PDFLOW-666] the codes of the continue, retry, start and approval routes are said in words", () => {
+describe("[TC-PDFLOW-666] the codes of the continue, retry, skip, edit, start and approval routes are said in words", () => {
   const answered = new Set([...COMMON, ...Object.values(ROUTES).flat()]);
 
   for (const language of ["en", "ko"]) {
@@ -94,6 +100,25 @@ describe("[TC-PDFLOW-666] the codes of the continue, retry, start and approval r
       expect(silent).toEqual([]);
     });
   }
+
+  it("[TC-PDAUTO-582] the refusal to go past an approval says who may", () => {
+    for (const code of ["SKIP_NEEDS_APPROVER", "EDIT_NEEDS_APPROVER"]) {
+      expect(errorsIn("en")[code]).toContain("Only someone who can answer that approval");
+      expect(errorsIn("ko")[code]).toMatch(/\p{Script=Hangul}/u);
+    }
+  });
+
+  it("[TC-PDAUTO-630] the refusal to skip says what is open instead: the failed step, not its group", () => {
+    expect(errorsIn("en").SKIP_NEEDS_APPROVER).toContain("skip that step, not the group");
+    // The other language says it too: as many sentences.
+    const sentences = (language: string): number => errorsIn(language).SKIP_NEEDS_APPROVER!.split(/\.(?:\s|$)/).filter(Boolean).length;
+    expect([sentences("en"), sentences("ko")]).toEqual([3, 3]);
+  });
+
+  it("[TC-PDAUTO-583] the refusal to continue a run nobody let start says who may", () => {
+    expect(errorsIn("en").CONTINUE_NEEDS_APPROVER).toContain("Only someone who can answer its start approval");
+    expect(errorsIn("ko").CONTINUE_NEEDS_APPROVER).toMatch(/\p{Script=Hangul}/u);
+  });
 
   it("every code this folder throws is listed under a route or under OTHER_ROUTES", () => {
     const unplaced = [...thrownHere()].filter((code) => !answered.has(code) && !OTHER_ROUTES.includes(code)).sort();

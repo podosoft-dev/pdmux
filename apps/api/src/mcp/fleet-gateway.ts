@@ -59,7 +59,7 @@ import { chosenFirst, freeSessions } from "../automation/session-pool";
 import { assertSwitchChange, type SwitchCaller } from "../automation/session-switches";
 import { AppException } from "../common/app-exception";
 import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, skipRefusal } from "./approval-doors";
-import { approvalKeyNotAllowed, ENABLE_NOTE, enableKeyNotAllowed } from "./approval-right";
+import { approvalKeyNotAllowed, ENABLE_NOTE, enableKeyNotAllowed, GATE_REFUSALS } from "./approval-right";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 import type { ClaimsService } from "../claims/claims.service";
 import type { SessionNotesService } from "../notes/session-notes.service";
@@ -1130,8 +1130,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    * a model hears the refusal before it asks a person anything.
    */
   async workflowRunContinuePlan(runId: string, nodeId: string): Promise<DestroyPlan | null> {
-    await this.assertContinueKept(runId, nodeId);
-    const preview = await this.workflows.service.continuePreview(this.scope, runId, await this.workflowActor(), nodeId, { allowDisabled: this.identity.canApprove });
+    const preview = await this.heldToGate("workflow_run_continue", runId, { nodeId }, async () => {
+      await this.assertContinueKept(runId, nodeId);
+      return this.workflows.service.continuePreview(this.scope, runId, await this.workflowActor(), nodeId, { allowDisabled: this.identity.canApprove });
+    });
     if (!preview.confirm) return null;
     this.deps.audit({ tool: "workflow_run_continue", target: { type: "workflow-run", id: runId }, metadata: { nodeId, dryRun: true, confirmed: false } });
     const session = preview.session ? `${preview.session.hostLabel ?? "?"} / ${preview.session.sessionName}` : undefined;
@@ -1150,10 +1152,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowRunContinue(runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunStarted> {
     const { service, enabled } = this.workflows;
     if (!(await enabled())) throw Object.assign(new Error("Workflows are turned off on this server"), { code: "WORKFLOWS_DISABLED" });
-    await this.assertContinueKept(runId, nodeId);
-    const run = await service.continueRun(this.scope, runId, await this.workflowActor(), { nodeId, confirm }, {
+    const run = await this.heldToGate("workflow_run_continue", runId, { nodeId }, async () => {
+      await this.assertContinueKept(runId, nodeId);
       // ⚠ Only a key that may approve can run what is turned off, as for a start.
-      allowDisabled: this.identity.canApprove,
+      return service.continueRun(this.scope, runId, await this.workflowActor(), { nodeId, confirm }, { allowDisabled: this.identity.canApprove });
     });
     this.deps.audit({ tool: "workflow_run_continue", target: { type: "workflow-run", id: run.id }, metadata: { workflowId: run.workflowId, fromRunId: runId, nodeId, status: run.status, confirmed: confirm } });
     return { run };
@@ -1161,12 +1163,16 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
 
   /** A key without the approval right continues no run past an approval nobody granted in it (`assertContinueKeepsGate`). */
   private async assertContinueKept(runId: string, nodeId: string): Promise<void> {
-    if (this.identity.canApprove) return;
+    if (!this.identity.canApprove) await assertContinueKeepsGate(this.workflows.service, this.scope, runId, nodeId);
+  }
+
+  /** Runs `act`, which may take a run past an approval; a refusal for that leaves an audit row, as over REST. */
+  private async heldToGate<T>(tool: string, runId: string, metadata: Record<string, unknown>, act: () => Promise<T>): Promise<T> {
     try {
-      await assertContinueKeepsGate(this.workflows.service, this.scope, runId, nodeId);
+      return await act();
     } catch (error) {
-      if (error instanceof AppException && error.code === "APPROVAL_NEEDS_PERSON") {
-        this.deps.audit({ tool: "workflow_run_continue", target: { type: "workflow-run", id: runId }, metadata: { nodeId, refused: "APPROVAL_NEEDS_PERSON" } });
+      if (error instanceof AppException && GATE_REFUSALS.has(error.code)) {
+        this.deps.audit({ tool, target: { type: "workflow-run", id: runId }, metadata: { ...metadata, refused: error.code } });
       }
       throw error;
     }
@@ -1220,12 +1226,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   /** ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it, over the group it is in, or over a step by a branch around one, lets the run on (`skipRefusal`). */
   async workflowStepSkip(runId: string, stepId: string, revision: number, branch?: string): Promise<unknown> {
     const { service } = this.workflows;
-    const refused = await skipRefusal(service, this.scope, runId, { stepId, revision, branch }, () => this.identity.canApprove);
-    if (refused) {
-      this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { stepId, refused: refused.code } });
-      throw refused;
-    }
-    const result = await service.skipStep(this.scope, runId, stepId, await this.workflowActor(), revision, [], branch);
+    const result = await this.heldToGate("workflow_step_skip", runId, { stepId }, async () => {
+      const refused = await skipRefusal(service, this.scope, runId, { stepId, revision, branch }, () => this.identity.canApprove);
+      if (refused) throw refused;
+      return service.skipStep(this.scope, runId, stepId, await this.workflowActor(), revision, [], branch);
+    });
     this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId, ...(branch !== undefined ? { branch } : {}) } });
     return runForReader(result, readsHostPaths(this.tier));
   }
@@ -1237,15 +1242,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    */
   async workflowRunEdit(runId: string, edit: WorkflowRunEditInput): Promise<unknown> {
     const { service } = this.workflows;
-    try {
+    const result = await this.heldToGate("workflow_run_edit", runId, { action: edit.action, nodeId: edit.nodeId }, async () => {
       await assertRunEditKeepsGate(service, this.scope, runId, edit);
-    } catch (error) {
-      if (error instanceof AppException && error.code === "APPROVAL_NEEDS_PERSON") {
-        this.deps.audit({ tool: "workflow_run_edit", target: { type: "workflow-run", id: runId }, metadata: { action: edit.action, nodeId: edit.nodeId, refused: "APPROVAL_NEEDS_PERSON" } });
-      }
-      throw error;
-    }
-    const result = await service.editRun(this.scope, runId, await this.workflowActor(), edit);
+      return service.editRun(this.scope, runId, await this.workflowActor(), edit);
+    });
     // Ids and setting names only: a step's settings can hold a prompt.
     this.deps.audit({ tool: "workflow_run_edit", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, action: edit.action, nodeId: edit.nodeId, fields: result.fields, revision: result.run.revision } });
     return runForReader(result, readsHostPaths(this.tier));

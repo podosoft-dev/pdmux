@@ -15,6 +15,8 @@ export const APPROVAL = "approval";
 /** A group's end of its own accord, drawn from a step inside that a pass can end at. */
 interface GroupEnd {
   group: string;
+  /** How the group ends there. */
+  end: End;
   edge: WorkflowEdge;
 }
 
@@ -94,7 +96,7 @@ function groupEnds(graph: Graph, effective: readonly WorkflowEdge[], groups: Rea
   return [...groups].flatMap((group) => {
     const last = lastSteps(graph, effective, group, new Set());
     return (["done", "exhausted"] as const).flatMap((end) =>
-      [...last[end]].flatMap((from) => endEdges(effective, group, end).map((edge) => ({ group, edge: { ...edge, id: `${edge.id}-${end}-${from}`, from } }))));
+      [...last[end]].flatMap((from) => endEdges(effective, group, end).map((edge) => ({ group, end, edge: { ...edge, id: `${edge.id}-${end}-${from}`, from } }))));
   });
 }
 

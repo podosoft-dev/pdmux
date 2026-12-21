@@ -30,6 +30,14 @@ export async function keyMayApprove(key: Pick<ApiKeyIdentity, "userId" | "scopes
   return isServerAdmin(key.userId);
 }
 
+/**
+ * The refusals of somebody who would go past an approval they may not answer. Each leaves an audit row at both doors: who keeps
+ * trying to get past a gate is what an operator looks for. The last two are the service's, for anybody (`WorkflowsService.pastApproval`,
+ * `WorkflowsService.continuable`). Its refusal of an edit (`EDIT_NEEDS_APPROVER`) is none of them: a door lets no key that far with such
+ * an edit (`assertRunEditKeepsGate`, `APPROVAL_NEEDS_PERSON`), and that refusal leaves the row.
+ */
+export const GATE_REFUSALS: ReadonlySet<string> = new Set(["APPROVAL_NEEDS_PERSON", "APPROVAL_KEY_NOT_ALLOWED", "SKIP_NEEDS_APPROVER", "CONTINUE_NEEDS_APPROVER"]);
+
 /** A key that may not approve, refused the same way whichever door it came through. */
 export function approvalKeyNotAllowed(): AppException {
   return new AppException("APPROVAL_KEY_NOT_ALLOWED", `This key is not allowed to decide approvals. ${APPROVAL_GATE_NOTE}`, 403);

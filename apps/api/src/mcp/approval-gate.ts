@@ -1,5 +1,5 @@
 import {
-  approvalApprovers, approvalGrants, effectiveEdges, repeatFrontier, repeatPasses, sessionNodeOf, workflowFrontier, type StepState, type WorkflowEdge, type WorkflowNode,
+  approvalApprovers, approvalGrants, effectiveEdges, isTriggerType, repeatFrontier, repeatPasses, sessionNodeOf, skipWays, workflowFrontier, type StepState, type WorkflowEdge, type WorkflowNode,
 } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
@@ -11,6 +11,17 @@ import { APPROVAL, followed, groupsAround, type FollowedGraph, type Graph } from
 export const NO_WORKFLOW: Graph = { nodes: [], edges: [] };
 
 /**
+ * The approvals a question is asked about. A key is asked about every one; whoever may not answer some approvals of a run is asked
+ * about those (`WorkflowsService.pastApproval`).
+ */
+export type Asked = (approval: string) => boolean;
+const EVERY: Asked = () => true;
+
+/** The answer an approval got that the run asks no more (`settledAnswer`): its branch. Undefined for one the run may still ask. */
+export type Settled = (approval: string) => string | undefined;
+const NONE_SETTLED: Settled = () => undefined;
+
+/**
  * Whether a save would add a permission an approval grants, or send one to another session.
  *
  * ⚠ A GRANT IS A PERSON'S, END TO END. Only a person on the run's page chooses an answer that
@@ -20,18 +31,18 @@ export const NO_WORKFLOW: Graph = { nodes: [], edges: [] };
  * the pick it grants to picks. An approval that grants stays exactly as a person saved it,
  * and so does its pick. Taking a grant away is fine: that is less than a person allowed.
  */
-export function grantChange(before: Graph, after: Graph): { reason: string; approval: string } | null {
+export function grantChange(before: Graph, after: Graph, asked: Asked = EVERY): { reason: string; approval: string } | null {
   const was = new Map(before.nodes.map((node) => [node.id, node] as const));
   // ⚠ WHO MAY ANSWER IS A PERSON'S TOO. A key names nobody new: not on a new approval, not added to
   // an existing one. Taking a name away is fine, as taking a grant away is.
   for (const node of after.nodes) {
-    if (node.type !== APPROVAL) continue;
+    if (node.type !== APPROVAL || !asked(node.id)) continue;
     const old = was.get(node.id);
     const had = new Set(old?.type === APPROVAL ? approvalApprovers(old.config) : []);
     if (approvalApprovers(node.config).some((id) => !had.has(id))) return { reason: `It names who may answer the approval ${node.id}`, approval: node.id };
   }
   for (const node of after.nodes) {
-    if (node.type !== APPROVAL || approvalGrants(node.config).size === 0) continue;
+    if (node.type !== APPROVAL || !asked(node.id) || approvalGrants(node.config).size === 0) continue;
     const old = was.get(node.id);
     if (!old || old.type !== APPROVAL) return { reason: `It adds the approval ${node.id}, which grants a permission`, approval: node.id };
     if (canonical(grantsOf(old)) !== canonical(grantsOf(node))) return { reason: `It changes what the approval ${node.id} grants`, approval: node.id };
@@ -80,15 +91,24 @@ export function assertGrantsKept(before: Graph, after: Graph): void {
  *
  * ⚠ AN APPROVAL INSIDE A REPEAT GROUP GUARDS WHAT FOLLOWS THE GROUP, the groups around that one too
  * (`approval-groups.ts`).
+ *
+ * ⚠ AN ANSWER THAT STANDS DECIDED WHERE THE RUN GOES (`settled`): such an approval is not asked again, so its settings and edges do
+ * nothing any more, but a change that gives the run a way to a step it guarded, which this answer did not lead to, undoes it.
  */
-export function approvalWeakening(given: Graph, changed: Graph): { reason: string; approval?: string } | null {
+export function approvalWeakening(given: Graph, changed: Graph, asked: Asked = EVERY, settled: Settled = NONE_SETTLED): { reason: string; approval?: string } | null {
   const before = followed(given);
   const after = followed(changed);
   if (asksBeforeStart(before) && !asksBeforeStart(after)) return { reason: "It stops asking a person before a run starts" };
-  const granted = grantChange(before, after);
+  const granted = grantChange(before, after, (id) => asked(id) && settled(id) === undefined);
   if (granted) return granted;
   const kept = new Map(after.nodes.map((node) => [node.id, node] as const));
-  for (const gate of before.nodes.filter((node) => node.type === APPROVAL)) {
+  for (const gate of before.nodes.filter((node) => node.type === APPROVAL && asked(node.id))) {
+    const answer = settled(gate.id);
+    if (answer !== undefined) {
+      const undone = leadsPastAnswer(before, after, gate.id, answer);
+      if (undone !== undefined) return { reason: `It lets ${undone} run, where the answer to the approval ${gate.id} did not lead`, approval: gate.id };
+      continue;
+    }
     const now = kept.get(gate.id);
     if (!now) return { reason: `It takes out the approval ${gate.id}`, approval: gate.id };
     if (canonical(settingsOf(now)) !== canonical(settingsOf(gate))) return { reason: `It changes the approval ${gate.id}`, approval: gate.id };
@@ -98,8 +118,7 @@ export function approvalWeakening(given: Graph, changed: Graph): { reason: strin
     for (const edge of after.edges) {
       if (edge.from === gate.id && !had.has(edgeKey(edge))) return { reason: `It adds a way out of the approval ${gate.id}`, approval: gate.id };
     }
-    const guarded = reachable(stepsOf(before), [gate.id, ...endsAround(before, gate.id).map((end) => end.edge.to)], null);
-    guarded.delete(gate.id);
+    const guarded = guardedBy(before, gate.id);
     for (const steps of [stepsOf, stepsPastGroupsOf(gate.id)]) {
       const aroundBefore = reachable(steps(before), triggersOf(before), gate.id);
       const aroundAfter = reachable(steps(after), triggersOf(after), gate.id);
@@ -117,6 +136,40 @@ export function approvalWeakening(given: Graph, changed: Graph): { reason: strin
     }
   }
   return null;
+}
+
+/** What follows the approval `gate`, also through the end of its group. */
+function guardedBy(graph: FollowedGraph, gate: string): Set<string> {
+  const guarded = reachable(stepsOf(graph), [gate, ...endsAround(graph, gate).map((end) => end.edge.to)], null);
+  guarded.delete(gate);
+  return guarded;
+}
+
+/** A step `gate` guarded that the run can come to in `after` and could not in `before`, once the approval was answered `answer` for good. */
+function leadsPastAnswer(before: FollowedGraph, after: FollowedGraph, gate: string, answer: string): string | undefined {
+  const guarded = [...guardedBy(before, gate)];
+  for (const steps of [stepsOf, stepsPastGroupsOf(gate)]) {
+    const [was, now] = [before, after].map((graph) => {
+      const ways = [...steps(graph).filter((edge) => edge.from !== gate), ...answerWays(graph, gate, answer)];
+      return reachable(ways, triggersOf(graph), null);
+    }) as [Set<string>, Set<string>];
+    const opened = guarded.find((id) => now.has(id) && !was.has(id));
+    if (opened !== undefined) return opened;
+  }
+  return undefined;
+}
+
+/**
+ * The ways out of the approval `gate` that its answer `answer` takes: its own edge, its group's, or its `success` edge where neither is
+ * drawn. An answer nothing follows ends its group, and one that asks for another pass ends it too, as no pass is left to ask for.
+ */
+function answerWays(graph: FollowedGraph, gate: string, answer: string): WorkflowEdge[] {
+  const drawn = graph.steps.filter((edge) => edge.from === gate);
+  const named = drawn.filter((edge) => edge.when === answer);
+  const takes = named.length > 0 ? named : drawn.filter((edge) => edge.when === "success");
+  const [group] = groupsAround(graph, gate);
+  const end = takes.length === 0 ? "done" : takes.some((edge) => edge.to === group) ? "exhausted" : null;
+  return [...takes.filter((edge) => edge.to !== group), ...graph.ends.filter((one) => one.edge.from === gate && one.end === end).map((one) => one.edge)];
 }
 
 /** The ends of the groups around `nodeId`. */
@@ -177,7 +230,7 @@ export function continuePastApproval(definition: Graph, steps: readonly Answered
   const again = reachable(ways, [from], null);
   for (const gate of graph.nodes) {
     if (gate.type !== APPROVAL || again.has(gate.id) || !reachable(ways, [gate.id], null).has(from)) continue;
-    const step = steps.filter((candidate) => candidate.nodeId === gate.id).sort((a, b) => (b.pass ?? 0) - (a.pass ?? 0))[0];
+    const step = lastOf(steps, gate.id);
     if (step?.status === "succeeded" && step.decision) {
       // An answer with no edge of its own ends the pass, and leads on from the end of the group.
       const drawn = graph.edges.filter((edge) => edge.from === gate.id && edge.when === step.branch);
@@ -187,6 +240,48 @@ export function continuePastApproval(definition: Graph, steps: readonly Answered
     return gate.id;
   }
   return null;
+}
+
+/** A step as far as it may be the start approval of its run: the trigger's step, which waits for the answer (`queueStart`). */
+interface StartStep {
+  nodeType: string;
+  output: Record<string, unknown> | null;
+  decision: { option: string } | null;
+}
+
+/**
+ * The start approval of an ended run that never got its yes: it was rejected, it ran out of time, or the run ended while it waited.
+ * Undefined when somebody said yes, and for a run that asked nobody. Continuing such a run lets it start, so it is answering that
+ * approval.
+ */
+export function startNotGiven<T extends StartStep>(steps: readonly T[]): T | undefined {
+  return steps.find((step) => isTriggerType(step.nodeType) && step.output?.start === true && step.decision?.option !== "approve");
+}
+
+/** The latest the run has of the step `nodeId`: in a repeat group, that of its last pass. */
+function lastOf<T extends Pick<AnsweredStep, "nodeId" | "pass">>(steps: readonly T[], nodeId: string): T | undefined {
+  return steps.filter((step) => step.nodeId === nodeId).sort((a, b) => (b.pass ?? 0) - (a.pass ?? 0))[0];
+}
+
+/** Whether somebody answered `approval` in the pass its repeat group is on: outside a group, in the run. */
+function answeredInPass(definition: Pick<Graph, "nodes">, steps: readonly AnsweredStep[], approval: string): boolean {
+  const group = definition.nodes.find((node) => node.id === approval)?.group;
+  const beside = new Set(definition.nodes.filter((node) => node.group === group).map((node) => node.id));
+  const step = lastOf(steps, approval);
+  return step?.status === "succeeded" && Boolean(step.decision) && steps.every((other) => !beside.has(other.nodeId) || (other.pass ?? 0) <= (step.pass ?? 0));
+}
+
+/**
+ * The answer `approval` got that stands for the rest of the run, or undefined while the run may still ask it: nobody answered it in
+ * this pass, or its repeat group can run another, which asks it again. An edit stands for every pass to come.
+ */
+export function settledAnswer(definition: Pick<Graph, "nodes">, steps: readonly AnsweredStep[], approval: string): string | undefined {
+  if (!answeredInPass(definition, steps, approval)) return undefined;
+  const last = lastOf(steps, approval);
+  const group = definition.nodes.find((node) => node.id === approval)?.group;
+  const under = group === undefined ? undefined : steps.find((step) => step.nodeId === group);
+  const again = under !== undefined && ["active", "paused"].includes(phaseOf(under.status)) && (last?.pass ?? 0) < passesOf(definition, group);
+  return again ? undefined : (last?.branch ?? "");
 }
 
 /** The step a person or a key passes over, in the pass of its repeat group it stopped in (0 outside one). */
@@ -208,10 +303,12 @@ interface SkippedStep {
  * asked any more, and the group leaves by this branch whatever the steps beside it said (`repeatFrontier`). So an approval in the
  * group that this pass can still ask is gone around, and what the steps beside it lead to counts as the step's own.
  *
- * Only an approval a person answered in this pass is left out: asking it again in a later pass is the workflow's to decide.
+ * Only an approval a person answered in this pass is left out: asking it again in a later pass is the workflow's to decide. ⚠ NOT
+ * WHERE THE NAMED BRANCH ENDS THE GROUP, by a way out of it or by asking for one pass more after the last: how the group ends is what
+ * the approval decides, so no answer opens this, whatever it was and wherever the step stands. A group goes on past a skip by itself.
  * Like the rest of this file it reads what can be reached, not what will be: it refuses too much rather than too little.
  */
-export function skipAroundApproval(definition: Graph, skipped: SkippedStep, branch: string, steps: readonly AnsweredStep[]): string | null {
+export function skipAroundApproval(definition: Graph, skipped: SkippedStep, branch: string, steps: readonly AnsweredStep[], asked: Asked = EVERY): string | null {
   const { nodeId, pass = 0 } = skipped;
   const graph = followed(definition);
   const effective = effectiveEdges(definition);
@@ -222,15 +319,20 @@ export function skipAroundApproval(definition: Graph, skipped: SkippedStep, bran
   const ways = stepsOf(graph).filter((edge) => edge.to !== inner || !last);
   const lines = [...ways, ...effective.filter((edge) => edge.to !== inner || !last)];
   const drawn = effective.filter((edge) => edge.from === nodeId);
-  const left = inner === undefined ? [] : effective.filter((edge) => edge.from === inner && edge.when === branch);
-  // As the engine follows a branch: the step's own edge, its group's, and its `success` edge where neither is drawn.
+  // As the engine follows a branch: the step's own edge, its group's, and its `success` edge where neither is drawn. ⚠ A STEP TAKES NO
+  // `success` EDGE OF ITS GROUP: one that says nothing and that nothing follows just ends, and the pass goes on beside it.
+  const left = inner === undefined || branch === "success" ? [] : effective.filter((edge) => edge.from === inner && edge.when === branch);
   const named = drawn.filter((edge) => edge.when === branch);
   const takes = named.length > 0 ? named : left.length > 0 ? left : drawn.filter((edge) => edge.when === "success");
   const taken = takes.map((edge) => edge.to);
   const endsPass = inner !== undefined && (takes === left || taken.includes(inner));
+  // By a `success` edge that asks for another pass the group ends as the pass has it, and nobody chose that.
+  const endsGroup = endsPass && branch !== "success" && (takes === left || last);
   // The pass may end here, and then the run goes on from where the group ends.
   const ends = inner !== undefined && (taken.length === 0 || taken.includes(inner)) ? graph.ends.filter((end) => end.edge.from === nodeId).map((end) => end.edge.to) : [];
-  const own = (edge: Pick<WorkflowEdge, "from" | "to">): boolean => edge.from === nodeId && taken.includes(edge.to) && !drawn.some((other) => other.to === edge.to && !takes.includes(other));
+  // ⚠ TO LEAD TO THE APPROVAL IS NOT TO ASK IT: in a group, a step beside this one may have left by another branch first. So where another
+  // branch leads there as well, by an edge of the step or of its group, that one is still counted.
+  const own = (edge: Pick<WorkflowEdge, "from" | "to">): boolean => edge.from === nodeId && taken.includes(edge.to) && !ways.some((other) => other.from === nodeId && other.to === edge.to && other.when !== takes[0]?.when);
   const beside = besideStep(graph, skipped, steps);
   // A step that waits for this one, or for its group, starts once nothing more can lead to it from here: by what the steps beside this one lead to it.
   const mine = [nodeId, ...groupsAround(graph, nodeId)];
@@ -240,9 +342,9 @@ export function skipAroundApproval(definition: Graph, skipped: SkippedStep, bran
   const speaksFor = (edge: WorkflowEdge): boolean => endsPass && inGroup(edge.from) && !inGroup(edge.to) && beside.leads(edge);
   const ahead = reachable(others, [...waits, ...others.filter((edge) => edge.from === nodeId || speaksFor(edge)).map((edge) => edge.to)], null);
   for (const gate of graph.nodes) {
-    if (gate.type !== APPROVAL || gate.id === nodeId) continue;
+    if (gate.type !== APPROVAL || gate.id === nodeId || !asked(gate.id)) continue;
     const here = inGroup(gate.id);
-    if (here && steps.some((step) => step.nodeId === gate.id && (step.pass ?? 0) === pass && step.status === "succeeded" && step.decision)) continue;
+    if (here && !endsGroup && steps.some((step) => step.nodeId === gate.id && (step.pass ?? 0) === pass && step.status === "succeeded" && step.decision)) continue;
     if (here && endsPass && !beside.dead.has(gate.id)) return gate.id;
     if (!ahead.has(gate.id)) continue;
     const around = groupsAround(graph, gate.id);
@@ -252,6 +354,19 @@ export function skipAroundApproval(definition: Graph, skipped: SkippedStep, bran
     if ([...guarded].some((id) => reached.has(id))) return gate.id;
   }
   return null;
+}
+
+/**
+ * The same for a skip as it is asked for: by the branch it names, or by the step's `success` edge where it names none. `way` is the
+ * branch it goes by.
+ */
+export function skipsAround(definition: Graph, skipped: SkippedStep, branch: string | undefined, steps: readonly AnsweredStep[], asked: Asked = EVERY): { way: string; approval: string } | null {
+  const node = definition.nodes.find((candidate) => candidate.id === skipped.nodeId);
+  const way = branch ?? "success";
+  // Where only named branches lead on, a skip that names none is refused for that, whoever asks (`skipBranch`).
+  if (!node || (way === "success" && skipWays(definition, node).required)) return null;
+  const approval = skipAroundApproval(definition, skipped, way, steps, asked);
+  return approval === null ? null : { way, approval };
 }
 
 /** How many passes the repeat group `groupId` may run. */

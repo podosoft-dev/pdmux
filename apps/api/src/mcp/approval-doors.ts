@@ -4,7 +4,8 @@ import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 import { AppException } from "../common/app-exception";
 import { savedGraph } from "../workflows/saved-graph";
 import type { RunDetail, WorkflowsService } from "../workflows/workflows.service";
-import { assertGateKept, continuePastApproval, NO_WORKFLOW, skipAroundApproval } from "./approval-gate";
+import { runNotFinished } from "../workflows/approval-access";
+import { assertGateKept, continuePastApproval, NO_WORKFLOW, skipsAround, startNotGiven } from "./approval-gate";
 import { APPROVAL, approvalsIn } from "./approval-groups";
 import { approvalSkipNeedsPerson, branchSkipNeedsPerson, groupSkipNeedsPerson } from "./approval-right";
 
@@ -17,7 +18,8 @@ import { approvalSkipNeedsPerson, branchSkipNeedsPerson, groupSkipNeedsPerson } 
  * (`APPROVAL_NEEDS_PERSON`). The REST door asked only the key's tier here once, and later only a key
  * without the approval right, and each time a key MCP refused took an approval out of a run over REST.
  * Both doors ask EVERY key on a save, a run edit and a skip, and a key without the approval right
- * (`approval-right.ts`) on a continue; a person signed in is never asked.
+ * (`approval-right.ts`) on a continue; a person signed in is never asked here. Whoever may not answer an approval of the run, a
+ * person too, is held to the same functions by the service behind both doors (`WorkflowsService.pastApproval`).
  */
 
 /** What these read of the workflows service: a run, and a workflow's definition. */
@@ -67,10 +69,17 @@ export async function assertRunEditKeepsGate(service: Reader, organizationId: st
 /**
  * ⚠ CONTINUING PAST AN APPROVAL NOBODY GRANTED IS DECIDING IT. A continue carries the steps before
  * the one it starts from and runs that one and all after it, so from past an approval that was
- * answered the other way or timed out it runs what a person never let run.
+ * answered the other way or timed out it runs what a person never let run. So does a continue, from any step, of a run whose start
+ * approval nobody gave.
  */
 export async function assertContinueKeepsGate(service: Reader, organizationId: string, runId: string, nodeId: string): Promise<void> {
   const run = await service.getRun(organizationId, runId);
+  // Its start is still to be answered. Refused here, not left to the engine: the run may end in between.
+  if (run.status === "pending") throw runNotFinished(run.status);
+  const start = startNotGiven(run.steps);
+  if (start) {
+    throw new AppException("APPROVAL_NEEDS_PERSON", `Nobody approved the start of this run, and continuing it would start it. ${APPROVAL_GATE_NOTE}`, 403, { approval: start.nodeId });
+  }
   const definition = await runGraph(service, organizationId, run);
   const gate = continuePastApproval(definition, run.steps, nodeId);
   if (gate !== null) {
@@ -81,7 +90,8 @@ export async function assertContinueKeepsGate(service: Reader, organizationId: s
 /**
  * Why a key may not skip the step `stepId`, or null. An approval is skipped by a person only. A repeat group that holds
  * one, in a group inside it too, goes on past an approval nobody answered: a key needs the approval right for it. So it does to
- * name a branch that goes around an approval the run could still have asked (`skipAroundApproval`).
+ * go on by a branch around an approval the run could still have asked (`skipsAround`): by one it names, and by the step's
+ * `success` edges, where a skip that names none goes.
  *
  * ⚠ THE ANSWER HOLDS ONLY AT THE REVISION IT READ, as a run edit's does: the engine skips only at the revision it is given, so when
  * the two agree here, the run looked at is the one the skip changes.
@@ -93,15 +103,13 @@ export async function skipRefusal(
   const run = await service.getRun(organizationId, runId);
   const step = run.steps.find((candidate) => candidate.id === stepId);
   if (step?.nodeType === APPROVAL) return approvalSkipNeedsPerson(step.nodeId);
-  // `success` is where a skip that names no branch goes.
-  const named = branch === "success" ? undefined : branch;
-  if (!step || (step.nodeType !== REPEAT_TYPE && named === undefined) || (await mayApprove())) return null;
+  if (!step || (await mayApprove())) return null;
   assertRevision(run, skip.revision);
   const definition = await runGraph(service, organizationId, run);
   const [approval] = step.nodeType === REPEAT_TYPE ? approvalsIn(definition, step.nodeId) : [];
   if (approval !== undefined) return groupSkipNeedsPerson(step.nodeId, approval);
-  const around = named === undefined ? null : skipAroundApproval(definition, step, named, run.steps);
-  return around === null || named === undefined ? null : branchSkipNeedsPerson(step.nodeId, named, around);
+  const around = skipsAround(definition, step, branch, run.steps);
+  return around === null ? null : branchSkipNeedsPerson(step.nodeId, around.way, around.approval);
 }
 
 function assertRevision(run: { revision: number }, asked: number): void {

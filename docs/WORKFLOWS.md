@@ -3568,14 +3568,36 @@ instead of changing a run that is no longer the one the person saw.
     So an approval takes no `branch`, nor does a repeat group that holds one, and either is refused with 409 `SKIP_DECIDES_APPROVAL`
     (`details.approval`) where only a branch would lead on: try the approval again to ask once more, or try again or skip the
     step inside the group that failed.
-  - **A key goes around no approval.** Naming a branch decides that nobody is asked where the run could still have come to an
+  - **An approval is passed over by whoever could answer it.** Where a skip leads on past one, because a `success` edge leaves it, the
+    rule is the answer's own (§3.7): the member who started a shared run does not skip it, a manager or not. The same holds for a
+    repeat group and every approval in it, asked already or not, whatever its answer was. What such a caller can do is skip the
+    step in the group that failed, not the group: the group goes on by itself then, and the run after it.
+    And it holds for a step whose skip ends such a group or goes around an approval, by the branch it names or by the `success` edge (next point); there it holds for a key with the approval right
+    as well, in a run that key started, and for every key where one of the approval's answers grants a permission, which a person gives
+    (§3.7), whatever its other answers do. Anybody else is refused with 403 `SKIP_NEEDS_APPROVER`: `details.approval` is the approval,
+    `details.reason` the code an answer would have got. No key skips an approval step itself.
+  - **A key goes around no approval.** Naming a branch, or going by the `success` edge without naming one, decides that nobody is asked where the run could still have come to an
     approval another way, and the named branch reaches what that approval guards without it. That is so when another branch of the
     step leads to the approval, in this pass of a repeat group or by another pass; and when the named branch ends the pass, which
     ends it for every step in it: an approval beside the step that this pass has not asked is not asked any more. Only an
-    approval somebody answered in this pass is left out. A key needs the approval right for such a branch
-    (`APPROVAL_NEEDS_PERSON`, `details.approval`), as for a group that holds an approval; a person signed in does not. The run is
+    approval somebody answered in this pass is left out, and not where the named branch ends the group: by a way out of it, or by asking
+    for one pass more in the last one. A key needs the approval right for such a branch
+    (`APPROVAL_NEEDS_PERSON`, `details.approval`), as for a group that holds an approval; a person signed in needs to be able to answer
+    that approval (`SKIP_NEEDS_APPROVER`). The run is
     read at the revision the skip names (409 `RUN_REVISION_CHANGED` when it has moved on). It reads what can be reached, so it
     refuses too much rather than too little.
+- **An edit takes a run past no approval its maker may not answer.** Whoever may not answer an approval the run may still ask (the
+  member who started a shared run, a manager or not) does not take it out, change what it asks or who answers it, change the edges
+  into or out of it, or open a way around it: 403 `EDIT_NEEDS_APPROVER`, with `details.approval` and `details.reason` as for a skip.
+  It is the comparison a key is held to ([MCP.md](MCP.md) §11), so inserting a step right before or after such an approval is refused
+  too. An approval somebody answered is not asked again, unless its repeat group can run another pass. Its answer stands from then on: an
+  edit gives the run no way to a step behind the approval that this answer did not lead to, such as a step beside it that now ends
+  their group by the branch of the other answer. Every other edit, and everybody who may answer, goes on as before.
+- **An approval decides whether the run goes on.** Whoever may edit a run can still change what its other steps do, before and after an
+  approval, and the answer is not asked for again; a caller that should not do this gets no right to change runs.
+- **Nothing else goes past an approval.** Trying it again asks it again, a continue starts only where the old run had come to itself
+  and asks who may answer a start approval nobody gave (§5.2), and pausing, resuming or cancelling a run and stopping its clean-up run nothing the approval guards: whoever may change
+  the run may always do those.
 - **Recorded** on the run as `changes`: who, when, which action, which step, the new step's id and
   the names of the settings changed — never their values. The newest 200 are kept.
 
@@ -3636,7 +3658,12 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
   (`lease.release`) keeps its old one, which holds nothing.
 - **Run again**: the chosen step and every step after it, from the start.
 - **Refused, and nothing is made** (409 unless said):
-  - the run has not ended (`RUN_NOT_FINISHED`); the step is the trigger (`NODE_IS_TRIGGER`, 400) or
+  - nobody approved the run's start, and the caller may not (`CONTINUE_NEEDS_APPROVER`, 403, `details.approval`, `details.reason`): the
+    start approval (§6) was rejected, ran out of time, or the run was cancelled while it waited. Continuing such a run lets it start, so it
+    takes whoever could answer that approval, and asks what an answer asks: not the member who started a shared run, not the key that
+    started the run, and no key without the approval right (`APPROVAL_NEEDS_PERSON`, 403). Whoever may answer continues it, and that
+    is the yes: a webhook's run is not asked about again. A run whose start was approved, or that asked nobody, is continued as any other;
+  - the run has not ended (`RUN_NOT_FINISHED`), one that still waits for its start approval among them, whoever asks; the step is the trigger (`NODE_IS_TRIGGER`, 400) or
     unknown (`NODE_NOT_FOUND`, 404);
   - a step before it did not finish in the old run (`CONTINUE_NOT_READY`, `details.nodeIds`);
   - another branch the old run did not finish would run as well (`CONTINUE_BRANCH_OPEN`,
@@ -4461,6 +4488,12 @@ are not workflow runs ([AUTOMATION.md](AUTOMATION.md)).
 the trigger has `signature: true`, a signing secret. Both are shown **once**; the server keeps the
 token's hash and the secret encrypted. Calling it again replaces both.
 
+The server also keeps which API key asked for the URL; a person's is nobody's key's. A run the webhook starts then counts as started by
+that key, as one it starts itself does: it does not answer the run's approvals, nor get past them by a skip, an edit or a continue
+([MCP.md](MCP.md) §11). Asking for a new URL changes that for the runs to come, not for the ones there are. The run's read says
+`webhookByKey: true` then, without the key, and not to a member who reads it through a share. A URL from before this was kept is nobody's key's, and neither an
+export nor a copy of the workflow holds the URL or its key.
+
 A delivery:
 
 - is refused with 404 for an unknown token, 403 while workflows are off, 409 for a disabled
@@ -4515,9 +4548,9 @@ audit row with `refused`. A person signed in is not asked.
 | `GET /workflows/runs/:runId/steps/:stepId/output?since=` | what a running `host.exec` step has printed so far (§3.19): `state` (`live`, `unsupported`, `ended`), `connected`, `version`, and each stream in pieces, `missing` where text before a piece is not there. Not for a read-tier key |
 | `GET /workflows/runs/:runId/steps/:stepId/conversation?attempt=&since=&before=` | the conversation the step's AI had, read from the host now (§3.20), at most 1 MiB of its file at a time: `entries` (`prompt`, `answer`, `tool`, `gap`), `startMissing`, `broken`, `unknown`, `version` and `from`, the byte of the file where this part begins. `attempt` is the number of an earlier attempt. `before=<from>` gives the part before that one, and `CONVERSATION_CHANGED` (409) where the file is another one now; it goes without `since`. Any other parameter is refused. Needs the host's files (`operate` on the host), not only the run; not for a read-tier key |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
-| `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1); a step in a repeat group stays in it, a step put next to one joins its group, and `group` in the body is refused |
+| `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1), past no approval the caller may not answer (`EDIT_NEEDS_APPROVER`, 403); a step in a repeat group stays in it, a step put next to one joins its group, and `group` in the body is refused |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
-| `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision, typed? }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. `typed` is what a person read of the typing into a failed run's sessions (`[{ nodeId, seen }]`, §5.1); without it such a run answers 409 `LEASE_INTERVENED`, and a key always gets that. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403); nor may one without `workflow:approve` skip a repeat group that holds an approval |
+| `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision, typed? }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. `typed` is what a person read of the typing into a failed run's sessions (`[{ nodeId, seen }]`, §5.1); without it such a run answers 409 `LEASE_INTERVENED`, and a key always gets that. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403); nor may one without `workflow:approve` skip a repeat group that holds an approval. Whoever may not answer an approval passes over neither it nor a group that holds it (`SKIP_NEEDS_APPROVER`, 403) |
 | `GET /workflows/groups` | the organization's lock groups (§5.8): `{ groups: [{ name, holders, waiting, workflows }] }`, the runs by id, workflow, status and mode |
 | `POST /workflows/runs/:runId/start-now` `{ revision }` | start a run that waits for its lock group without waiting (`{ run, ahead }`); the workflow's owner or a fleet administrator, signed in (§5.8) |
 | `POST /workflows/runs/:runId/leases/:leaseId/acknowledge` `{ seen }` | let an open run type again into a session a person typed into (§4; 200, `{ run }`): the workflow's owner or a fleet administrator, signed in. `leaseId` and `seen` are `leaseId` and `intervenedAt` of an entry of the run's `stopped`. `LEASE_NOT_FOUND` (409) when this run does not hold it; `LEASE_INTERVENED` (409) when a person typed again after `seen`. With nothing to let go on it answers the run and records nothing |

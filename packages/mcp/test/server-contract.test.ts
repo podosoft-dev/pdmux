@@ -1278,6 +1278,26 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
     expect(description).toMatch(/SKIP_BRANCH_REQUIRED with the names in branches/);
     expect(description).toMatch(/goes around an approval the run could still have asked/);
     expect(description).toMatch(/failure is one of its branches where an edge leaves the step by it/);
+    expect(description).toMatch(/SKIP_NEEDS_APPROVER\) to the key that started the run/);
+  });
+
+  it("[TC-PDAUTO-582] says that the key that started a run goes around its approval by no branch either", async () => {
+    const { client } = await connectFleet("operate");
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "workflow_step_skip")?.description;
+    expect(description).toMatch(/a branch around an approval are still refused \(SKIP_NEEDS_APPROVER\) to the key that started the run/);
+  });
+
+  it("[TC-PDAUTO-630] says what is open where a group holds an approval: its failed step", async () => {
+    const { client } = await connectFleet("operate");
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "workflow_step_skip")?.description;
+    expect(description).toMatch(/a repeat group that holds an approval, answered or not/);
+    expect(description).toMatch(/Skip the step in the group that failed, not the group/);
+  });
+
+  it("[TC-PDAUTO-583] says who may continue a run nobody let start", async () => {
+    const { client } = await connectFleet("operate");
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "workflow_run_continue")?.description;
+    expect(description).toMatch(/APPROVAL_NEEDS_PERSON without the workflow:approve scope, CONTINUE_NEEDS_APPROVER for the key that started the run/);
   });
 
   it("[TC-PDMCP-175] passes dryRunFiles on only when it is asked for, and says where the files go and when they go", async () => {

@@ -82,7 +82,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "DesktopRecord.scopeId", "DesktopRecord.userId", "DesktopLink.scopeId",
     "DesktopLink.userId", "DesktopLink.deviceId", "DesktopLinkBlock.scopeId",
     "DesktopLinkBlock.userId", "DesktopConnection.userId", "Workflow.organizationId",
-    "Workflow.ownerId", "WorkflowVersion.allowBypassSetById", "WorkflowVersion.createdById",
+    "Workflow.ownerId", "Workflow.webhookKeyId", "WorkflowVersion.allowBypassSetById", "WorkflowVersion.createdById",
     "WorkflowRun.organizationId", "WorkflowIssueRecord.organizationId", "WorkflowIssueMove.organizationId", "WorkflowRun.ownerId", "WorkflowRun.deliveryId",
     "WorkflowRun.startedById", "WorkflowRun.startedViaKeyId", "WorkflowRun.continuedFromNodeId", "WorkflowRun.onlyNodeId",
     "WorkflowStep.organizationId", "WorkflowStep.nodeId", "WorkClaim.organizationId",
