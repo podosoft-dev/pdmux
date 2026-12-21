@@ -61,6 +61,8 @@ export interface CallsHarness extends NotesHarness, CallsProcess {
   settings: FleetSettingsService;
   /** What the agent sees when it looks, if that is not what it last reported: the report is seconds old. */
   live: Map<string, string>;
+  /** When tmux made the session that has the number by now, if that is not the one the host last reported. */
+  made: Map<string, number>;
   /** Another API process over the same database, or this one after a restart. */
   process(): CallsProcess;
   /** A host's report, in the order the ingest hands it on. */
@@ -86,7 +88,8 @@ export const targetOf = (ref: NoteSessionRef): DispatchTarget => ({ backend: ref
  * dispatch service with its slots, the notice, the button and the wake, wired as `pdmux.services.ts` wires them.
  *
  * ⚠ THE AGENT HERE REFUSES WHAT THE REAL ONE REFUSES: it types a prompt only into an AI CLI it sees idle
- * (`agent/internal/agent/dispatch.go`, `readyForPrompt`), and the CLI is busy from then on.
+ * (`agent/internal/agent/dispatch.go`, `readyForPrompt`), and the CLI is busy from then on. One that says when tmux made its
+ * sessions types only into the session it was asked for.
  */
 export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   const h = await notesHarness(retentionDays);
@@ -98,6 +101,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   const settings = new FleetSettingsService(db.getRepository(FleetSetting), () => clock.now);
   const received = new Map<string, number>();
   const live = new Map<string, string>();
+  const made = new Map<string, number>();
   const hosts = {
     async get(organizationId: string, id: string): Promise<Host> {
       const host = await db.getRepository(Host).findOne({ where: { id, organizationId } });
@@ -150,6 +154,11 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
     const ref: NoteSessionRef = { hostId, backend: sent.backend, sessionKey: (sent.backend === "native" ? sent.sessionId : sent.tmuxId) ?? "" };
     const host = await db.getRepository(Host).findOneByOrFail({ id: hostId });
     const session = (host.lastHeartbeat?.sessions ?? []).find((candidate) => sessionKeyOf(candidate, ref.backend) === ref.sessionKey);
+    const createdAt = made.get(sessionSenderKey(ref)) ?? session?.createdAt;
+    if (createdAt !== undefined && sent.sessionCreatedAt !== undefined && createdAt !== sent.sessionCreatedAt) {
+      await dispatch.settle(hostId, { commandId: sent.commandId, code: "SESSION_MAY_BE_ANOTHER", message: "Another session has this number now", lines: [] });
+      return;
+    }
     const seen = live.get(sessionSenderKey(ref)) ?? session?.activity?.state ?? "shell";
     if (seen !== "idle") {
       await dispatch.settle(hostId, { commandId: sent.commandId, code: "NOT_READY", message: `The session is ${seen}; a prompt goes only to an AI CLI that is idle`, lines: [] });
@@ -161,7 +170,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   };
   const first = process();
   const base = Object.assign(h, first, {
-    typed, frames, audited, state, settings, live, process,
+    typed, frames, audited, state, settings, live, made, process,
     async beat(hostId: string, sessions: MuxSession[], on: CallsProcess = first): Promise<void> {
       await h.report(hostId, sessions);
       const reportedAt = Math.floor((clock.now - state.hostBehindMs) / 1000);
@@ -170,7 +179,9 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
       const { id, label, organizationId } = await db.getRepository(Host).findOneByOrFail({ id: hostId });
       for (const session of sessions) {
         const backend = session.backend ?? "tmux";
-        live.delete(sessionSenderKey({ hostId, backend, sessionKey: sessionKeyOf(session, backend) ?? "" }));
+        const key = sessionSenderKey({ hostId, backend, sessionKey: sessionKeyOf(session, backend) ?? "" });
+        live.delete(key);
+        made.delete(key);
       }
       await on.dispatch.noteHeartbeat(hostId, sessions);
       await h.notes.noteHeartbeat(hostId, sessions);

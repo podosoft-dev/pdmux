@@ -54,7 +54,7 @@ how the two stand and where each comes from (§5).
 
 | To keep automated input out of | Do this |
 |---|---|
-| one session | turn off *Allow automated input* in its pane's menu, or `session_automation_set` over MCP. It ends a hold on the session, and stays off whatever the default becomes and over a restart of pdmux. A tmux session's off ends with the session, with one exception on the safe side: after a restart of tmux, a session with the same number can be off too (below) |
+| one session | turn off *Allow automated input* in its pane's menu, or `session_automation_set` over MCP. It ends a hold on the session, and stays off whatever the default becomes and over a restart of pdmux. A tmux session's off ends with the session. With an agent that does not say when tmux made its sessions there is one exception on the safe side: after a restart of tmux, a session with the same number can be off too (below) |
 | every session nobody chose for | turn off *Allow automated input in every session* in the fleet settings (Automation), or `automation_defaults_set` over MCP with an admin key. Sessions somebody turned on by themselves stay on |
 | the organization, for now | *Pause automated input* in the fleet settings. It also stops the sessions that were turned on by themselves |
 | one host | `"dispatch": false` in its agent's config file |
@@ -71,7 +71,10 @@ was loaded.
 **The default is enough for input that names its session, not for being chosen.** A workflow's `session.pick` and MCP's
 `session_find_free` take only a session somebody switched automated input on for. An AI conversation that is on only by
 the default is somebody's own. A shell that is on only by the default may have half a command typed in it, and that
-would run with the command a workflow starts there ([WORKFLOWS.md](WORKFLOWS.md) §4). The pane menu says so behind the circled i
+would run with the command a workflow starts there. So it is taken only where the host's agent says that it clears the line
+before a start (`hello.terminal.startClearsLine`), and only while nobody has it open and it was left alone for ten minutes
+([WORKFLOWS.md](WORKFLOWS.md) §4). A native session that does not say when it was created runs in an older engine, which may refuse
+every start (§2), so it is not taken by the default either. The pane menu says who is offered behind the circled i
 of the row. To offer a session, switch *Allow automated input* off and on again in its pane's
 menu, or call `session_automation_set` with `enabled: true`: from then on the choice is the session's own.
 
@@ -88,13 +91,17 @@ into it by its name.
 A pane whose session its host has not reported yet, for some seconds after it was opened, shows the two switches as
 not known, and neither can be changed until then.
 
-- A tmux session's choice ends with the session (§4): tmux gives the number of a session that ended to a new one. An **on** ends
-  with the first report of the host without the session. An **off** ends with the first report that names another tmux
-  session of the host and not this one, or after a day of reports without any tmux session. A report without any is no
+- A tmux session's choice ends with the session (§4): tmux gives the number of a session that ended to a new one. Where the
+  host says when tmux made each session (`createdAt`), the choice is kept with that time, and both an on and an off end with
+  the first report that has another time under the number: the new session follows the organization's default. Besides, an
+  **on** ends with the first report of the host without the session, and an **off** with the first report that names another
+  tmux session of the host and not this one. A report without any tmux session is no
   proof that they ended: the agent sends the same while the tmux program is being upgraded, and the sessions are there
-  again a moment later. So an off is never lost to that. The price: where tmux restarts, a new session that gets the number of one that was
-  off is off too, until it ends or somebody turns it on. The others have to be turned off again; to keep a host
-  out for good, use its agent's config.
+  again a moment later. So an off is never lost to that.
+- With an agent that does not say the time, an off also ends after a day of reports without any tmux session, and there is a
+  price: where tmux restarts, a new session that gets the number of one that was
+  off is off too, until it ends or somebody turns it on. An off that was there when the agent was updated gets the time with
+  the first report that has it. To keep a host out for good, use its agent's config.
 - A host that moves to another organization keeps only what was turned **off** for its sessions. What the first
   organization turned on does not hold in the second, whose default decides.
 - Up to 0.27.0 a session took input only after somebody allowed it. Those sessions stay on after the update. One that
@@ -804,8 +811,24 @@ or the REST API, only a key a server administrator gave the `workflow:approve` s
 for its two switches (§1.1), end at the first heartbeat that no longer lists the
 session: the next tmux server numbers its sessions from `$0` again, so an id names a session only
 while the host keeps reporting it. What was still queued for it is refused as `SESSION_GONE`, so it is
-not typed into the next session with that number. A tmux that does not answer ends nothing, because the agent
+not typed into the next session with that number. The same happens when the session is still listed but tmux made it at
+another time: tmux was replaced while the agent was away. A tmux that does not answer ends nothing, because the agent
 keeps reporting the last list it read. A native session's id is never reused.
+
+**Every request says which tmux session it is for** (`dispatch.sessionCreatedAt`): when tmux made it, as the host reported it
+when the request was made, or when a run's `session.pick` took it. After a restart of tmux the server has the old list for a
+few seconds more, and the numbers on it are new sessions' already. So the agent compares the time with the session it finds,
+on every look and right before each key, paste and Enter:
+
+| What it finds | The answer | The request |
+|---|---|---|
+| another time, or one it cannot read, before it typed anything (reading the screen too) | `SESSION_MAY_BE_ANOTHER` | `refused`: nothing was typed, and it is not tried again by itself |
+| the session changed or ended after text went in | `SESSION_NOT_FOUND` | `failed`: some of the text may have gone in, so it is not tried again by itself |
+
+`SESSION_NOT_FOUND` is also the answer for a session that was gone from the start. tmux keeps whole seconds: two sessions
+with one number that were made in the same second cannot be told apart. An agent that does not report the time ignores the
+field, and for a session whose time is not known the request carries none. Only this way of typing is covered: a pane that
+is open in a browser, and MCP's `session_send_keys`, write to the session that has the number.
 
 If a person types into a held session, the lease is marked **intervened** and stops accepting
 dispatches (`LEASE_INTERVENED`) until its holder releases it. Keys that answer the CLI's own
@@ -888,6 +911,7 @@ settles the row.
 - **No resending when the outcome is unknown.** If the agent goes silent, the paste or Enter is
   not confirmed, or the time runs out, the request becomes `needs-attention`, not a retry:
   typing the same prompt twice is worse than asking a person.
+- **No resending into another session.** `SESSION_MAY_BE_ANOTHER` and `SESSION_NOT_FOUND` are final (§4).
 - **A sweeper** runs every minute. It wakes requests whose wakeup was lost, expires resources
   whose holder disappeared and closes old rows. Rows are kept for 30 days.
 - **The text is kept only until an outcome.** A finished row keeps the length of what was sent,

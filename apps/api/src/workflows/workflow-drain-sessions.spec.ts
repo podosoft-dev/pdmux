@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 
 import { DrainSwitch } from "./drain-switch";
 import { cleanEngineRuns, flow, HOST, ORG } from "./engine-run.fixture";
-import { heldSession, SESSION, stopHeldSessions, type HeldSession } from "./held-session.fixture";
+import { heldSession, SESSION, stopHeldSessions, type HeldSession, type TmuxMade } from "./held-session.fixture";
 import { FLOW_START_JOB } from "./workflow-engine";
 import { WorkflowStep, type WorkflowRun } from "./workflow.entity";
 import type { WorkflowActor } from "./workflows.service";
@@ -27,7 +27,7 @@ interface Drained extends HeldSession {
 }
 
 /** The server's drain over a real session, or over `shells` plain ones. */
-async function drained(options?: { shells: number }): Promise<Drained> {
+async function drained(options: { shells?: number; tmux?: TmuxMade } = {}): Promise<Drained> {
   let drain: DrainSwitch | null = null;
   const made = await heldSession({ drain: { read: () => drain!.read() } }, options);
   await made.db.query(`CREATE TABLE "app_setting" ("key" text NOT NULL PRIMARY KEY, "value" text NOT NULL, "updatedAt" datetime NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
@@ -44,8 +44,8 @@ async function drained(options?: { shells: number }): Promise<Drained> {
 }
 
 /** A run whose second prompt its host refused: it ended failed and let the session go. */
-async function failed(): Promise<{ h: Drained; run: WorkflowRun }> {
-  const h = await drained();
+async function failed(tmux?: TmuxMade): Promise<{ h: Drained; run: WorkflowRun }> {
+  const h = await drained({ tmux });
   h.refuses.push(SECOND);
   const run = await h.start(flow(
     [
@@ -141,6 +141,23 @@ describe("[TC-PDAUTO-577] a continued run holds no session while the server drai
       await h.settleAll();
       expect(await h.run(next.id)).toMatchObject({ status: "failed", code });
       expect([code, h.prompts().length, await h.leaseCount(next.id)]).toEqual([code, before, 0]);
+    }
+  });
+
+  it("[TC-PDAUTO-592] when its session is on by the default alone by then, it starts in the one tmux made at the same time and in no other", async () => {
+    const made = 1_797_000_000;
+    for (const [now, status, code] of [[made, "succeeded", null], [made + 500, "failed", "SESSION_MAY_BE_ANOTHER"]] as const) {
+      const { h, run } = await failed({ reported: made, made });
+      await h.turn(true);
+      const next = await goOn(h, run);
+      await h.settleAll();
+      await h.dispatches.noteHeartbeat(HOST, []);
+      h.tmux.reported = h.tmux.made = now;
+      const before = h.typed().length;
+      await h.turn(false);
+      await h.settleAll();
+      expect(await h.run(next.id)).toMatchObject({ status, code });
+      expect([now, h.typed().length - before, await h.leaseCount(next.id)]).toEqual([now, code === null ? 1 : 0, 0]);
     }
   });
 

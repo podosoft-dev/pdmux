@@ -2724,14 +2724,14 @@ and it is **offered**. An idle CLI whose subagents still work is not free (§3.6
 |---|---|
 | somebody switched automated input on for it (`enabledFrom: "session"`) | yes, and it is taken before the others |
 | an AI conversation that is on only by the organization's default | never: it is somebody's own |
-| a shell that is on only by the default | not yet: half a command may stand at its prompt, and would run with the one a run types behind it |
+| a shell that is on only by the default | where its host's agent clears the line before a start, once nobody has it open and it was left alone for 10 minutes; otherwise never: half a command may stand at its prompt, and would run with the one a run types behind it |
 
 - **To offer a session**, switch *Allow automated input* off and on again in its pane's menu, or call
   `session_automation_set` with `enabled: true` over MCP. A tmux session's choice ends with the session. That is the
-  only way into the pool today, for a conversation and for a shell.
-- **A shell that is on only by the default** is offered once its host's agent clears the line before it starts
-  something there, which none does yet. Then it is offered when nobody has it open and it was left alone for more
-  than 10 minutes, as the next two say.
+  only way into the pool for a conversation.
+- **A shell that is on only by the default** is offered where its host's agent says that it clears the line before it starts
+  something there (`hello.terminal.startClearsLine`; an older agent does not), when nobody has it open and it was left alone
+  for more than 10 minutes, as the next two say.
 - **Nobody has it open** means that no viewer is attached: no pdmux pane in any browser or app, no
   `pdmux-agent session attach`, and for tmux no client of any kind. Panes opened through this server count at
   once, the others with the host's next report. Two things do not count: a pane that has been off screen for 10
@@ -3064,11 +3064,16 @@ instead of changing a run that is no longer the one the person saw.
   answer is 409 `GROUP_BUSY`. The leases it held are then taken again (`SESSION_TAKEN` when the session went to
   someone else), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
   branches. **A tmux session that may be another one by now is not taken**: after tmux restarts, a new session gets
-  the number of one that ended, and pdmux cannot tell the two apart yet. So a tmux session that takes automated input
-  only by the organization's default is refused with 409 `SESSION_MAY_BE_ANOTHER`. If it is the same one, switch
+  the number of one that ended. Where the host says when tmux made each session, the run keeps that time with the session it
+  picked: one made at the same time is taken, also when it takes automated input only by the organization's default, and one
+  made at another time is refused with 409 `SESSION_MAY_BE_ANOTHER`. Where the time is not known on either side (an older
+  agent, or a run that picked its session before the update), a session that is on only by the default is refused with the
+  same code. If it is the same one, switch
   automated input off and on again in its pane's menu and try again; otherwise start a new run. One that somebody
-  switched on is taken as before, because that choice ends with the session, and so is a session of pdmux's own
-  engine. **A session a person typed into is not taken silently**, whether they typed while the run held it
+  switched on is taken then, because that choice ends with the session, and so is a session of pdmux's own
+  engine. The time also goes with everything a step types, presses or reads there ([AUTOMATION.md](AUTOMATION.md) §4): while the server still has the list
+  from before a restart of tmux, the agent refuses the input, and the step fails with the same code and nothing typed. No
+  retry of the step's own (§5, Retries) follows it, nor one after `SESSION_NOT_FOUND`, where some of the text may have gone in. **A session a person typed into is not taken silently**, whether they typed while the run held it
   or after the run ended, and whatever the run ended of: the run's detail
   lists those sessions in `typedSinceEnd` (what the typing was and when, never its text), and the answer is
   409 `LEASE_INTERVENED` with the same list in `details.typed`, and nothing is sent. Only a person signed in

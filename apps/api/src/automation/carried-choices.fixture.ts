@@ -146,7 +146,7 @@ export class SwitchedInTurn {
     const pat: SwitchCaller = { id: "u1", name: "Pat", by: "person" };
     const at = this.next();
     const switches = new SessionSwitches(this.source.getRepository(SessionAutomationChoice), this.source.getRepository(SessionAutomation), { resolve: async () => { throw new Error("not asked"); } }, () => at.getTime());
-    await switches.choose(this.host.organizationId, this.session(sessionKey), change, pat);
+    await switches.choose(this.host.organizationId, this.session(sessionKey), change, pat, null);
     const what = change.enabled === undefined ? "wake" : "input";
     const entry = olderEntry(this.host.id, this.session(sessionKey), ["person", what, change.enabled ?? change.wakeOnNotes ?? false], this.next());
     await addTrail(this.source, [{ ...entry, metadata: { ...entry.metadata, ...KEPT_AS_CHOICE } }]);

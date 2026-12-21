@@ -768,7 +768,8 @@ default, so a key of the operate or admin tier can type into any idle AI CLI of 
 shell, press keys in a native session in any state and read the screen, a person's own sessions included. The
 instructions and the descriptions say so to a model, and tell it to
 type only where the person asked. `session_find_free` does not list a person's conversation or shell for that: only a
-session somebody switched on for itself ([`AUTOMATION.md`](AUTOMATION.md) §1.1).
+session somebody switched on for itself, and an empty shell left alone where the host's agent clears its line before a
+start ([`AUTOMATION.md`](AUTOMATION.md) §1.1).
 `session_automation_set` with `enabled: true` puts a session among them.
 
 | Tool | Tier | Does |

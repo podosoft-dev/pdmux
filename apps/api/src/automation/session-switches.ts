@@ -1,9 +1,11 @@
-import { In, IsNull, type Repository } from "typeorm";
+import { In, IsNull, type FindOperator, type Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
 import type { FleetSettings } from "../fleet/fleet-settings";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { ProductLogger } from "../logging/product-logger";
+import type { TmuxEnd } from "./off-life";
+import { anotherSession } from "./same-session";
 import type { SessionAutomationChoice } from "./session-automation-choice.entity";
 import type { SessionAutomation } from "./session-automation.entity";
 
@@ -167,8 +169,11 @@ export class SessionSwitches {
    *
    * ⚠ WHAT IS WRITTEN DEPENDS ON THE ROW THERE IS, so it is read under its lock: two changes at once would each write over
    * a row they had not seen. SQLite has one writer, and no such lock. A change that is refused leaves nothing behind.
+   *
+   * `sessionCreatedAt`: when tmux made the session, as the host's last report says (`tmuxCreatedAt`). What was chosen for an
+   * earlier one with the same number is not this one's: a person's off of that one refuses nobody here.
    */
-  async choose(organizationId: string, ref: SwitchRef, change: SwitchChange, caller: SwitchCaller): Promise<void> {
+  async choose(organizationId: string, ref: SwitchRef, change: SwitchChange, caller: SwitchCaller, sessionCreatedAt: number | null): Promise<void> {
     const session = { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey };
     const decided = { decidedById: caller.id, decidedByName: caller.name, decidedAt: new Date(this.now()) };
     await this.choices.manager.transaction(async (manager) => {
@@ -178,34 +183,51 @@ export class SessionSwitches {
       const choices = manager.withRepository(this.choices);
       await choices.createQueryBuilder().insert().values({ ...session, organizationId, ...decided }).orIgnore().execute();
       const locks = manager.connection.options.type === "postgres";
-      const before = await choices.findOneOrFail({ where: session, ...(locks ? { lock: { mode: "pessimistic_write" as const } } : {}) });
-      await choices.update(session, { organizationId, ...after(before, organizationId, change, caller.by), ...decided });
+      const found = await choices.findOneOrFail({ where: session, ...(locks ? { lock: { mode: "pessimistic_write" as const } } : {}) });
+      const replaced = anotherSession(found.sessionCreatedAt, sessionCreatedAt);
+      if (replaced) await older.delete(session);
+      const before = replaced ? { organizationId, enabled: null, enabledByKey: null, wakeOnNotes: null, wakeOnNotesByKey: null } : found;
+      await choices.update(session, { organizationId, sessionCreatedAt, ...after(before, organizationId, change, caller.by), ...decided });
     });
   }
 
   /**
-   * The host's tmux sessions that are not `live` any more lose what was chosen for them: an on at once, an off once
-   * `offsToo` (`OffLife`). Returns for how many sessions something changed.
+   * What was chosen for the host's tmux sessions that ended goes. `live` is what its report lists, with when tmux made each
+   * (`tmuxCreatedAt`); `end` says what the report proves of the rest (`OffLife`).
+   *
+   * - The number is another session's now: both switches, whatever was chosen.
+   * - It is not listed: an on at once, an off once it is proven that the session ended, or after a day where nothing says when
+   *   it was made. An off with the time waits for the proof: a new session with the number shows another one.
+   * - It is listed, and the choice was made before the host said when tmux made it: the choice gets the time.
+   *
+   * Returns for how many sessions something that was chosen is gone.
    */
-  async forgetEndedTmux(hostId: string, live: ReadonlySet<string>, offsToo: boolean): Promise<number> {
+  async forgetEndedTmux(hostId: string, live: ReadonlyMap<string, number | null>, end: TmuxEnd): Promise<number> {
     const rows = await this.choices.find({ where: { hostId, backend: "tmux" } });
-    const keeps = (row: SessionAutomationChoice): boolean =>
-      !offsToo && (row.enabled === false || row.wakeOnNotes === false) && row.enabled !== true && row.wakeOnNotes !== true;
-    const ended = rows.filter((row) => !live.has(row.sessionKey) && !keeps(row)).map((row) => row.sessionKey);
-    if (ended.length === 0) return 0;
-    const gone = { hostId, backend: "tmux" as const, sessionKey: In(ended) };
+    const tmux = { hostId, backend: "tmux" as const };
+    for (const { sessionKey, sessionCreatedAt } of rows) {
+      const createdAt = live.get(sessionKey) ?? null;
+      if (sessionCreatedAt === null && createdAt !== null) await this.choices.update({ ...tmux, sessionKey, sessionCreatedAt: IsNull() }, { sessionCreatedAt: createdAt });
+    }
+    const replaced = rows.filter((row) => anotherSession(row.sessionCreatedAt, live.get(row.sessionKey)));
+    const unlisted = rows.filter((row) => !live.has(row.sessionKey));
+    const ended = unlisted.filter((row) => end === "read" || (end === "long" && row.sessionCreatedAt === null));
+    // The offs stay. A row with nothing else has nothing to lose.
+    const ons = unlisted.filter((row) => !ended.includes(row) && (row.enabled === true || row.wakeOnNotes === true || (row.enabled === null && row.wakeOnNotes === null)));
+    if (replaced.length + ended.length + ons.length === 0) return 0;
+    const keys = (of: readonly SessionAutomationChoice[]): typeof tmux & { sessionKey: FindOperator<string> } => ({ ...tmux, sessionKey: In(of.map((row) => row.sessionKey)) });
     await this.choices.manager.transaction(async (manager) => {
-      await manager.withRepository(this.older).delete(gone);
+      await manager.withRepository(this.older).delete(keys([...replaced, ...ended, ...ons]));
       const choices = manager.withRepository(this.choices);
-      if (offsToo) {
-        await choices.delete(gone);
-        return;
-      }
-      await choices.update({ ...gone, enabled: true }, { enabled: null, enabledByKey: null });
-      await choices.update({ ...gone, wakeOnNotes: true }, { wakeOnNotes: null, wakeOnNotesByKey: null });
-      await choices.delete({ ...gone, enabled: IsNull(), wakeOnNotes: IsNull() });
+      // ⚠ WITH THE TIME IT WAS READ WITH: somebody may have chosen for the new session since.
+      for (const { sessionKey, sessionCreatedAt } of replaced) if (sessionCreatedAt !== null) await choices.delete({ ...tmux, sessionKey, sessionCreatedAt });
+      if (ended.length > 0) await choices.delete(keys(ended));
+      if (ons.length === 0) return;
+      await choices.update({ ...keys(ons), enabled: true }, { enabled: null, enabledByKey: null });
+      await choices.update({ ...keys(ons), wakeOnNotes: true }, { wakeOnNotes: null, wakeOnNotesByKey: null });
+      await choices.delete({ ...keys(ons), enabled: IsNull(), wakeOnNotes: IsNull() });
     });
-    return ended.length;
+    return replaced.length + ended.length + ons.length;
   }
 }
 

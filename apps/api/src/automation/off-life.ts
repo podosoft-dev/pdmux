@@ -10,6 +10,12 @@ export const HEARTBEAT_SESSIONS_MAX = 256;
 export const OFF_KEPT_MS = 24 * 60 * 60_000;
 
 /**
+ * What a host's reports say of the tmux sessions they do not name: `read`, they ended, because the list was read; `long`, none
+ * has been reported for a day; null, they may live on.
+ */
+export type TmuxEnd = "read" | "long" | null;
+
+/**
  * When an off outlives its tmux session no longer.
  *
  * ⚠ A REPORT WITHOUT ANY TMUX SESSION IS NO PROOF THAT THEY ENDED. The agent sends the same one while the tmux program is
@@ -17,14 +23,13 @@ export const OFF_KEPT_MS = 24 * 60 * 60_000;
  * next report has them again. An on that is lost by that is asked for again. An off that is lost opens a session
  * somebody closed, because on is the default. So an off goes
  *
+ * - with the first report that says that the number is another session's: tmux made it at another time (`anotherSession`);
  * - with the first report that names another tmux session of the host and not this one: that list was read; or
- * - after a day of reports without any.
+ * - where it is not known when its session was made, after a day of reports without any.
  *
- * The price is on the safe side: where tmux restarts and numbers its first session as one that was off, that one is off too,
- * until it ends or somebody switches it on.
- *
- * ⚠ THIS IS THE PLACE FOR `MuxSession.createdAt` (`tmuxCreatedAt` in `same-session.ts`). Once a report says when tmux made a
- * session and a choice keeps that time, another time under the same number is the proof this has to do without.
+ * ⚠ WITHOUT THE TIME THE PRICE IS ON THE SAFE SIDE (an older agent): where tmux restarts and numbers its first session as one
+ * that was off, that one is off too, until it ends or somebody switches it on. A choice made before the host said the time
+ * gets it from the first report that does (`SessionSwitches.forgetEndedTmux`).
  *
  * What it remembers goes with the process; the day then starts over, and an off is kept longer, never shorter.
  */
@@ -34,16 +39,16 @@ export class OffLife {
 
   constructor(private readonly now: () => number) {}
 
-  /** Whether the tmux sessions `sessions` does not name have ended for what was switched off as well. */
-  over(hostId: string, sessions: readonly MuxSession[]): boolean {
+  /** What became of the tmux sessions that `sessions` does not name, for what was switched off. */
+  over(hostId: string, sessions: readonly MuxSession[]): TmuxEnd {
     // A list at the report's limit may have been cut, so it says nothing of what it leaves out.
-    if (sessions.length >= HEARTBEAT_SESSIONS_MAX) return false;
+    if (sessions.length >= HEARTBEAT_SESSIONS_MAX) return null;
     if (sessions.some((session) => session.backend !== "native" && session.tmuxId)) {
       this.without.delete(hostId);
-      return true;
+      return "read";
     }
     const since = this.without.get(hostId) ?? this.now();
     this.without.set(hostId, since);
-    return this.now() - since >= OFF_KEPT_MS;
+    return this.now() - since >= OFF_KEPT_MS ? "long" : null;
   }
 }

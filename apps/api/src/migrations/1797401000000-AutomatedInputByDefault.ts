@@ -7,6 +7,7 @@ import { carryChoices, forgetCarried } from "../automation/carried-choices";
  * stored as well as an on.
  *
  * - `session_automation_choices`: what somebody chose for a session; a null switch follows the organization's default.
+ *   `sessionCreatedAt` is when tmux made that session, null until the host's agent says it (epoch seconds, so `bigint`).
  *   Filled with what the program before this one had allowed, and with the offs the audit trail has
  *   (`automation/carried-choices.ts`). The server does that again at each start, for what the older one still changed.
  * - `session_notes.wakesByDefault`: false on every note there is, so the notes that waited before this wake nobody by
@@ -33,6 +34,7 @@ export class AutomatedInputByDefault1797401000000 implements MigrationInterface 
         "hostId" uuid NOT NULL,
         "backend" varchar(8) NOT NULL,
         "sessionKey" varchar(64) NOT NULL,
+        "sessionCreatedAt" bigint,
         "organizationId" varchar(128) NOT NULL,
         "enabled" boolean,
         "enabledByKey" boolean,

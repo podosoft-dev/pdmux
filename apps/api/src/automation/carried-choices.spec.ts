@@ -85,6 +85,19 @@ describe("[TC-PDAUTO-574] what somebody switches off on the older server stays o
     await source.destroy();
   });
 
+  it("[TC-PDAUTO-593] an off from the older server has no time of its session, also where the row it changes had one", async () => {
+    const { source, host } = await launched();
+    const { older } = new SwitchedInTurn(source, host, new Date("2026-12-10T00:00:00.000Z"));
+    const rows = source.getRepository(SessionAutomationChoice);
+    await rows.insert({ hostId: host.id, backend: "tmux", sessionKey: "$1", organizationId: ORG, enabled: true, sessionCreatedAt: 1_797_000_000, decidedById: "u1", decidedByName: "Pat", decidedAt: new Date("2026-12-10T00:00:00.000Z") });
+    await older.close("$1");
+    await older.close("$2");
+    await carryOlderChoices(source);
+    // With the time it had, the next report would take the off for an earlier session's, and open the one somebody closed.
+    expect((await rows.find({ order: { sessionKey: "ASC" } })).map((row) => [row.sessionKey, row.enabled, row.sessionCreatedAt])).toEqual([["$1", false, null], ["$2", false, null]]);
+    await source.destroy();
+  });
+
   it("[TC-PDAUTO-574] one that fails leaves nothing half done, and the next one does it", async () => {
     const { source, host } = await launched();
     const { older } = new SwitchedInTurn(source, host, new Date("2026-12-10T00:00:00.000Z"));

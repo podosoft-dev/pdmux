@@ -1582,7 +1582,7 @@ describe("[TC-PDAUTO-484][TC-PDAUTO-485] a model is told which sessions are ther
     const { client } = await connectFleet("admin");
     const { tools } = await client.listTools();
     const of = (name: string): string => JSON.stringify(tools.find((tool) => tool.name === name));
-    expect(of("session_find_free")).toMatch(/on only by the organization's default is never listed/);
+    expect(of("session_find_free")).toMatch(/on only by the organization's default is not listed.*The one exception is an empty shell/);
     expect(of("session_find_free")).toMatch(/an empty list does not mean input is off/);
     expect(of("session_find_free")).toMatch(/session_automation_set with enabled: true/);
     expect(of("workflow_create")).toMatch(/session\.pick takes what session_find_free lists/);

@@ -18,7 +18,8 @@ import type { DataSource } from "typeorm";
  * ⚠ WHAT THE AUDIT TRAIL DOES NOT HAVE IS UNDECIDED: audit was turned off, or the entry was older than
  * `AUDIT_LOG_RETENTION_DAYS`. A tmux number an old entry names may be another session's by now; that one is then off until
  * somebody switches it on, and one that is gone loses its row with its host's reports (`off-life.ts`). The trail has no
- * organization, so a carried off gets the one its host is in.
+ * organization, so a carried off gets the one its host is in. ⚠ NOR DOES IT HAVE WHEN tmux MADE THE SESSION: a row that had the
+ * time loses it with an off from the trail, or that off would be taken for an earlier session's and forgotten.
  *
  * Reads the trail by `IDX_audit_logs_action_createdAt`, for five actions: the rest of the table is not read, however large
  * it is. The same statements run on PostgreSQL and on the desktop's SQLite.
@@ -78,7 +79,7 @@ FROM "ranked" JOIN "hosts" ON CAST("hosts"."id" AS text) = "ranked"."targetId"
 WHERE "ranked"."place" = 1 AND "ranked"."off" = 1 AND "ranked"."older" = 1 AND "ranked"."backend" IN ('tmux', 'native') AND length("ranked"."sessionKey") BETWEEN 1 AND 64
   AND NOT EXISTS (SELECT 1 FROM "session_automations" "allowed" WHERE "allowed"."hostId" = "hosts"."id" AND "allowed"."backend" = "ranked"."backend"
     AND "allowed"."sessionKey" = "ranked"."sessionKey"${column === "wakeOnNotes" ? ` AND "allowed"."wakeOnNotes"` : ""})
-ON CONFLICT ("hostId", "backend", "sessionKey") DO UPDATE SET "${column}" = false, "${column}ByKey" = excluded."${column}ByKey"
+ON CONFLICT ("hostId", "backend", "sessionKey") DO UPDATE SET "${column}" = false, "${column}ByKey" = excluded."${column}ByKey", "sessionCreatedAt" = NULL
 WHERE COALESCE("session_automation_choices"."${column}", true)`;
 }
 

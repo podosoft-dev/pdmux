@@ -34,9 +34,10 @@ const session = (name: string, state: string, { from = "organization", attached 
 });
 const host = (id: string, sessions: HostSession[], reportedAt: number | null = AT): HostView => ({ id, label: id, online: true, enabled: true, tags: [], reportedAt, sessions }) as unknown as HostView;
 const free = (want: "idle" | "shell", sessions: HostSession[], reportedAt: number | null = AT): string[] => freeSessions(host("h1", sessions, reportedAt), { want }).map((found) => found.name);
+const clearing = (view: HostView, startClearsLine?: boolean): HostView => ({ ...view, terminal: { nativeSessions: true, screenProtocol: 1, dispatch: true, startClearsLine } });
 /** As `free`, on a host whose agent says that it clears a shell's line before it starts something there. */
 const freeWhereCleared = (want: "idle" | "shell", sessions: HostSession[], reportedAt: number | null = AT): string[] =>
-  freeSessions(host("h1", sessions, reportedAt), { want }, () => true).map((found) => found.name);
+  freeSessions(clearing(host("h1", sessions, reportedAt), true), { want }).map((found) => found.name);
 const picked = (views: HostView[], config: Record<string, unknown>): string[] => pickCandidates(views, undefined, config, () => null).map((found) => `${found.hostId}/${found.name}`);
 
 describe("[TC-PDAUTO-484] an AI conversation is chosen only where a person switched the session on", () => {
@@ -92,6 +93,23 @@ describe("[TC-PDAUTO-485] where the host's agent clears the line first, only whe
     expect(freeWhereCleared("shell", shell(given))).toEqual(taken ? ["w1"] : []);
   });
 
+  it("[TC-PDAUTO-485] only where the host's agent says that it clears the line: an older one, and one that says no, offer none", () => {
+    const empty = host("h1", shell());
+    const views = [empty, clearing(empty), clearing(empty, false), clearing(empty, true)];
+    expect(views.map((view) => freeSessions(view, { want: "shell" }).length)).toEqual([0, 0, 0, 1]);
+    // A run's step is given the same list.
+    expect(views.map((view) => picked([view], { want: "shell" }).length)).toEqual([0, 0, 0, 1]);
+  });
+
+  it("[TC-PDAUTO-485] not a native one in an engine from before creation times, which may refuse every start, unless a person switched it on", () => {
+    const native = (from: From, createdAt?: number): HostSession => {
+      const { tmuxId: _none, ...one } = shell({ from })[0]!;
+      return { ...one, backend: "native", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", ...(createdAt === undefined ? {} : { createdAt }) };
+    };
+    const given = [native("organization"), native("organization", LONG_AGO), native("session"), native("session", LONG_AGO)];
+    expect(given.map((one) => freeWhereCleared("shell", [one]).length)).toEqual([0, 1, 1, 1]);
+  });
+
   it("[TC-PDAUTO-484] a conversation is not chosen by the default there either", () => {
     expect(freeWhereCleared("idle", [session("w1", "idle")])).toEqual([]);
   });
@@ -110,7 +128,7 @@ describe("[TC-PDAUTO-485] where the host's agent clears the line first, only whe
 
   it("[TC-PDAUTO-485] the ones a person switched on come first, on every host, and the rest stay in order", () => {
     const views = [host("h1", [session("w1", "shell"), session("w2", "shell", { from: "session" })]), host("h2", [session("w3", "shell"), session("w4", "shell", { from: "session" })])];
-    const rows = views.flatMap((view) => freeSessions(view, { want: "shell" }, () => true).map((found) => ({ session: found })));
+    const rows = views.flatMap((view) => freeSessions(clearing(view, true), { want: "shell" }).map((found) => ({ session: found })));
     expect(rows.sort(chosenFirst).map((row) => row.session.name)).toEqual(["w2", "w4", "w1", "w3"]);
   });
 
@@ -156,6 +174,16 @@ describe("[TC-PDAUTO-485] a run looks again once it holds the session", () => {
     const { id } = await run.start(picks("shell"));
     expect((await run.steps(id)).get("pick")).toMatchObject({ status: "succeeded", output: { sessionKey: "$2" } });
     expect([leased, released[0]]).toEqual([["$1", "$2"], "lease-$1"]);
+  });
+
+  it("[TC-PDAUTO-573] and lets go of one that is another tmux session under the same number by now, though that one is free too", async () => {
+    const made = (createdAt: number): HostSession[] => [{ ...session("w1", "shell", ON), createdAt }];
+    const { run, released } = await picking(made(AT - 900), made(AT));
+    const { id } = await run.start(picks("shell"));
+    expect([(await run.steps(id)).get("pick")?.status, released]).toEqual(["waiting", ["lease-$1"]]);
+    const same = await picking(made(AT - 900), made(AT - 900));
+    const chosen = await same.run.start(picks("shell"));
+    expect((await same.run.steps(chosen.id)).get("pick")).toMatchObject({ status: "succeeded", output: { sessionKey: "$1", sessionCreatedAt: AT - 900 } });
   });
 
   it("[TC-PDAUTO-485] and waits, holding nothing, when that was the only one, its host is gone, or it cannot be read", async () => {

@@ -171,11 +171,11 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
   it("[TC-PDAUTO-480] what is switched off after it is off for the older version too, and nothing more is on there", async () => {
     const session = (backend: "tmux" | "native", sessionKey: string) => ({ hostId: HOST.id, backend, sessionKey });
     expect((await readByOlder()).map(([key]) => key).sort()).toEqual(["$1", "$2", NATIVE].sort());
-    await switches().choose(ORG, session("native", NATIVE), { enabled: false }, pat);
-    await switches().choose(ORG, session("tmux", "$2"), { wakeOnNotes: false }, pat);
-    await switches().choose(ORG, session("tmux", "$7"), { enabled: true, wakeOnNotes: true }, pat);
+    await switches().choose(ORG, session("native", NATIVE), { enabled: false }, pat, null);
+    await switches().choose(ORG, session("tmux", "$2"), { wakeOnNotes: false }, pat, null);
+    await switches().choose(ORG, session("tmux", "$7"), { enabled: true, wakeOnNotes: true }, pat, null);
     // `$1` ended: the host reports the others.
-    expect(await switches().forgetEndedTmux(HOST.id, new Set(["$2", "$7"]), true)).toBe(1);
+    expect(await switches().forgetEndedTmux(HOST.id, new Map([["$2", null], ["$7", null]]), "read")).toBe(1);
     expect(await readByOlder()).toEqual([["$2", false]]);
     expect(await of("native", NATIVE)).toMatchObject({ enabled: false, enabledFrom: "session" });
     expect(await of("tmux", "$7")).toEqual({ enabled: true, enabledFrom: "session", wakeOnNotes: true, wakeOnNotesFrom: "session" });
@@ -212,13 +212,13 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
     const session = { hostId: HOST.id, backend: "tmux", sessionKey: "$30" } as const;
     const key: SwitchCaller = { id: "k", name: "Key", by: "key" };
     for (let round = 0; round < 20; round += 1) {
-      await switches().choose(ORG, session, { enabled: true }, pat);
-      const [, on] = await Promise.allSettled([switches().choose(ORG, session, { enabled: false }, pat), switches().choose(ORG, session, { wakeOnNotes: round % 2 === 0 }, key)]);
+      await switches().choose(ORG, session, { enabled: true }, pat, null);
+      const [, on] = await Promise.allSettled([switches().choose(ORG, session, { enabled: false }, pat, null), switches().choose(ORG, session, { wakeOnNotes: round % 2 === 0 }, key, null)]);
       expect([round, on.status]).toEqual([round, "fulfilled"]);
       // Neither wrote over what the other had chosen.
       const row = await db.getRepository(SessionAutomationChoice).findOneByOrFail(session);
       expect([round, row.enabled, row.enabledByKey, row.wakeOnNotes, row.wakeOnNotesByKey]).toEqual([round, false, false, round % 2 === 0, true]);
-      await expect(switches().choose(ORG, session, { enabled: true }, key)).rejects.toMatchObject({ code: "AUTOMATION_OFF_BY_PERSON" });
+      await expect(switches().choose(ORG, session, { enabled: true }, key, null)).rejects.toMatchObject({ code: "AUTOMATION_OFF_BY_PERSON" });
     }
     await db.getRepository(SessionAutomationChoice).delete(session);
   });
@@ -227,22 +227,43 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
     const only = { id: randomUUID(), organizationId: ORG, label: "build-4" };
     await db.getRepository(Host).insert(only);
     const on = (sessionKey: string) => ({ hostId: only.id, backend: "tmux", sessionKey }) as const;
-    await switches().choose(ORG, on("$1"), { enabled: false }, pat);
-    await switches().choose(ORG, on("$2"), { enabled: true, wakeOnNotes: false }, pat);
-    await switches().choose(ORG, on("$3"), { enabled: true }, pat);
-    expect(await switches().forgetEndedTmux(only.id, new Set(), false)).toBe(2);
+    await switches().choose(ORG, on("$1"), { enabled: false }, pat, null);
+    await switches().choose(ORG, on("$2"), { enabled: true, wakeOnNotes: false }, pat, null);
+    await switches().choose(ORG, on("$3"), { enabled: true }, pat, null);
+    expect(await switches().forgetEndedTmux(only.id, new Map(), null)).toBe(2);
     const rows = async () => (await db.getRepository(SessionAutomationChoice).find({ where: { hostId: only.id }, order: { sessionKey: "ASC" } })).map((row) => [row.sessionKey, row.enabled, row.wakeOnNotes]);
     expect(await rows()).toEqual([["$1", false, null], ["$2", null, false]]);
-    expect(await switches().forgetEndedTmux(only.id, new Set(), false)).toBe(0);
-    expect(await switches().forgetEndedTmux(only.id, new Set(), true)).toBe(2);
+    expect(await switches().forgetEndedTmux(only.id, new Map(), null)).toBe(0);
+    expect(await switches().forgetEndedTmux(only.id, new Map(), "read")).toBe(2);
     expect(await rows()).toEqual([]);
+    await db.getRepository(Host).delete({ id: only.id });
+  });
+
+  it("[TC-PDAUTO-593] an off goes with the session tmux made at its time, and one from before the host said the time is given it", async () => {
+    const only = { id: randomUUID(), organizationId: ORG, label: "build-5" };
+    await db.getRepository(Host).insert(only);
+    const on = (sessionKey: string) => ({ hostId: only.id, backend: "tmux", sessionKey }) as const;
+    // Past 2038, which an integer column refuses.
+    const made = 4_102_444_800;
+    await switches().choose(ORG, on("$1"), { enabled: false }, pat, made);
+    await switches().choose(ORG, on("$2"), { enabled: false }, pat, null);
+    const rows = async () => (await db.getRepository(SessionAutomationChoice).find({ where: { hostId: only.id }, order: { sessionKey: "ASC" } })).map((row) => [row.sessionKey, row.enabled, row.sessionCreatedAt]);
+    expect(await rows()).toEqual([["$1", false, made], ["$2", false, null]]);
+    expect(await switches().forgetEndedTmux(only.id, new Map([["$1", made], ["$2", made]]), "read")).toBe(0);
+    expect(await rows()).toEqual([["$1", false, made], ["$2", false, made]]);
+    // The number of one is another session's now; of the other one nothing says that it ended.
+    expect(await switches().forgetEndedTmux(only.id, new Map([["$1", made + 1]]), "long")).toBe(1);
+    expect(await rows()).toEqual([["$2", false, made]]);
+    // A person's off of the former session binds no key in the next one.
+    await switches().choose(ORG, on("$2"), { enabled: true }, { ...pat, by: "key" }, made + 1);
+    expect(await rows()).toEqual([["$2", true, made + 1]]);
     await db.getRepository(Host).delete({ id: only.id });
   });
 
   it("[TC-PDAUTO-480] the choice and what it takes from the older version are stored together or not at all", async () => {
     const before = await readByOlder();
     const nameless = { ...pat, name: null as unknown as string };
-    await expect(switches().choose(ORG, { hostId: HOST.id, backend: "tmux", sessionKey: "$2" }, { enabled: false }, nameless)).rejects.toThrow();
+    await expect(switches().choose(ORG, { hostId: HOST.id, backend: "tmux", sessionKey: "$2" }, { enabled: false }, nameless, null)).rejects.toThrow();
     expect([await readByOlder(), (await of("tmux", "$2")).enabled]).toEqual([before, true]);
   });
 });

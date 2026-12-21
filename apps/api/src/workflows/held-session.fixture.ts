@@ -42,12 +42,25 @@ export interface SentDispatch {
   action: string;
   text: string;
   permissionMode?: string;
+  sessionCreatedAt?: number;
+}
+
+/**
+ * When tmux made the host's sessions, in epoch seconds. `reported`: what the host says, null for an agent that does not.
+ * `made`: what the agent finds when it is about to type; null for one that does not look.
+ */
+export interface TmuxMade {
+  reported: number | null;
+  made: number | null;
 }
 
 export interface HeldSession extends EngineRun {
   dispatches: SessionDispatchService;
   /** The prompts the host was sent, in order. */
   prompts(): string[];
+  /** What the host did of it: each text it typed or action it took, with when tmux made the session that got it. */
+  typed(): { text: string; into: number | null }[];
+  tmux: TmuxMade;
   /** Each stop the dispatch service told of. */
   stops: LeaseIntervention[];
   /** The texts whose prompt the host refuses: it answers that nothing was submitted. */
@@ -92,9 +105,10 @@ export function stopHeldSessions(): void {
 
 /**
  * `shells`: the host has this many plain shells (`$1`, `$2`) in place of its one idle CLI. `hostBehindMs`: how far the host's
- * clock is behind the server's; every time the host reports is by it.
+ * clock is behind the server's; every time the host reports is by it. `tmux`: when tmux made its sessions; without it the
+ * host's agent is an older one, which does not say it.
  */
-export async function heldSession(extra: Partial<EngineDependencies> = {}, { hostBehindMs = 0, ...options }: { shells?: number; hostBehindMs?: number } = {}): Promise<HeldSession> {
+export async function heldSession(extra: Partial<EngineDependencies> = {}, { hostBehindMs = 0, ...options }: { shells?: number; hostBehindMs?: number; tmux?: TmuxMade } = {}): Promise<HeldSession> {
   const at = Date.parse("2026-12-16T00:00:00Z") / 1000;
   const hostSec = (serverMs: number): number => Math.floor((serverMs - hostBehindMs) / 1000);
   let activity = (options.shells ? { state: "shell", source: "process" } : { state: "idle", source: "hook", profile: "claude", since: hostSec(at * 1000) - 60 }) as MuxActivity;
@@ -106,7 +120,10 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
     if (!dispatches) throw new Error("The dispatch service is made after the database");
     return dispatches;
   };
-  const sessions = (): MuxSession[] => Array.from({ length: options.shells ?? 1 }, (_, index) => ({ name: `w${index + 1}`, backend: "tmux", tmuxId: `$${index + 1}`, attached: 1, windows: 1, activity }));
+  const tmux: TmuxMade = options.tmux ?? { reported: null, made: null };
+  const sessions = (): MuxSession[] => Array.from({ length: options.shells ?? 1 }, (_, index) => ({
+    name: `w${index + 1}`, backend: "tmux", tmuxId: `$${index + 1}`, attached: 1, windows: 1, activity, ...(tmux.reported === null ? {} : { createdAt: tmux.reported }),
+  }));
   const host = { online: true, cpuPct: 5, silent: false };
   const fleet = { paused: false };
   const settings = { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: fleet.paused }) };
@@ -151,7 +168,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
       get: async (_organizationId, id) => {
         if (taking) await happens("taken");
         if (broken.sending && (await base.db.getRepository(AutomationSlot).count({ where: { kind: "dispatch" } })) > 0) throw new Error("The host could not be read");
-        return { id, organizationId: ORG, enabled: true, agentVersion: agent.version } as Host;
+        return { id, organizationId: ORG, enabled: true, agentVersion: agent.version, lastHeartbeat: { ts: hostSec(beatAt), sessions: sessions() } } as Host;
       },
     },
     settings,
@@ -175,10 +192,15 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
 
   let answered = 0;
   const refuses: string[] = [];
-  const answerNext = async (code?: string): Promise<void> => {
+  const typed: ReturnType<HeldSession["typed"]> = [];
+  const answerNext = async (said?: string): Promise<void> => {
     const frame = frames[answered++];
     if (!frame) throw new Error("The host has nothing to answer");
-    await real().settle(HOST, { commandId: frame.commandId, code: code ?? (frame.action === "send" && refuses.includes(frame.text) ? "SEND_INPUT_CHANGED" : "ok"), message: "", lines: [] });
+    // As the agent does: it types only into the session it was asked for, and an older one does not look.
+    const another = tmux.made !== null && frame.sessionCreatedAt !== undefined && frame.sessionCreatedAt !== tmux.made;
+    const code = said ?? (another ? "SESSION_MAY_BE_ANOTHER" : frame.action === "send" && refuses.includes(frame.text) ? "SEND_INPUT_CHANGED" : "ok");
+    if (code === "ok") typed.push({ text: frame.action === "send" ? frame.text : frame.action, into: tmux.made });
+    await real().settle(HOST, { commandId: frame.commandId, code, message: "", lines: [] });
   };
   const settleAll = async (): Promise<void> => {
     for (let quiet = 0; quiet < 3; quiet++) {
@@ -214,6 +236,8 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
       await settleAll();
     },
     sent: () => frames,
+    typed: () => typed,
+    tmux,
     prompts: () => frames.flatMap((frame) => (frame.action === "send" ? [frame.text] : [])),
     seconds: () => hostSec(now()),
     settleAll,

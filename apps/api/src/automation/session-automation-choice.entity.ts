@@ -11,9 +11,9 @@ import { Host } from "../hosts/host.entity";
  * somebody closed.
  *
  * A tmux session is keyed by its id (`$3`) and a native one by its UUID, so a rename keeps the choice and a new session
- * with an old name does not inherit it. A tmux id is reused by the next tmux server, so an on ends with the first heartbeat
- * that does not report its session (`SessionDispatchService.noteHeartbeat`), and an off once it is sure that the session
- * ended (`off-life.ts`).
+ * with an old name does not inherit it. A tmux id is reused by the next tmux server, so a choice belongs to the session tmux
+ * made at `sessionCreatedAt`. An on ends with the first heartbeat that does not report its session
+ * (`SessionDispatchService.noteHeartbeat`), and an off once it is sure that the session ended (`off-life.ts`).
  */
 @Entity("session_automation_choices")
 export class SessionAutomationChoice {
@@ -30,6 +30,13 @@ export class SessionAutomationChoice {
   /** The native session's UUID, or the tmux session's id. */
   @PrimaryColumn({ type: "varchar", length: 64 })
   sessionKey!: string;
+
+  /**
+   * When tmux made the session, in epoch seconds by the host's clock (`same-session.ts`). Null for a native session, and
+   * where no report of the host has said it: then the next one that does is taken to be this session's.
+   */
+  @Column({ type: "bigint", nullable: true, transformer: { to: (value: unknown) => value, from: (value: string | number | null | undefined) => (value == null ? null : Number(value)) } })
+  sessionCreatedAt!: number | null;
 
   @Column({ type: "varchar", length: 128 })
   organizationId!: string;
