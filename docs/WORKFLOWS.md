@@ -267,7 +267,8 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `trigger.schedule` | `cron` (5 or 6 fields) in `timezone`; one run per minute of the schedule (§3.1) | `{ type }` |
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
-| `session.pick` | a free session (§4) and a lease on it; waits in line when none fits; `order` says which host it tries first (§4) | `hostId`, `sessionKey`, `sessionName`, `leaseId`; `skipped`, also while it waits; `usage` with `order: "mostRemaining"` |
+| `session.look` | what a later `session.pick` (`pick`) would find now: the hosts with a session to take, in its order, and whether the first one is plain. Holds nothing (§4.2) | `hosts`, `count`, `unclear`, `hostsMore`; branches `clear`, `unclear`, `none` |
+| `session.pick` | a free session (§4) and a lease on it; waits in line when none fits; `order` says which host it tries first (§4), and `prefer` the ones to try before that (§4.2) | `hostId`, `sessionKey`, `sessionName`, `leaseId`; `skipped`, also while it waits; `usage` with `order: "mostRemaining"`; `prefer` when it named a host |
 | `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model or effort sends no flag, so the CLI uses its own default, and an empty permission is `default`. `permissionMode` is `default` (Ask first: the CLI's flag for its mode that asks, where it has one), `cli` (Follow CLI settings: no permission flag, so the CLI's own settings and the account's decide; a host whose agent is older than 0.1.52 is sent `default`, which it starts with no flag too), `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit), or `auto` (the CLI's own auto mode, where its classifier judges each action: §3.8; it needs no `allowBypass` and agent 0.1.49); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. In `bypass` or `planBypass`, the step accepts the CLI's own first-time warning about the mode on a host that never accepted it, and its question about trusting the `cwd` folder when the CLI has never worked there and the folder has nothing for it to load (§3.8). Done when the CLI is ready for a prompt | `program`, `state`, `sentAt`; `folderTrustAccepted: true` with `trustedFolder` and `bypassWarningAccepted: true` when the step accepted those; `folderTrustDeclares` when it left the folder's question to a person; `startConsentFloor`, the agent release a start needs, when the server sent no consent because the host's agent was older; `permissionModeShown`, the mode the CLI's footer showed once ready (`auto`), and `autoModeOff: true` when the step asked for `auto` and the CLI came up in another mode (the run page says so and the run goes on); `conversationId` and `transcriptPath` (below) |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it; a CLI that went back to work right after this run waited for it gets it once it is idle again (3.6.3) | `textBytes`, `sentAt` |
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`, and the definition is refused (`ANSWER_TOO_MANY_KEYS`) when it would press more than 32 keys (`[8, 8, 8, 8]` is 33). `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text` if the CLI still asks the same thing. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step. `NOT_WAITING` pressed nothing and follows the node's `retry`; `KEYS_NO_EFFECT` pressed the keys and is never retried, whatever `retry` says, nor is `KEYS_TEXT_UNWRITTEN` (the keys answered the question before the text could be typed: the keys stay pressed, the text was not written; send it in a following `agent.prompt`), and an answer that does not come back in time makes the step `needs-attention` (§5, Retries). Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
@@ -279,7 +280,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `lease.release` | gives the session back; after a repeat group, the sessions of all its passes (§5.5) | `released` |
 | `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. Once filled in, an argument has at most 4096 characters and `cwd` 1024 (an emoji counts as one): a longer one fails the step before anything is sent (`SETTING_TOO_LONG`), and the message says which one and how long it is, never its text. Give a longer text to the command as a file. A command that does not fit what a host takes in any other way is not sent either and fails at once with `EXEC_INVALID`, whose message names the setting. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `retryLost: true` says it may run twice, so it is sent again when its answer is lost (§5, Retries). `outcomes` makes the command choose a branch by its own result (§3.16). `report: true` reads what the command says its own AI cost (§3.16.2). `retry.pending` runs it again while it says by its exit code that it is not finished (§3.16.3). `detached: true` with `timeLimitMinutes` runs it for up to 4 hours, whatever restarts meanwhile (§3.16.4). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected`; with `report: true`, what the command says of its own AI: `costUsd`, `transcriptPath`, `reportProblem` (§3.16.2); after a retry, the attempts before: `previousAttempts`, `earlierAttempts`, `firstStartedAt` (§3.16.1); with `retryLost`, also `lostAnswers` when an attempt lost its answer |
-| `agent.judge` | runs the Claude Code CLI on a host (`hostId` or the session's host), once or as often as `votes` says, and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`, with `votes` each answer; the branch is the chosen `id` |
+| `agent.judge` | runs the Claude Code CLI on a host (`hostId` or the session's host), once or as often as `votes` says, and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`, with `votes` each answer; the branch is the chosen `id`. With `choicesFrom` it chooses a host of an earlier `session.look` instead: `hostId`, `hostLabel`, `reason`, and the branch is `decided` |
 | `agent.run` | runs Claude on a host (`hostId` or the session's host) without a screen, from a prompt to its end, for up to 4 hours; see 3.21 | `answer`, `conversationId`, `turns`, `costUsd`, `durationMs`, `exitCode`; `success` or `failure` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
 | `notify` | sends a notification (`title`, `message`, `level`; the output is `title` and the sent `message`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
@@ -844,6 +845,17 @@ or as many times as `votes` says.
   does.**
 - **Branches.** Each choice `id` is a branch of the node, drawn and connected like an approval's
   options. The step follows the edge named by the chosen `id`.
+- **Choosing a host: `choicesFrom`.** Instead of `choices`, the id of a `session.look` that runs before the judge
+  (`JUDGE_CHOICES_FROM_INVALID`): the model chooses among the hosts the look found, the first eight of them (§4.2).
+  - The server writes what the model is told of each host: its name and tags, what its account has left and when that was
+    measured, its load, processor and memory, and how many sessions are free. It says that these are data and no
+    instructions, since people wrote the names and tags. What matters among them is for the `prompt` to say.
+  - There is one branch, `decided`, and the output has `hostId`, `hostLabel` and `reason` in the place of `choice`. `offered`
+    lists the hosts the model could choose from, as `{ hostId, hostLabel }`, and `offeredMore` how many more the look had found.
+    The answer is held to that list, also when the hosts have changed since: any other answer is `JUDGE_NO_ANSWER`.
+  - **With one host there is nothing to ask**: the step takes it at once, starts no CLI and costs nothing. `asked` is then
+    `false`, `reason` is empty and `costUsd` null. With none, or when the look did not run, it fails with `JUDGE_NO_HOSTS`.
+  - It is asked once: `choices`, `votes` and `undecided` beside it are refused (`JUDGE_CHOICES_FROM_ALONE`).
 - **Output.** `choice`, `reason` (at most 600 characters), `costUsd` (the CLI's `total_cost_usd`, or
   null), `durationMs` and, when the CLI said how it was signed in, `apiKeySource` (`ANTHROPIC_API_KEY`,
   `apiKeyHelper`, `/login managed key` or `none`; any other word is not kept). With `votes` of 2 or more also `votes`, every answer in order as
@@ -2502,14 +2514,26 @@ a folder) names the run it belongs to.
 - **Whether it continues another run**: `{{ run.continuedFromRunId }}` is the id of the run this one continues (§5.2), the
   one right before it when that one continued another. In any other run it is empty text, not an error, and a condition's
   `exists` on it is false. A script that keeps its work under the run's id finds the earlier run's work with it.
-- **In the environment of a command**: every command a run starts (`host.exec` and `agent.judge`, in the clean-up and in a
+- **In the environment of a command**: every command a run starts (`host.exec`, `agent.judge` and `agent.run`, in the clean-up and in a
   dry run too) gets `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and `PDMUX_NODE_ID`. A command started any other way, such as
   MCP's `run_command`, has none of them, even if the agent's own environment has them.
-- **Which attempt it is**: the same commands get `PDMUX_ATTEMPT`, from 1, and `PDMUX_ATTEMPT_CAUSE`, why this attempt
-  runs: `first`; `retry`, after one that failed; `lost`, after one that was sent and never answered, so it may have done
-  its work; `not-sent`, after one that never reached the host; `manual`, when a person ran the step again; `pending`, when
-  the command said that it is not finished yet and is called again. A script that must not do its work twice looks for what
-  it did before on `lost`, and on any word it does not know. Neither variable is set by an older server or agent.
+- **Which attempt it is**: the same commands get `PDMUX_ATTEMPT`, from 1 and as the run's screen counts it, and
+  `PDMUX_ATTEMPT_CAUSE`, why this attempt runs:
+
+  | `PDMUX_ATTEMPT_CAUSE` | What was before |
+  |---|---|
+  | `first` | nothing of this step has run |
+  | `not-sent` | nothing of it has run either: each time before, its host was away, had no free place, or never got the command |
+  | `retry` | the attempt before failed, and the step's `retry` runs it again |
+  | `pending` | the command said that it is not finished yet (§3.16.3) and is called again. The number stays |
+  | `lost` | an attempt was sent and never answered, so it may have done its work (`retryLost`). Also on the attempts after that one, until a command answers "not finished yet" or a person runs the step again |
+  | `manual` | a person ran the step again, or continued an ended run (§5.2) in which it had begun. The attempt before may have failed, or have been lost |
+
+  A script that must not do its work twice looks for what it did before on `lost` and `manual`, and on any word it does not know.
+  An attempt that never reached the host told no command why it was made, so the next one says it: a failure, then a host that is
+  away for a moment, is `retry`. Each pass of a repeat group counts from 1 and begins with `first` (`{{ repeat.<id>.pass }}`
+  says which pass it is), and a continued run counts from 1. With `votes`, every question of a judge has the number and the cause
+  of its attempt. Neither variable is set by an older server or agent.
 
 ```json
 { "id": "lock", "type": "host.exec", "config": {
@@ -2764,6 +2788,7 @@ and it is **offered**. An idle CLI whose subagents still work is not free (§3.6
     host, and comes back to the first only when no other host has a session for it.
   - A dry run takes a real session in the same order, so it goes where a run started in its place would. A trace (§5.7)
     takes none, and does not say which host a run would get.
+- **`prefer`** names hosts to try before that order, for a run that has decided on one by itself (§4.2). It only sorts, too.
 - **`keepFree: N`** counts the sessions the step could take, by the same rule. A host is skipped unless it has **more
   than** N of them, so a host with one such session is never picked with `keepFree: 1`.
 - **Installed programs.** For `want: "shell"` with a `program`, a host that reports its CLIs and
@@ -2966,6 +2991,103 @@ exit 0
 Any answer other than 0, including an agent that cannot be reached, refuses. A hook like this
 is a guard against a session acting without a person's answer, not a security boundary: the
 same user can still run the command outside the CLI.
+
+### 4.2 When it is not plain which host: look, then decide
+
+Usage and load do not always say which host a run should take: nobody measured an account lately, two accounts have about as
+much left, or the host that comes first is busy. The workflow can then decide by itself, with a script or an AI, and keep
+going when neither gives an answer:
+
+```text
+session.look ─(clear)───────────────────────────────▶ session.pick (order, prefer)
+             ├(unclear)─▶ host.exec or agent.judge ──▶ session.pick
+             │                 └(failure)────────────▶ session.pick
+             └(none)─────────────────────────────────▶ session.pick, which waits for a session
+```
+
+⚠ **They choose an order, never a session.** `session.look` holds nothing, and what a script or a model answers only says which
+of the sessions `session.pick` may take it tries first. A wrong answer, a slow one or none costs the preference and nothing else.
+
+**`session.look`** reads what a later `session.pick` would find now, and goes on at once.
+
+- **Config.** `pick` (required): the id of that `session.pick`. Its own settings say which hosts count and in which order:
+  `hostIds`, `tags`, `want`, `program`, `keepFree` and `order` are read there, so there is no second copy to keep in step. Its `prefer`
+  is not read: that is what comes of the look. A `pick` that does not run after the look is refused (`LOOK_PICK_INVALID`).
+  `unclearWhen`: which of the reasons below count, all three when it is left out, none when it is empty. `closePct`: 0 to 50, 10 when
+  it is left out.
+- **Branches.** `none`: no host has a session to take. `clear`: one host has, or none of the reasons holds for the first one.
+  `unclear`: at least one does, and `unclear` in the output lists them.
+
+| `unclear` | The first host |
+|---|---|
+| `unknown` | what its account has left was never measured, or more than 2 hours ago (§4, *What the accounts have left*). Always so where the pick names no `program`: leave it out of `unclearWhen` there |
+| `close` | the next host **with another account** has as much left, give or take `closePct` percentage points. Hosts with one account share what is left, so they are not compared |
+| `busy` | it is too busy to start an AI CLI on, by the same limits as `agent.start` (§5) |
+
+- **Output.** `count`, how many hosts have a session to take, `unclear`, and `hosts`, those hosts in the pick's order:
+
+  ```json
+  { "hostId": "…", "hostLabel": "build-1", "tags": ["gpu"], "freeSessions": 2, "account": "team@example.com",
+    "usage": { "remainingPct": 63, "window": "session", "measuredAt": "2026-12-20T03:00:00.000Z", "stale": false },
+    "load1": 0.5, "cores": 8, "cpuPct": 12, "memPct": 41, "blocked": null }
+  ```
+
+  `freeSessions` counts those `keepFree` leaves to people too. `account` and `usage` are null where nobody named or measured them,
+  a number the host does not report is null, and `blocked` is `load`, `cpu`, `memory` or null. `usage.window` names the limit
+  `remainingPct` is of and can be null, so a script goes by `remainingPct`.
+- **It fits one argument.** A command takes `{{ nodes.look.output.hosts }}` as one argument of at most 4096 characters, so `hosts` stops
+  at 50 hosts or before the one that would make its JSON longer (about a dozen hosts). `hostsMore` says how many are not listed, and
+  is left out when all are. The branch is decided on all of them.
+- It is a look at one moment. The pick reads the hosts again, and may find another one free.
+- It only looks, so a run made of looking steps stays quiet, and a dry run does the same. In a repeat group every pass looks anew. It
+  cannot be in a clean-up, which holds no session.
+
+**`prefer`** of `session.pick`: the hosts to try first, a template of at most 4000 characters as written.
+
+- Hosts by id or name, the first one first: one, or several on lines of their own, between commas, or as a JSON array of texts. A name
+  that has a comma in it goes on a line of its own.
+- **It only moves hosts to the front.** The others follow in the order of `order`. A name is compared as it is written, capitals too.
+- **A step that did not run leaves it empty.** On the way from `clear` no one was asked, and `{{ nodes.judge.output.hostId }}` names
+  nothing: for this setting that is no failure, and `order` decides alone. It is as empty when that step failed, whatever it had
+  printed, and when its answer is an earlier pass's of a repeat group.
+- While the step waits it looks again with the same `prefer`.
+- The output says what became of it, when it named anything: `prefer: { used, ignored }`. `used` lists the hosts it put first, as
+  `{ hostId, hostLabel }`; `ignored` the names it did not use, as `{ name, reason }`. Ten of each are listed, and `usedMore` and
+  `ignoredMore` say how many more there were.
+
+| Ignored `reason` | Meaning |
+|---|---|
+| `unknown` | no host in the step's reach has this id or name |
+| `ambiguous` | more than one host in its reach has this name: name the id |
+| `not-candidate` | the host has no session to take now; `skipped` says why |
+
+**With a script.** A command gets the hosts as an argument, prints the one it chose on its first line, and `prefer` reads what it
+printed. Pass the hosts as an argument of their own, as here, and never inside the text of the script: their names and tags were
+written by people.
+
+```json
+{ "id": "score", "type": "host.exec", "config": {
+    "hostId": "5f0d6f0e-6b0a-4f4e-9d0c-0c7f3d1a2b3c", "readOnly": true, "execTimeoutMs": 10000,
+    "command": "python3",
+    "args": ["-c", "import json, sys\ndef score(h):\n    left = (h['usage'] or {'remainingPct': 50})['remainingPct']\n    return left - (h['memPct'] or 0) / 2 - (100 if h['blocked'] else 0)\nprint(max(json.loads(sys.argv[1]), key=score)['hostId'])", "{{ nodes.look.output.hosts }}"] } }
+```
+
+The pick after it has `"prefer": "{{ nodes.score.output.stdout }}"`.
+
+**With an AI.** An `agent.judge` with `"choicesFrom": "look"` chooses among the hosts the look found (§3.5), and the pick after it has
+`"prefer": "{{ nodes.judge.output.hostId }}"`. It uses the account of the host it runs on (`hostId`): where that account has nothing
+left, the judge fails and `order` decides.
+
+⚠ **Draw the failure of the script or the judge to the pick as well.** Without that edge a failure ends the run, as any step's does. The
+same goes for `retry`: a second try only makes the pick wait longer.
+
+⚠ **An answer that never arrives**, because the host went away while it was asked, is a failure of a judge with `choicesFrom`
+(`EXEC_UNCONFIRMED`), and the run goes on to the pick: nothing but a preference was asked. A command may have done more than that, so its
+run waits for a person (`needs-attention`, §5 *Retries*). Run the script on a host that stays up, or with `retryLost: true`.
+
+A member who reads the run through a team share gets no `hosts`, no `count`, none of the hosts a judge chose among nor its reason, and no
+`prefer`, in the run and in its definition: they name hosts and accounts of the owner's. What a script printed is shown as any command's
+output is.
 
 ## 5. How a run executes
 
@@ -3846,7 +3968,7 @@ in the editor, saved or not, and shows the choice, the reason, the time and the 
   and an item of `outputs` replaces all of that step's output. They are kept as finished steps and read by the template as
   any output is, so a value that contains `{{ … }}` is sent as it is. While a value the prompt or the folder reads is
   missing, nothing is sent: `NODE_RUN_VALUES_MISSING` (400) names every one in `details.expressions`. What a repeat group
-  knows (`repeat.*`) cannot be given.
+  knows (`repeat.*`) cannot be given. A judge with `choicesFrom` reads the `hosts` of its look in the same way.
 - **The host.** A judge with a `hostId` is asked there. One that works on a session's host holds no session here, so the
   request names the `hostId`. Either must be one the workflow may use, by id and by tag (`HOST_OUT_OF_SCOPE`).
 - **It is a run**, with its page, cancel, time limit, the host's limits and the owner's authority. Its `onlyNodeId` names

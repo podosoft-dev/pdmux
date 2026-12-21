@@ -193,6 +193,7 @@ import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } fro
 import { sentBody } from "./notify-body";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
+import { attemptContext, RETRYABLE, type EarlierRuns } from "./attempt-cause";
 import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts";
 import { conversationTotal, execReportOutput, withGrowth, withJobGrowth, type ExecReport } from "./exec-report";
 import { countingTotal, sweepCostMarks } from "./cost-marks";
@@ -341,7 +342,6 @@ const HTTP_TEXT_KEPT = 16 * 1024;
 /** Response headers a step keeps; the rest (cookies included) are dropped. */
 const HTTP_HEADERS_KEPT = ["content-type", "content-length", "location", "etag", "last-modified", "retry-after", "x-request-id"] as const;
 
-/** Nothing happened on the host, and trying later may work. Only these back off on their own. */
 /**
  * `PATTERN_BUSY` says nothing was checked, so the step is tried again by the engine's own back-off;
  * `PATTERN_TIMEOUT` is a verdict about the pattern and this text, and trying it again takes the
@@ -350,8 +350,6 @@ const HTTP_HEADERS_KEPT = ["content-type", "content-length", "location", "etag",
 function patternRetry(code: string): Retry {
   return code === "PATTERN_BUSY" ? "auto" : "never";
 }
-
-const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "JOB_LIMIT", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
 
 const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waiting"];
 /** The `wakeKind` of a failed step nobody took (`failuresDropped`): until it is told, and from then on, so that it is told once (`tellDropped`). */
@@ -1208,12 +1206,14 @@ export class WorkflowEngine {
   private dryFilesAfter = NO_RUN;
   private readonly savedLook: SavedFilesLook;
   private readonly hostTurns: HostTurns;
+  private readonly earlierRuns: EarlierRuns;
   private readonly now: () => number;
 
   constructor(private readonly deps: EngineDependencies) {
     this.now = deps.now ?? Date.now;
     this.savedLook = new SavedFilesLook(deps.repos.runs, deps.repos.steps);
     this.hostTurns = new HostTurns(deps.repos.steps, this.now);
+    this.earlierRuns = { steps: deps.repos.steps, runOf: (runId) => deps.repos.runs.findOne({ where: { id: runId } }) };
     this.agentRuns = new AgentRunJobs({
       steps: deps.repos.steps,
       slots: deps.slots,
@@ -4489,6 +4489,8 @@ export class WorkflowEngine {
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const commandId = randomUUID();
+    // ⚠ NOT OF A JUDGE THAT ANSWERS A CLI'S QUESTIONS (`read`): the attempt is the task's, which asks as often as it has to in each.
+    const attempt = extra.read ? {} : await attemptContext({ run, step }, this.earlierRuns);
     const slot = await this.deps.slots.claimOne(
       placesOf(family),
       { id: commandId, organizationId: run.organizationId, hostId, kind: "flow", holderId: step.id, expiresAt: this.date(timeoutMs + EXEC_GRACE_MS) },
@@ -4505,7 +4507,7 @@ export class WorkflowEngine {
     }
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
     // ⚠ THE STEP'S ID FOR THE COMMAND GOES TO THE AGENT: after a restart its answer is matched to the step by it (`takeExecResult`).
-    void this.deps.exec.run(run.organizationId, hostId, { commandId, command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId }, ...(extra.live ? { liveFor: step.id } : {}) })
+    void this.deps.exec.run(run.organizationId, hostId, { commandId, command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId, ...attempt }, ...(extra.live ? { liveFor: step.id } : {}) })
       .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";

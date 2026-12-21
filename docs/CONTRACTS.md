@@ -489,10 +489,15 @@ first three. `jobStart` carries the same `context`.
 |---|---|
 | `first` | nothing ran for this step before |
 | `retry` | the attempt before failed, and the step is set to try again |
-| `lost` | the command was sent and no answer came, so it may have run, in part or whole |
-| `not-sent` | the attempt before never reached the host |
-| `manual` | a person ran the step again |
-| `pending` | the command said that it is not finished yet, and is called again to look |
+| `lost` | a command was sent and no answer came, so it may have run, in part or whole. Said of every attempt after it until one answers that it is not finished yet, or a person runs the step again |
+| `not-sent` | no attempt before has run: its host was away or had no place for it, or never had the job it was sent |
+| `manual` | a person ran the step again, or continued an ended run in which it had begun. How it ended before is not said: it may have been lost |
+| `pending` | the command said that it is not finished yet, and is called again to look; `attempt` stays |
+
+An attempt that never reached its host told no command its cause, so the next one carries it: after a failure, an attempt that could not
+be sent is followed by `retry` and not by `not-sent`. The server tells the cause from the step as it is stored, so a restart of it changes
+nothing, and says `lost` where the step does not show how the attempt before ended. A judge that answers a CLI's questions gets neither
+field: the attempt would be that of the step whose questions they are.
 
 ⚠ **`cause` is a word, not an enum** (`[a-z][a-z0-9-]*`, at most 32 characters; the words above are
 `EXEC_CAUSES`). An agent drops a frame it cannot validate and the server gets no answer, so a closed

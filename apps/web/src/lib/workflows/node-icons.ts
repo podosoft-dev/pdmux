@@ -38,6 +38,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "trigger.schedule": ClockIcon,
   "trigger.webhook": WebhookIcon,
   "trigger.event": ZapIcon,
+  "session.look": ScanSearchIcon,
   "session.pick": SquareTerminalIcon,
   "agent.start": BotIcon,
   "agent.prompt": MessageSquareIcon,

@@ -35,6 +35,8 @@ export interface TemplateContext {
 	 * a step reads what the pass before left (`nodes.<id>.output` is the latest pass's).
 	 */
 	loose?: { includes(nodeId: string): boolean };
+	/** Steps whose output is no answer: they did not succeed, or have not yet in their group's last pass. `answersOnly` leaves them out. */
+	unanswered?: { includes(nodeId: string): boolean };
 	/**
 	 * For a trace only: whether the value at `path` is one the trace was NOT GIVEN (a real run may have it) as against one it
 	 * knows is absent. A missing path read as empty (`exists`, a claim's settings) is empty only where it is known absent; a
@@ -58,6 +60,12 @@ export interface RunValues {
 	dryRun: boolean;
 	/** The run this one continues, the one right before it; null in any other run, which reads as empty (`exists` is false). */
 	continuedFromRunId: string | null;
+}
+
+/** `context` without the steps that gave no answer, for a setting that goes by one (`readsAnswersOnly`). */
+export function answersOnly(context: TemplateContext): TemplateContext {
+	const { unanswered } = context;
+	return unanswered ? { ...context, nodes: Object.fromEntries(Object.entries(context.nodes).filter(([nodeId]) => !unanswered.includes(nodeId))) } : context;
 }
 
 export const RUN_KEYS = ['id', 'workflowId', 'dryRun', 'continuedFromRunId'] as const satisfies ReadonlyArray<keyof RunValues>;

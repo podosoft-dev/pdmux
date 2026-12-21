@@ -29,7 +29,7 @@ function drawn(type: string, config: Record<string, unknown>): string {
 describe("[TC-PDAUTO-504] the editor offers the orders of hosts", () => {
   it("[TC-PDAUTO-504] as one choice, beside the hosts it orders", () => {
     const names = nodeFields("session.pick").map((spec) => spec.name);
-    expect(names.slice(names.indexOf("hostIds"), names.indexOf("keepFree"))).toEqual(["hostIds", "tags", "order"]);
+    expect(names.slice(names.indexOf("hostIds"), names.indexOf("keepFree"))).toEqual(["hostIds", "tags", "order", "prefer"]);
     expect([orderOf("session.pick").widget, orderOf("session.pick").field.values]).toEqual(["select", ["listed", "leastRecent", "mostRemaining"]]);
     for (const catalog of [english, korean]) {
       const label = fieldLabel("session.pick", "order", catalog.workflows as never);

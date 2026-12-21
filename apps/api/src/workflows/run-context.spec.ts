@@ -60,7 +60,7 @@ describe("a command knows its run by its environment", () => {
   it("[TC-PDFLOW-992] the host is told the run, the workflow and the step, whatever the arguments say", async () => {
     const { runId, workflowId } = await h.start(engineFlow([{ id: "lock", type: "host.exec", config: COMMAND }], [["start", "lock"]]));
     expect(h.execs).toHaveLength(1);
-    expect(h.execs[0]?.context).toEqual({ runId, workflowId, nodeId: "lock" });
+    expect(h.execs[0]?.context).toEqual({ runId, workflowId, nodeId: "lock", attempt: 1, cause: "first" });
   });
 
   it("[TC-PDFLOW-993] and so is the CLI of an agent.judge", async () => {
@@ -69,11 +69,11 @@ describe("a command knows its run by its environment", () => {
       [["start", "judge"]],
     ));
     expect(h.execs).toHaveLength(1);
-    expect(h.execs[0]?.context).toEqual({ runId, workflowId, nodeId: "judge" });
+    expect(h.execs[0]?.context).toEqual({ runId, workflowId, nodeId: "judge", attempt: 1, cause: "first" });
   });
 
   it("[TC-PDFLOW-994] and so is a command of a dry run, which runs it like any other", async () => {
     const { runId, workflowId } = await h.start(engineFlow([{ id: "lock", type: "host.exec", config: COMMAND }], [["start", "lock"]]), { dryRun: true });
-    expect(h.execs[0]?.context).toEqual({ runId, workflowId, nodeId: "lock" });
+    expect(h.execs[0]?.context).toEqual({ runId, workflowId, nodeId: "lock", attempt: 1, cause: "first" });
   });
 });

@@ -21,13 +21,14 @@ export function nodeRunProblem(node: Pick<WorkflowNode, 'type' | 'config'>): 'ty
 	return node.config.command === undefined ? null : 'command';
 }
 
-/** Each path the node's texts read (its prompt, then its folder), once, in the order they come. */
+/** Each path the node reads (in its prompt, then its folder, then the hosts it chooses among), once, in the order they come. */
 export function nodeRunReads(node: Pick<WorkflowNode, 'config'>): string[][] {
 	const reads = new Map<string, string[]>();
 	for (const text of [node.config.prompt, node.config.cwd]) {
 		const parsed = typeof text === 'string' ? templatePaths(text) : null;
 		if (parsed?.ok) for (const path of parsed.paths) reads.set(path.join('.'), path);
 	}
+	if (typeof node.config.choicesFrom === 'string') reads.set(`nodes.${node.config.choicesFrom}.output.hosts`, ['nodes', node.config.choicesFrom, 'output', 'hosts']);
 	return [...reads.values()];
 }
 

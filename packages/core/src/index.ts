@@ -44,6 +44,7 @@ export * from './fs-columns.js';
 export * from './terminal-preferences.js';
 export * from './workflow-template.js';
 export * from './workflow-empty-inputs.js';
+export * from './workflow-host-choice.js';
 export * from './workflow-person-text.js';
 export * from './workflow-step-output.js';
 export * from './judge-votes.js';

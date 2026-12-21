@@ -16,7 +16,7 @@ describe('[TC-PDFLOW-751] every setting that holds a template says what an empty
 		// A claim's other settings are left out when they come to nothing, as they are for an input that has no value.
 		'claim.check.paths', 'claim.set.branch', 'claim.set.issue', 'claim.set.paths',
 		'condition.left', 'condition.right', 'handoff.localized', 'handoff.message',
-		'http.request.body', 'issue.update.comment', 'notify.key', 'notify.message', 'notify.title', 'session.tag.tags',
+		'http.request.body', 'issue.update.comment', 'notify.key', 'notify.message', 'notify.title', 'session.pick.prefer', 'session.tag.tags',
 	];
 	const HOLDS = new Set(['template', 'templates', 'json', 'localized', 'save', 'execOutcomes', 'questions', 'facts']);
 

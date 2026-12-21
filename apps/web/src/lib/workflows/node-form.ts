@@ -115,6 +115,7 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
     case "template":
       return (field.maxLength ?? 0) > PARAGRAPH ? "textarea" : "text";
     case "string":
+    case "nodeRef":
       return "text";
     case "json":
       return "json";
@@ -796,7 +797,7 @@ export function paletteGroup(type: string): "triggers" | "session" | "agent" | "
   if (type.startsWith("issue.")) return "issues";
   if (type.startsWith("claim.")) return "claims";
   if (type.startsWith("agent.")) return "agent";
-  if (type === "session.pick" || type === "session.screen" || type === "session.check" || type === "session.tag" || type === "lease.release") return "session";
+  if (type === "session.look" || type === "session.pick" || type === "session.screen" || type === "session.check" || type === "session.tag" || type === "lease.release") return "session";
   if (type === "host.exec") return "host";
   return "flow";
 }

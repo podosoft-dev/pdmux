@@ -424,6 +424,7 @@
     "workflows.nodeTypes.notify.description": "choice",
     "workflows.nodeTypes.repeat.description": "choice",
     "workflows.nodeTypes.session.check.description": "choice",
+    "workflows.nodeTypes.session.look.description": "choice",
     "workflows.nodeTypes.session.pick.description": "choice",
     "workflows.nodeTypes.session.screen.description": "choice",
     "workflows.nodeTypes.session.tag.description": "choice",

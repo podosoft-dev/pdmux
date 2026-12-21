@@ -10,6 +10,7 @@ import type { AgentJobsService } from "../agents/agent-jobs.service";
 import type { LiveOutputs } from "../agents/live-output";
 import { ProductLogger } from "../logging/product-logger";
 import { AGENT_RUN_GRACE_MS, AGENT_RUN_REMEMBERED_MS, AGENT_RUN_STOP_WAIT_MS, HOST_JOB_CAPACITY, HOST_SAID, jobTimeLeft, readAgentRunEnd, waitStands, type AgentRunEnd } from "./agent-run";
+import { attemptContext, NEVER_HAD } from "./attempt-cause";
 import { launchedOutput } from "./exec-attempts";
 import { keptPending } from "./exec-pending";
 import { keptAttempts } from "./judge-attempts";
@@ -165,6 +166,7 @@ export class AgentRunJobs {
     const before = heldJob(step);
     const jobId = before?.id ?? randomUUID();
     const deadlineAt = before ? new Date(before.deadlineAt) : this.date(limitMs + AGENT_RUN_GRACE_MS);
+    const attempt = await attemptContext({ run, step }, this.deps);
     if (!before) {
       const family = jobFamily(hostId);
       const place = await this.deps.slots.claimOne(
@@ -195,7 +197,7 @@ export class AgentRunJobs {
       if (!before) this.deps.live?.begin(jobId, hostId, step.id, stream);
       const job: AgentJobStart = {
         jobId, command, args, cwd: cwd ?? null, timeoutMs, ...(stdin !== undefined ? { stdin } : {}),
-        context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId },
+        context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId, ...attempt },
         ...(stream ? { stream } : {}),
       };
       // ⚠ NOT SENT IS NOT A FAILURE: the host went away a moment ago, and is asked when it comes back (`ready`).
@@ -258,7 +260,7 @@ export class AgentRunJobs {
     }
     // A command waits for no host: it goes back in line, as one that was not sent yet.
     const then: Partial<WorkflowStep> = isCommand(step) ? { status: "queued", wakeKind: null, wakeKey: null } : { wakeKind: "job", wakeKey: step.hostId ? jobHostKey(step.hostId) : null };
-    const given = await this.deps.steps.update(here, stepPatch({ ...then, dispatchId: null, deadlineAt: null, wakeAt: null, output: besideJob(step), updatedAt: this.date() }));
+    const given = await this.deps.steps.update(here, stepPatch({ ...then, dispatchId: null, deadlineAt: null, wakeAt: null, output: { ...besideJob(step), ...(isCommand(step) ? {} : NEVER_HAD) }, updatedAt: this.date() }));
     if (!given.affected) return;
     if (step.hostId) this.deps.live?.forget(step.hostId, job.id);
     await this.release(job.id);

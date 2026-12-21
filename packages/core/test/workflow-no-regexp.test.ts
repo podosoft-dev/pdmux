@@ -48,6 +48,7 @@ describe('core builds no regular expression from a pattern it was given', () => 
 			'workflow-trace.ts:outcome.when.match': 'reads the outcome field named match, to see whether one is given',
 			// Built from constants, not from an author.
 			'workflow-definition.ts:new RegExp(`^(?:${WORKFLOW_ANSWER_KEYS.join(\'|\')})$`)': 'alternation of fixed key names',
+			'workflow-definition.ts:new RegExp(`^(?:${LOOK_UNCLEAR.join(\'|\')})$`)': 'alternation of fixed reasons',
 		};
 		const sites = dynamicSites();
 		const unreviewed = sites.filter((site) => !(site in reviewed));

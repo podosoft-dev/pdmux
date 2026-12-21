@@ -346,7 +346,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	// The steps visited in the pass being walked (a repeat's passes each start empty).
 	const visitedThisPass = new Set<string>();
 	const passed = stepsPassed(definition);
-	const base: TemplateContext = { inputs, trigger: request.trigger ?? {}, nodes: {}, ...(request.subject?.key ? { subject: { key: request.subject.key, url: request.subject.url ?? null } } : {}) };
+	const unanswered = new Set<string>();
+	const base: TemplateContext = { inputs, trigger: request.trigger ?? {}, nodes: {}, unanswered: { includes: (id) => unanswered.has(id) }, ...(request.subject?.key ? { subject: { key: request.subject.key, url: request.subject.url ?? null } } : {}) };
 	base.notGiven = (path) => {
 		switch (path[0]) {
 			// The trigger the caller gave is the whole of it: a key it lacks is absent, as in a run with that trigger.
@@ -634,7 +635,9 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		if (node.type === 'agent.judge' && problems.length === 0) {
 			// What the CLI would be asked is on its standard input; the prompt is the rendered one.
 			const prompt = fieldOf(rendered, 'prompt');
-			if (prompt !== undefined) visit.inputs.push({ field: 'choices', value: (Array.isArray(node.config.choices) ? node.config.choices : []).map((choice) => (isRecord(choice) ? String(choice.id) : '')).join(', '), kind: 'fixed' });
+			const from = node.config.choicesFrom;
+			// A trace looks at no host, so it only says where a run would take its choices from.
+			if (prompt !== undefined) visit.inputs.push({ field: 'choices', value: typeof from === 'string' ? `the hosts ${from} finds` : (Array.isArray(node.config.choices) ? node.config.choices : []).map((choice) => (isRecord(choice) ? String(choice.id) : '')).join(', '), kind: 'fixed' });
 		}
 		if (node.type === HANDOFF_TYPE && status === 'succeeded') {
 			const localized = localizedOf(rendered);
@@ -658,6 +661,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		}
 		const state: StepState = { phase: status, branch };
 		if (status === 'succeeded' || status === 'failed' || status === 'skipped') context.nodes[node.id] = { output: readableOutput(node.type, visit.output) };
+		if (status === 'succeeded') unanswered.delete(node.id);
+		else unanswered.add(node.id);
 		const failedHere = sendsNothing || (status === 'failed' && source === 'computed');
 		if (failedHere) without.add(node.id);
 		else without.delete(node.id);
@@ -713,6 +718,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		for (let pass = 1; pass <= max && !stop && undecided.length === waitingBefore; pass++) {
 			lastPass = pass;
 			visitedThisPass.clear();
+			for (const id of inside) unanswered.add(id);
 			repeat[frame.id] = { pass, max };
 			const states = new Map<string, StepState>();
 			let ended = false;

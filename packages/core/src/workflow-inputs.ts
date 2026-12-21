@@ -12,9 +12,10 @@ import { compareCondition } from './workflow-runtime.js';
 import type { PatternAsk } from './workflow-match.js';
 import { execOutcomeBranches } from './workflow-exec.js';
 import { emptyInputMessage, emptySetting } from './workflow-empty-inputs.js';
-import { missingRule } from './workflow-person-text.js';
+import { JUDGE_HOST_BRANCH, lookBranch } from './workflow-host-choice.js';
+import { missingRule, readsAnswersOnly } from './workflow-person-text.js';
 import { textLength } from './workflow-task.js';
-import { nothingAt, PARTIAL_MISSING_MAX, renderJsonTemplate, renderTemplate, renderTemplatePartial, utf8Bytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
+import { answersOnly, nothingAt, PARTIAL_MISSING_MAX, renderJsonTemplate, renderTemplate, renderTemplatePartial, utf8Bytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 import { edgeConditions, HANDOFF_TYPE, HOST_TARGET_TYPES, httpMethodHasBody, type ConditionOperator, WORKFLOW_NODE_TYPES, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 /** The most bytes of text one prompt, one answer or one reminder may carry once its templates are filled in. */
@@ -170,13 +171,14 @@ export function renderNodeFields(node: Pick<WorkflowNode, 'type' | 'config'> & {
 	const text = (field: string, name: string, template: string, encode?: (value: string) => string): void => {
 		const missing = missingRule(node, name);
 		const empty = emptySetting(node, name, template, field);
+		const given = readsAnswersOnly(node.type, name) ? answersOnly(ctx) : ctx;
 		if (options.first) {
-			const rendered = renderTemplate(template, ctx, { missing, empty, ...(encode ? { encode } : {}) });
+			const rendered = renderTemplate(template, given, { missing, empty, ...(encode ? { encode } : {}) });
 			if (rendered.ok) fields.push({ field, value: rendered.value, emptyParts: rendered.emptyParts });
 			else problems.push({ field, expression: `{{ ${rendered.path} }}`, code: rendered.code, message: rendered.message });
 			return;
 		}
-		const rendered = renderTemplatePartial(template, ctx, { ...(encode ? { encode } : {}), ...(options.budget ? { budget: options.budget } : {}), missing, empty });
+		const rendered = renderTemplatePartial(template, given, { ...(encode ? { encode } : {}), ...(options.budget ? { budget: options.budget } : {}), missing, empty });
 		fields.push({ field, value: rendered.value });
 		if (rendered.syntax) problems.push({ field, expression: rendered.syntax.path === '' ? template.slice(0, 80) : `{{ ${rendered.syntax.path} }}`, code: 'TEMPLATE_SYNTAX', message: rendered.syntax.message });
 		for (const [index, path] of rendered.missing.entries()) problems.push({ field, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: rendered.why[index] ?? '', ...(rendered.marked.includes(path) ? { marked: true as const } : {}) });
@@ -310,7 +312,10 @@ export function outcomeOfOutput(node: Pick<WorkflowNode, 'type' | 'config'>, out
 			return typeof output.state === 'string' ? { phase: 'succeeded', branch: output.state === 'idle' ? 'idle' : 'waiting' } : null;
 		case 'issue.find':
 			return output.found === undefined ? null : { phase: 'succeeded', branch: findBranch(output.found) };
+		case 'session.look':
+			return typeof output.count === 'number' && Array.isArray(output.unclear) ? { phase: 'succeeded', branch: lookBranch(output.count, output.unclear) } : null;
 		case 'agent.judge':
+			if (node.config.choicesFrom !== undefined) return typeof output.hostId === 'string' ? { phase: 'succeeded', branch: JUDGE_HOST_BRANCH } : null;
 			return typeof output.choice === 'string' ? { phase: 'succeeded', branch: output.choice } : null;
 		case 'agent.task':
 			return typeof output.outcome === 'string' ? { phase: 'succeeded', branch: output.outcome } : null;
@@ -329,6 +334,7 @@ export function outcomeOfOutput(node: Pick<WorkflowNode, 'type' | 'config'>, out
 const ORDINARY: Readonly<Record<string, string>> = {
 	'agent.wait': 'idle',
 	'issue.find': 'found',
+	'session.look': 'clear',
 	'session.check': 'pass',
 	'claim.set': 'clear',
 	'claim.check': 'clear',
@@ -339,7 +345,7 @@ const NOT_ORDINARY = new Set(['success', 'failure', 'timeout', 'no-result', 'int
 
 /**
  * The branch a node takes on its ordinary success: `null` for a node with only `success`, the
- * kind's usual one (a wait that ends idle, an issue found, a check passed, a claim clear) or, for a
+ * kind's usual one (a wait that ends idle, an issue found, a check passed, a claim or a look clear) or, for a
  * node that must choose (an approval, a judge, a task), its first answer.
  */
 export function ordinaryBranch(node: Pick<WorkflowNode, 'id' | 'type' | 'config'>, graph: Pick<WorkflowGraph, 'nodes'>): string | null {

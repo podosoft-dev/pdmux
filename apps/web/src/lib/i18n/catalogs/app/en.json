@@ -2408,6 +2408,11 @@
       "hostIds": "Hosts",
       "tags": "Tags",
       "keepFree": "Keep free per host",
+      "prefer": "Hosts to try first",
+      "pick": "Session pick to look for",
+      "closePct": "Close when within (percentage points)",
+      "unclearWhen": "Not plain when",
+      "choicesFrom": "Choose among the hosts of",
       "leaseTtlSec": "Hold for (seconds)",
       "session": "Works on",
       "model": "Model",
@@ -2630,6 +2635,8 @@
       "false": "If false",
       "found": "When found",
       "none": "When there is none",
+      "unclear": "When it is not plain",
+      "decided": "When it has chosen",
       "timeout": "When time runs out",
       "clear": "When nothing overlaps",
       "overlap": "When it overlaps",
@@ -2666,6 +2673,10 @@
       "session.pick": {
         "label": "Pick a session",
         "description": "Takes a free session and holds it."
+      },
+      "session.look": {
+        "label": "Look at the hosts",
+        "description": "Looks at the hosts a later session pick may use and says whether the first one is plain. It holds nothing."
       },
       "agent.start": {
         "label": "Start a coding CLI",
@@ -2827,6 +2838,9 @@
       "REMIND_INCOMPLETE": "Say when the first reminder goes out, and how many minutes apart they are when there is more than one.",
       "REMIND_AFTER_LIMIT": "The first reminder would go out after the approval stops waiting.",
       "PICK_PROGRAM_REQUIRED": "Choose the AI CLI whose account is compared.",
+      "LOOK_PICK_INVALID": "Must name a session pick that runs after this node.",
+      "JUDGE_CHOICES_FROM_INVALID": "Must name a look at the hosts that runs before this node.",
+      "JUDGE_CHOICES_FROM_ALONE": "A judge that chooses among hosts is asked once and has no answers of its own: leave this out.",
       "JUDGE_UNDECIDED_REQUIRED": "Choose the answer to take when the answers decide nothing.",
       "JUDGE_UNDECIDED_INVALID": "Choose an answer that is in the list and does not need every answer.",
       "TIMEOUT_OPTION_ID": "With a time limit, “timeout” is the branch the approval takes when time runs out. Give this answer another ID.",

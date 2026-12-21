@@ -64,7 +64,7 @@ export interface WaitHarness {
   /** What went into the session besides text, in order: the answer a step pressed. */
   pressed: Json[];
   /** How often a judge was started on the host (`judge`), and what the last one answers. */
-  judges: { started: number };
+  judges: { started: number; contexts: unknown[] };
   judged(answer: Json): Promise<void>;
   /** The agent takes the answer it was sent and will not press it. */
   refuse(code: string, message: string): Promise<void>;
@@ -196,9 +196,10 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
       heartbeatReceivedAt: () => heard.at,
     },
     exec: {
-      run: () => {
+      run: (_organizationId, _hostId, input) => {
         if (!options.judge) return Promise.reject(new Error("no command is run here"));
         made.judges.started += 1;
+        made.judges.contexts.push(input.context);
         return new Promise<ExecResult>((resolve) => { answerJudge = resolve; });
       },
     },
@@ -269,7 +270,7 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
       await drain();
     },
     pressed: [],
-    judges: { started: 0 },
+    judges: { started: 0, contexts: [] },
     async judged(answer) {
       if (!answerJudge) throw new Error("No judge was started");
       const before = jobs.length;

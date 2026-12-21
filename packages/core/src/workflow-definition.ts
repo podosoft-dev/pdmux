@@ -12,6 +12,7 @@
  */
 import { WAIT_BACKGROUND } from './background-work.js';
 import { JUDGE_VOTES_MAX } from './judge-votes.js';
+import { JUDGE_HOST_BRANCH, LOOK_BRANCHES, LOOK_CLOSE_PCT, LOOK_UNCLEAR, PICK_PREFER_MAX } from './workflow-host-choice.js';
 import { QUESTIONS_RULES_MAX, questionsProblems } from './workflow-questions.js';
 import {
 	ISSUE_ASSIGNEE_PATTERN,
@@ -193,6 +194,8 @@ export type WorkflowFieldKind =
 	/** `agent.judge`: 2 to `maxLength` answers `{ id, description, label?, labels?, unanimous? }`; each id is a branch of the node. */
 	| 'judgeChoices'
 	| 'sessionRef'
+	/** Another step by its id, of a type in `values`; where it has to stand is the node's own rule (`checkReferences`). */
+	| 'nodeRef'
 	/** Any JSON value whose strings are templates; `maxLength` bounds its serialized size. */
 	| 'json'
 	/**
@@ -222,6 +225,8 @@ export type WorkflowFieldKind =
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
 	required?: boolean;
+	/** The setting that takes this one's place: with it, this one is not asked for. */
+	unless?: string;
 	min?: number;
 	max?: number;
 	/** Longest string, or most items. */
@@ -282,6 +287,7 @@ export const WORKFLOW_ANSWER_KEY_LIMIT = 32;
 export const WORKFLOW_ANSWER_CHOICES = 8;
 /** Most questions one ask carries, as the protocol bounds them: a `choice` list is at most this long. */
 export const WORKFLOW_ANSWER_QUESTIONS = 4;
+const LOOK_UNCLEAR_PATTERN = new RegExp(`^(?:${LOOK_UNCLEAR.join('|')})$`);
 const ANSWER_KEY_PATTERN = new RegExp(`^(?:${WORKFLOW_ANSWER_KEYS.join('|')})$`);
 
 /** An AI CLI's name, as the agent's profiles know it. Mirrors the dispatch DTO. */
@@ -477,9 +483,23 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			tags: { kind: 'strings', maxLength: 32, pattern: TAG_PATTERN },
 			/** Which of those hosts comes first; `listed` when left out. It never adds a host or a session to what may be picked. */
 			order: { kind: 'enum', values: ['listed', 'leastRecent', 'mostRemaining'] },
+			/** The hosts to try before that order, by id or name. A template of a step that did not run reads as empty (`missingRule`). */
+			prefer: { kind: 'template', maxLength: PICK_PREFER_MAX },
 			keepFree: { kind: 'number', min: 0, max: 16 },
 			leaseTtlSec: { kind: 'number', min: 60, max: 14_400 },
 		},
+	},
+	// What a later session.pick would find, without taking it (`workflow-host-choice.ts`). The pick's own settings say which hosts and
+	// in which order: written a second time here, the two would soon differ.
+	'session.look': {
+		trigger: false,
+		session: false,
+		fields: {
+			pick: { kind: 'nodeRef', required: true, maxLength: 64, values: ['session.pick'] },
+			closePct: { kind: 'number', min: LOOK_CLOSE_PCT.min, max: LOOK_CLOSE_PCT.max },
+			unclearWhen: { kind: 'strings', maxLength: LOOK_UNCLEAR.length, values: LOOK_UNCLEAR, pattern: LOOK_UNCLEAR_PATTERN },
+		},
+		branches: () => [...LOOK_BRANCHES],
 	},
 	'agent.start': {
 		trigger: false,
@@ -609,7 +629,9 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			session: { kind: 'sessionRef' },
 			hostId: { kind: 'string', pattern: UUID_PATTERN },
 			prompt: { kind: 'template', required: true, maxLength: JUDGE_PROMPT_MAX },
-			choices: { kind: 'judgeChoices', required: true, maxLength: JUDGE_CHOICES_MAX },
+			choices: { kind: 'judgeChoices', required: true, unless: 'choicesFrom', maxLength: JUDGE_CHOICES_MAX },
+			// Instead of `choices`: the hosts an earlier session.look found, the first `JUDGE_CHOICES_MAX` of them.
+			choicesFrom: { kind: 'nodeRef', maxLength: 64, values: ['session.look'] },
 			// How many times it asks, and the choice taken when the answers decide nothing (`judge-votes.ts`).
 			votes: { kind: 'number', min: 1, max: JUDGE_VOTES_MAX },
 			undecided: { kind: 'string', maxLength: 32 },
@@ -620,7 +642,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			// With a `command`: says it only checks, as a command node may (run-acts.ts).
 			readOnly: { kind: 'boolean' },
 		},
-		branches: (config) => judgeChoiceIds(config.choices),
+		branches: (config) => (config.choicesFrom === undefined ? judgeChoiceIds(config.choices) : [JUDGE_HOST_BRANCH]),
 	},
 	// ⚠ RUNS CLAUDE WITHOUT A SCREEN, TO ITS END, as a job that outlives the connection, the agent and this server.
 	// Targets a host or a session's host as `host.exec` does; the command is no template for the same reason as there.
@@ -1271,6 +1293,7 @@ function parseField(
 		case 'string':
 		case 'template':
 		case 'sessionRef':
+		case 'nodeRef':
 			if (typeof value !== 'string' || value.length === 0 || value.length > max) {
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be text of 1 to ${max} characters`, at);
 				return;
@@ -1894,7 +1917,10 @@ function parseNode(value: unknown, index: number, issues: Issues, unplaced: Set<
 		return null;
 	}
 	unknownKeys(config, Object.keys(spec.fields), `${path}.config`, issues, at);
-	for (const [name, field] of Object.entries(spec.fields)) parseField(name, field, config[name], `${path}.config`, issues, at, spec.fields);
+	for (const [name, field] of Object.entries(spec.fields)) {
+		if (config[name] === undefined && field.unless !== undefined && config[field.unless] !== undefined) continue;
+		parseField(name, field, config[name], `${path}.config`, issues, at, spec.fields);
+	}
 	const position = value.position;
 	if (position === undefined) {
 		// Checked as a whole in `parseWorkflow`: none, all, or `layout: 'auto'`.
@@ -2245,7 +2271,22 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'agent.run' && node.config.resume !== undefined) resumeIssues(node, byId, ancestors, path, at, issues);
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
-		if (node.type === 'agent.judge') judgeVoteIssues(node.config, path, at, issues);
+		if (node.type === 'agent.judge' && node.config.choicesFrom === undefined) judgeVoteIssues(node.config, path, at, issues);
+		if (node.type === 'agent.judge' && node.config.choicesFrom !== undefined) {
+			const from = node.config.choicesFrom;
+			if (typeof from === 'string' && (byId.get(from)?.type !== 'session.look' || !ancestors.has(from))) {
+				issues.add(`${path}.choicesFrom`, 'JUDGE_CHOICES_FROM_INVALID', `${from} is not a session.look that runs before this node`, at);
+			}
+			for (const name of ['choices', 'votes', 'undecided']) {
+				if (node.config[name] !== undefined) issues.add(`${path}.${name}`, 'JUDGE_CHOICES_FROM_ALONE', `A judge with choicesFrom is asked once, about the hosts the look found: leave ${name} out`, at);
+			}
+		}
+		if (node.type === 'session.look' && typeof node.config.pick === 'string') {
+			const { pick } = node.config;
+			if (byId.get(pick)?.type !== 'session.pick' || !ancestorsOf(graph, pick).has(node.id)) {
+				issues.add(`${path}.pick`, 'LOOK_PICK_INVALID', `${pick} is not a session.pick that runs after this node`, at);
+			}
+		}
 		// An account is one AI CLI's: without its name there is nothing to compare on the hosts.
 		if (node.type === 'session.pick' && node.config.order === 'mostRemaining' && node.config.program === undefined) {
 			issues.add(`${path}.program`, 'PICK_PROGRAM_REQUIRED', 'order mostRemaining goes by what the account of an AI CLI has left: name the CLI (program)', at);

@@ -37,10 +37,22 @@ export function isPersonText(type: string, name: string): boolean {
 export function missingRule(node: Pick<WorkflowNode, 'type' | 'config'>, name: string): MissingRule {
 	// A claim says what it knows; the repository is the one part it cannot do without.
 	if (node.type.startsWith('claim.')) return name === 'repo' ? 'error' : 'empty';
+	// ⚠ The usual way to a pick is the one that asked nobody: the step `prefer` names did not run then, and the order alone decides.
+	if (node.type === 'session.pick') return name === 'prefer' ? 'empty' : 'error';
 	// A tag that comes to nothing is left off the session (the engine's `tagStep`).
 	if (node.type === 'session.tag') return 'empty';
 	if (node.type === 'condition') return name === 'left' && node.config.op === 'exists' ? 'empty' : 'error';
 	return isPersonText(node.type, name) ? 'mark' : 'error';
+}
+
+/**
+ * Whether the setting `name` of a node of `type` reads only steps that succeeded, and in a repeat group only in its last pass
+ * (`TemplateContext.unanswered`). Any other setting also reads what a failed step and an earlier pass left.
+ * ⚠ What a script printed before it failed is no answer, and neither is one about the hosts as they were a pass ago: `prefer`
+ * would put such a host before the one that is plainly first now.
+ */
+export function readsAnswersOnly(type: string, name: string): boolean {
+	return type === 'session.pick' && name === 'prefer';
 }
 
 /** Whether a missing `path` of such a setting is marked: an earlier step's output, and nothing else. */

@@ -36,7 +36,7 @@ describe('[TC-PDAUTO-171] every setting that holds a template says what a missin
 	// ⚠ THE WHOLE LIST, NOT A SAMPLE: `mark` is a text a person reads, `empty` a setting whose absence is an answer, and everything else
 	// fails the step. A new template setting is missing here until somebody decides which it is.
 	const MARK = ['approval.localized', 'approval.message', 'approval.title', 'handoff.localized', 'handoff.message', 'issue.update.comment', 'notify.message', 'notify.title'];
-	const EMPTY = ['claim.check.paths', 'claim.set.branch', 'claim.set.issue', 'claim.set.paths', 'session.tag.tags'];
+	const EMPTY = ['claim.check.paths', 'claim.set.branch', 'claim.set.issue', 'claim.set.paths', 'session.pick.prefer', 'session.tag.tags'];
 	const ERROR = [
 		'agent.answer.text', 'agent.judge.cwd', 'agent.judge.prompt', 'agent.prompt.text', 'agent.run.cwd', 'agent.run.prompt', 'agent.start.cwd', 'agent.task.nudge', 'agent.task.questions', 'agent.task.text', 'agent.wait.questions',
 		// Its facts say "not given" themselves (`approval-facts.ts`).

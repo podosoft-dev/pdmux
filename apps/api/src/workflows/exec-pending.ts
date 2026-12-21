@@ -62,9 +62,15 @@ export interface CountedStep {
 }
 
 /** The attempt that a person's last "try again" of this step, in this pass, began; 0 when nobody tried it again. */
-function triedAgainAt({ run, step }: CountedStep): number {
+export function triedAgainAt({ run, step }: CountedStep): number {
   const last = (run.changes ?? []).filter((change) => change.action === "retry" && change.nodeId === step.nodeId && (change.pass ?? 0) === step.pass).at(-1);
   return last?.attempt ?? 0;
+}
+
+/** The attempt whose command last said "not finished yet"; null when none did, or a person has tried the step again since. */
+export function pendingAttempt(output: Output | null | undefined): number | null {
+  const attempt = heldPending(output)?.attempt;
+  return typeof attempt === "number" ? attempt : null;
 }
 
 /**
@@ -74,8 +80,7 @@ function triedAgainAt({ run, step }: CountedStep): number {
  * absence after a person's retry ended the run at once. The attempts keep their numbers: only what they count against starts again.
  */
 export function settledAttempts(of: CountedStep, output: Output | null | undefined): number {
-  const attempt = heldPending(output)?.attempt;
-  return Math.max(typeof attempt === "number" ? attempt : 0, triedAgainAt(of));
+  return Math.max(pendingAttempt(output) ?? 0, triedAgainAt(of));
 }
 
 /** Whether an attempt lost its answer and neither a "not yet" nor a person's retry has come since: nobody knows what that command did. */

@@ -27,6 +27,8 @@ const LOOKS: Readonly<Record<string, (config: Record<string, unknown>) => boolea
   // It asks a model for a verdict and changes nothing, unless its author chose the program that is run: then it is a command, and
   // like a command node it acts unless it says `readOnly: true`. Costing model usage is not changing state.
   "agent.judge": (config) => config.command === undefined || config.readOnly === true,
+  // It reads what a later session.pick would find, and holds none of it.
+  "session.look": () => true,
   // It asks a host what a session did and changes nothing.
   "session.check": () => true,
   // GET is safe by HTTP's own definition; every other method may change the other side.
