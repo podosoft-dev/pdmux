@@ -147,7 +147,8 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
         VALUES ('podokit-duplicate', 'podokit', 'podokit', 'credential', 'legacy:duplicate', now(), now())`);
       const duplicate = await migrate();
       expect(duplicate.code).not.toBe(0);
-      expect(duplicate.stderr).toContain("duplicate providerId and accountId");
+      expect(duplicate.stderr).toContain('GROUP BY "providerId", "accountId" HAVING COUNT(*) > 1');
+      expect(await count(`SELECT count(*) FROM account WHERE "providerId" = 'credential' AND "accountId" = 'podokit'`)).toBe(2);
       expect(await accountIdentity()).toEqual(legacyIdentity);
       expect(await count("SELECT count(*) FROM migrations")).toBe(19);
       await source.query(`DELETE FROM account WHERE id = 'podokit-duplicate'`);
