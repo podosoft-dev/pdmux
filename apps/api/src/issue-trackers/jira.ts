@@ -31,7 +31,7 @@
  *   refuses a label holding a space.
  */
 import { ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_LAST_COMMENT_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
-import { authorship, lastCommentOf, TrackerMemory, type AuthorshipContext } from "./comment-author";
+import { authorship, lastCommentOf, lastCommentOutput, newestFirst, TrackerMemory, type AuthorshipContext } from "./comment-author";
 import { bodyOf, capAttachments, capComments, descriptionOf, isoTime, ISSUE_FIELD_MAX, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { adfFromText, textFromAdf, wikiFromText } from "./jira-document";
@@ -156,7 +156,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
   async function commentPage(issuePath: string, size: number, from: number): Promise<{ comments: RawComment[]; total: number | null }> {
     const listed = await request({ method: "GET", path: `${issuePath}/comment?orderBy=-created&maxResults=${size}${from === 0 ? "" : `&startAt=${from}`}` });
     if (!isRecord(listed.json) || !Array.isArray(listed.json.comments)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not answer with a list of comments", "never", listed.status);
-    return { comments: listed.json.comments.filter(isRecord).map(commentOf), total: typeof listed.json.total === "number" ? listed.json.total : null };
+    return { comments: newestFirst(listed.json.comments.filter(isRecord).map(commentOf)), total: typeof listed.json.total === "number" ? listed.json.total : null };
   }
 
   const whose = authorship(
@@ -246,7 +246,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         const size = Math.min(read.comments, ISSUE_GET_LIMITS.commentPage);
         while (raw.length < read.comments) {
           const { comments: got, total: said } = await commentPage(issuePath, size, raw.length);
-          raw = [...raw, ...got];
+          raw = newestFirst([...raw, ...got]);
           total = said ?? total;
           if (got.length < size || (total !== null && raw.length >= total)) break;
         }
@@ -269,7 +269,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         connectionAccount: account,
         commentCount: total,
         comments,
-        ...(read.comments > 0 ? { lastComment: lastComment === "unread" ? null : lastComment } : {}),
+        ...(read.comments > 0 ? { lastComment: lastCommentOutput(lastComment === "unread" ? null : lastComment) } : {}),
         commentsOmitted: omitted,
         attachments: capped?.attachments ?? null,
         attachmentsOmitted: capped?.omitted ?? 0,

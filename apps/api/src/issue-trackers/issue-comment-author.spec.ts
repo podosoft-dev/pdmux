@@ -24,6 +24,9 @@ function connection(kind: Kind, overrides: Partial<ResolvedConnection> = {}): Re
   };
 }
 
+/** What the last comment is when there is none: every part, so that a template naming one reads an empty text. */
+const NO_COMMENT = { id: null, author: null, authorId: null, byApp: null, byConnection: null, createdAt: null };
+
 interface Bench {
   comments: FakeComments;
   clock: { now: number };
@@ -78,10 +81,10 @@ for (const kind of ["github", "jira"] as const) {
       expect(issue).toMatchObject({ connectionAccount: "flow-account", authorId: kind === "github" ? "octo" : "acc-octo", assigneeId: kind === "github" ? "hana" : "acc-hana" });
     });
 
-    it("[TC-PDAUTO-648] without any comment the last one is there and null; with no comments asked for it is left out, because none was looked at", async () => {
+    it("[TC-PDAUTO-648] without any comment the last one is there with every part null; with no comments asked for it is left out, because none was looked at", async () => {
       const b = bench(kind);
       const none = await get(b, kind);
-      expect(none).toHaveProperty("lastComment", null);
+      expect(none.lastComment).toEqual(NO_COMMENT);
       b.comments.say(KEY[kind], HANA, T0);
       const read = b.comments.read.length;
       const unread = await get(b, kind, 0);
@@ -100,8 +103,8 @@ for (const kind of ["github", "jira"] as const) {
       expect(one.lastComment?.id).toBe(String(person.id));
       // An eleventh comment: the person's is no longer among the newest ten.
       b.comments.say(KEY[kind], ROBOT, T0);
-      expect((await get(b, kind, 1)).lastComment).toBeNull();
-      expect((await get(b, kind, 10)).lastComment).toBeNull();
+      expect((await get(b, kind, 1)).lastComment).toEqual(NO_COMMENT);
+      expect((await get(b, kind, 10)).lastComment).toEqual(NO_COMMENT);
     });
 
     it("[TC-PDAUTO-648] a connection that is an app itself: its own comment is the last one, another app's is not", async () => {
@@ -205,4 +208,21 @@ describe("[TC-PDAUTO-648] the last comment by itself, for a step that compares i
     // Two reads may be needed and one is left: none is sent, and nothing is claimed about the issue.
     expect([await b.client().lastComment({ key: KEY.github, commentCount: 21 }, { left: 1 }), reads()]).toEqual(["unread", 0]);
   });
+});
+
+describe("[TC-PDAUTO-688] Jira comments of one moment", () => {
+  for (const tiesNewestFirst of [true, false]) {
+    it(`[TC-PDAUTO-688] keep the order they were written in, whichever way Jira puts a tie (${tiesNewestFirst ? "newest" : "oldest"} first)`, async () => {
+      const b = bench("jira");
+      b.comments.tiesNewestFirst = tiesNewestFirst;
+      // 998 to 1001 would be out of order as text.
+      b.comments.startAt(998);
+      const early = b.comments.say(KEY.jira, HANA, T0 - 1);
+      const same = [b.comments.say(KEY.jira, ME, T0), b.comments.say(KEY.jira, HANA, T0), b.comments.say(KEY.jira, ME, T0)];
+      const issue = await get(b, "jira");
+      expect(issue.comments.map((comment) => comment.id)).toEqual([early, ...same].map((comment) => String(comment.id)));
+      expect(issue.lastComment?.id).toBe(String(same[2]?.id));
+      expect(await b.client().lastComment({ key: KEY.jira })).toMatchObject({ id: String(same[2]?.id), byConnection: true });
+    });
+  }
 });

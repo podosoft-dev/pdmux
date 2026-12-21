@@ -213,16 +213,24 @@ describe("[TC-PDAUTO-648] what a later step makes of a last comment", () => {
     expect(tell.message).toContain("by {{ nodes.get.output.url }}: {{ nodes.get.output.url }} 🗂");
   });
 
-  it("[TC-PDAUTO-648] without a comment the last one is an empty text, and a part of it is a value that is not there: a dash to a person, a failure to a step", async () => {
+  it("[TC-PDAUTO-648] without a comment every part of the last one is an empty text, in a message and in a condition", async () => {
     const b = await bench("github");
     b.issue(1);
-    expect((await told(b, "last: [{{ nodes.get.output.lastComment }}]")).message).toContain("last: []");
-    expect((await told(b, "last: [{{ nodes.get.output.lastComment.id }}]")).message).toContain("last: [—]");
-    const uses = definition(
-      [{ id: "get", type: "issue.get", config: { connection: "github", issue: b.key(1) } }, { id: "then", type: "issue.get", config: { connection: "github", issue: "{{ nodes.get.output.lastComment.id }}" } }],
-      [["start", "get"], ["get", "then"]],
-    );
-    const run = await b.h.start((await b.h.service.create(ORG, OWNER, uses)).id);
-    expect(await b.h.step(run, "then")).toMatchObject({ status: "failed", code: "TEMPLATE_MISSING" });
+    expect(await told(b, "last: [{{ nodes.get.output.lastComment.id }}] by [{{ nodes.get.output.lastComment.author }}]")).toMatchObject({ status: "succeeded", message: expect.stringContaining("last: [] by []") });
+    const asks = (left: string): Json =>
+      definition(
+        [
+          { id: "get", type: "issue.get", config: { connection: "github", issue: b.key(1) } },
+          { id: "any", type: "condition", config: { left, op: "eq", right: "" } },
+        ],
+        [["start", "get"], ["get", "any"]],
+      );
+    const branch = async (): Promise<string | null | undefined> => {
+      const run = await b.h.start((await b.h.service.create(ORG, OWNER, asks("{{ nodes.get.output.lastComment.id }}"))).id);
+      return (await b.h.step(run, "any"))?.branch;
+    };
+    expect(await branch()).toBe("true");
+    b.said.say(b.key(1), HANA, b.h.clock.now - MIN);
+    expect(await branch()).toBe("false");
   });
 });

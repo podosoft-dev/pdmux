@@ -66,6 +66,16 @@ describe("[TC-PDMCP-062] the web proxy carries what MCP and resumable transfers 
     for (const [name, value] of Object.entries(signed)) expect(sent?.get(name), name).toBe(value);
   });
 
+  it("[TC-PDAUTO-687] forwards the number Jira gives a delivery and all its repeats", async () => {
+    let sent: Headers | undefined;
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent = new Headers(init?.headers);
+      return new Response(null, { status: 202 });
+    });
+    await proxyApi(event(new Request("https://dash.example.com/api/workflows/hooks/token", { method: "POST", body: "{}", headers: { "X-Atlassian-Webhook-Identifier": "a1b2" } })));
+    expect(sent?.get("x-atlassian-webhook-identifier")).toBe("a1b2");
+  });
+
   it("relays the app's response headers", async () => {
     vi.stubGlobal("fetch", async () =>
       new Response("{}", {

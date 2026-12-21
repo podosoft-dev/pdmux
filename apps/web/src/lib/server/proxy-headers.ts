@@ -36,6 +36,8 @@ export const APP_FORWARDED_REQUEST_HEADERS: readonly string[] = [
   "x-github-delivery",
   "x-gitea-delivery",
   "x-gitlab-event-uuid",
+  // Jira's: the same on every repeat of one delivery.
+  "x-atlassian-webhook-identifier",
   "idempotency-key",
   // The screen that saved a layout, so its own change notice can be told from another's.
   "x-pdmux-writer",

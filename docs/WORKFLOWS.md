@@ -666,11 +666,9 @@ against either tracker by changing only the connection.
   installation token or a Jira token without the right to read it, the step still succeeds with
   `connectionAccount` and `byConnection` null: that means not known, not "somebody else".
   `lastComment` is the newest comment that is not an app's, as `lastCommentBy` above takes it,
-  without its text. It is null when there is none and left out with `comments: 0`. A template may
-  name it whole and gets an empty text for null. A part of it, as in
-  `{{ nodes.get.output.lastComment.id }}`, is a missing value when there is no comment, and is treated
-  as one (§2): a text for a person shows a dash, and any other setting fails with
-  `TEMPLATE_MISSING`. ⚠ A comment is a stranger's text. It is put into a later step as it is and
+  without its text, and it is left out with `comments: 0`. When there is no such comment it is there
+  all the same and each of its parts is null, so `{{ nodes.get.output.lastComment.id }}` is an empty
+  text and a condition can ask whether it is. ⚠ A comment is a stranger's text. It is put into a later step as it is and
   never read as a template again; whoever reads a shared run sees the names and the texts as before
   and none of the accounts.
 - **Saving the issue to a host (`issue.get` with `save`).** `save` writes the issue to the host it names
@@ -4341,7 +4339,7 @@ A delivery:
   The first of these that is there decides, in this order, and the others are not looked at. SHA-1 is
   refused;
 - is deduplicated by `X-Pdmux-Delivery`, `X-GitHub-Delivery`, `X-Gitea-Delivery`,
-  `X-Gitlab-Event-UUID` or `Idempotency-Key`: a redelivery answers with the first run;
+  `X-Gitlab-Event-UUID`, `X-Atlassian-Webhook-Identifier` (Jira) or `Idempotency-Key`: a redelivery answers with the first run;
 - is answered at once with **202** `{ runId, status, duplicate }`. The run starts from the queue.
 
 The body, parsed as JSON or kept as `{ text }`, is available to templates as `trigger.body` and is

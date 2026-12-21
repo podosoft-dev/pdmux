@@ -68,3 +68,22 @@ describe("[TC-PDAUTO-652] a webhook signed as Jira signs it", () => {
     expect(await f.db.getRepository(WorkflowRun).count()).toBe(1);
   });
 });
+
+describe("[TC-PDAUTO-687] a delivery Jira repeats", () => {
+  it("[TC-PDAUTO-687] the same X-Atlassian-Webhook-Identifier answers with the first run, and another number starts another", async () => {
+    const f = await fixture();
+    const { path, secret } = await hook(f);
+    const send = async (id: string): Promise<{ runId: string; duplicate: boolean }> => {
+      const answer = await f.handle(path, BODY, { "x-hub-signature": hmac("sha256", secret), "X-Atlassian-Webhook-Identifier": id, "X-Atlassian-Webhook-Retry": "1" });
+      expect(answer.status).toBe(202);
+      const body = (await answer.json()) as { data?: { runId: string; duplicate: boolean }; runId: string; duplicate: boolean };
+      return body.data ?? body;
+    };
+    const first = await send("2f1c");
+    expect(first.duplicate).toBe(false);
+    expect(await send("2f1c")).toMatchObject({ runId: first.runId, duplicate: true });
+    expect(await f.db.getRepository(WorkflowRun).count()).toBe(1);
+    expect((await send("77aa")).duplicate).toBe(false);
+    expect(await f.db.getRepository(WorkflowRun).count()).toBe(2);
+  });
+});

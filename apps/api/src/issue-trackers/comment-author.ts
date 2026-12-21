@@ -8,7 +8,7 @@
  * Nothing here holds what a comment says: ids, names and times only.
  */
 import { createHash } from "node:crypto";
-import { ISSUE_LAST_COMMENT_LIMITS, type TrackedCommentHead } from "@pdmux/core";
+import { ISSUE_LAST_COMMENT_LIMITS, type TrackedCommentHead, type TrackedLastComment } from "@pdmux/core";
 
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import type { RawComment } from "./issue-detail";
@@ -78,18 +78,37 @@ export function byConnection(comment: Pick<RawHead, "author" | "authorId">, acco
   return comment.authorId.toLowerCase() === account.toLowerCase();
 }
 
-/** The first of `newestFirst` that is not an app's; one of the connection's own account counts, for that account may be an app. */
-export function lastCommentOf(newestFirst: readonly RawHead[], account: string | null): TrackedCommentHead | null {
-  for (const head of newestFirst.slice(0, ISSUE_LAST_COMMENT_LIMITS.looked)) {
+/** A tracker's comment id, which grows with each comment: the longer one of two numbers is the later, and then the greater. */
+function laterId(a: string, b: string): number {
+  return /^\d+$/.test(a) && /^\d+$/.test(b) ? a.length - b.length || (a < b ? -1 : a > b ? 1 : 0) : 0;
+}
+
+/**
+ * Comments from the newest on. ⚠ TWO OF ONE MOMENT GO BY THEIR ID: Jira is asked for the newest first and does not say what it does
+ * with a tie, and a person's answer to a step's own comment may come in the same moment.
+ */
+export function newestFirst<T extends Pick<RawHead, "id" | "createdAt">>(raw: readonly T[]): T[] {
+  const time = (comment: T): number => Date.parse(comment.createdAt ?? "") || 0;
+  return [...raw].sort((a, b) => time(b) - time(a) || laterId(b.id, a.id));
+}
+
+/** The first of `fromNewest` that is not an app's; one of the connection's own account counts, for that account may be an app. */
+export function lastCommentOf(fromNewest: readonly RawHead[], account: string | null): TrackedCommentHead | null {
+  for (const head of fromNewest.slice(0, ISSUE_LAST_COMMENT_LIMITS.looked)) {
     const own = byConnection(head, account);
     if (!head.byApp || own === true) return { id: head.id, author: head.author, authorId: head.authorId, byApp: head.byApp, byConnection: own, createdAt: head.createdAt };
   }
   return null;
 }
 
+/** The last comment as a step's output says it: an object with every part null where there is none. */
+export function lastCommentOutput(last: TrackedCommentHead | null): TrackedLastComment {
+  return last ?? { id: null, author: null, authorId: null, byApp: null, byConnection: null, createdAt: null };
+}
+
 /** Whether the newest comments read so far are enough: one that is not an app's is among them, or as many as are looked at. */
-export function enoughHeads(newestFirst: readonly RawHead[]): boolean {
-  return newestFirst.length >= ISSUE_LAST_COMMENT_LIMITS.looked || newestFirst.some((head) => !head.byApp);
+export function enoughHeads(fromNewest: readonly RawHead[]): boolean {
+  return fromNewest.length >= ISSUE_LAST_COMMENT_LIMITS.looked || fromNewest.some((head) => !head.byApp);
 }
 
 /** What a tracker's client reads for `authorship`. */

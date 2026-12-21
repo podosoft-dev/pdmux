@@ -7,7 +7,7 @@
  */
 import { ISSUE_BODY_MAX, ISSUE_GET_LIMITS, textLength, type TrackedAttachment, type TrackedComment } from "@pdmux/core";
 import { cutText } from "../common/text-cut";
-import { byConnection } from "./comment-author";
+import { byConnection, newestFirst } from "./comment-author";
 
 /**
  * The longest each short string a tracker supplies is kept, in characters. A hostile or broken tracker
@@ -109,16 +109,10 @@ export function descriptionOf(text: string): { body: string; bodyTruncated: bool
  * first, because the latest is what a workflow acts on. `account`: the connection's, null when it is not known.
  */
 export function capComments(raw: RawComment[], wanted: number, account: string | null): { comments: TrackedComment[]; omitted: number } {
-  // Newest first by time; comments made in the same second keep the order the tracker gave them.
-  const newestFirst = raw
-    .map((comment, index) => ({ comment, index, time: Date.parse(comment.createdAt ?? "") || 0 }))
-    .sort((a, b) => b.time - a.time || b.index - a.index)
-    .slice(0, wanted)
-    .map((entry) => entry.comment);
   const kept: TrackedComment[] = [];
   let used = 0;
   let omitted = 0;
-  for (const comment of newestFirst) {
+  for (const comment of newestFirst(raw).slice(0, wanted)) {
     const body = cut(comment.body, ISSUE_GET_LIMITS.commentBody);
     if (used + textLength(body.text) > ISSUE_GET_LIMITS.commentsTotal) {
       omitted++;

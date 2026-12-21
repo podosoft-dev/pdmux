@@ -35,7 +35,7 @@ import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
 /** The largest webhook body a run keeps; the web proxy refuses more before it gets here. */
 export const WEBHOOK_BODY_MAX = 64 * 1024;
 /** Headers a sender may name its delivery by, first match wins. */
-const DELIVERY_HEADERS = ["x-pdmux-delivery", "x-github-delivery", "x-gitea-delivery", "x-gitlab-event-uuid", "idempotency-key"];
+const DELIVERY_HEADERS = ["x-pdmux-delivery", "x-github-delivery", "x-gitea-delivery", "x-gitlab-event-uuid", "x-atlassian-webhook-identifier", "idempotency-key"];
 /**
  * Headers a sender may sign in, as `sha256=<hex>`; the first one that is there decides, whatever the others say.
  *

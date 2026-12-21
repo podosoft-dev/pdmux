@@ -19,7 +19,7 @@
  */
 import { cutText } from "../common/text-cut";
 import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, githubWebOrigin as webOriginOf, ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_LAST_COMMENT_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
-import { authorship, enoughHeads, lastCommentOf, TrackerMemory, type AuthorshipContext } from "./comment-author";
+import { authorship, enoughHeads, lastCommentOf, lastCommentOutput, TrackerMemory, type AuthorshipContext } from "./comment-author";
 import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, isoTime, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueToRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
 import { leftOut } from "./github-conditions";
@@ -367,7 +367,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
         connectionAccount: account,
         commentCount: commentCountOf(item),
         comments,
-        ...(read.comments > 0 ? { lastComment: lastComment === "unread" ? null : lastComment } : {}),
+        ...(read.comments > 0 ? { lastComment: lastCommentOutput(lastComment === "unread" ? null : lastComment) } : {}),
         commentsOmitted: omitted,
         attachments: capped?.attachments ?? null,
         attachmentsOmitted: capped?.omitted ?? 0,

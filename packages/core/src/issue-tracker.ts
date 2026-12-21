@@ -351,6 +351,12 @@ export interface TrackedCommentHead {
 	createdAt: string | null;
 }
 
+/**
+ * The last comment as an output says it. ⚠ ALWAYS AN OBJECT: every part is null when there is no such comment, so a template that names
+ * a part of it reads an empty text and not a value that is missing.
+ */
+export type TrackedLastComment = TrackedCommentHead | { [Part in keyof TrackedCommentHead]: null };
+
 /** One comment `issue.get` returns, oldest of the chosen ones first. */
 export interface TrackedComment extends TrackedCommentHead {
 	body: string;
@@ -388,9 +394,9 @@ export interface TrackedIssueDetail extends TrackedIssue {
 	comments: TrackedComment[];
 	/**
 	 * The newest comment that is not an app's (one of the connection's own account counts, an app or not), among the newest
-	 * `ISSUE_LAST_COMMENT_LIMITS.looked`; null when there is none. Absent when the node asked for no comments: none was looked at.
+	 * `ISSUE_LAST_COMMENT_LIMITS.looked`; every part is null when there is none. Absent when the node asked for no comments: none was looked at.
 	 */
-	lastComment?: TrackedCommentHead | null;
+	lastComment?: TrackedLastComment;
 	/** Comments among the latest ones asked for that were left out to stay within the total. */
 	commentsOmitted: number;
 	/** Null when the node did not ask for them. */

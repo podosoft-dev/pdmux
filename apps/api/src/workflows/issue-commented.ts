@@ -5,9 +5,10 @@
  * ⚠ "NONE" AFTER THE READS RAN OUT IS NOT "NOTHING TO DO": the search stops there and the output says so (`skipped.boundReached`).
  * What was read is remembered while an issue does not change (`TrackerMemory`), so the next search gets further.
  */
-import { ISSUE_LAST_COMMENT_BY, ISSUE_LAST_COMMENT_LIMITS, type IssueLastCommentBy, type TrackedCommentHead } from "@pdmux/core";
+import { ISSUE_LAST_COMMENT_BY, ISSUE_LAST_COMMENT_LIMITS, type IssueLastCommentBy, type TrackedCommentHead, type TrackedLastComment } from "@pdmux/core";
 
 import { TrackerFailure, type IssueTrackerClient, type ListedIssue, type PassOver, type ReadBudget } from "../issue-trackers";
+import { lastCommentOutput } from "../issue-trackers/comment-author";
 import { isoTime } from "../issue-trackers/issue-detail";
 
 export interface CommentRule {
@@ -74,7 +75,7 @@ export class CommentedIssues {
   }
 
   /** What the output says of an issue that was let through. */
-  foundOutput(key: string): { lastComment: TrackedCommentHead | null; connectionAccount: string | null } {
-    return { lastComment: this.fitting.get(key) ?? null, connectionAccount: this.connectionAccount };
+  foundOutput(key: string): { lastComment: TrackedLastComment; connectionAccount: string | null } {
+    return { lastComment: lastCommentOutput(this.fitting.get(key) ?? null), connectionAccount: this.connectionAccount };
   }
 }

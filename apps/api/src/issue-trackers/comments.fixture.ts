@@ -37,12 +37,19 @@ export class FakeComments {
   /** The issue of each request for comments, in order. */
   readonly read: string[] = [];
   accountsAsked = 0;
+  /** How Jira puts comments of one moment when it is asked for the newest first. It does not say, so a test may turn it round. */
+  tiesNewestFirst = true;
   private next = 100;
 
   say(key: string, by: FakePerson | null, at: number, body = "words"): FakeComment {
     const comment = { id: (this.next += 1), at, by, body };
     this.byIssue.set(key, [...(this.byIssue.get(key) ?? []), comment]);
     return comment;
+  }
+
+  /** The number the next comment gets. */
+  startAt(id: number): void {
+    this.next = id - 1;
   }
 
   count(key: string): number {
@@ -90,7 +97,7 @@ export class FakeComments {
     if (key === undefined) return null;
     this.read.push(key);
     const all = [...(this.byIssue.get(key) ?? [])];
-    if (query.get("orderBy") === "-created") all.sort((a, b) => b.at - a.at || b.id - a.id);
+    if (query.get("orderBy") === "-created") all.sort((a, b) => b.at - a.at || (this.tiesNewestFirst ? b.id - a.id : a.id - b.id));
     const startAt = Number(query.get("startAt") ?? "0");
     const maxResults = Math.min(100, Number(query.get("maxResults") ?? "50"));
     const comments = all.slice(startAt, startAt + maxResults).map(({ id, at, by, body }) => ({
