@@ -3,7 +3,7 @@ import { ready } from "../helpers/pdmux-hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
 import { openSidebar, openUserMenu, openSettings } from "../helpers/shell";
 import { continueRoute } from "../helpers/pdmux-route";
-import { text } from "../helpers/catalogue";
+import { inAnyLanguage, text } from "../helpers/catalogue";
 
 /** A marker written onto a live element; it survives only if the element does. */
 type Marked = HTMLElement & { __pdmuxMark?: number };
@@ -140,7 +140,10 @@ test.describe.serial("pdmux fleet settings", () => {
     await expect(sweep).toContainText(/tokens and history|토큰 및 이력/);
     await expect(sweep).toContainText(/Register them again|재등록/);
     // Off is the shipped state and the card says so rather than leaving `0` to be read.
-    await expect(page.locator("[data-testid='fleet-sweep-state']")).toContainText(/deleted automatically|자동으로 삭제/);
+    await expect(page.getByTestId("fleet-field-staleHostRetentionDays")).toHaveValue("0");
+    await expect(page.getByTestId("fleet-sweep-state")).toHaveText(
+      inAnyLanguage((language) => text(language, "dash.fleet.sweep.offNote"), { exact: true }),
+    );
   });
 
   test("[TC-PDWEB-023] a help button clicked while its panel still scrolls keeps its explanation", async ({ page }) => {
