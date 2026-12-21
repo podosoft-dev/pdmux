@@ -42,10 +42,10 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
     await expect(page.getByTestId("workflows-title")).toBeVisible();
     await expect(page.getByTestId("workflows-disabled")).toHaveCount(0);
 
-    // Eight templates; the blank one opens in the editor.
+    // The blank template opens in the editor.
     await page.getByTestId("workflow-new").click();
     const gallery = page.getByTestId("workflow-gallery");
-    await expect(gallery.getByTestId("workflow-template")).toHaveCount(8);
+    await expect(gallery.getByTestId("workflow-template")).toHaveCount(9);
     expect(await gallery.getByTestId("workflow-template").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-template")))).toEqual([
       "blank",
       "issueEndToEnd",
@@ -53,6 +53,7 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
       "jiraIssues",
       "issueToSession",
       "alertInvestigation",
+      "chooseHost",
       "scheduledCheck",
       "approveThenCommand",
     ]);

@@ -20,7 +20,8 @@ const definition = (hostId: string): Record<string, unknown> => ({
   nodes: [
     { id: "start", type: "trigger.manual", config: {}, position: at(0) },
     { id: "read", type: "host.exec", name: "Read the plan", config: { hostId, command: "cat", args: ["plan.md"] }, position: at(128) },
-    { id: "judge", type: "agent.judge", name: "Is it ready", config: { hostId, prompt: "Ready?\n{{ nodes.read.output.stdout }}", choices: [{ id: "ready", description: "Go on" }, { id: "hold", description: "Stop" }] }, position: at(256) },
+    // This test observes the failed step on the page, without waiting for offline host retries.
+    { id: "judge", type: "agent.judge", name: "Is it ready", retry: { attempts: 0, delayMs: 0 }, config: { hostId, prompt: "Ready?\n{{ nodes.read.output.stdout }}", choices: [{ id: "ready", description: "Go on" }, { id: "hold", description: "Stop" }] }, position: at(256) },
   ],
   edges: [{ id: "e1", from: "start", to: "read", when: "success" }, { id: "e2", from: "read", to: "judge", when: "success" }],
 });
