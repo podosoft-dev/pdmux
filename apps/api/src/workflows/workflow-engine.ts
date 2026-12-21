@@ -186,7 +186,7 @@ import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
 import { skipBranch } from "./skip-branch";
 import { phaseOf } from "./step-phase";
-import { acknowledgedUpTo, heldPicks, lastPick, leasesToRelease, passRowOf, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
+import { acknowledgedUpTo, heldNow, heldPicks, lastPick, leasesToRelease, passRowOf, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { drainEndOf, drainRefusal, NEVER_DRAINED, NOT_DRAINING, type DrainState, type DrainSwitch } from "./drain-switch";
 import { leaveLines } from "./workflow-drain";
@@ -1105,6 +1105,11 @@ function typedInto(run: Pick<WorkflowRun, "revision">, unseen: readonly TypedSin
   return new AppException("LEASE_INTERVENED", `A person typed into the session ${name} after the run took it; look at it, then go on from the run's page`, 409, { revision: run.revision, nodeId: first?.nodeId, typed: unseen });
 }
 
+/** A session that an ended run held is free, and the account it works with is not: another run drives that. */
+function accountBusy(name: string, details: Record<string, unknown>): AppException {
+  return new AppException("SESSION_TAKEN", `The account the session ${name} works with is busy`, 409, { ...details, reason: "ACCOUNT_BUSY" });
+}
+
 /** A run does not go on in a tmux session that may have ended since, with its number on another one now (`same-session.ts`). */
 function mayBeAnother(name: string, details: Record<string, unknown>): AppException {
   return new AppException(MAY_BE_ANOTHER, mayBeAnotherWords(name), 409, details);
@@ -1748,18 +1753,26 @@ export class WorkflowEngine {
         const same = await this.sameAsHeld(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, output);
         if (!same) throw mayBeAnother(name, { nodeId: pick.nodeId });
         Object.assign(lease.output, same);
-        // The output says the account's name alone, and the node whose it is: a node that has started can no longer change.
-        const program = programOfPick(definition.nodes.find((node) => node.id === pick.nodeId));
-        if (program && typeof output.account === "string") {
-          const claimed = await this.deps.slots.claim([{ resource: accountResource(program, output.account), organizationId: from.organizationId, hostId: output.hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
-          if (!claimed) throw new AppException("SESSION_TAKEN", `The account the session ${name} works with is busy`, 409, { nodeId: pick.nodeId, reason: "ACCOUNT_BUSY" });
-        }
+        if (!(await this.accountAgain(from, definition, pick, { leaseId, expiresAt }))) throw accountBusy(name, { nodeId: pick.nodeId });
       }
     } catch (error: unknown) {
       for (const lease of taken) await this.deps.dispatch.releaseLease(from.organizationId, lease.leaseId).catch(() => undefined);
       throw error;
     }
     return taken;
+  }
+
+  /**
+   * Claims again the slot of the account that the session of `pick` works with (`accountResource`), where the pick held one. It belongs
+   * to the lease: whatever gives that back or renews it does the same with both. False while another run drives the account.
+   *
+   * The output says the account's name alone, and the node whose it is: a node that has started can no longer change.
+   */
+  private async accountAgain(run: WorkflowRun, definition: WorkflowDefinition, pick: WorkflowStep, { leaseId, expiresAt }: { leaseId: string; expiresAt: string }): Promise<boolean> {
+    const program = programOfPick(definition.nodes.find((node) => node.id === pick.nodeId));
+    const { account, hostId } = pick.output ?? {};
+    if (!program || typeof account !== "string" || typeof hostId !== "string") return true;
+    return this.deps.slots.claim([{ resource: accountResource(program, account), organizationId: run.organizationId, hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
   }
 
   /**
@@ -3000,25 +3013,31 @@ export class WorkflowEngine {
 
   /**
    * Takes again the sessions a failed run held when it ended, so its next steps type into
-   * the same one. A session somebody else took since, or one not known to be the one it was
-   * (`sameAsHeld`), refuses the retry; none is half-taken.
+   * the same one, and the accounts those work with (`accountAgain`). A session or an account somebody
+   * else took since, or a session not known to be the one it was (`sameAsHeld`), refuses the retry; none is half-taken.
    */
   private async relock(run: WorkflowRun, steps: WorkflowStep[]): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
     const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
-    for (const pick of heldPicks(steps)) {
+    const picks = heldPicks(steps);
+    if (picks.length === 0) return taken;
+    const { definition } = await this.runDefinition(run);
+    for (const pick of picks) {
       const output = pick.output;
+      const name = String(output.sessionName ?? output.sessionKey);
+      const details = { revision: run.revision, nodeId: pick.nodeId };
       const target: DispatchTarget = { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey };
       try {
-        const { leaseId } = await this.deps.dispatch.lease(run.organizationId, output.hostId, target, this.caller(run), LEASE_TTL_MS, run.id);
+        const { leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, output.hostId, target, this.caller(run), LEASE_TTL_MS, run.id);
         const lease = { stepId: pick.id, leaseId, output: { ...output, leaseId } };
         taken.push(lease);
         const same = await this.sameAsHeld(run.organizationId, output.hostId, target, output);
-        if (!same) throw mayBeAnother(String(output.sessionName ?? output.sessionKey), { revision: run.revision, nodeId: pick.nodeId });
+        if (!same) throw mayBeAnother(name, details);
         Object.assign(lease.output, same);
+        if (!(await this.accountAgain(run, definition, pick, { leaseId, expiresAt }))) throw accountBusy(name, details);
       } catch (error: unknown) {
         for (const lease of taken) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
-        if (!(error instanceof AppException) || error.code === MAY_BE_ANOTHER) throw error;
-        throw new AppException("SESSION_TAKEN", `The session ${String(output.sessionName ?? output.sessionKey)} is no longer free for this run`, 409, { revision: run.revision, nodeId: pick.nodeId });
+        if (!(error instanceof AppException) || error.code === MAY_BE_ANOTHER || error.code === "SESSION_TAKEN") throw error;
+        throw new AppException("SESSION_TAKEN", `The session ${name} is no longer free for this run`, 409, details);
       }
     }
     return taken;
@@ -3058,7 +3077,7 @@ export class WorkflowEngine {
     }
     const program = row?.request?.program ?? (typeof node?.config.program === "string" ? node.config.program : null);
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-    const found = view.online ? view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey) : undefined;
+    const found = view.online ? heldNow(view, session) : undefined;
     const state = found?.activity?.state ?? null;
     if (state === "shell") return null;
     if (state === "idle" && program !== null && found?.activity?.profile === program) {
@@ -3460,7 +3479,7 @@ export class WorkflowEngine {
       const session = await this.held(run, definition, node, step);
       if (!session) return;
       const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-      const found = (view.sessions ?? []).find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+      const found = heldNow(view, session);
       const started = node.type === "agent.start" && typeof node.config.program === "string" ? node.config.program : null;
       const note = stepHookNote(node.type, started ?? found?.activity?.profile ?? null, view.hookState);
       if (note) await this.repos.steps.update({ id: step.id }, stepPatch({ hookNote: { ...note, hostId: session.hostId } }));
@@ -3678,7 +3697,7 @@ export class WorkflowEngine {
     // ⚠ THE QUESTION OPEN WHEN THE KEYS WENT IN IS KEPT (`answeredAsk`). A CLI that opens its next
     // dialog at once stays `waiting` and its `since` does not move, so an `agent.wait` after this
     // step would read the new dialog as older than the keys; by its id it is another (`awaitTurn`).
-    const asked = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey)?.activity?.ask?.id;
+    const asked = heldNow(view, session)?.activity?.ask?.id;
     const sent = await this.send(run, step, session, "keys", request);
     return sent.kind === "wait" && asked ? { ...sent, output: { ...(step.output ?? {}), answeredAsk: asked } } : sent;
   }
@@ -3844,7 +3863,7 @@ export class WorkflowEngine {
     // Read before the view, so a heartbeat that comes in between is judged as the older one.
     const receivedAt = this.deps.hosts.heartbeatReceivedAt(session.hostId);
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-    const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+    const found = heldNow(view, session);
     if (!found && view.online) return fail("SESSION_GONE", "The session is no longer on the host");
     const look = resendLook(resend, found?.activity, receivedAt, deadline.getTime(), this.now(), viewClock(view));
     if (look === "send") return null;
@@ -3966,7 +3985,7 @@ export class WorkflowEngine {
     // Read before the view: a beat stored in between pairs this time with an older view.
     const receivedAt = this.deps.hosts.heartbeatReceivedAt(session.hostId);
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-    const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+    const found = heldNow(view, session);
     if (!found && view.online) return fail("SESSION_GONE", "The session is no longer on the host");
     const activity = found?.activity;
     // The times in `activity` are the host's; a request's and a step's are the server's, moved over where they meet.
@@ -4102,7 +4121,8 @@ export class WorkflowEngine {
         if (error instanceof AppException) return null;
         throw error;
       });
-      const activity = view?.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey)?.activity;
+      const held = heldTarget(pick.output);
+      const activity = view && held ? heldNow(view, held)?.activity : undefined;
       const at = activity?.humanInputAt;
       // Whole seconds, as the agent reports them: a key pressed in the second the session was taken counts as after it.
       if (!view || at === undefined || (at + 1) * 1000 <= viewClock(view).toHost(takenAt(run, pick))) continue;
@@ -4999,7 +5019,7 @@ export class WorkflowEngine {
         // Read before the view: a beat stored in between pairs this time with an older view.
         const receivedAt = this.deps.hosts.heartbeatReceivedAt(session.hostId);
         const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-        const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+        const found = heldNow(view, session);
         return { online: view.online, agentVersion: view.agentVersion, receivedAt, listed: found !== undefined, activity: found?.activity, clock: viewClock(view) };
       },
       lastSendDoneAt: async () => (await this.lastSend(run, definition, session))?.doneAt ?? null,
@@ -5073,7 +5093,7 @@ export class WorkflowEngine {
       }),
       hooksAbsent: async (run, node, session) => {
         const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-        const found = (view.sessions ?? []).find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+        const found = heldNow(view, session);
         return stepHookNote(node.type, found?.activity?.profile ?? null, view.hookState)?.state === "absent";
       },
       // No status changes: the step still waits for the terminal, where the person answers.

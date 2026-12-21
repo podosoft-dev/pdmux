@@ -1,7 +1,10 @@
 import type { WorkflowDefinition } from "@pdmux/core";
 
+import type { MuxSession } from "@pdmux/protocol";
+
 import type { InterventionBasis } from "../automation/intervention";
-import type { LeaseView } from "../automation/session-dispatch.service";
+import { anotherSession, creationTime } from "../automation/same-session";
+import { sessionKeyOf, type LeaseView } from "../automation/session-dispatch.service";
 import type { WorkflowRun, WorkflowRunChange, WorkflowStep } from "./workflow.entity";
 
 /** A session a run's `session.pick` took. */
@@ -108,6 +111,20 @@ export function pickedSession(pick: HeldPick): PickedSession {
   return {
     nodeId: pick.nodeId, ...passOf(pick), hostId, hostLabel: textOf(hostLabel), backend: backend === "native" ? "native" : "tmux", sessionKey, sessionName: textOf(sessionName),
   };
+}
+
+/**
+ * The session a run holds, as its host's last report has it; undefined when the host lists it no more.
+ *
+ * ⚠ NEVER BY ITS KEY ALONE. A new tmux server gives the same numbers to new sessions, and a native session comes back after a
+ * restart of its machine with a new shell: another creation time is another session (`anotherSession`), whose state, questions
+ * and typing are not this run's. Where either time is not known, as of an agent that reports none, the key decides.
+ *
+ * Not for a session a run takes back (`sameSession`): there a time that is missing proves nothing.
+ */
+export function heldNow(view: { sessions?: readonly MuxSession[] }, held: Pick<PickedSession, "backend" | "sessionKey"> & { sessionCreatedAt: number | null }): MuxSession | undefined {
+  const found = view.sessions?.find((candidate) => sessionKeyOf(candidate, held.backend) === held.sessionKey);
+  return found && !anotherSession(held.sessionCreatedAt, creationTime(found)) ? found : undefined;
 }
 
 /** When the run took the session of `pick`, in milliseconds. A step carried over kept its old times: that session was taken when the new run was made. */

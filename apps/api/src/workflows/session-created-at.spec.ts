@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import type { MuxSession } from "@pdmux/protocol";
 
 import { AppException } from "../common/app-exception";
 import { cleanEngineRuns, flow, HOST, ORG, type Json } from "./engine-run.fixture";
 import { heldSession, SESSION, stopHeldSessions, twoPrompts, type HeldSession, type TmuxMade } from "./held-session.fixture";
+import { heldNow } from "./run-leases";
 import type { WorkflowRun } from "./workflow.entity";
 import type { WorkflowActor } from "./workflows.service";
 
@@ -235,6 +237,137 @@ describe("[TC-PDAUTO-598] a run goes on in a native session only while its shell
       expect(await codeOf(goOn(h, run))).toBe("accepted");
       await h.settleAll();
       expect([held, now, h.typed().at(-1)?.text, h.sent().at(-1)?.sessionCreatedAt]).toEqual([held, now, SECOND, sent]);
+    }
+  });
+});
+
+describe("[TC-PDAUTO-628] a step reads the state of the session its run holds, never of the one that has its number now", () => {
+  const pick: Json = { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } };
+  const first: Json = { id: "first", type: "agent.prompt", config: { text: "Fix the test" } };
+  const second: Json = { id: "second", type: "agent.prompt", config: { text: SECOND } };
+  const line = (...nodes: Json[]): Json => flow(nodes, nodes.map(({ id }, at) => [at === 0 ? "start" : String(nodes[at - 1]?.id), String(id)] as [string, string]), { name: "Fix" });
+  /** The host reports its session as made at `made`, and it says nothing of that where that is null. */
+  const remade = (h: HeldSession, made: number | null): void => {
+    h.tmux.reported = made;
+    h.tmux.made = made ?? T1;
+    h.clock.now += 60_000;
+  };
+
+  const turns: [string, Json[]][] = [["agent.wait", [pick, first, { id: "turn", type: "agent.wait" }, second]], ["agent.task", [pick, { id: "turn", type: "agent.task", config: { text: "Fix the test" } }, second]]];
+  for (const native of [false, true]) {
+    it.each(turns)(`[TC-PDAUTO-628] %s in a ${native ? "native" : "tmux"} session that was made anew meanwhile does not take the new one's idle CLI for its turn`, async (_name, nodes) => {
+      for (const [made, turn, sent] of [[T1, "succeeded null", 2], [null, "succeeded null", 2], [T2, "failed SESSION_GONE", 1]] as const) {
+        const h = await heldSession({}, { ...known(), native });
+        const run = await h.start(line(...nodes));
+        h.clock.now += 1_000;
+        await h.beat({ state: "busy", since: h.seconds() });
+        remade(h, made);
+        await h.beat({ state: "idle", since: h.seconds() });
+        await later(h);
+        const step = await stepOf(h, run.id, "turn");
+        expect([made, `${step?.status} ${step?.code}`, h.sent().length, (await h.run(run.id)).status]).toEqual([made, turn, sent, sent === 2 ? "succeeded" : "failed"]);
+      }
+    });
+  }
+
+  it("[TC-PDAUTO-628] agent.stop does not take the new one's shell for the end of its CLI", async () => {
+    for (const [made, stop] of [[T1, "succeeded null"], [T2, "failed SESSION_GONE"]] as const) {
+      const h = await heldSession({}, known());
+      const run = await h.start(line(pick, first, { id: "stop", type: "agent.stop", config: {} }));
+      remade(h, made);
+      await h.beat({ state: "shell", since: h.seconds() });
+      const step = await stepOf(h, run.id, "stop");
+      expect([made, `${step?.status} ${step?.code}`]).toEqual([made, stop]);
+    }
+  });
+
+  it("[TC-PDAUTO-628] a prompt that waits to go out again is not sent on the idle of the new one", async () => {
+    for (const [made, status, sent] of [[T1, "succeeded null", 3], [T2, "failed SESSION_GONE", 2]] as const) {
+      const h = await heldSession({}, known());
+      const run = await h.start(line(pick, first, { id: "turn", type: "agent.wait" }, second));
+      h.host.silent = true;
+      await h.turnEnds();
+      // Its CLI had begun to work again by itself, so the agent typed nothing.
+      await h.dispatches.settle(HOST, { commandId: h.sent().at(-1)!.commandId, code: "NOT_READY", message: "busy", lines: [], activity: { state: "busy", source: "hook" } });
+      await h.settleAll();
+      expect([h.sent().length, (await stepOf(h, run.id, "second"))?.status]).toEqual([2, "waiting"]);
+      h.host.silent = false;
+      remade(h, made);
+      await h.beat({ state: "idle", since: h.seconds() });
+      await later(h);
+      // Its first answer is the one given above, so the one that goes out again is answered here.
+      if (h.sent().length > 2) await h.dispatches.settle(HOST, { commandId: h.sent().at(-1)!.commandId, code: "ok", message: "", lines: [] });
+      await h.settleAll();
+      const step = await stepOf(h, run.id, "second");
+      expect([made, `${step?.status} ${step?.code}`, h.sent().length]).toEqual([made, status, sent]);
+    }
+  });
+
+  it("[TC-PDAUTO-628] a start whose answer was lost is not taken for done by a CLI in the new one", async () => {
+    for (const [made, answer, status] of [[T1, "continued", "succeeded"], [T2, "SESSION_NOT_READY", "needs-attention"]] as const) {
+      const h = await heldSession({}, { ...known(), shells: 1 });
+      h.host.silent = true;
+      const run = await h.start(line({ id: "pick", type: "session.pick", config: { want: "shell" } }, { id: "launch", type: "agent.start", config: { program: "claude" } }));
+      await h.answer("START_WAITING");
+      expect((await h.run(run.id)).status).toBe("needs-attention");
+      remade(h, made);
+      await h.beat({ state: "idle", profile: "claude", since: h.seconds() });
+      const launch = (await stepOf(h, run.id, "launch"))!;
+      const said = await h.service.retryStep(ORG, run.id, launch.id, OWNER, (await h.run(run.id)).revision).then(({ outcome }) => outcome, (error: AppException) => error.code);
+      expect([made, said, (await stepOf(h, run.id, "launch"))?.status]).toEqual([made, answer, status]);
+    }
+  });
+
+  it.each(ways)("[TC-PDAUTO-628] %s does not ask about what a person typed into the new one", async (_name, goOn) => {
+    for (const [made, typed, code] of [[T1, 1, "LEASE_INTERVENED"], [T2, 0, "SESSION_MAY_BE_ANOTHER"]] as const) {
+      const { h, run } = await failed({ reported: T1, made: T1 });
+      remade(h, made);
+      await h.beat({ state: "idle", since: h.seconds(), humanInputAt: h.seconds() });
+      expect([made, (await h.service.getRun(ORG, run.id)).typedSinceEnd.length, await codeOf(goOn(h, run))]).toEqual([made, typed, code]);
+    }
+  });
+
+  it("[TC-PDAUTO-628] another time is another session, and one that is not known leaves it to the key", () => {
+    const tmux = (createdAt?: number): MuxSession => ({ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, ...(createdAt ? { createdAt } : {}) });
+    const native = (createdAt?: number): MuxSession => ({ name: "w1", backend: "native", sessionId: "a", attached: 0, windows: 1, ...(createdAt ? { createdAt } : {}) });
+    const found = (session: MuxSession, sessionCreatedAt: number | null) =>
+      heldNow({ sessions: [session] }, { ...(session.backend === "native" ? { backend: "native", sessionKey: "a" } : { backend: "tmux", sessionKey: "$1" }), sessionCreatedAt }) === session;
+    for (const of of [tmux, native]) {
+      expect([found(of(T1), T1), found(of(T2), T1), found(of(), T1), found(of(T1), null), found(of(), null)]).toEqual([true, false, true, true, true]);
+    }
+    expect(heldNow({}, { backend: "tmux", sessionKey: "$1", sessionCreatedAt: T1 })).toBeUndefined();
+    expect(heldNow({ sessions: [native(T1)] }, { backend: "tmux", sessionKey: "a", sessionCreatedAt: T1 })).toBeUndefined();
+  });
+});
+
+describe("[TC-PDAUTO-629] a lease on a session just made does not end by the report that first shows it", () => {
+  it("[TC-PDAUTO-629] a run that this report woke picks it, holds it and goes on in it", async () => {
+    const h = await heldSession({}, known());
+    await h.beat({ state: "busy", since: h.seconds() });
+    const run = await h.start(twoPrompts());
+    expect((await stepOf(h, run.id, "pick"))?.status).toBe("waiting");
+    h.tmux.reported = h.tmux.made = T2;
+    await h.dispatches.setEnabled(ORG, HOST, SESSION, true, pat);
+    h.clock.now += 1_000;
+    // Its first prompt is still out when the leases are checked.
+    h.host.silent = true;
+    await h.beat({ state: "idle", since: h.seconds() });
+    expect([h.sent().length, (await h.dispatches.leasesOfRun(ORG, run.id)).length]).toEqual([1, 1]);
+    h.host.silent = false;
+    await h.answer();
+    await h.turnEnds();
+    expect([(await h.run(run.id)).status, h.typed()]).toEqual(["succeeded", [{ text: "Fix the test", into: T2 }, { text: SECOND, into: T2 }]]);
+  });
+
+  it("[TC-PDAUTO-629] one on the session before ends by it, also where it does not say which session it is on", async () => {
+    for (const [leased, left] of [[T2, 1], [T1, 0], [null, 0]] as const) {
+      const h = await heldSession({}, known());
+      await h.beat({ state: "idle" });
+      h.tmux.reported = leased;
+      await h.dispatches.lease(ORG, HOST, SESSION, { id: "owner", name: "Owner", via: "web" }, 60_000);
+      h.tmux.reported = h.tmux.made = T2;
+      await h.beat({ state: "idle" });
+      expect([leased, await h.slots.forHosts([HOST], "lease")]).toEqual([leased, left === 0 ? [] : [expect.objectContaining({ sessionCreatedAt: T2 })]]);
     }
   });
 });

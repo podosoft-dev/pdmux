@@ -9,7 +9,7 @@ import { cleanEngineRuns, flow, HOST, ORG, OWNER } from "./engine-run.fixture";
 import { heldSession, stopHeldSessions, type HeldSession } from "./held-session.fixture";
 import { fleet, MINUTE, type Fleet } from "./pick-fleet.fixture";
 import { FLOW_START_JOB } from "./workflow-engine";
-import type { WorkflowRun } from "./workflow.entity";
+import { WorkflowRun } from "./workflow.entity";
 
 /**
  * The slot a pick holds for the account its AI CLI uses. ⚠ NOTHING SAYS HERE WHAT AN ACCOUNT IS CALLED: the hosts' facts do, as
@@ -104,5 +104,61 @@ describe("[TC-PDAUTO-616] a run continued from a step holds the same slot again"
     h.lost.job = FLOW_START_JOB;
     await goOn(h, run);
     expect(await accounts(h.db)).toEqual(["account:Work", "account:claude/work", "account:codex/work"]);
+  });
+
+  describe("[TC-PDAUTO-624] and so does a failed run that a person tries again", () => {
+    const retry = async (h: HeldSession, run: WorkflowRun) => h.service.retryStep(ORG, run.id, (await h.steps(run.id)).get("second")!.id, OWNER, run.revision);
+    const ways: [string, (h: HeldSession, run: WorkflowRun) => Promise<unknown>][] = [
+      ["a retry", retry],
+      ["a skip", async (h, run) => h.service.skipStep(ORG, run.id, (await h.steps(run.id)).get("second")!.id, OWNER, run.revision)],
+    ];
+    const held = async (h: HeldSession): Promise<string[]> => (await h.db.getRepository(AutomationSlot).find()).map(({ resource }) => resource).filter((resource) => !resource.startsWith("dispatch:") && !resource.startsWith("session:")).sort();
+
+    it.each(ways)("[TC-PDAUTO-624] %s is refused while another run drives that account, and nothing is left half taken", async (_name, again) => {
+      const { h, run } = await ended();
+      await taken(h, "account:claude/work");
+      const refused = await again(h, run).then(() => null, (error: unknown) => error);
+      expect(refused).toMatchObject({ code: "SESSION_TAKEN", details: { nodeId: "pick", revision: run.revision, reason: "ACCOUNT_BUSY" } });
+      expect([await held(h), await h.dispatches.leasesOfRun(ORG, run.id)]).toEqual([["account:claude/work"], []]);
+      expect(await h.run(run.id)).toMatchObject({ status: "failed", revision: run.revision });
+    });
+
+    it("[TC-PDAUTO-624] nor when the run moved on as it was asked", async () => {
+      const { h, run } = await ended();
+      const steps = (await h.steps(run.id)).get("second")!;
+      const lease = h.dispatches.lease.bind(h.dispatches);
+      h.dispatches.lease = async (...args) => {
+        const made = await lease(...args);
+        await h.db.getRepository(WorkflowRun).update({ id: run.id }, { revision: run.revision + 1 });
+        return made;
+      };
+      const refused = await h.service.retryStep(ORG, run.id, steps.id, OWNER, run.revision).then(() => null, (error: unknown) => error);
+      expect(refused).toMatchObject({ code: "RUN_REVISION_CHANGED" });
+      expect(await held(h)).toEqual([]);
+    });
+
+    /** How the run ends, or its hold on the session, and with it the account. */
+    const ends: [string, (h: HeldSession, run: WorkflowRun) => Promise<unknown>][] = [
+      ["succeeds", (h) => h.answer()],
+      ["fails again", (h) => h.answer("SEND_INPUT_CHANGED")],
+      ["is cancelled", async (h, run) => { await h.service.cancelRun(ORG, run.id, OWNER); await h.settleAll(); }],
+      ["loses its session", (h) => h.dispatches.noteHeartbeat(HOST, [])],
+    ];
+    it.each(ends)("[TC-PDAUTO-624] a retry holds it from then on, and gives it back when it %s", async (_name, end) => {
+      const { h, run } = await ended();
+      h.host.silent = true;
+      await retry(h, run);
+      await h.settleAll();
+      expect((await h.run(run.id)).status).toBe("running");
+      expect(await accounts(h.db)).toEqual(["account:claude/work"]);
+      // It is renewed with its session, not left to run out under the run.
+      h.clock.now += 10 * MINUTE;
+      await h.sweep();
+      const until = async (kind: string) => (await h.db.getRepository(AutomationSlot).find()).find(({ resource }) => resource.startsWith(kind))?.expiresAt.getTime();
+      expect(await until("account:")).toBe((await until("lease:"))!);
+      expect(await taken(h, "account:claude/work")).toBe(false);
+      await end(h, run);
+      expect(await accounts(h.db)).toEqual([]);
+    });
   });
 });

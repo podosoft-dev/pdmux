@@ -780,6 +780,9 @@ export class SessionDispatchService {
    * has its session's time itself, so also when this server was restarted together with tmux and knows no report from
    * before. A native session that came back with a new shell loses its lease by it as well, and nothing else.
    *
+   * ⚠ WHAT HAS ITS SESSION'S TIME GOES BY THAT AND NOT BY THE LAST LIST. A pick that this very report woke has leased the new
+   * session before this looks: the last list still has the old one under its number, and would end a lease that is right.
+   *
    * ⚠ THE QUEUE IS EMPTIED HERE, NOT WHEN A REQUEST RUNS. With automated input on by default
    * the next `$0` takes input as well, and a prompt written for the session that ended
    * would be typed into it.
@@ -793,20 +796,22 @@ export class SessionDispatchService {
     }
     const replaced = (key: string): boolean => anotherSession(listed?.get(key), live.get(key));
     const over = (key: string): boolean => !live.has(key) || replaced(key);
+    /** The same of what was taken or asked for a tmux session that was made at `madeAt`; null where it does not say. */
+    const endedFor = (key: string, madeAt: number | null | undefined): boolean => (typeof madeAt === "number" ? !live.has(key) || anotherSession(madeAt, live.get(key)) : over(key));
     const forgotten = await this.switchStore.forgetEndedTmux(hostId, live, this.offLife.over(hostId, sessions));
     const leases: AutomationSlot[] = [];
     for (const slot of await this.slots.forHosts([hostId], "lease")) {
       const parsed = parseSessionResource(slot.resource, "lease");
       if (!parsed) continue;
       const createdAt = reportedCreatedAt({ lastHeartbeat: { sessions } }, parsed);
-      if (anotherSession(slot.sessionCreatedAt, createdAt) || (parsed.backend === "tmux" && over(parsed.sessionKey))) leases.push(slot);
+      const gone = parsed.backend === "tmux" ? endedFor(parsed.sessionKey, slot.sessionCreatedAt) : anotherSession(slot.sessionCreatedAt, createdAt);
+      if (gone) leases.push(slot);
       else if (slot.sessionCreatedAt === null && createdAt !== null) await this.slots.learnSession(slot.id, createdAt);
     }
     // Asked only when one ended, or may have: nothing is known of the reports before a restart.
     const ended = listed === undefined || [...listed.keys()].some(over);
     const waiting = ended ? await this.repos.dispatches.find({ where: { hostId, backend: "tmux", status: "queued" } }) : [];
-    const queued = waiting.filter(({ sessionKey, request }) =>
-      !live.has(sessionKey) || (request?.sessionCreatedAt === undefined ? replaced(sessionKey) : anotherSession(request.sessionCreatedAt, live.get(sessionKey))));
+    const queued = waiting.filter(({ sessionKey, request }) => endedFor(sessionKey, request?.sessionCreatedAt));
     for (const row of queued) await this.close(row, "refused", "SESSION_GONE", "The session ended before this was sent");
     for (const slot of leases) await this.slots.release(slot.holderId);
     // ⚠ LAST: a report whose work failed is not remembered, so the next one asks for what ended again.

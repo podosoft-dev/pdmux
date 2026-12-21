@@ -2541,7 +2541,8 @@ a folder) names the run it belongs to.
   An attempt that never reached the host told no command why it was made, so the next one says it: a failure, then a host that is
   away for a moment, is `retry`. Each pass of a repeat group counts from 1 and begins with `first` (`{{ repeat.<id>.pass }}`
   says which pass it is), and a continued run counts from 1. With `votes`, every question of a judge has the number and the cause
-  of its attempt. Neither variable is set by an older server or agent.
+  of its attempt, so those of the first attempt are all told `first`; once one was answered, none is told `not-sent`, but `retry`.
+  Neither variable is set by an older server or agent.
 
 ```json
 { "id": "lock", "type": "host.exec", "config": {
@@ -3259,8 +3260,9 @@ instead of changing a run that is no longer the one the person saw.
   the run: it gave its place among the workflow's `maxRuns` up when it ended, so while none is free
   it is refused with 409 `RUN_LIMIT_REACHED` and the runs that have them (`details.runs`), and
   nothing changes. A lock group (§5.8) is the same: while another run holds it or waits for it, the
-  answer is 409 `GROUP_BUSY`. The leases it held are then taken again (`SESSION_TAKEN` when the session went to
-  someone else), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
+  answer is 409 `GROUP_BUSY`. The leases it held are then taken again, and with them the slots of the accounts its
+  sessions work with (`SESSION_TAKEN` when the session went to someone else, or with `details.reason: "ACCOUNT_BUSY"` when another run
+  uses the account), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
   branches. **A tmux session that may be another one by now is not taken**: after tmux restarts, a new session gets
   the number of one that ended. Where the host says when tmux made each session, the run keeps that time with the session it
   picked: one made at the same time is taken, also when it takes automated input only by the organization's default, and one

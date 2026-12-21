@@ -443,3 +443,81 @@ describe("why a CLI is started", () => {
     expect(h.judges.contexts).toEqual([{ runId, workflowId: expect.any(String), nodeId: "next" }]);
   });
 });
+
+describe("[TC-PDAUTO-627] why a step is tried again that sends more than one command in an attempt", () => {
+  const choices = [{ id: "yes", description: "It is" }, { id: "no", description: "It is not" }];
+  const said = (choice: string): string => JSON.stringify({ ...realJudgeResult, structured_output: { choice, reason: "so" }, result: JSON.stringify({ choice, reason: "so" }) });
+  const judge = (votes = 3): Json =>
+    flow([{ id: "job", type: "agent.judge", config: { hostId: HOST, prompt: "Is it ready?", choices, votes, undecided: "no" }, retry: { attempts: 8, delayMs: 1_000 } }], [["start", "job"]]);
+  /** The newest command ends while no agent is connected any more, so that nothing more of the attempt gets there. */
+  const lastWords = async (h: Wire, exitCode: number, stdout = ""): Promise<void> => {
+    h.host.ability = "away";
+    await h.ends(exitCode, stdout);
+  };
+  const back = async (h: Wire): Promise<void> => {
+    await h.away(false);
+    await h.later();
+  };
+
+  it("[TC-PDAUTO-627] retry once one of its questions was answered, for as long as its host is away after that", async () => {
+    const h = await wire();
+    const id = await h.start(judge());
+    await lastWords(h, 0, said("yes"));
+    await h.later();
+    expect(await h.step(id)).toMatchObject({ status: "queued", code: "HOST_OFFLINE", output: { votes: [{ choice: "yes" }] } });
+    await back(h);
+    expect(h.told).toEqual(["job 1 first", "job 3 retry"]);
+    await lastWords(h, 0, said("no"));
+    await back(h);
+    expect(h.told.slice(2)).toEqual(["job 4 retry"]);
+    await h.ends(0, said("yes"));
+    expect(await h.step(id)).toMatchObject({ status: "succeeded", branch: "yes" });
+  });
+
+  it("[TC-PDAUTO-627] not-sent while none was, and retry after the first of them", async () => {
+    const h = await wire();
+    await h.away(true);
+    await h.start(judge());
+    await back(h);
+    expect(h.told).toEqual(["job 2 not-sent"]);
+    await lastWords(h, 0, said("yes"));
+    await back(h);
+    expect(h.told).toEqual(["job 2 not-sent", "job 3 retry"]);
+  });
+
+  it("[TC-PDAUTO-627] an answer that could not be used is one too", async () => {
+    const h = await wire();
+    const id = await h.start(judge());
+    await h.ends(0, said("yes"));
+    await lastWords(h, 0, said("another"));
+    expect(await h.step(id)).toMatchObject({ status: "queued", code: "JUDGE_NO_ANSWER" });
+    await h.later();
+    await back(h);
+    expect(h.told).toEqual(["job 1 first", "job 1 first", "job 3 retry"]);
+  });
+
+  it("[TC-PDAUTO-627] lost when an answer never came, until a person has settled that", async () => {
+    const h = await wire();
+    const id = await h.start(judge());
+    await h.ends(0, said("yes"));
+    await h.ends(1);
+    // As a step has it that goes on by itself after an answer that was lost.
+    const { id: stepId, output } = await h.step(id);
+    const earlier = output?.previousAttempts as Json[];
+    expect(earlier.map(({ code }) => code)).toEqual(["JUDGE_FAILED"]);
+    await h.f.db.getRepository(WorkflowStep).update({ id: stepId }, { output: { ...output, previousAttempts: [{ ...earlier[0], code: "EXEC_UNCONFIRMED" }] } as never });
+    await h.later();
+    // What the one after it did says nothing of it.
+    await h.ends(1);
+    await h.later();
+    await lastWords(h, 0, said("yes"));
+    await back(h);
+    expect(h.told).toEqual(["job 1 first", "job 1 first", "job 2 lost", "job 3 lost", "job 4 lost"]);
+    await h.loses();
+    expect((await h.f.run(id)).status).toBe("needs-attention");
+    await h.again(id);
+    await h.ends(1);
+    await h.later();
+    expect(h.told.slice(5)).toEqual(["job 5 manual", "job 6 retry"]);
+  });
+});

@@ -248,8 +248,11 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, { hos
     async beat(next) {
       activity = { ...activity, ...next } as MuxActivity;
       beatAt = now();
-      await real().noteHeartbeat(HOST, sessions(), viewClock(behind()));
+      // ⚠ IN THE ORDER OF A REAL REPORT (`agent-ingest.service.ts`): the runs that wait are woken before the leases are checked, and
+      // nothing holds them until that is done. So what a run takes by this report is there when the check comes.
       await base.engine.noteHostEvent({ type: "host.heartbeat", hostId: HOST });
+      await settleAll();
+      await real().noteHeartbeat(HOST, sessions(), viewClock(behind()));
       await settleAll();
     },
     async turnEnds(next = {}) {
