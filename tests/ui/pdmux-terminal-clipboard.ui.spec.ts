@@ -138,9 +138,11 @@ test("[TC-PDWEB-488][TC-PDWEB-486] a plain drag in a program that handles the mo
   await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 20_000 });
   // Fullscreen, mouse reports on; it copies when a button is released (the report ends in `m`) and leaves on `q`.
   const program = `stty raw -echo; printf "\\033[?1049h\\033[?1002h\\033[?1006hMOUSE""READY"; while IFS= read -rsn1 c; do case $c in m) printf "\\033]52;c;${base64(text)}\\a";; q) break;; esac; done; printf "\\033[?1006l\\033[?1002l\\033[?1049l"; stty sane`;
-  await line(page, `bash -c '${program}'`);
+  let running = false;
   try {
+    await line(page, `bash -c '${program}'`);
     await expect.poll(() => shown(page), { timeout: 15_000 }).toContain("MOUSEREADY");
+    running = true;
     await sentinel(page);
     const box = (await surface.boundingBox())!;
     await page.mouse.move(box.x + 60, box.y + 60);
@@ -151,7 +153,9 @@ test("[TC-PDWEB-488][TC-PDWEB-486] a plain drag in a program that handles the mo
     expect(frames).toEqual([text]);
     expect(await writes(page)).toEqual([text]);
   } finally {
+    // Quit the raw program or cancel an incomplete command at the worker's shell.
     await page.keyboard.type("q");
+    if (!running) await page.keyboard.press("Control+c");
   }
 });
 
