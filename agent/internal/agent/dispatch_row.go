@@ -74,6 +74,8 @@ type textRow struct {
 	answered []string
 	// plan is whether the dialog asks to approve a plan.
 	plan bool
+	// feedback checks this plan's own tool result when its transcript is known.
+	feedback func() (same, known bool)
 	// askID is the ask's occurrence when the CLI's hooks reported it, "" when only the screen
 	// did: then no hook will say how it was answered.
 	askID string
@@ -99,6 +101,9 @@ func (d dispatcher) textRow(asked dispatchLook, text string) *textRow {
 		row.questions, row.plan = ask.Questions, ask.Kind == activity.AskPlan
 		if d.observer != nil {
 			row.askID = deref(ask.ID)
+			if row.plan {
+				row.feedback = d.observer.PlanFeedback(asked.key, row.askID, text)
+			}
 		}
 		if len(ask.Questions) == 1 && (ask.Questions[0].Multi == nil || !*ask.Questions[0].Multi) {
 			row.question = squeezed(ask.Questions[0].Text)
@@ -214,8 +219,8 @@ func (r *textRow) unmarked(lines []string) (on string, rows []string) {
 //
 // ⚠ THE SCREEN OFTEN CANNOT SAY. A long answer has its beginning out of sight, and with it the row
 // that Enter took. The result of the dialog's own tool call can confirm the answer even after
-// it scrolls out of view. If neither source confirms a question reported by hooks, the answer
-// stays unconfirmed. Without hooks, or for a rejected plan (no result), the last row still counts.
+// it scrolls out of view. For a plan with a transcript, only that call says which text went
+// in. A rejection on screen alone can belong to an earlier plan.
 func (r *textRow) closed(ctx context.Context, d dispatcher, target dispatchTarget, now dispatchLook) (dispatchLook, error) {
 	if r == nil || r.question == "" && !r.plan {
 		return now, nil
@@ -230,7 +235,7 @@ func (r *textRow) closed(ctx context.Context, d dispatcher, target dispatchTarge
 			break
 		}
 		var ours bool
-		if ours, another = r.answer(now.screen.Lines); ours {
+		if ours, another = r.answer(now.screen.Lines); ours && r.feedback == nil {
 			return now, nil
 		}
 		wait := d.keysSettle
@@ -249,7 +254,7 @@ func (r *textRow) closed(ctx context.Context, d dispatcher, target dispatchTarge
 	if another {
 		return now, refuse(r.gone, "Enter took another row than the one with the text: somebody went there right before")
 	}
-	if r.askID != "" && !r.plan {
+	if r.askID != "" && !r.plan || r.feedback != nil {
 		return now, refuse(r.gone, "The question is answered, and nothing says whether the text is its answer")
 	}
 	if (r.plan || len(r.questions) > 0) && r.fresh && !r.held {
@@ -258,12 +263,16 @@ func (r *textRow) closed(ctx context.Context, d dispatcher, target dispatchTarge
 	return now, nil
 }
 
-// reported is what the hooks say of the answer: whether it is the text, once they said it.
+// reported checks the dialog's result in the hooks and, for a revision, in the transcript.
 func (r *textRow) reported(d dispatcher, now dispatchLook) (same, known bool) {
 	if r.askID == "" {
 		return false, false
 	}
-	return d.observer.AskAnswered(now.key, nil, r.askID, r.text)
+	same, known = d.observer.AskAnswered(now.key, nil, r.askID, r.text)
+	if known || r.feedback == nil {
+		return same, known
+	}
+	return r.feedback()
 }
 
 // answer says whether the CLI printed since the text was typed that the question has the text

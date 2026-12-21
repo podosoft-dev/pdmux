@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,94 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
+
+// Claude Code 2.1.353 in 58x15 scrolled the rejection off screen and went straight from
+// PermissionRequest to Stop. The model received the full answer in the tool_result.
+func TestPlanFeedbackOutOfSight(t *testing.T) {
+	const rejection = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\n"
+	text := rowWords(900)
+	for _, c := range []struct {
+		name, session, call, result string
+		want                        string
+	}{
+		{"the same feedback", "s", "q1", rejection + text, "ok"},
+		{"another plan", "s", "q0", rejection + text, "KEYS_NO_EFFECT"},
+		{"another conversation", "s2", "q1", rejection + text, "KEYS_NO_EFFECT"},
+		{"one space missing", "s", "q1", rejection + strings.Replace(text, " ", "", 1), "KEYS_NO_EFFECT"},
+		{"more than the text", "s", "q1", rejection + text + " more", "KEYS_NO_EFFECT"},
+		{"the text quoted in an error", "s", "q1", "failed: " + rejection + text, "KEYS_NO_EFFECT"},
+	} {
+		t.Run("[TC-PDAUTO-706] a long plan revision by keys: "+c.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "s.jsonl")
+			store := &activity.HookStore{Dir: filepath.Join(root, "hooks")}
+			event := func(name, toolID string) {
+				raw, err := json.Marshal(map[string]any{
+					"hook_event_name": name, "session_id": "s", "transcript_path": path,
+					"tool_name": "ExitPlanMode", "tool_use_id": toolID, "tool_input": map[string]string{"plan": "Do it"},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				update, ok := activity.ParseHook("claude", raw)
+				if !ok {
+					t.Fatal(name)
+				}
+				if err := store.Apply("n-row", "claude", update, 700, time.Now().UnixMilli()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			event("PreToolUse", "q1")
+			event("PermissionRequest", "")
+			record, ok := store.Read("n-row")
+			if !ok || record.Ask == nil || record.AskID != "q1" {
+				t.Fatal("the open plan lost its call")
+			}
+			tape := tapeOf(t, "plan-58", record.Ask)
+			tape.typed, tape.closes, tape.key = tape.asked, true, "n-row"
+			// A rejection line can scroll into view before the current result.
+			if c.want != "ok" {
+				tape.first.Lines, tape.after = []string{"  ⎿  Rejected Claude's plan:"}, 1
+			}
+			resultRow := func(kind, session, call, content string) []byte {
+				part := map[string]any{"type": "tool_result", "tool_use_id": call, "content": content, "is_error": true}
+				message := map[string]any{"role": "user", "content": []any{part}}
+				line, err := json.Marshal(map[string]any{"type": kind, "sessionId": session, "message": message})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return append(line, '\n')
+			}
+			looks := 0
+			tape.behind = func() {
+				looks++
+				switch looks {
+				case 1:
+					event("Stop", "")
+				case 3:
+					old := resultRow("api-request-blob", "s", "q1", rejection+text)
+					rows := append(old, resultRow("user", c.session, c.call, c.result)...)
+					if err := os.WriteFile(path, rows, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			d := quick()
+			d.sightEvery = time.Millisecond
+			d.observer = activity.NewObserver(activity.Options{Hooks: store, TranscriptRoots: []string{root}})
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_, err := d.run(ctx, tape, protocol.AgentDispatch{Action: "keys", Keys: []string{"down", "down"}, Text: text, Submit: true})
+			codeIs(t, err, c.want)
+			if looks < 3 {
+				t.Fatal("the screen decided before the CLI's answer arrived")
+			}
+			if strings.Join(tape.writes, "|") != "key:down|key:down|"+text+"|\r" {
+				t.Error("expected two keys, one paste and one Enter")
+			}
+		})
+	}
+}
 
 // A long answer has its beginning out of sight, and with it the row that Enter took. The CLI's
 // hook for the dialog's own call still says which answer went in.

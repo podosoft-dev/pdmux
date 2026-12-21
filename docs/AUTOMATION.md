@@ -752,10 +752,14 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
   measured 3 to 6 ms, or 23 to 33 ms for a plan with at least 800 letters out of sight.
   In pdmux's own engine a person's key in that time refuses the Enter.
   If a long answer scrolls out of view, the agent waits up to three seconds within the dispatch
-  deadline for the matching tool result. It compares the answer by its hash. A note on another
-  option or an approved plan fails this check. For a question reported by hooks, an unreadable
-  answer with no matching result stays unconfirmed. Without hooks, or when sending back a plan
-  (which produces no result), the agent can only use the screen and the last row before Enter.
+  deadline for the matching tool result. For a question it compares the answer by its hash.
+  A note on another option or an approved plan fails this check. Claude Code 2.1.353 sends
+  no result hook for plan revisions. When the hooks identify the plan's call and transcript,
+  the agent checks the last 64 KiB of that file under the same restrictions as for prompt
+  origins. Only a rejection for that call in that conversation with the exact feedback confirms
+  the revision. Missing or unreadable evidence leaves it unconfirmed. The text stays on the host.
+  Without hooks or a transcript reference for the plan, the agent uses the screen and the last
+  row before Enter.
 - **A typed answer that ends in a backslash gets Left before Enter.** In the text row of a question,
   of each question in tabs and of a plan, Claude Code reads Enter right behind a backslash as a
   line break too: it takes the backslash out and leaves the question open (2.1.353). So the agent presses

@@ -121,29 +121,39 @@ func readPromptRow(path, id string, roots []string) (origin string, found, ok bo
 // still out the next one does not start and says "not yet": the prompt then
 // waits out its rowWait and the tag rule decides.
 func (r *transcriptReader) read(path, id string, roots []string) (origin string, found, ok bool) {
-	if !filepath.IsAbs(path) || filepath.Ext(path) != ".jsonl" {
+	data, ok := r.tail(path, roots)
+	if !ok {
 		return "", false, false
 	}
+	origin, found = findPromptRow(data, id)
+	return origin, found, true
+}
+
+// tail applies the same path, size and time limits to prompt and tool result rows.
+func (r *transcriptReader) tail(path string, roots []string) ([]byte, bool) {
+	if !filepath.IsAbs(path) || filepath.Ext(path) != ".jsonl" {
+		return nil, false
+	}
 	if !r.busy.CompareAndSwap(false, true) {
-		return "", false, true
+		return nil, true
 	}
 	type result struct {
-		origin    string
-		found, ok bool
+		data []byte
+		ok   bool
 	}
 	done := make(chan result, 1)
 	go func() {
-		origin, found, ok := r.readRow(path, id, roots)
+		data, ok := r.loadTail(path, roots)
 		// Free before the answer is given: the next read may start the moment
 		// it is.
 		r.busy.Store(false)
-		done <- result{origin, found, ok}
+		done <- result{data, ok}
 	}()
 	select {
 	case got := <-done:
-		return got.origin, got.found, got.ok
+		return got.data, got.ok
 	case <-time.After(rowReadLimit):
-		return "", false, false
+		return nil, false
 	}
 }
 
@@ -153,28 +163,23 @@ func (r *transcriptReader) at(step, path string) {
 	}
 }
 
-func (r *transcriptReader) readRow(path, id string, roots []string) (origin string, found, ok bool) {
+func (r *transcriptReader) loadTail(path string, roots []string) ([]byte, bool) {
 	r.at("resolving", path)
 	real, err := filepath.EvalSymlinks(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		// Not written yet, as long as it would be written where the roots are.
-		return "", false, inside(missingPath(path), roots)
+		return nil, inside(missingPath(path), roots)
 	}
 	if err != nil || !inside(real, roots) {
-		return "", false, false
+		return nil, false
 	}
 	r.at("resolved", real)
 	file, ok := r.open(real)
 	if !ok {
-		return "", false, false
+		return nil, false
 	}
 	defer file.Close()
-	data, ok := r.readTail(file, real)
-	if !ok {
-		return "", false, false
-	}
-	origin, found = findPromptRow(data, id)
-	return origin, found, true
+	return r.readTail(file, real)
 }
 
 // missingPath is path with its longest existing parent resolved: where the file
@@ -308,6 +313,61 @@ func findPromptRow(data []byte, id string) (origin string, found bool) {
 		return source, true
 	}
 	return "", false
+}
+
+// PlanFeedback binds the open plan to its tool call before Enter. Stop clears that
+// association. Claude Code 2.1.353 reports approval in PostToolUse but sends no
+// result hook for revisions. Its transcript has the tool_result in both cases.
+func (o *Observer) PlanFeedback(key, id, text string) func() (same, known bool) {
+	if o.hooks == nil || key == "" || id == "" {
+		return nil
+	}
+	record, ok := o.hooks.Read(key)
+	if !ok || record.Adapter != "claude" || record.Ask == nil || record.Ask.Kind != AskPlan ||
+		record.Ask.ID == nil || *record.Ask.ID != id || record.AskID == "" ||
+		record.Conversation == "" || record.ConversationTranscript == "" {
+		return nil
+	}
+	path, session, call := record.ConversationTranscript, record.Conversation, record.AskID
+	return func() (bool, bool) {
+		data, _ := o.reader.tail(path, o.roots)
+		return planResult(data, session, call, text)
+	}
+}
+
+// planResult requires the entire feedback for this call. An approval can send
+// the same text as a separate prompt, and API request rows repeat old results.
+func planResult(data []byte, session, call, text string) (same, known bool) {
+	const rejection = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\n"
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		if !bytes.Contains(line, []byte(call)) {
+			continue
+		}
+		var row struct {
+			Type        string `json:"type"`
+			SessionID   string `json:"sessionId"`
+			IsSidechain bool   `json:"isSidechain"`
+			Message     struct {
+				Role    string `json:"role"`
+				Content []struct {
+					Type    string `json:"type"`
+					Call    string `json:"tool_use_id"`
+					IsError bool   `json:"is_error"`
+					Content string `json:"content"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &row) != nil || row.Type != "user" || row.IsSidechain ||
+			row.SessionID != session || row.Message.Role != "user" {
+			continue
+		}
+		for _, part := range row.Message.Content {
+			if part.Type == "tool_result" && part.Call == call {
+				return part.IsError && part.Content == rejection+text, true
+			}
+		}
+	}
+	return false, false
 }
 
 // jsonString is whether raw is a JSON string.
