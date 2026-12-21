@@ -368,6 +368,9 @@ test.describe("pdmux terminal on a phone", () => {
     const pane = page.locator("[data-pdmux-pane]:not([hidden])").first();
     const surface = pane.locator("[data-pdmux-surface]");
     await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 20_000 });
+    // Empty xterm rows can take focus before the relay opens. Wait for the worker's
+    // shell to write before measuring what a single composition sends on the wire.
+    await expect(surface.locator(".xterm-rows")).toHaveText(/\S/, { timeout: 30_000 });
     // The guard is keyboard-only now; a finger lands on the terminal itself.
     const guard = pane.locator("[data-pdmux-surface]");
     if ((await guard.count()) > 0) await guard.tap();
