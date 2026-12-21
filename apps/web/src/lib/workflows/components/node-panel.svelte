@@ -477,13 +477,19 @@
     setField("choices", [...rows, { id: `answer${n}`, label: fmt(copy.sheet.choiceDefault, { n }), description: "" }]);
   }
 
-  /** The steps one of the settings may name, as a list shows them: two of one name say their ids too. */
-  function stepOptions(choices: readonly StepChoice[], refusals: Readonly<Partial<Record<StepRefusal, string>>>) {
+  /** What a list of `choices` calls a step: two of one name say their ids too. */
+  function namesAmong(choices: readonly { id: string }[]): (id: string) => string {
     const names = choices.map((choice) => titleOf(choice.id));
-    return choices.map((choice, at) => {
-      const name = names[at] ?? choice.id;
-      return { id: choice.id, name: names.filter((one) => one === name).length > 1 ? `${name} (${choice.id})` : name, refused: choice.refusal === null ? null : (refusals[choice.refusal] ?? "") };
-    });
+    return (id) => {
+      const name = titleOf(id);
+      return names.filter((one) => one === name).length > 1 ? `${name} (${id})` : name;
+    };
+  }
+
+  /** The steps one of the settings may name, as a list shows them. */
+  function stepOptions(choices: readonly StepChoice[], refusals: Readonly<Partial<Record<StepRefusal, string>>>) {
+    const nameOf = namesAmong(choices);
+    return choices.map((choice) => ({ id: choice.id, name: nameOf(choice.id), refused: choice.refusal === null ? null : (refusals[choice.refusal] ?? "") }));
   }
 
   /** Where a judge's answers come from: a look's hosts, or the ones written here (null), with the lines that hang on them. */
@@ -671,7 +677,8 @@
     <StepSelect {id} describedBy={described} value={text(value)} shown={options.find((option) => option.id === text(value))?.name ?? (text(value) || copy.sheet.answersHere)} {options}
       lead={copy.sheet.answersHere} none={{ name: copy.sheet.lookNone, refused: copy.sheet.lookNoneWhy }} {editable} onChange={(next) => setAnswersFrom(current, next)} testid="workflow-answers-from" />
   {:else if spec.widget === "resume"}
-    <ResumeField {id} value={text(value)} choices={resumeChoices(editor.draft, current)} {titleOf} {editable} onChange={(step) => setTaking(spec.name, step)} />
+    {@const choices = resumeChoices(editor.draft, current)}
+    <ResumeField {id} value={text(value)} {choices} nameOf={namesAmong(choices)} {editable} onChange={(step) => setTaking(spec.name, step)} />
   {:else if spec.widget === "detached"}
     <ExecJobField {id} node={current} cleanup={cleanupCommand} {editable} bad={problems.some(aboutJobLimit)}
       onSwitch={(on) => setTaking(spec.name, on || undefined)} onLimit={(raw) => setField("timeLimitMinutes", numberOf(raw))} />

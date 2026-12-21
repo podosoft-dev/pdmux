@@ -97,6 +97,43 @@ async function detail(page: Page, nodeId: string): Promise<ReturnType<Page["loca
   return open;
 }
 
+/** Two earlier steps of one name, and a third whose conversation is of a step that is gone. */
+const alike = { ...definition, nodes: definition.nodes.map((node) => ({ ...node, ...(node.id === "look" ? { name: PLAN } : {}), ...(node.id === "tell" ? { config: { ...(node as { config: Json }).config, resume: "removed-step" } } : {}) })) };
+
+for (const [width, height] of [[390, 844], [320, 568]] as const) {
+  test.describe(`by touch, ${width}px`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+    for (const lang of ["en", "ko"] as const) {
+      test(`[TC-PDWEB-554] a finger finds every row of the list of conversations, and two steps of one name say their IDs, ${lang}`, async ({ page }) => {
+        const list = page.locator('[data-slot="select-item"]');
+        const heights = (): Promise<number[]> => list.evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+        const open = async (nodeId: string, rows: number): Promise<void> => {
+          await panel(page, nodeId, `lang=${lang}`, alike);
+          await page.getByTestId("workflow-field-resume").tap();
+          await expect(list).toHaveCount(rows);
+          await page.waitForTimeout(200);
+          for (const row of await heights()) expect(row).toBeGreaterThanOrEqual(44);
+        };
+        await open("apply", 5);
+        for (const id of ["plan", "look"]) await expect(list.filter({ hasText: `${PLAN} (${id})` })).toHaveCount(1);
+        await expect(list.filter({ hasText: "Write the summary" })).not.toContainText("(tell)");
+        expect(await clipped(page, "body")).toEqual([]);
+        await shot(page, `resume-alike-${width}-${lang}`);
+        if (lang === "ko") await dark(page, `resume-alike-${width}-ko-dark`);
+        await list.filter({ hasText: `${PLAN} (look)` }).tap();
+        await expect(page.getByTestId("workflow-field-resume")).toHaveAttribute("title", `${PLAN} (look)`);
+        await page.waitForTimeout(200);
+        expect(await clipped(page)).toEqual([]);
+        await shot(page, `resume-chosen-${width}-${lang}`);
+
+        // One row more than its choices: the step it names, which is not there any more.
+        await open("tell", 6);
+        await expect(list.filter({ hasText: "removed-step" })).toHaveCount(1);
+      });
+    }
+  });
+}
+
 for (const size of SIZES) {
   test.describe(size.name, () => {
     const touch = size.width < 900;
