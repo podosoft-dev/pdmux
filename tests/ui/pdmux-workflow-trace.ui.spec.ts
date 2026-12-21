@@ -61,7 +61,7 @@ async function withWorkflow(request: APIRequestContext, body: (workflowId: strin
     const runId = ((await started.json()) as { run: { id: string } }).run.id;
     await expect
       .poll(async () => ((await (await request.get(`/api/workflows/runs/${runId}`)).json()) as { run: { status: string } }).run.status, { timeout: 30_000 })
-      .not.toBe("running");
+      .toBe("succeeded");
     await body(workflowId, runId);
   } finally {
     if (workflowId) await request.delete(`/api/workflows/${workflowId}`);
@@ -142,10 +142,9 @@ for (const scenario of [
         page.waitForResponse((reply) => reply.url().endsWith("/trace") && reply.request().method() === "POST"),
         page.getByTestId("workflow-trace-run-button").click(),
       ]);
-      expect(traceResponse.request().postDataJSON()).toMatchObject({ trigger: { body: { ref: "main" } }, inputs: { build: "v9" } });
+      expect(traceResponse.request().postDataJSON()).toMatchObject({ fromRunId: runId, trigger: { body: { ref: "main" } }, inputs: { build: "v9" } });
       const real = ((await traceResponse.json()) as { trace: Record<string, unknown> }).trace;
       await expect(page.getByTestId("workflow-trace-visit").first()).toBeVisible({ timeout: 30_000 });
-      void runId;
 
       // Everything it asked is one POST to the trace route.
       expect(writes).toEqual([`POST /api/workflows/${workflowId}/trace`]);
@@ -160,8 +159,12 @@ for (const scenario of [
       await expect(page.getByTestId("workflow-trace-unfilled-item")).toHaveAttribute("data-fails", "false");
       await expect(page.getByTestId("workflow-trace-unfilled-item")).toContainText(catalogue.workflows.trace.unfilledWhy.MARKED);
       await expect(page.getByTestId("workflow-trace-end")).toHaveAttribute("data-kind", "succeeded");
-      expect(real.visits).toContainEqual(expect.objectContaining({ source: "assumed" }));
-      await expect(page.getByTestId("workflow-trace-end")).toHaveText(catalogue.workflows.trace.end["succeeded-if"]);
+      const visits = real.visits as Array<{ nodeId: string; source: string }>;
+      expect(visits).toContainEqual(expect.objectContaining({ source: "past-run" }));
+      expect(visits).toContainEqual(expect.objectContaining({ nodeId: "n3", source: "given" }));
+      // The panel must qualify success exactly when the server had to assume an outcome.
+      const ending = visits.some((visit) => visit.source === "assumed") ? "succeeded-if" : "succeeded";
+      await expect(page.getByTestId("workflow-trace-end")).toHaveText(catalogue.workflows.trace.end[ending]);
       // A person reads the step's name where the trace says a step, never its id.
       await expect(page.getByTestId("workflow-trace-unfilled-name")).toContainText("Close");
       await expect(page.getByTestId("workflow-trace-unfilled-name")).not.toContainText("n11");
@@ -242,7 +245,7 @@ for (const scenario of [
         await page.getByTestId("workflow-trace-run-button").click();
         await expect(page.getByTestId(anchor)).toBeVisible();
         if (state === "answer-needed") await expect(page.getByTestId("workflow-trace-end")).toContainText(scenario.locale === "en" ? "chooses which way" : korean.workflows.trace.end["cannot-tell"].split("{node}")[1]!.split(".")[1]!.trim().slice(0, 6));
-        if (state === "premise") await expect(page.getByTestId("workflow-trace-end")).toContainText(scenario.locale === "en" ? "If every step ends the ordinary way" : korean.workflows.trace.end["succeeded-if"].slice(0, 8));
+        if (state === "premise") await expect(page.getByTestId("workflow-trace-end")).toHaveText(catalogue.workflows.trace.end["succeeded-if"]);
         if (name) {
           await expect(page.getByTestId("workflow-trace-end")).toContainText(name);
           await expect(page.getByTestId("workflow-trace-end")).not.toContainText(/\bn\d+\b/);
