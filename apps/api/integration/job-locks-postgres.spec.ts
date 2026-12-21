@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { DataSource, type DataSourceOptions } from "typeorm";
 
 import { createAppDataSource, createDataSourceOptions } from "../src/database/app-data-source";
+import { Host } from "../src/hosts/host.entity";
 import { RUN_CONVERSATION, runHarnesses, STREAM, type RunHarness } from "../src/workflows/agent-run.fixture";
 import { engineFlow, HOST, ORG, OWNER } from "../src/workflows/engine.fixture";
 import { WorkflowCostMark } from "../src/workflows/workflow.entity";
 
 /**
  * A job on a host (`agent.run`, a detached `host.exec`) that two connections write about at the same moment, on PostgreSQL: one end
- * heard twice, two steps that report one conversation, two steps that go on in one. SQLite takes one transaction after another, so
+ * heard twice, two steps that report one conversation, two steps that go on in one, a host that is removed. SQLite takes one transaction after another, so
  * nothing there shows that the rows and the conversation are locked.
  * Run by `bun run test:migrations` against its own PostgreSQL; it makes databases of its own.
  *
@@ -156,5 +157,109 @@ describe.each([...DEFAULTS])("two connections at once, with %s as the server's d
     expect(h.host.starts).toHaveLength(2);
     const steps = await h.steps(runId);
     expect([steps.get("left"), steps.get("right")].filter((step) => step?.code === "AGENT_RUN_CONVERSATION_BUSY")).toHaveLength(1);
+  });
+
+  it.each([
+    ["an agent.run", claude(), "AGENT_RUN_HOST_REMOVED"],
+    ["a detached command", suite(), "EXEC_NOT_SENT"],
+  ])("[TC-PDAUTO-619] %s whose host another server removes as its job is written down ends at once, and says why", async (_name, node, code) => {
+    at();
+    const h = await made();
+    const hosts = h.versions().manager.getRepository(Host);
+    await hosts.insert({ id: HOST, organizationId: ORG, label: "build-1" });
+    const { deps } = h.engine as unknown as { deps: { hosts: object; slots: { claimOne(...asked: unknown[]): Promise<string | null> } } };
+    Object.assign(deps.hosts, { getById: (id: string) => hosts.findOne({ where: { id } }) });
+    const claim = deps.slots.claimOne.bind(deps.slots);
+    let removed: Promise<void> | null = null;
+    deps.slots.claimOne = async (...asked) => {
+      const place = await claim(...asked);
+      await slowly(h);
+      removed = (async () => {
+        // The job is being written down, and nobody else sees that yet.
+        await Bun.sleep(40);
+        await hosts.delete({ id: HOST });
+        h.host.ability = "away";
+        await h.engine.noteHostEvent({ type: "host.removed", hostId: HOST });
+        expect(await h.engine["deps"].slots.ofKind("job"), "its place is the step's to give back").toHaveLength(1);
+      })();
+      return place;
+    };
+    const { runId } = await h.start(engineFlow([node], [["start", "work"]]));
+    await removed;
+    await h.hear();
+    expect((await h.steps(runId)).get("work")).toMatchObject({ status: "failed", code, message: expect.stringContaining("The host was removed before") });
+    expect(h.host.starts).toHaveLength(0);
+    expect(await h.engine["deps"].slots.ofKind("job")).toHaveLength(0);
+  });
+
+  it("[TC-PDAUTO-619] a removal that two servers hear of at once ends the step of a job there once, and is refused to neither", async () => {
+    at();
+    const h = await made();
+    const { runId } = await h.start(engineFlow([claude()], [["start", "work"]]));
+    await h.hear();
+    h.host.ability = "away";
+    // The step is woken afterwards: a wake is the engine's write, not the removal's.
+    const { deps } = h.engine.agentRuns as unknown as { deps: { wake(stepId: string): Promise<void> } };
+    const { wake } = deps;
+    const woken: string[] = [];
+    deps.wake = async (stepId) => void woken.push(stepId);
+    await slowly(h);
+    await Promise.all([h.engine.agentRuns.removed(HOST), h.engine.agentRuns.removed(HOST)]);
+    await wake(woken[0]!);
+    await h.hear();
+    expect((await h.steps(runId)).get("work")).toMatchObject({ status: "needs-attention", code: "JOB_STOP_UNCONFIRMED", message: expect.stringContaining("the host was removed") });
+    expect(await h.engine["deps"].slots.ofKind("job")).toHaveLength(0);
+  });
+});
+
+// Under the product's own default only: the engine's single writes name no isolation, and a stricter one refuses the later of two that meet.
+describe("an answer that another server writes as its step is given up", () => {
+  const issue = { number: 5, title: "Issue 5", body: "", html_url: "https://github.com/acme/app/issues/5", state: "open", user: { login: "octo" }, labels: [], assignees: [], created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
+  const tracker = {
+    connections: { resolve: async () => ({ id: randomUUID(), name: "tracker", kind: "github", methods: ["GET"], headers: {}, internal: false, deployment: null, target: { origin: "https://api.github.com", basePath: "" } }) },
+    http: async () => ({ status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(issue)), truncated: false, address: "203.0.113.1" }),
+  };
+  type Write = (where: Json, patch: Json) => Promise<unknown>;
+
+  it.each([
+    ["a tracker", { id: "work", type: "issue.get", config: { connection: "tracker", issue: "acme/app#5", comments: 0 }, timeoutMs: 5_000 }, { key: "acme/app#5" }],
+    ["a person", { id: "work", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] }, timeoutMs: 60_000 }, { decision: "go" }],
+  ])("[TC-PDAUTO-620] of %s is what the step ends with, and not that its time was over", async (_name, node, output) => {
+    isolation = "read committed";
+    const h = await made();
+    Object.assign(h.engine["deps"], tracker);
+    const steps = h.engine["deps"].repos.steps as unknown as { update: Write };
+    const update = steps.update.bind(steps);
+    // The answer is kept back until the step is given up.
+    let answer: (() => Promise<unknown>) | null = null;
+    steps.update = async (where, patch) => {
+      const said = patch.output as Json | undefined;
+      if (said?.request === undefined || said.result === undefined || answer) return update(where, patch);
+      return new Promise((resolve) => { answer = async () => resolve(await update(where, { ...patch, updatedAt: new Date(h.clock.now += 1) })); });
+    };
+    const { runId } = await h.start(engineFlow([node], [["start", "work"]]));
+    const waits = (await h.steps(runId)).get("work")!;
+    expect(waits.status).toBe("waiting");
+    if (node.type === "approval") answer = () => h.engine.decide(waits, "go", by);
+    for (let tries = 0; tries < 500 && !answer; tries++) await Bun.sleep(2);
+    let came: Promise<unknown> | null = null;
+    const kept = steps.update;
+    steps.update = async (where, patch) => {
+      if (patch.status === "failed" && !came) {
+        came = answer!();
+        // It is being written, and nobody else sees that yet.
+        await Bun.sleep(40);
+      }
+      return kept(where, patch);
+    };
+    await slowly(h);
+    h.clock.now = waits.deadlineAt!.getTime() + 60_000;
+    await h.engine.sweep();
+    await h.drain();
+    expect(came).not.toBeNull();
+    await came;
+    await h.later(6 * 60_000);
+    expect((await h.steps(runId)).get("work")).toMatchObject({ status: "succeeded", code: null, output });
+    expect((await h.run(runId)).status).toBe("succeeded");
   });
 });

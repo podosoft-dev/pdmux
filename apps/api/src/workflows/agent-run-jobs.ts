@@ -102,6 +102,8 @@ export interface AgentRunDeps {
   /** Runs `write`, which puts an end onto the step, with what this job cost of all that its conversation did (`countingTotal`). */
   counted(within: EntityManager, step: Pick<WorkflowStep, "runId">, said: Output, write: (said: Output, steps: Repository<WorkflowStep>) => Promise<boolean>): Promise<void>;
   runOf(runId: string): Promise<WorkflowRun | null>;
+  /** Whether the host is one of the fleet still: asked of the database, as another server may have removed it. */
+  hostThere(hostId: string): Promise<boolean>;
   /** How long the removal of a host waits for its jobs to be gone. */
   leavingMs?: number;
 }
@@ -113,6 +115,7 @@ const isOutput = (value: unknown): value is Output => typeof value === "object" 
 const ACTIVE: WorkflowStepStatus[] = ["queued", "running", "waiting"];
 const PATCH_TRIES = 8;
 const UNCONFIRMED = "JOB_STOP_UNCONFIRMED";
+const removedBefore = (who: "Claude" | "the command"): string => `The host was removed before ${who} started`;
 
 const fail = (code: string, message: string, retry: "auto" | "policy" | "never" = "never", output?: Output): StepResult => ({ kind: "done", status: "failed", code, message, retry, ...(output ? { output } : {}) });
 const attention = (code: string, message: string, output: Output, asRead?: Date): StepResult => ({ kind: "attention", code, message, output, ...(asRead ? { asRead } : {}) });
@@ -184,6 +187,9 @@ export class AgentRunJobs {
         await this.release(jobId);
         return recorded === null ? conversationBusy(ANOTHER_STEP, keptAttempts(step.output)) : fail("STEP_CONFLICT", "Another loop changed this step");
       }
+      // ⚠ ASKED AFTER THE JOB IS WRITTEN DOWN, NOT BEFORE. The removal of a host leaves a step that only begins alone (`removed`), so one of the
+      // two has to see the other: it finds this job, or its host is gone here.
+      if (!(await this.deps.hostThere(hostId))) return this.hostGone({ ...step, dispatchId: jobId, hostId, output });
       // ⚠ NOT AGAIN FOR A COMMAND THAT SAID "NOT FINISHED YET" and is asked once more: a wait asks hundreds of times, and its answers that
       // are alike have one row too (`auditedCall`, whose `alike` is there after such an answer only).
       if (!isCommand(step) || keptPending(output).pending?.alike === undefined) this.audit(run, step, hostId, { phase: "started", command, argCount: args.length });
@@ -239,11 +245,18 @@ export class AgentRunJobs {
     return postgres ? steps.manager.transaction("READ COMMITTED", work) : steps.manager.transaction(work);
   }
 
+  /** The host of a job that was not sent yet is not there any more: nothing ran, and the step lets go of the job and its place. */
+  private async hostGone(step: WorkflowStep): Promise<StepResult> {
+    await this.giveUp(step);
+    const output = besideJob(step);
+    return isCommand(step) ? fail("EXEC_NOT_SENT", removedBefore("the command"), "never", output) : fail("AGENT_RUN_HOST_REMOVED", removedBefore("Claude"), "never", output);
+  }
+
   /** A job its host never had is not sent again: the step lets go of it, and its place goes back. Should the old start turn up after all, it is stopped (`take`). */
   async giveUp(step: WorkflowStep): Promise<void> {
     const job = heldJob(step);
     if (!job) return;
-    const given = await this.deps.steps.update({ id: step.id, dispatchId: job.id, status: "running" }, stepPatch({ dispatchId: null, output: besideJob(step), updatedAt: this.date() }));
+    const given = await this.alongside((steps) => steps.update({ id: step.id, dispatchId: job.id, status: "running" }, stepPatch({ dispatchId: null, output: besideJob(step), updatedAt: this.date() })));
     if (!given.affected) return;
     if (step.hostId) this.deps.live?.forget(step.hostId, job.id);
     await this.release(job.id);
@@ -468,10 +481,16 @@ export class AgentRunJobs {
     await this.deps.wakeWaiting(jobHostKey(hostId));
   }
 
-  /** Once a minute: an end that nobody heard is found, and a job nobody waits for is stopped. */
+  /**
+   * Once a minute: an end that nobody heard is found, and a job nobody waits for is stopped. So is what the removal of a host left: a server
+   * can stop before it was told of that, or with a step that only began.
+   */
   async sweep(): Promise<void> {
     const hosts = new Set((await this.deps.slots.ofKind("job")).map((slot) => slot.hostId));
-    for (const hostId of hosts) if (this.deps.jobs.ability(hostId) === "jobs") await this.tell(hostId);
+    for (const hostId of hosts) {
+      if (this.deps.jobs.ability(hostId) === "jobs") await this.tell(hostId);
+      else if (!(await this.deps.hostThere(hostId))) await this.removed(hostId);
+    }
   }
 
   private async tell(hostId: string): Promise<void> {
@@ -512,30 +531,38 @@ export class AgentRunJobs {
     return false;
   }
 
-  /** A host is about to be removed: its jobs are told to stop while there is still a connection, and given a moment for it. */
+  /**
+   * A host is about to be removed: its jobs are told to stop while there is still a connection, and given a moment for it.
+   * ⚠ ONE THAT BEGINS IS TOLD ONCE IT IS WRITTEN DOWN, and is waited for: told before, the host would say that it knows no such job, which
+   * gives the place away (`tell`), and would start it after that.
+   */
   async leaving(hostId: string): Promise<void> {
-    const places = await this.deps.slots.ofKind("job", hostId);
-    for (const place of places) {
-      const step = await this.deps.steps.findOne({ where: { id: place.holderId } });
-      const job = step && ACTIVE.includes(step.status) ? heldJob(step) : null;
-      if (step && job?.id === place.id && !job.stop) await this.ask(step, job, "host-removed");
-      else this.deps.jobs.stop(hostId, place.id);
-    }
-    if (this.deps.jobs.ability(hostId) !== "jobs") return;
-    for (let waited = 0; waited < (this.deps.leavingMs ?? 3_000); waited += 100) {
-      if ((await this.deps.slots.ofKind("job", hostId)).length === 0) return;
+    const told = new Set<string>();
+    for (let ms = 0; ; ms += 100) {
+      const jobs = await this.jobsOn(hostId);
+      for (const { id, step, waited, begins } of jobs) {
+        if (begins || told.has(id)) continue;
+        told.add(id);
+        const job = waited && step ? heldJob(step) : null;
+        if (step && job) await this.ask(step, job, "host-removed");
+        else this.deps.jobs.stop(hostId, id);
+      }
+      if (jobs.length === 0 || this.deps.jobs.ability(hostId) !== "jobs" || ms >= (this.deps.leavingMs ?? 3_000)) return;
       await new Promise((next) => setTimeout(next, 100));
     }
   }
 
-  /** The host was removed: nothing more is heard from it. */
+  /**
+   * The host was removed: nothing more is heard from it. ⚠ NOT THE PLACE OF A STEP THAT BEGINS: there is no job yet to write the reason onto.
+   * It finds out by itself (`start`) and gives its place back with a reason; after a server that stopped, the sweep does.
+   */
   async removed(hostId: string): Promise<void> {
-    for (const place of await this.deps.slots.ofKind("job", hostId)) {
-      const stepId = place.holderId;
+    for (const { id, step, begins } of await this.jobsOn(hostId)) {
+      if (begins) continue;
       const at = this.date().toISOString();
-      await this.patch(stepId, place.id, (held) => (held.end ? held : { ...held, stop: { at, why: "host-removed", ...held.stop, unconfirmed: true } }));
-      await this.release(place.id);
-      await this.deps.wake(stepId);
+      if (step) await this.patch(step.id, id, (held) => (held.end ? held : { ...held, stop: { at, why: "host-removed", ...held.stop, unconfirmed: true } }));
+      await this.release(id);
+      if (step) await this.deps.wake(step.id);
     }
     await this.deps.wakeWaiting(jobHostKey(hostId));
   }
@@ -548,7 +575,17 @@ export class AgentRunJobs {
 
   /** Changes what an active step keeps of its job; false when it is not active, or not with this job. */
   private async patch(stepId: string, jobId: string, change: (held: HeldJob) => HeldJob): Promise<boolean> {
-    return (await this.put(stepId, jobId, change, this.deps.steps)) !== "gone";
+    return (await this.alongside((steps) => this.put(stepId, jobId, change, steps))) !== "gone";
+  }
+
+  /**
+   * Runs a write onto a step that another loop or server may be writing at that moment. READ COMMITTED by name, as in `alone`: who waited for
+   * the other's write goes on from it, where a server whose default is stricter refuses the write.
+   */
+  private async alongside<T>(write: (steps: Repository<WorkflowStep>) => Promise<T>): Promise<T> {
+    const { steps } = this.deps;
+    if (steps.manager.connection.options.type !== "postgres") return write(steps);
+    return steps.manager.transaction("READ COMMITTED", (manager) => write(manager.getRepository(steps.target)));
   }
 
   /**
@@ -603,7 +640,7 @@ function commandAnswer(jobId: string, state: AgentJobState, held: HeldJob | null
     if (state.code === "JOB_LIMIT") return { ...unsent, code: state.code, message: "The host already runs as many jobs as it takes" };
     if (state.code === "JOBS_UNSUPPORTED") return { ...unsent, code: "EXEC_DETACHED_UNSUPPORTED", message: "This host cannot run a command detached, so nothing was started" };
     if (state.code) return { ...unsent, code: state.code, message: state.message || "The host started nothing" };
-    return { ...unsent, message: why === "host-removed" ? "The host was removed before the command started" : "The host did not start the command within its time limit" };
+    return { ...unsent, message: why === "host-removed" ? removedBefore("the command") : "The host did not start the command within its time limit" };
   }
   if (state.state === "exited" || why === "timeout") return { ...answer, timedOut: timedOut || state.state === "stopped" };
   return { ...answer, code: "EXEC_STOPPED", message: why === "host-removed" ? "The command was stopped because its host was removed" : "The command was stopped on the host" };
@@ -631,7 +668,7 @@ function settled(step: WorkflowStep, job: HeldJob, end: NonNullable<HeldJob["end
     if (end.code === "JOBS_UNSUPPORTED") return fail("JOBS_UNSUPPORTED", "This host cannot run Claude apart from its agent, so nothing was started", "never", output);
     if (end.code) return fail(end.code, `Nothing was started${HOST_SAID}${end.message || end.code}`, "policy", output);
     return job.stop?.why === "host-removed"
-      ? fail("AGENT_RUN_HOST_REMOVED", "The host was removed before Claude started", "never", output)
+      ? fail("AGENT_RUN_HOST_REMOVED", removedBefore("Claude"), "never", output)
       : fail("AGENT_RUN_NOT_STARTED", "The host did not start Claude within the time limit", "policy", output);
   }
   // ⚠ A RUN THAT ENDED WELL JUST BEFORE ITS STOP ENDED WELL: its work is done and paid for.

@@ -665,6 +665,18 @@ const asItWas = ({ asRead }: { asRead?: Date }): { asRead?: Date } => (asRead ? 
 /** The row of a step as a result was made from it, for the write of that result. */
 const rowAsRead = ({ asRead }: { asRead?: Date }): { updatedAt?: Date } => (asRead ? { updatedAt: asRead } : {});
 
+/** The failures that say no more than that nothing came in time: from a tracker, from the host that was asked about a session, from a person. */
+const NOTHING_CAME: ReadonlySet<string> = new Set(["ISSUE_READ_TIMEOUT", "SAVE_TIMEOUT", "CHECK_UNANSWERED", "APPROVAL_TIMEOUT", "APPROVAL_TIMED_OUT"]);
+
+/** Whether a look ends its step because nothing came: a question to a person, one of those failures, or the way an approval takes past its time. */
+function nothingCame(node: WorkflowNode, look: LookResult): look is Attention | Extract<StepResult, { kind: "done" }> {
+  if (look.kind === "attention") return true;
+  return look.kind === "done" && (NOTHING_CAME.has(look.code ?? "") || (node.type === "approval" && look.output?.timedOut === true));
+}
+
+/** Whether what a step waits for is on its row: what a command, a request or a tracker answered, what a check found, what a person chose. */
+const hasAnswer = ({ output, decision }: Pick<WorkflowStep, "output" | "decision">): boolean => isRecord(output?.result) || isRecord(output?.check) || Boolean(decision);
+
 /** A judge that asks several times has one more answer: its step starts again for the next one, and is the same attempt. */
 interface NextVote {
   kind: "again";
@@ -1271,6 +1283,7 @@ export class WorkflowEngine {
           write(withJobGrowth(said, growth, total?.totalCostUsd), manager.getRepository(this.repos.steps.target)));
       },
       runOf: (runId) => this.repos.runs.findOne({ where: { id: runId } }),
+      hostThere: async (hostId) => (await this.deps.hosts.getById(hostId)) !== null,
     });
   }
 
@@ -6251,7 +6264,7 @@ export class WorkflowEngine {
 
   /** `begun`: this look took the step out of the queue and no page has heard of it yet. */
   private async apply(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, look: LookResult, begun: boolean): Promise<void> {
-    const came = look.kind === "attention" ? await this.unanswered(step, look) : look;
+    const came = nothingCame(node, look) ? await this.unanswered(step, look) : look;
     if (!came) return;
     // ⚠ BEFORE A CLEAN-UP'S DOUBT BECOMES A FAILURE BELOW: a command that may run again does so there too.
     const outcome = await this.lostAgain(run, node, step, came);
@@ -6409,16 +6422,16 @@ export class WorkflowEngine {
   }
 
   /**
-   * What a person would be asked about, which is nearly always that no answer came. ⚠ IT IS WRITTEN ONLY WHILE THAT IS SO, whatever becomes
-   * of it: a question to a person, the failure of a step of a clean-up, another attempt. The answer can be put on the step until that very
+   * What says that nothing came (`nothingCame`). ⚠ IT IS WRITTEN ONLY WHILE THAT IS SO, whatever becomes
+   * of it: a question to a person, a failure, another attempt. The answer can be put on the step until that very
    * moment, and would be written over, or stay there with nobody to read it. Null when it is there already: the step looks again.
    */
-  private async unanswered(step: WorkflowStep, came: Attention): Promise<Attention | null> {
+  private async unanswered<T extends { asRead?: Date }>(step: WorkflowStep, came: T): Promise<T | null> {
     if (came.asRead) return came;
     const now = await this.repos.steps.findOne({ where: { id: step.id } });
     if (!now) return came;
     const held = { ...came, asRead: now.updatedAt };
-    if (!isRecord(now.output?.result) || isRecord(step.output?.result)) return held;
+    if (!hasAnswer(now) || hasAnswer(step)) return held;
     await this.lookAgain(step, held);
     return null;
   }

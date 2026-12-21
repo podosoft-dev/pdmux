@@ -1654,7 +1654,7 @@ describe("[TC-PDAUTO-424] an agent.run's place on its host, on PostgreSQL", () =
     const host = new FakeHost();
     const h = await harness(async () => answer("{}"), {
       jobs: host.port,
-      hosts: { list: async () => [], getView: async () => view as never, getById: async () => null, heartbeatReceivedAt: () => null },
+      hosts: { list: async () => [], getView: async () => view as never, getById: async (id: string) => (id === JOB_HOST ? ({ id, organizationId: ORG } as never) : null), heartbeatReceivedAt: () => null },
     });
     const hear = async (): Promise<void> => {
       await h.drain();
