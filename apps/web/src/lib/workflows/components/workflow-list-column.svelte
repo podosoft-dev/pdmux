@@ -17,7 +17,16 @@
   import type { WorkflowSummary } from "../types.js";
   import { runStatusLabel } from "../wording";
 
-  let { current, reloadKey = 0 }: { current: string; reloadKey?: number } = $props();
+  let {
+    current,
+    reloadKey = 0,
+    view = null,
+  }: {
+    current: string;
+    reloadKey?: number;
+    /** The view of the page beside it (`?tab=`), which the next workflow opens with; null for the editor. */
+    view?: string | null;
+  } = $props();
 
   const i18n = getI18n();
   // Folded with the terminal page's list: one saved choice for "the list beside the work".
@@ -85,7 +94,7 @@
       {@const selected = row.id === current}
       <li>
         <a
-          href={`/workflows/${row.id}`}
+          href={`/workflows/${row.id}${view ? `?tab=${view}` : ""}`}
           class={["flex h-[30px] min-w-0 items-center gap-2 rounded-md px-2 text-ui", selected ? "bg-state-selected" : "hover:bg-state-hover"]}
           aria-current={selected ? "page" : undefined}
           data-pdmux-workflow={row.id}

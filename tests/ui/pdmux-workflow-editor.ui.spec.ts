@@ -155,7 +155,7 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
     const leave = page.getByTestId("workflow-leave");
     await expect(leave).toBeVisible();
     await leave.getByRole("button", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/workflows/${id}$`));
+    await expect(page).toHaveURL(new RegExp(`/workflows/${id}\\?tab=settings$`));
     await expect(page.getByTestId("workflow-settings-name")).toHaveValue(`${name} renamed`);
     await page.getByTestId("workflow-back").click();
     await page.getByTestId("workflow-leave-confirm").click();

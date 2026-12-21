@@ -8,6 +8,7 @@ import type { WorkflowMember } from "./approval-facts";
 import type { StepConversationView } from "./conversation";
 import type { LiveStepView } from "./live-output";
 import type { NodeRunRequest } from "./node-run-view";
+import { ISSUE_PAGE, type IssueForgotten, type IssueMove, type IssueMoves, type IssuePage } from "./workflow-issues-contract";
 import type { DrainView, LockGroupView, TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary, WorkflowTypedSinceEnd } from "./types";
 
 type RunPage = { runs: WorkflowRunView[]; quietHidden?: number };
@@ -99,6 +100,16 @@ export const workflowsApi = {
   /** The definition a run was started from: a run keeps its version while the workflow moves on. */
   version: async (workflowId: string, version: number): Promise<WorkflowDefinition> =>
     (await api.get<{ definition: WorkflowDefinition }>(`/workflows/${encodeURIComponent(workflowId)}/versions/${version}`)).definition,
+  /** What the workflow remembers of its issues, a page at a time, the issue that changed last first. `search` is part of a key. */
+  issues: (id: string, asked: { search?: string; stage?: string; cursor?: string | null } = {}): Promise<IssuePage> => {
+    const query = new URLSearchParams({ ...(asked.search ? { search: asked.search } : {}), ...(asked.stage ? { stage: asked.stage } : {}), ...(asked.cursor ? { cursor: asked.cursor } : {}), limit: String(ISSUE_PAGE) });
+    return api.get<IssuePage>(`/workflows/${encodeURIComponent(id)}/issues?${query}`);
+  },
+  issueMoves: async (id: string, subject: string): Promise<IssueMove[]> =>
+    (await api.get<IssueMoves>(`/workflows/${encodeURIComponent(id)}/issues/moves?${new URLSearchParams({ subject })}`)).moves,
+  /** Forgets the named values of one issue; without names every value and how often it was tried. The tracker is not touched. */
+  forgetIssue: (id: string, subject: string, names?: readonly string[]): Promise<IssueForgotten> =>
+    api.post<IssueForgotten>(`/workflows/${encodeURIComponent(id)}/issues/forget`, { subject, ...(names ? { names } : {}) }),
   approvals: async (): Promise<WorkflowApprovalView[]> => (await api.get<{ approvals: WorkflowApprovalView[] }>("/workflows/approvals")).approvals,
   /**
    * The active organization's members, for choosing an approval's approvers: the auth server's own list, which

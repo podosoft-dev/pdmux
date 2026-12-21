@@ -78,6 +78,7 @@
   import RunNow from "#lib/workflows/components/run-now.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import { resultLinks, stopStep } from "#lib/workflows/run-end.js";
+  import RunIssue from "#lib/workflows/components/run-issue.svelte";
   import RunStepActions from "#lib/workflows/components/run-step-actions.svelte";
   import RunStepDetail from "#lib/workflows/components/run-step-detail.svelte";
   import RunStoppedLease from "#lib/workflows/components/run-stopped-lease.svelte";
@@ -784,6 +785,7 @@
           {#snippet actions()}<RunStepActions {offer} session={sessionOf(step.nodeId)} {run} skippable={!run.onlyNodeId} {busy} onAct={(what) => act(step.nodeId, what)} />{/snippet}
         </RunNow>
       {/each}
+        <RunIssue {run} {definition} {now} />
         <section class="grid min-w-0 gap-1" data-testid="workflow-run-timeline">
           <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
           <RunTimeline steps={split.main} changes={run.changes ?? []} byHand={run.onlyNodeId ? run.id : null} {definition} original={data.definition} open={openStep} onToggle={(stepId, line) => void toggleLine(stepId, line)} {detail} limit={lines} selected={aheadNode?.id ?? null} {now} runEnd={run.finishedAt} said={saidAbove} onSelect={(nodeId) => void pickNode(nodeId)} />

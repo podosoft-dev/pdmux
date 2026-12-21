@@ -2003,7 +2003,9 @@
       "FLEET_SCOPE_REQUIRED": "Choose an organization first.",
       "SKIP_BRANCH_REQUIRED": "The step was not skipped. Choose the way the run goes on.",
       "SKIP_BRANCH_INVALID": "No line leaves the step for the way you chose. Choose another one.",
-      "SKIP_DECIDES_APPROVAL": "Skipping cannot answer an approval for a person. Try the step again, then answer it."
+      "SKIP_DECIDES_APPROVAL": "Skipping cannot answer an approval for a person. Try the step again, then answer it.",
+      "ISSUE_CLAIM_OPEN": "A run holds this issue now. Forget it once that run has ended.",
+      "ISSUE_MEMORY_NOT_FOUND": "Nothing is remembered about this issue any more."
     },
     "gallery": {
       "title": "New workflow",
@@ -2201,6 +2203,7 @@
       "tabs": {
         "editor": "Editor",
         "runs": "Runs",
+        "issues": "Issues",
         "settings": "Settings"
       },
       "save": "Save",
@@ -3112,6 +3115,108 @@
       "webhookUrl": "URL",
       "webhookSecret": "Signing secret",
       "webhookShownOnce": "Copy these now. They are not shown again."
+    },
+    "issueMemory": {
+      "searchLabel": "Find an issue by its key",
+      "stageFilter": "Stage",
+      "stageAll": "All stages",
+      "hint": "What this workflow remembers of the issues it dealt with. It stays when the runs about them are deleted. The tracker does not show it.",
+      "columns": {
+        "issue": "Issue",
+        "stage": "Stage",
+        "values": "Remembered",
+        "lastRun": "Last run",
+        "changed": "Changed"
+      },
+      "loading": "Loading issues…",
+      "empty": "Nothing is remembered yet. An issue appears here once a run has taken it.",
+      "noMatch": "No remembered issue fits.",
+      "noStep": "This workflow has no step that deals with issues.",
+      "unsupported": "The pdmux server is older than this page and cannot list issues yet. Update the server to see them.",
+      "stale": "Could not read the issues again. What is shown may be out of date.",
+      "retry": "Try again",
+      "range": "{from}–{to} of {total}",
+      "newer": "Previous page",
+      "older": "Next page",
+      "seen": "seen {age}",
+      "changedAge": "changed {age}",
+      "stageHint": "The stage a run last saw the issue in. pdmux does not watch the tracker between runs, so the issue may have been moved since.",
+      "stageUnknown": "Not known",
+      "more": "+{count}",
+      "open": "Open what is remembered about {key}",
+      "back": "Back to the list",
+      "noRun": "No record",
+      "nothing": "Nothing is remembered about {key}.",
+      "notSure": "{key} was not among the first issues that fit its name. Search for it in the list.",
+      "held": "A run holds this issue now.",
+      "heldFrom": "It took the issue from {stage}.",
+      "openRun": "Open the run",
+      "runGone": "its run's record is deleted",
+      "giveBack": {
+        "waiting": "pdmux still has to put this issue back where the run took it.",
+        "left": "pdmux did not put this issue back where the run took it.",
+        "next": "Next try: {time}."
+      },
+      "tries": "Runs about it",
+      "noTries": "None counted",
+      "values": {
+        "title": "Remembered values",
+        "none": "No value is remembered about this issue.",
+        "hidden": "Not shown to you",
+        "all": "Show all",
+        "less": "Show less",
+        "written": "Written {age}"
+      },
+      "moves": {
+        "title": "Record of moves",
+        "hint": "The newest 50 moves of an issue are kept, for a year.",
+        "none": "No move is recorded.",
+        "loading": "Loading the record…",
+        "failed": "Could not read the record of moves.",
+        "unsupported": "This server keeps no record of moves yet.",
+        "to": "to"
+      },
+      "moveKind": {
+        "claim": "A run took the issue",
+        "move": "A run moved it",
+        "give-back": "Put back, because the run did not finish its work",
+        "seen": "Moved outside pdmux"
+      },
+      "moveStatus": {
+        "refused": "Refused",
+        "left": "Left as it was",
+        "sending": "No answer yet",
+        "unknown": "Result not known"
+      },
+      "leftWhy": "The issue was no longer where pdmux had put it, so pdmux did not touch it.",
+      "assignee": "Assignee: {from} → {to}",
+      "nobody": "nobody",
+      "codes": {
+        "STAGE_UNREACHABLE": "The tracker has no way from where the issue is to this stage.",
+        "ISSUE_TRANSITION_REFUSED": "The tracker refused the move. A field it requires may be empty, or the connection may not move issues.",
+        "STAGE_NOT_MAPPED": "The workflow does not say what this stage is in this tracker.",
+        "STAGE_PEOPLE_ONLY": "Only people move an issue to this stage.",
+        "STAGE_NOT_IN_PROJECT": "The issue is not in the GitHub project.",
+        "ISSUE_ELSEWHERE": "Somebody had moved the issue or taken it on in the meantime."
+      },
+      "codeUnknown": "The server gave a reason this page has no words for.",
+      "forget": {
+        "one": "Forget {name}",
+        "all": "Forget everything",
+        "confirm": "Forget",
+        "oneTitle": "Forget “{name}” of {key}?",
+        "oneWarning": "The workflow reads “{name}” as empty from then on, and a step that finds issues by it may take this issue again. The issue in the tracker does not change.",
+        "allTitle": "Forget everything about {key}?",
+        "allWarning": "Every remembered value and the count of its tries are deleted. The workflow may take this issue again, as if it had never worked on it. The issue in the tracker does not change.",
+        "done": "Forgotten: {key}"
+      },
+      "run": {
+        "title": "This run's issue",
+        "moves": "Moves of this run",
+        "none": "No move by this run is recorded.",
+        "all": "Everything remembered about it",
+        "failed": "Could not read what is known of this issue."
+      }
     },
     "runs": {
       "empty": "No runs yet.",

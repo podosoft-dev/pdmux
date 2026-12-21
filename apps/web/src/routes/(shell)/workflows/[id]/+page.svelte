@@ -12,7 +12,7 @@
    * as chips and the actions share one 48px header; the graph's own tools float inside it.
    * Four stacked rows once started the canvas at 137px (217px on a phone).
    */
-  import { beforeNavigate, goto, invalidate } from "$app/navigation";
+  import { beforeNavigate, goto, invalidate, pushState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
@@ -25,6 +25,7 @@
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import TagIcon from "@lucide/svelte/icons/tag";
+  import TicketIcon from "@lucide/svelte/icons/ticket";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import WandSparklesIcon from "@lucide/svelte/icons/wand-sparkles";
   import PlayIcon from "@lucide/svelte/icons/play";
@@ -49,11 +50,14 @@
   import RunDialog from "#lib/workflows/components/run-dialog.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import { followSwitch, withSwitch } from "#lib/workflows/self-pause.js";
+  import WorkflowIssues from "#lib/workflows/components/workflow-issues.svelte";
   import WorkflowPaused from "#lib/workflows/components/workflow-paused.svelte";
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
+  import { dealsWithIssues } from "#lib/workflows/issue-memory.js";
+  import { editorTab, issueAt, tabAddress, type EditorTab } from "#lib/workflows/editor-tabs.js";
   import { editorAccess, teamLevel, WITHHELD_FROM_TEAM } from "#lib/workflows/share-access.js";
   import ShareBadge from "#lib/team-shares/share-badge.svelte";
   import { sharingOf } from "#lib/team-shares/list-origin.js";
@@ -99,9 +103,21 @@
   // Cards that touch or overlap, for the note beside the canvas controls; a workflow that arranges itself has none to report.
   const crowdedCount = $derived(arranged ? 0 : crowdedCards(editor.draft).length);
   const problemsLabel = $derived(fmt(copy.editor.problemCount, { count: issues.length }));
-  // `?tab=runs` comes back from a run's screen to the list it was opened from.
-  const requestedTab = untrack(() => page.url.searchParams.get("tab"));
-  let tab = $state(requestedTab === "runs" || requestedTab === "settings" ? requestedTab : "editor");
+  /**
+   * The view is the address (`?tab=runs`, `?tab=issues&issue=<key>`), so a link opens it and the browser's Back button goes
+   * back to the one before: out of an issue to the list, from a run to the runs it was opened from.
+   * ⚠ A SHALLOW `pushState`, NOT A NAVIGATION: that would run the shell's loader for a press on a tab, and ask about
+   * the unsaved draft, which stays. `page.url` is then still the page's own address, and `page.shallow` has this one.
+   */
+  const address = $derived(page.shallow?.url ?? page.url);
+  const tab = $derived(editorTab(address));
+  const issueKey = $derived(issueAt(address));
+  function show(next: EditorTab, issue: string | null = null): void {
+    if (next === tab && issue === issueKey) return;
+    pushState(tabAddress(address, next, issue), page.state);
+  }
+  /** No tab for a workflow that deals with no issue, as nothing else that does not apply is offered; a link to it still says why it is empty. */
+  const withIssues = $derived(dealsWithIssues(detail.definition) || tab === "issues");
   /** The node the settings panel is open on, and the draft as it was when it opened there. */
   let panelNode = $state<string | null>(null);
   let opened: WorkflowDefinition | null = null;
@@ -336,8 +352,8 @@
   a row of their own (36px), and the canvas starts at 80px.
 -->
 <div class="flex h-full min-h-0" data-pdmux-region="page">
-<WorkflowListColumn current={detail.id} reloadKey={runsKey + listKey} />
-<Tabs.Root bind:value={tab} class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-0" data-testid="workflow-editor-page">
+<WorkflowListColumn current={detail.id} reloadKey={runsKey + listKey} view={tab === "editor" ? null : tab} />
+<Tabs.Root bind:value={() => tab, (next) => show(next as EditorTab)} class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-0" data-testid="workflow-editor-page">
   <header
     class="flex shrink-0 flex-wrap items-center gap-x-1 border-b pl-1 min-[900px]:h-12 min-[900px]:flex-nowrap min-[900px]:gap-x-2 min-[900px]:pr-3 min-[900px]:pl-2"
     data-testid="workflow-editor-header"
@@ -350,9 +366,11 @@
     <span class="sr-only" data-testid="workflow-version">{fmt(copy.editor.version, { version: detail.currentVersion })}</span>
     <StatusChip kind={detail.enabled ? "success" : detail.paused ? "warning" : "idle"} class="hidden min-[900px]:inline-flex"><span data-testid="workflow-enabled-chip">{detail.enabled ? copy.editor.stateOn : detail.paused ? copy.selfPause.title : copy.editor.stateOff}</span></StatusChip>
     <div class="order-last flex h-[35px] w-full items-stretch border-t px-3 min-[900px]:order-none min-[900px]:ml-3 min-[900px]:h-12 min-[900px]:w-auto min-[900px]:border-0 min-[900px]:px-0">
-      <Tabs.List class="h-full gap-5 rounded-none bg-transparent p-0">
+      <!-- Four names need the room between them on the narrowest phone. -->
+      <Tabs.List class="h-full rounded-none bg-transparent p-0 {withIssues ? 'gap-3 min-[400px]:gap-5' : 'gap-5'}">
         {@render tabTrigger("editor", PenLineIcon, copy.editor.tabs.editor, false)}
         {@render tabTrigger("runs", HistoryIcon, copy.editor.tabs.runs, false)}
+        {#if withIssues}{@render tabTrigger("issues", TicketIcon, copy.editor.tabs.issues, false)}{/if}
         {@render tabTrigger("settings", SettingsIcon, copy.editor.tabs.settings, shownIndex.general.length > 0)}
       </Tabs.List>
     </div>
@@ -470,6 +488,15 @@
     <WorkflowRuns workflowId={detail.id} reloadKey={runsKey} />
   </Tabs.Content>
 
+  <Tabs.Content value="issues" class="flex min-h-0 flex-1 flex-col">
+    <!-- Read only once it is asked for, and for this workflow alone: the list beside the page changes the workflow under it. -->
+    {#if tab === "issues"}
+      {#key detail.id}
+        <WorkflowIssues workflowId={detail.id} definition={detail.definition} mayForget={editable} stacked={phone.current} openKey={issueKey} onOpen={(key) => show("issues", key)} />
+      {/key}
+    {/if}
+  </Tabs.Content>
+
   <Tabs.Content value="settings" class="min-h-0 flex-1 overflow-y-auto p-4">
     <WorkflowSettings {editor} {detail} hosts={data.hosts} {editable} canManage={access.manage} withheld={team ? WITHHELD_FROM_TEAM : undefined} onEnabledChange={setEnabled} />
   </Tabs.Content>
@@ -514,7 +541,7 @@
                 onclick={() => {
                   problemsOpen = false;
                   if (issue.nodeId) select(issue.nodeId);
-                  else if (!issue.edgeId) tab = "settings";
+                  else if (!issue.edgeId) show("settings");
                 }}
               >
                 <span class="grid gap-0.5">
@@ -551,7 +578,7 @@
 {/snippet}
 
 {#if access.json}<JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />{/if}
-<RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} definition={detail.definition} onStarted={() => { runsKey++; tab = "runs"; }} />
+<RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} definition={detail.definition} onStarted={() => { runsKey++; show("runs"); }} />
 <ConfirmDialog
   bind:open={leftApproversOpen}
   title={copy.editor.approversLeftTitle}
