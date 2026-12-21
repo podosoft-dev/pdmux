@@ -22,6 +22,7 @@
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import BracesIcon from "@lucide/svelte/icons/braces";
+  import BlocksIcon from "@lucide/svelte/icons/blocks";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import TagIcon from "@lucide/svelte/icons/tag";
@@ -31,7 +32,7 @@
   import PlayIcon from "@lucide/svelte/icons/play";
   import RouteIcon from "@lucide/svelte/icons/route";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import type { WorkflowDefinition } from "@pdmux/core";
+  import type { WorkflowBlock, WorkflowDefinition, WorkflowIssue } from "@pdmux/core";
   import ListToggle from "#lib/workflows/components/list-toggle.svelte";
   import WorkflowListColumn from "#lib/workflows/components/workflow-list-column.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -45,6 +46,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "#lib/workflows/api.js";
   import JsonDialog from "#lib/workflows/components/json-dialog.svelte";
+  import BlockPanel from "#lib/workflows/components/block-panel.svelte";
   import NodePalette from "#lib/workflows/components/node-palette.svelte";
   import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import RunDialog from "#lib/workflows/components/run-dialog.svelte";
@@ -55,7 +57,9 @@
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
-  import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
+  import { blockEditor, WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
+  import { deleteBlock, editorIssue, setBlock } from "#lib/workflows/local-blocks.js";
+  import type { AnswersAside } from "#lib/workflows/host-choice-form.js";
   import { dealsWithIssues } from "#lib/workflows/issue-memory.js";
   import { editorTab, issueAt, tabAddress, type EditorTab } from "#lib/workflows/editor-tabs.js";
   import { editorAccess, teamLevel, WITHHELD_FROM_TEAM } from "#lib/workflows/share-access.js";
@@ -83,6 +87,7 @@
       if (loaded.id !== detail.id || (loaded.currentVersion !== detail.currentVersion && !editor.dirty)) {
         detail = loaded;
         editor.commit(loaded.definition);
+        chooseBlock(null);
       }
     });
   });
@@ -98,10 +103,14 @@
   const editable = $derived(access.edit);
   /** A team's reader is given the definition without the owner's places and people: what that leaves "missing" is no problem of theirs. */
   const issues = $derived(team ? [] : editor.issues);
-  const shownIndex = $derived(team ? indexIssues([]) : editor.index);
-  const arranged = $derived(editor.draft.layout === WORKFLOW_LAYOUT_AUTO);
+  let blockId = $state<string | null>(null);
+  const block = $derived(editable ? editor.draft.blocks?.find((item) => item.id === blockId) : undefined);
+  const blockAnswers = new Map<string, AnswersAside>();
+  const graph = $derived(block ? blockEditor(editor, block, blockAnswers) : editor);
+  const shownIndex = $derived(team ? indexIssues([]) : graph.index);
+  const arranged = $derived(graph.draft.layout === WORKFLOW_LAYOUT_AUTO);
   // Cards that touch or overlap, for the note beside the canvas controls; a workflow that arranges itself has none to report.
-  const crowdedCount = $derived(arranged ? 0 : crowdedCards(editor.draft).length);
+  const crowdedCount = $derived(arranged ? 0 : crowdedCards(graph.draft).length);
   const problemsLabel = $derived(fmt(copy.editor.problemCount, { count: issues.length }));
   /**
    * The view is the address (`?tab=runs`, `?tab=issues&issue=<key>`), so a link opens it and the browser's Back button goes
@@ -129,6 +138,7 @@
   let runOpen = $state(false);
   /** The trace beside the graph; its answer draws the path on the canvas. Only one of the trace and the node panel is open. */
   let traceOpen = $state(false);
+  const tracingCalls = $derived(traceOpen && !!editor.draft.blocks?.length);
   let traceResult = $state<TraceView | null>(null);
   const marks = $derived(traceOpen && traceResult ? traceMarks(traceResult, copy) : undefined);
   let saving = $state(false);
@@ -161,6 +171,40 @@
     if (panelNode) opened = editor.draft;
   }
 
+  function changeGraph(next: WorkflowDefinition): void {
+    if (!editable || tracingCalls) return;
+    graph.apply(next);
+    if (panelNode) opened = editor.draft;
+  }
+
+  function chooseBlock(id: string | null): void {
+    closeTrace();
+    panelNode = null;
+    opened = null;
+    editor.selected = null;
+    blockAnswers.clear();
+    blockId = id;
+  }
+
+  function createBlock(): void {
+    if (!editable) return;
+    const taken = new Set(editor.draft.blocks?.map((item) => item.id));
+    let number = 1;
+    while (taken.has(`block${number}`)) number++;
+    const id = `block${number}`;
+    change(setBlock(editor.draft, { id, name: fmt(copy.blocks.newName, { number }), inputs: [], entry: "", nodes: [], edges: [], exits: [] }));
+    chooseBlock(id);
+  }
+
+  function showIssue(issue: WorkflowIssue): void {
+    problemsOpen = false;
+    const owner = editor.draft.blocks?.find((candidate) => editorIssue(issue, editor.draft, candidate));
+    chooseBlock(owner?.id ?? null);
+    const node = editorIssue(issue, editor.draft, owner)?.nodeId;
+    if (node) select(node);
+    else if (!owner && !issue.edgeId) show("settings");
+  }
+
   /** Opens the panel on a node. Moving from another node keeps what was typed there (apply). */
   function select(id: string): void {
     editor.selected = id;
@@ -174,6 +218,7 @@
 
   function openTrace(): void {
     if (panelNode) closePanel();
+    if (block) chooseBlock(null);
     traceOpen = true;
   }
 
@@ -200,40 +245,40 @@
    * clean-up step, only the kinds a clean-up runs. Nothing goes after a hand-over: with one
    * selected, the new node is added on its own.
    */
-  const addAfter = $derived(editor.selected && editor.node(editor.selected) && editor.node(editor.selected)?.type !== HANDOFF_TYPE ? editor.selected : undefined);
+  const addAfter = $derived(editor.selected && graph.node(editor.selected) && graph.node(editor.selected)?.type !== HANDOFF_TYPE ? editor.selected : undefined);
   // After a step in a repeat group, or with an empty group selected, the new step goes inside it.
-  const addKinds = $derived(kindsAfter(editor.draft, addAfter));
-  const addCleanup = $derived(canAddCleanup(editor.draft));
+  const addKinds = $derived(kindsAfter(graph.draft, addAfter));
+  const addCleanup = $derived(!block && canAddCleanup(graph.draft));
 
   function addPosition(type: string, after: string | undefined): Point {
-    if (type === CLEANUP_ENTRY_TYPE) return cleanupEntryPosition(editor.draft);
-    if (after) return positionAfter(editor.draft, after);
-    const last = editor.draft.nodes.at(-1);
+    if (type === CLEANUP_ENTRY_TYPE) return cleanupEntryPosition(graph.draft);
+    if (after) return positionAfter(graph.draft, after);
+    const last = graph.draft.nodes.at(-1);
     return { x: last ? last.position.x + 64 : 0, y: last ? last.position.y + 96 : 0 };
   }
 
-  function add(type: string): void {
+  function add(type: string, call?: WorkflowBlock): void {
     paletteOpen = false;
     // The clean-up's entry follows nothing: it starts its own group to the right of the graph.
     const after = type === CLEANUP_ENTRY_TYPE ? undefined : addAfter;
     const position = addPosition(type, after);
-    const { definition, id } = addNode(editor.draft, type, { position, words: newNodeWords(copy), ...(after ? { after } : {}) });
-    change(layoutIfCrowded(definition));
+    const { definition, id } = addNode(graph.draft, type, { position, words: newNodeWords(copy), block: call, ...(after ? { after } : {}) });
+    changeGraph(layoutIfCrowded(definition));
     select(id);
   }
 
-  function insert(edgeId: string, type: string): void {
-    const result = insertBetween(editor.draft, edgeId, type, newNodeWords(copy));
+  function insert(edgeId: string, type: string, call?: WorkflowBlock): void {
+    const result = insertBetween(graph.draft, edgeId, type, newNodeWords(copy), call);
     if (!result) return;
-    change(result.definition);
+    changeGraph(result.definition);
     select(result.id);
   }
 
   function remove(nodeIds: string[], edgeIds: string[]): void {
-    let next = editor.draft;
+    let next = graph.draft;
     if (nodeIds.length > 0) next = removeNodes(next, nodeIds);
     if (edgeIds.length > 0) next = removeEdges(next, edgeIds);
-    change(next);
+    changeGraph(next);
     if (editor.selected && nodeIds.includes(editor.selected)) editor.selected = null;
     if (panelNode && nodeIds.includes(panelNode)) {
       panelNode = null;
@@ -242,7 +287,7 @@
   }
 
   function tidy(): void {
-    change(autoLayout(editor.draft));
+    changeGraph(autoLayout(graph.draft));
     fitKey++;
   }
 
@@ -398,7 +443,7 @@
           Save is the page's one filled button, and only when there is something to save: idle it
           always wears the same disabled outline. With the node panel open, Apply is the filled one.
         -->
-        <Button variant={canSave && !panelNode && !traceOpen ? "default" : "outline"} class="tap-area pointer-coarse:h-9" disabled={!canSave} onclick={save} data-testid="workflow-save">
+        <Button variant={canSave && !panelNode && !traceOpen && !block ? "default" : "outline"} class="tap-area pointer-coarse:h-9" disabled={!canSave} onclick={save} data-testid="workflow-save">
           {saving ? copy.editor.saving : copy.editor.save}
         </Button>
       {/if}
@@ -422,6 +467,11 @@
           {:else if access.run}
             <DropdownMenu.Item class="min-[900px]:hidden" onSelect={() => (runOpen = true)} data-testid="workflow-start-run-menu"><PopupIcon icon={PlayIcon} />{copy.actions.run}</DropdownMenu.Item>
           {/if}
+          {#if editable}
+            <DropdownMenu.Item onSelect={() => { const first = editor.draft.blocks?.[0]; if (first) chooseBlock(first.id); else createBlock(); show("editor"); }} data-testid="workflow-blocks">
+              <PopupIcon icon={BlocksIcon} />{editor.draft.blocks?.length ? copy.blocks.title : copy.blocks.create}
+            </DropdownMenu.Item>
+          {/if}
           {#if access.json}
             <DropdownMenu.Item onSelect={() => (jsonOpen = true)} data-testid="workflow-json-open"><PopupIcon icon={BracesIcon} />{copy.editor.json}</DropdownMenu.Item>
           {/if}
@@ -436,27 +486,29 @@
   <!-- A phone has no room for the notices in the header's first row; they sit over the canvas instead. -->
   <Tabs.Content value="editor" class="relative flex min-h-0 flex-1 flex-col min-[900px]:flex-row">
     <div class="relative min-h-0 min-w-0 flex-1" data-testid="workflow-canvas-frame">
+      {#key block?.id ?? tracingCalls}
       <WorkflowCanvas
-        definition={editor.draft}
+        definition={tracingCalls ? editor.expanded : graph.draft}
         issues={shownIndex}
-        {editable}
+        editable={editable && !tracingCalls}
         {fitKey}
         {reveal}
         statuses={marks}
-        zoomCard={!(phone.current && (panelNode || traceOpen))}
-        tools={editable ? canvasTools : undefined}
+        zoomCard={!(phone.current && (panelNode || traceOpen || block))}
+        tools={editable && !tracingCalls ? canvasTools : undefined}
         arranged={arranged}
         crowded={crowdedCount}
         onTidy={tidy}
-        onNodeClick={select}
+        onNodeClick={tracingCalls ? undefined : select}
         onPaneClick={() => (editor.selected = null)}
-        onConnect={(from, to) => change(connect(editor.draft, from, to))}
-        onMove={(positions) => change(moveNodes(editor.draft, positions))}
+        onConnect={(from, to) => changeGraph(connect(graph.draft, from, to))}
+        onMove={(positions) => changeGraph(moveNodes(graph.draft, positions))}
         onDelete={remove}
         onInsert={insert}
-        onEdgeCondition={(edgeId, when) => change(setEdgeCondition(editor.draft, edgeId, when))}
-        onEdgeMain={(edgeId, on) => change(setEdgeMain(editor.draft, edgeId, on))}
+        onEdgeCondition={(edgeId, when) => changeGraph(setEdgeCondition(graph.draft, edgeId, when))}
+        onEdgeMain={(edgeId, on) => changeGraph(setEdgeMain(graph.draft, edgeId, on))}
       />
+      {/key}
       <!-- ⚠ Not while the node panel is open: the panel shrinks the canvas to a strip and the chips then sit on a card's title. Save's state says the same. -->
       {#if phone.current && !panelNode && !traceOpen}
         <div class="pointer-events-none absolute top-2 right-2 flex flex-wrap justify-end gap-1.5 [&>*]:pointer-events-auto">
@@ -465,22 +517,31 @@
       {/if}
     </div>
     {#if traceOpen}
-      <TracePanel workflowId={detail.id} definition={editor.draft} dirty={editor.dirty} placement={phone.current ? "bottom" : "side"} onClose={closeTrace} onResult={(result) => (traceResult = result)} />
+      <TracePanel workflowId={detail.id} source={editor.draft} definition={tracingCalls ? editor.expanded : editor.draft} dirty={editor.dirty} placement={phone.current ? "bottom" : "side"} onClose={closeTrace} onResult={(result) => (traceResult = result)} />
     {:else if panelNode}
       <NodePanel
-        {editor}
+        editor={graph}
+        onEditBlock={chooseBlock}
+        notice={block ? fmt(copy.blocks.editing, { name: block.name || block.id }) : undefined}
         nodeId={panelNode}
         hosts={data.hosts}
         {editable}
         canManage={access.manage}
         enabledAt={detail.enabledAt}
         withheld={team ? WITHHELD_FROM_TEAM : undefined}
-        workflow={access.nodeRun ? { id: detail.id, onChanged: (listener) => shell.feed.onWorkflowsChanged(listener) } : undefined}
+        workflow={access.nodeRun && !block ? { id: detail.id, onChanged: (listener) => shell.feed.onWorkflowsChanged(listener) } : undefined}
         placement={phone.current ? "bottom" : "side"}
         onDeleteNode={(id) => remove([id], [])}
         onCancel={cancelPanel}
         onApply={closePanel}
       />
+    {:else if block}
+      {#key block.id}
+        <BlockPanel {block} document={editor.draft} phone={phone.current} onChoose={chooseBlock} onCreate={createBlock}
+          onChange={(next) => change(setBlock(editor.draft, next))}
+          onDelete={() => { if (block) change(deleteBlock(editor.draft, block.id)); chooseBlock(null); }}
+          onClose={() => chooseBlock(null)} />
+      {/key}
     {/if}
   </Tabs.Content>
 
@@ -538,11 +599,7 @@
                 variant="ghost"
                 size="sm"
                 class="h-auto w-full justify-start py-1 text-left font-normal whitespace-normal"
-                onclick={() => {
-                  problemsOpen = false;
-                  if (issue.nodeId) select(issue.nodeId);
-                  else if (!issue.edgeId) show("settings");
-                }}
+                onclick={() => showIssue(issue)}
               >
                 <span class="grid gap-0.5">
                   <span class="text-muted-foreground font-mono text-2xs">{issue.nodeId ?? issue.edgeId ?? issue.path}</span>
@@ -569,7 +626,7 @@
       {/snippet}
     </Popover.Trigger>
     <Popover.Content align="start" class="w-72 p-1 max-h-[min(60dvh,var(--bits-popover-content-available-height))] overflow-y-auto" data-testid="workflow-add-node-menu">
-      <NodePalette cleanup={addCleanup && !addKinds} only={addKinds} note={addKinds === REPEAT_STEP_TYPES ? "repeat" : "cleanup"} onPick={add} />
+      <NodePalette blocks={graph.draft.blocks} triggers={!block} cleanup={addCleanup && !addKinds} only={addKinds} note={addKinds === REPEAT_STEP_TYPES ? "repeat" : "cleanup"} onPick={add} />
     </Popover.Content>
   </Popover.Root>
   {#if !arranged}
@@ -577,7 +634,7 @@
   {/if}
 {/snippet}
 
-{#if access.json}<JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />{/if}
+{#if access.json}<JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={(next) => { chooseBlock(null); change(next); }} />{/if}
 <RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} definition={detail.definition} onStarted={() => { runsKey++; show("runs"); }} />
 <ConfirmDialog
   bind:open={leftApproversOpen}

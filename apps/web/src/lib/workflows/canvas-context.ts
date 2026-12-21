@@ -1,4 +1,5 @@
 import { getContext, setContext } from "svelte";
+import type { WorkflowBlock } from "@pdmux/core";
 
 /**
  * What a card or an edge label on the canvas may ask the editor to do. Passed by
@@ -7,7 +8,8 @@ import { getContext, setContext } from "svelte";
  */
 export interface CanvasActions {
   readonly editable: boolean;
-  insert(edgeId: string, type: string): void;
+  readonly blocks: readonly WorkflowBlock[];
+  insert(edgeId: string, type: string, block?: WorkflowBlock): void;
   setCondition(edgeId: string, when: string): void;
   /** Marks the edge as the main path out of its node, or takes the mark off. */
   setMain(edgeId: string, on: boolean): void;

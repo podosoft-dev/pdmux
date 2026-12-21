@@ -44,6 +44,40 @@ const field = (panel: Locator, name: string): Locator => panel.locator(`[data-te
 const reason = (panel: Locator, name: string): Locator => panel.locator(`[data-testid="workflow-unclear-reason"][data-reason="${name}"]`);
 const sheet = WORDS.en.sheet as unknown as Record<string, string> & { pickRefused: Record<string, string>; lookRefused: Record<string, string> };
 
+test.describe("choosing a program and a session on a phone", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("[TC-PDWEB-568] shows the pick and host with finger-sized rows and program search", async ({ page }) => {
+    const definition: WorkflowDefinition = {
+      schema: WORKFLOW_SCHEMA, name: "Launch", inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position },
+        { id: "p12", name: "Build shell", type: "session.pick", config: { want: "shell", hostIds: [HOST] }, position },
+        { id: "run", type: "agent.start", config: { program: "claude", session: "p12" }, position },
+      ],
+      edges: [{ id: "a", from: "start", to: "p12", when: "success" }, { id: "b", from: "p12", to: "run", when: "success" }],
+    };
+    expect(parseWorkflow(definition).ok).toBe(true);
+    const panel = await openIn(page, definition, "run");
+    const trigger = field(panel, "session").getByTestId("workflow-field-select");
+    const label = "Build shell · build-agent-07.example.test";
+    await expect(trigger).toHaveText(label);
+    await trigger.click();
+    const rows = page.getByRole("option");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.last()).toHaveText(label);
+    await expect.poll(() => rows.evaluateAll((items) => Math.min(...items.map((row) => row.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(44);
+    expect(await clipped(page, '[role="listbox"]')).toEqual([]);
+    await shot(page, "session-choices-390");
+    await page.keyboard.press("Escape");
+    await panel.getByTestId("workflow-field-program").click();
+    const search = page.getByTestId("workflow-program-search");
+    await expect(search).toBeVisible();
+    await expect.poll(() => search.evaluate((input) => input.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    await shot(page, "program-choices-390");
+  });
+});
+
 test("[TC-PDWEB-549] a look names a pick after it; the ones it cannot name are in the list with the reason, and cannot be chosen", async ({ page }) => {
   const panel = await openIn(page, workflow({ look: {} }), "look");
   const steps = field(panel, "pick").getByTestId("workflow-field-steps");

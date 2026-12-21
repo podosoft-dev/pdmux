@@ -27,7 +27,12 @@ export interface FactEditRow {
   labels?: unknown;
 }
 
-type DefinitionLike = { nodes: ReadonlyArray<{ type: string; config: Record<string, unknown> }> };
+type Steps = { nodes: ReadonlyArray<{ type: string; config: Record<string, unknown> }> };
+type DefinitionLike = Steps & { blocks?: readonly Steps[] };
+
+function allSteps(definition: DefinitionLike): Steps["nodes"] {
+  return [...definition.nodes, ...(definition.blocks ?? []).flatMap((block) => block.nodes)];
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -89,7 +94,7 @@ export function withApproverAdded(ids: readonly string[], id: string): string[] 
 export function leftApprovers(definition: DefinitionLike, members: readonly WorkflowMember[]): string[] {
   const known = new Set(members.map((member) => member.id));
   const left = new Set<string>();
-  for (const node of definition.nodes) {
+  for (const node of allSteps(definition)) {
     if (node.type !== "approval") continue;
     for (const id of approverIds(node.config.approvers)) if (!known.has(id)) left.add(id);
   }
@@ -98,7 +103,7 @@ export function leftApprovers(definition: DefinitionLike, members: readonly Work
 
 /** Whether any approval in the definition names an approver: only then is the member list worth reading before a save. */
 export function namesApprovers(definition: DefinitionLike): boolean {
-  return definition.nodes.some((node) => node.type === "approval" && approverIds(node.config.approvers).length > 0);
+  return allSteps(definition).some((node) => node.type === "approval" && approverIds(node.config.approvers).length > 0);
 }
 
 /** The definition without these approvers; an approval left naming nobody loses the key. */
@@ -112,5 +117,5 @@ export function withoutApprovers<T extends DefinitionLike>(definition: T, ids: r
     else delete config.approvers;
     return { ...node, config };
   });
-  return { ...definition, nodes };
+  return { ...definition, nodes, ...(definition.blocks ? { blocks: definition.blocks.map((block) => withoutApprovers(block, ids)) } : {}) };
 }

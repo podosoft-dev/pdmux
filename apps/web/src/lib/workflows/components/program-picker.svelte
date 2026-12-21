@@ -96,7 +96,7 @@
     {/snippet}
   </Popover.Trigger>
   <Popover.Content align="start" class="w-(--bits-popover-anchor-width) min-w-64 gap-1 p-1" data-testid="workflow-program-list">
-    <Input class="h-9" value={query} placeholder={copy.programSearch} aria-label={copy.programSearch} oninput={(event) => (query = event.currentTarget.value)}
+    <Input class="h-9 pointer-coarse:min-h-11" value={query} placeholder={copy.programSearch} aria-label={copy.programSearch} oninput={(event) => (query = event.currentTarget.value)}
       onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (matches.length === 1 && matches[0]) pick(matches[0].id); else if (newId && canManage) define(newId); } }}
       data-testid="workflow-program-search" />
     <div class="grid max-h-64 overflow-y-auto" role="listbox" aria-label={copy.programPlaceholder}>

@@ -162,7 +162,7 @@
           {/snippet}
         </Popover.Trigger>
         <Popover.Content class="w-72 p-1 max-h-[min(60dvh,var(--bits-popover-content-available-height))] overflow-y-auto" data-testid="workflow-edge-insert-menu">
-          <NodePalette triggers={false} ends={false} only={data?.cleanup ? CLEANUP_STEP_TYPES : data?.inside ? REPEAT_STEP_TYPES : null} note={data?.inside ? "repeat" : "cleanup"} onPick={(type) => { inserting = false; actions.insert(id, type); }} />
+          <NodePalette blocks={actions.blocks} triggers={false} ends={false} only={data?.cleanup ? CLEANUP_STEP_TYPES : data?.inside ? REPEAT_STEP_TYPES : null} note={data?.inside ? "repeat" : "cleanup"} onPick={(type, block) => { inserting = false; actions.insert(id, type, block); }} />
         </Popover.Content>
       </Popover.Root>
     {/if}

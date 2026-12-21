@@ -52,7 +52,7 @@
       problems = problemLines(parsed.issues, copy, document);
       return;
     }
-    onApply(parsed.definition);
+    onApply(parsed.source ?? parsed.definition);
     open = false;
   }
 </script>

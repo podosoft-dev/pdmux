@@ -258,6 +258,7 @@ export function choiceWritten(name: string, value: string): string | undefined {
  * definition made elsewhere has it switched on: hidden, it would fail every run with nothing to switch off.
  */
 export function nodeFields(type: string, config: Record<string, unknown> = {}, connection?: HttpConnectionKind): FieldSpec[] {
+  if (type === "block.call") return [{ name: "session", widget: "session", field: { kind: "sessionRef" } }];
   const spec = WORKFLOW_NODE_TYPES[type];
   if (!spec) return [];
   const apart = [...(DERIVED_FIELDS[type] ?? []), ...(DRAWN_WITH[type] ?? [])];
@@ -809,6 +810,7 @@ export function outcomeBranchLabel(node: EdgeSource | undefined, branch: string,
  * (`success`, `failure`) and the built-in branches read from the catalogue.
  */
 export function edgeConditionLabel(source: EdgeSource | undefined, when: string, copy: Copy, locale = "", graph?: Pick<WorkflowDefinition, "nodes">): string {
+  if (source?.type === "block.call" && !["done", "success", "failure"].includes(when)) return when;
   if (source?.type === "approval" && Array.isArray(source.config.options) && when !== "success" && when !== "failure") {
     for (const option of source.config.options as unknown[]) {
       if (typeof option !== "object" || option === null) continue;

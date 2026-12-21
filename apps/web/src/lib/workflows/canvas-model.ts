@@ -152,6 +152,7 @@ export function toFlowNodes(
     const inherited = inherits.get(node.id)?.length ?? 0;
     const parent = node.group === undefined ? undefined : frames.get(node.group);
     const marks = again.get(node.id);
+    const block = node.type === "block.call" ? definition.blocks?.find((one) => one.id === node.config.block) : null;
     return {
       id: node.id,
       type: "workflow",
@@ -167,7 +168,7 @@ export function toFlowNodes(
       data: {
         id: node.id,
         type: node.type,
-        title: nodeTitle(node, copy),
+        title: node.name || block?.name || block?.id || nodeTitle(node, copy),
         typeLabel: typeLabel(node.type, copy),
         summary: nodeSummary(node, copy, locale),
         trigger: isTriggerType(node.type),

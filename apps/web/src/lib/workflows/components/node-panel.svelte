@@ -31,7 +31,8 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { LOCALES, localeNames } from "#lib/i18n/messages.js";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
-  import type { WorkflowEditor } from "../editor-state.svelte";
+  import type { GraphEditor } from "../editor-state.svelte";
+  import { BLOCK_CALL, inputValues } from "../local-blocks";
   import { inheritedByNode } from "../defaults";
   import { changeTrigger, defaultConfig, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
   import { askAboutAnswers, askAboutHosts, choosesHost, hangingLines, hostSources, lookChoices, looksWithoutProgram, pickChoices, withHostSource, type StepChoice, type StepRefusal } from "../host-choice-form";
@@ -121,8 +122,10 @@
     enabledAt,
     withheld,
     workflow,
+    onEditBlock,
   }: {
-    editor: WorkflowEditor;
+    editor: GraphEditor;
+    onEditBlock?: (id: string) => void;
     nodeId: string | null;
     hosts: readonly ScopedHost[];
     editable: boolean;
@@ -156,6 +159,7 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   const node = $derived(editor.node(nodeId));
+  const block = $derived(node?.type === BLOCK_CALL ? editor.draft.blocks?.find((one) => one.id === node?.config.block) : null);
   /** The outcomes of this command that no line leaves: the panel says so under each. */
   const unconnectedOutcomes = $derived(node ? execOutcomeWarnings(editor.draft).filter((warning) => warning.nodeId === node.id).map((warning) => warning.outcome) : []);
   const problems = $derived(node && !withheld ? [...(editor.index.byNode.get(node.id) ?? []), ...groupLines(node)] : []);
@@ -491,6 +495,22 @@
     };
   }
 
+  /** The pick names a step, not a session number. Distinguish hosts before falling back to an id. */
+  function sessionLabels(ids: readonly string[]): Map<string, string> {
+    const labels = new Map<string, string>();
+    const counts = new Map<string, number>();
+    for (const id of ids) {
+      const selected = editor.draft.nodes.find((candidate) => candidate.id === id)?.config.hostIds;
+      const names = Array.isArray(selected) ? hosts.filter((host) => selected.includes(host.id)).map((host) => host.label) : [];
+      const where = names.length ? names.join(", ") : Array.isArray(selected) && selected.length ? "" : copy.sheet.anyHost;
+      const text = [titleOf(id), where].filter(Boolean).join(" · ");
+      labels.set(id, text);
+      counts.set(text, (counts.get(text) ?? 0) + 1);
+    }
+    for (const [id, text] of labels) if (counts.get(text)! > 1) labels.set(id, `${text} (${id})`);
+    return labels;
+  }
+
   /** The steps one of the settings may name, as a list shows them. */
   function stepOptions(choices: readonly StepChoice[], refusals: Readonly<Partial<Record<StepRefusal, string>>>) {
     const nameOf = namesAmong(choices);
@@ -664,11 +684,13 @@
   {:else if spec.widget === "session"}
     {@const picks = sessionChoices(editor.draft, current)}
     {@const none = cleanupCommand ? copy.sheet.unset : copy.sheet.automatic}
+    {@const labels = sessionLabels(picks)}
+    {@const selected = labels.get(text(value)) ?? (text(value) || none)}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setTarget(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} aria-describedby={described} class="tap-target w-full min-w-0" title={text(value) || none} data-testid="workflow-field-select"><SelectName text={text(value) || none} /></Select.Trigger>
+      <Select.Trigger {id} aria-describedby={described} class="tap-target w-full min-w-0" title={selected} data-testid="workflow-field-select"><SelectName text={selected} /></Select.Trigger>
       <Select.Content>
-        <Select.Item value={UNSET}>{none}</Select.Item>
-        {#each picks as pick (pick)}<Select.Item value={pick}><SelectName text={pick} wrap /></Select.Item>{/each}
+        <Select.Item class="pointer-coarse:min-h-11" value={UNSET}>{none}</Select.Item>
+        {#each picks as pick (pick)}<Select.Item class="pointer-coarse:min-h-11" value={pick}><SelectName text={labels.get(pick) ?? pick} wrap /></Select.Item>{/each}
       </Select.Content>
     </Select.Root>
   {:else if spec.widget === "since"}
@@ -1163,6 +1185,27 @@
           <Input class="tap-target" id="node-name" value={node.name ?? ""} placeholder={copy.sheet.namePlaceholder} disabled={!editable} oninput={(event) => setOwn("name", event.currentTarget.value)} data-testid="workflow-node-name" />
           {#each fieldProblems("name") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
         </div>
+        {#if block}
+          {@const values = inputValues(node)}
+          <div class="grid grid-cols-1 gap-2">
+            <div class="flex items-center gap-2">
+              <span class="min-w-0 flex-1 font-medium wrap-anywhere">{block.name || block.id}</span>
+              {#if editable && onEditBlock}
+                <Button variant="outline" class="pointer-coarse:h-11" onclick={() => { if (block) onEditBlock?.(block.id); }} data-testid="workflow-call-edit">{copy.blocks.edit}</Button>
+              {/if}
+            </div>
+            {#if !withheld}
+              {#each block.inputs as key (key)}
+                <Label for={`call-input-${key}`} class="wrap-anywhere">{key}</Label>
+                <Textarea class="min-h-11 min-w-0" rows={2} id={`call-input-${key}`} value={values[key] ?? ""} disabled={!editable}
+                  oninput={(event) => setField("inputs", { ...values, [key]: event.currentTarget.value })} data-testid="workflow-call-input" />
+              {/each}
+              {#each Object.keys(block.outputs ?? {}) as key (key)}
+                <code class="text-xs wrap-anywhere">{`{{ nodes.${node.id}.output.${key} }}`}</code>
+              {/each}
+            {/if}
+          </div>
+        {/if}
         {#each fields as spec (spec.name)}
           {@const issues = fieldProblems(spec.name)}
           {@const section = SECTIONS[node.type]?.[spec.name]}
@@ -1198,7 +1241,7 @@
           </section>
         {/if}
         <!-- The clean-up's entry does nothing itself: its time limit is the whole clean-up's, above. A repeat group waits for its steps, which have their own. -->
-        {#if !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE && node.type !== REPEAT_TYPE}
+        {#if !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE && node.type !== REPEAT_TYPE && node.type !== BLOCK_CALL}
           <fieldset class="grid gap-3 border-t pt-4">
             <legend class="text-muted-foreground pt-4 text-xs font-medium uppercase">{copy.sheet.errorHandling}</legend>
             <div class="grid gap-1.5">

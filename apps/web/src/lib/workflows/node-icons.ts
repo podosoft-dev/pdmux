@@ -1,5 +1,6 @@
 import type { LucideIcon } from "@lucide/svelte";
 import BellIcon from "@lucide/svelte/icons/bell";
+import BlocksIcon from "@lucide/svelte/icons/blocks";
 import BotIcon from "@lucide/svelte/icons/bot";
 import BrushCleaningIcon from "@lucide/svelte/icons/brush-cleaning";
 import ClockIcon from "@lucide/svelte/icons/clock";
@@ -34,6 +35,7 @@ import ZapIcon from "@lucide/svelte/icons/zap";
 export type NodeIcon = LucideIcon;
 
 export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
+  "block.call": BlocksIcon,
   "trigger.manual": PlayIcon,
   "trigger.schedule": ClockIcon,
   "trigger.webhook": WebhookIcon,

@@ -26,12 +26,14 @@ import {
   WORKFLOW_LAYOUT_AUTO,
   WORKFLOW_NODE_TYPES,
   type WorkflowDefinition,
+  type WorkflowBlock,
   type WorkflowEdge,
   type WorkflowIssue,
   type WorkflowNode,
 } from "@pdmux/core";
 import { boxesOf, COLUMN_GAP, FRAME_HEADER, FRAME_PAD, frameBox, layoutPositions, NODE_HEIGHT, NODE_WIDTH, ROW_GAP } from "./layout";
 import { storedScheduleConfig } from "./time";
+import { BLOCK_CALL, callConfig } from "./local-blocks";
 
 export type Point = { x: number; y: number };
 
@@ -149,9 +151,9 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
  * edge uses yet, else `success`. A condition node's first edge is `true`, its second
  * `false`; a plain step's is `success`.
  */
-export function nextCondition(definition: Pick<WorkflowDefinition, "edges">, from: WorkflowNode): string {
+export function nextCondition(definition: Pick<WorkflowDefinition, "edges"> & Partial<Pick<WorkflowDefinition, "nodes" | "blocks">>, from: WorkflowNode): string {
   const used = new Set(definition.edges.filter((edge) => edge.from === from.id).map((edge) => edge.when));
-  const conditions = edgeConditions(from);
+  const conditions = edgeConditions(from, from.type === BLOCK_CALL ? { nodes: definition.nodes ?? [], blocks: definition.blocks } : undefined);
   const branches = conditions.filter((when) => when !== "success" && when !== "failure");
   return branches.find((when) => !used.has(when)) ?? (conditions.includes("success") ? "success" : (conditions[0] ?? "success"));
 }
@@ -165,6 +167,7 @@ export interface AddNodeOptions {
   after?: string;
   /** The words a new node starts with, in the editor's language. */
   words?: NodeWords;
+  block?: WorkflowBlock;
 }
 
 export function addNode(definition: WorkflowDefinition, type: string, options: AddNodeOptions): { definition: WorkflowDefinition; id: string } {
@@ -173,11 +176,11 @@ export function addNode(definition: WorkflowDefinition, type: string, options: A
   const into = parent && isEmptyGroup(definition, parent) ? parent : undefined;
   const group = into?.id ?? parent?.group;
   // A group holds no trigger, clean-up entry or group: such a node goes on its own, outside.
-  const inside = group !== undefined && REPEAT_STEP_TYPES.includes(type);
+  const inside = group !== undefined && (REPEAT_STEP_TYPES.includes(type) || options.block !== undefined);
   const node: WorkflowNode = {
     id,
     type,
-    config: defaultConfig(type, options.words),
+    config: options.block ? callConfig(options.block) : defaultConfig(type, options.words),
     position: { x: Math.round(options.position.x), y: Math.round(options.position.y) },
     ...(inside ? { group } : {}),
   };
@@ -263,7 +266,7 @@ export function connect(definition: WorkflowDefinition, from: string, to: string
  * Puts a new node on an edge: `from -(when)-> new -(success)-> to`. The edge keeps its
  * condition on the first half, so an approval's "reject" branch still leads where it did.
  */
-export function insertBetween(definition: WorkflowDefinition, edgeId: string, type: string, words?: NodeWords): { definition: WorkflowDefinition; id: string } | null {
+export function insertBetween(definition: WorkflowDefinition, edgeId: string, type: string, words?: NodeWords, block?: WorkflowBlock): { definition: WorkflowDefinition; id: string } | null {
   const edge = definition.edges.find((candidate) => candidate.id === edgeId);
   if (!edge || isTriggerType(type) || type === CLEANUP_ENTRY_TYPE) return null;
   const from = definition.nodes.find((node) => node.id === edge.from);
@@ -271,11 +274,11 @@ export function insertBetween(definition: WorkflowDefinition, edgeId: string, ty
   if (!from || !to) return null;
   // An edge inside a repeat group takes only what a group holds; the new node goes in it.
   const inside = from.group !== undefined && from.group === to.group;
-  if (inside && !REPEAT_STEP_TYPES.includes(type)) return null;
+  if (inside && !block && !REPEAT_STEP_TYPES.includes(type)) return null;
   const id = newNodeId(definition, type);
   // The new node takes the target's place and everything from the target on moves down
   // a rank, so a layout somebody arranged by hand stays as they left it.
-  const node: WorkflowNode = { id, type, config: defaultConfig(type, words), position: { ...to.position }, ...(inside ? { group: from.group } : {}) };
+  const node: WorkflowNode = { id, type, config: block ? callConfig(block) : defaultConfig(type, words), position: { ...to.position }, ...(inside ? { group: from.group } : {}) };
   const shifted = shiftDown(definition, to.id, NODE_HEIGHT + RANK_GAP);
   const kept = shifted.edges.filter((candidate) => candidate.id !== edgeId);
   // The mark stays on the half that leaves the original source; the new step's own edge is not marked.

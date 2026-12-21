@@ -2804,7 +2804,37 @@
       "handoff": "The run's clean-up steps do not run.",
       "session.pick": "Takes a session whose own automated input was switched on (in the pane menu, with an API key or over MCP), or an empty shell that nobody has open and nobody used for ten minutes. An older agent offers no such shell."
     },
+    "blocks": {
+      "title": "Reusable blocks",
+      "create": "New block",
+      "newName": "Block {number}",
+      "about": "Edit the steps here, then pick the block from Add node in this workflow. Each call can use different inputs.",
+      "name": "Block name",
+      "empty": "Use Add node on the canvas to start this block.",
+      "input": "Input names",
+      "inputFormat": "Use the expression beside each name in a step that takes a template. Give the value when you call the block.",
+      "key": "Name",
+      "badName": "Use a new name of 1 to 32 letters, digits, _ or -. Start with a letter.",
+      "remove": "Remove {key}",
+      "add": "Add",
+      "results": "Result names",
+      "resultFormat": "Name at least one outgoing branch. Use done for the default result, or give a branch its own name.",
+      "noResult": "No result",
+      "output": "Output names",
+      "used": "Calls in use ({count}). Remove them before deleting this block.",
+      "delete": "Delete block",
+      "back": "Back to workflow",
+      "removeInput": "Each call will lose the value for this input.",
+      "removeBlock": "This removes the block and all its steps from the workflow.",
+      "confirm": "Delete",
+      "edit": "Edit block",
+      "editing": "In block “{name}”"
+    },
     "nodeTypes": {
+      "block.call": {
+        "label": "Call a block",
+        "description": "Run this workflow’s block with the values given here."
+      },
       "trigger.manual": {
         "label": "Manual start",
         "description": "A person starts it, filling in the inputs."
@@ -2941,6 +2971,12 @@
     "issues": {
       "FIELD_REQUIRED": "Required.",
       "FIELD_INVALID": "Not a valid value here.",
+      "BLOCK_INVALID": "Check the block’s steps, inputs and results.",
+      "BLOCK_UNKNOWN": "Choose a block from this workflow.",
+      "BLOCK_INPUT": "Provide a value for each named block input.",
+      "BLOCK_OUTPUT": "Choose an output the block shares.",
+      "BLOCK_SCOPE": "Pass values from outside the block through its inputs.",
+      "BLOCK_SIZE": "Reduce the size or number of block calls.",
       "TOO_MANY_NODES": "A workflow has at most {limit} steps, those in repeat groups included. This one has {count}, {over} too many.",
       "TOO_MANY_EDGES": "A workflow has at most {limit} connections. This one has {count}, {over} too many.",
       "DESCRIPTION_TOO_LONG": "A description has at most {limit} characters. This one has {count}, {over} too many.",

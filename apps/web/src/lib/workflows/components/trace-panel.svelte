@@ -35,6 +35,7 @@
   let {
     workflowId,
     definition,
+    source,
     dirty,
     placement,
     onClose,
@@ -42,6 +43,8 @@
   }: {
     workflowId: string;
     definition: WorkflowDefinition;
+    /** Keep calls intact in the request. The picker and trace read the expanded steps. */
+    source?: WorkflowDefinition;
     dirty: boolean;
     placement: "side" | "bottom";
     onClose: () => void;
@@ -70,7 +73,7 @@
   const pauses = $derived(result ? pauseAtEnd(definition, result.end.kind, copy) : null);
   let open = $state(new Set<string>());
 
-  const requestParsed = $derived(traceRequestFrom({ definition, runId, rows, triggerText, inputsText, subject, subjectUrl, patterns }));
+  const requestParsed = $derived(traceRequestFrom({ definition: source ?? definition, runId, rows, triggerText, inputsText, subject, subjectUrl, patterns }));
   const badWhy = $derived(requestParsed.ok ? null : requestParsed.why);
   const nameOf = (id: string | null): string => nodeNameOf(definition, id, copy);
   /** The steps a person can give an output for: every step of the draft except a clean-up's entry, which has none to give. */

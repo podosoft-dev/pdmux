@@ -5,7 +5,8 @@
  * Dirty is a comparison, not a flag: undoing a change by hand makes the draft equal to
  * what was saved again, and the guard then has nothing to warn about.
  */
-import { agentStartIssues, parseWorkflow, runEditUpdate, type ProgramCaps, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, parseWorkflow, runEditUpdate, type ProgramCaps, type WorkflowBlock, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { bodyOf, editorIssue, setBlock, withBody } from "./local-blocks";
 import type { HttpConnectionRow } from "./connections";
 import { indexIssues, type IssueIndex, withAutoLayout } from "./graph";
 import type { AnswersAside } from "./host-choice-form";
@@ -23,6 +24,7 @@ export class WorkflowEditor {
   readonly issues: WorkflowIssue[];
   readonly index: IssueIndex;
   readonly dirty: boolean;
+  readonly expanded: WorkflowDefinition;
 
   /** For a step of a run under way: the steps that started, whose lines stay as they are. Null for a workflow. */
   readonly #started: ReadonlySet<string> | null;
@@ -33,13 +35,14 @@ export class WorkflowEditor {
     this.draft = $state.raw(definition);
     this.programs = programs;
     this.connections = connections;
+    const parsed = $derived(parseWorkflow(this.draft, { expanded: this.#started !== null }));
+    this.expanded = $derived(parsed.ok ? parsed.definition : this.draft);
     this.issues = $derived.by(() => {
-      const parsed = parseWorkflow(this.draft);
       // The same check the server makes on save, so a start it would refuse is shown first.
-      const starts = this.programs ? agentStartIssues(this.draft, this.programs) : [];
+      const starts = this.programs ? agentStartIssues(this.expanded, this.programs) : [];
       return [...(parsed.ok ? [] : parsed.issues), ...starts];
     });
-    this.index = $derived(indexIssues(this.issues));
+    this.index = $derived(indexIssues(this.issues.map((issue) => editorIssue(issue, this.draft) ?? issue)));
     this.dirty = $derived(JSON.stringify(this.draft) !== JSON.stringify(this.saved));
   }
 
@@ -70,4 +73,23 @@ export class WorkflowEditor {
     if (!id) return null;
     return this.draft.nodes.find((candidate) => candidate.id === id) ?? null;
   }
+}
+
+/** The node form and canvas always work on the graph in view. Only the whole document can be saved. */
+export type GraphEditor = Pick<WorkflowEditor, "draft" | "saved" | "index" | "answersAside" | "programs" | "connections" | "apply" | "node" | "dirty">;
+
+export function blockEditor(editor: WorkflowEditor, block: WorkflowBlock, answersAside: Map<string, AnswersAside>): GraphEditor {
+  const draft = bodyOf(block, editor.draft);
+  return {
+    draft,
+    saved: bodyOf(editor.saved.blocks?.find((one) => one.id === block.id) ?? block, editor.saved),
+    answersAside,
+    get programs() { return editor.programs; },
+    set programs(next) { editor.programs = next; },
+    connections: editor.connections,
+    dirty: editor.dirty,
+    index: indexIssues(editor.issues.flatMap((issue) => editorIssue(issue, editor.draft, block) ?? [])),
+    node: (id) => draft.nodes.find((one) => one.id === id) ?? null,
+    apply: (next) => editor.apply(setBlock(editor.draft, withBody(block, next))),
+  };
 }

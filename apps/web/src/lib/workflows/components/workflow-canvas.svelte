@@ -16,7 +16,7 @@
   import { Background, Panel, SvelteFlow, SvelteFlowProvider, type Connection } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { mode } from "mode-watcher";
-  import type { WorkflowDefinition, WorkflowEdge as DefinitionEdge } from "@pdmux/core";
+  import type { WorkflowBlock, WorkflowDefinition, WorkflowEdge as DefinitionEdge } from "@pdmux/core";
   import { getI18n } from "#lib/i18n/index.js";
   import { provideCanvasActions } from "../canvas-context";
   import { toFlowEdges, toFlowNodes, type NodeRunMark, type WorkflowFlowEdge, type WorkflowFlowNode } from "../canvas-model";
@@ -71,7 +71,7 @@
     onConnect?: (from: string, to: string) => void;
     onMove?: (positions: Map<string, Point>) => void;
     onDelete?: (nodeIds: string[], edgeIds: string[]) => void;
-    onInsert?: (edgeId: string, type: string) => void;
+    onInsert?: (edgeId: string, type: string, block?: WorkflowBlock) => void;
     onEdgeCondition?: (edgeId: string, when: string) => void;
     onEdgeMain?: (edgeId: string, on: boolean) => void;
   } = $props();
@@ -101,7 +101,8 @@
     get editable() {
       return editable;
     },
-    insert: (edgeId, type) => onInsert?.(edgeId, type),
+    get blocks() { return definition.blocks ?? []; },
+    insert: (edgeId, type, block) => onInsert?.(edgeId, type, block),
     setCondition: (edgeId, when) => onEdgeCondition?.(edgeId, when),
     setMain: (edgeId, on) => onEdgeMain?.(edgeId, on),
     removeEdge: (edgeId) => onDelete?.([], [edgeId]),
