@@ -62,6 +62,7 @@
 "terminal.keys.escape" = "Esc";
 "terminal.keys.control" = "Control";
 "terminal.keys.tab" = "탭";
+"terminal.keys.paste" = "붙여넣기";
 "terminal.keys.delete" = "뒤로 삭제";
 "terminal.keys.arrows" = "방향키";
 "terminal.keys.special" = "터미널 키";

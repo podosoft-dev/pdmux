@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 @testable import PDMux
@@ -63,6 +64,89 @@ struct TerminalAnswersTests {
             try receive("output", ["data": Self.queries, "dropped": 0])
         }
         #expect(inputs == [])
+    }
+
+    @Test("[TC-PDTERM-305] a key row paste is one bracketed input and adds no return")
+    func pasteFromKeys() async throws {
+        let inputs = try await self.inputs(.native, readyAs: "native") {
+            try receive("screen", ["data": "\u{1b}[?2004h", "sequence": 0])
+            await settle()
+            session.surface.pasteString("one\u{1b}[201~\u{03}two\nthree")
+        }
+        #expect(inputs == ["\u{1b}[200~one[201~two\nthree\u{1b}[201~"])
+    }
+
+    @Test("[TC-PDTERM-305] separate items never add a Return in an unbracketed shell")
+    func multipleClipboardItems() async throws {
+        let inputs = try await self.inputs(.native, readyAs: "native") {
+            try receive("screen", ["data": "\u{1b}[?2004l", "sequence": 0])
+            await settle()
+            let row = UIHostingController(rootView: TerminalKeys(surface: session.surface))
+            let key = try pasteKey(in: row, width: 296)
+            let target = try #require(key.target)
+            let items = [NSItemProvider(object: "first" as NSString), NSItemProvider(object: "second" as NSString)]
+            #expect(target.canPaste?(items) == true)
+            #expect(target.canPaste?([]) == false)
+            #expect(target.canPaste?([NSItemProvider()]) == false)
+            var sent = false
+            let answered = session.surface.answered
+            session.surface.answered = { bytes in
+                answered?(bytes)
+                sent = true
+            }
+            target.paste?(itemProviders: items)
+            try await until(session, "the first text item was pasted") { sent }
+            withExtendedLifetime(row) {}
+        }
+        #expect(inputs == ["first"])
+    }
+
+    @Test("[TC-PDTERM-306] a closed terminal and an empty paste send nothing")
+    func unavailablePaste() async throws {
+        let previous = session.surface
+        var late: [[UInt8]] = []
+        previous.answered = { late.append($0) }
+        #expect(previous.canReceivePaste?() == false)
+        previous.pasteString("before connecting")
+        let inputs = try await self.inputs(.native, readyAs: "native") {
+            previous.pasteString("loaded after switching terminals")
+            session.surface.pasteString("")
+        }
+        #expect(late.isEmpty)
+        #expect(inputs.isEmpty)
+    }
+
+    private func pasteKey<V: View>(in row: UIHostingController<V>, width: CGFloat) throws -> UIPasteControl {
+        let size = row.sizeThatFits(in: CGSize(width: width, height: 100))
+        #expect(size.width > 0 && size.width <= width)
+        row.view.frame = CGRect(origin: .zero, size: size)
+        row.view.layoutIfNeeded()
+        func find(_ view: UIView) -> UIPasteControl? {
+            if let control = view as? UIPasteControl { return control }
+            for child in view.subviews {
+                if let control = find(child) { return control }
+            }
+            return nil
+        }
+        let control = try #require(find(row.view))
+        let box = control.convert(control.bounds, to: row.view)
+        #expect(row.view.bounds.contains(box))
+        #expect(box.width >= 44 && box.height >= 44)
+        #expect(control.accessibilityLabel == String(localized: "terminal.keys.paste"))
+        return control
+    }
+
+    @Test("[TC-PDTERM-306] the key row fits a narrow phone and names Paste", arguments: ["en", "ko"])
+    func pasteLabel(language: String) throws {
+        let path = try #require(Bundle.main.path(forResource: language, ofType: "lproj"))
+        let strings = try #require(Bundle(path: path))
+        let key = "terminal.keys.paste"
+        #expect(strings.localizedString(forKey: key, value: nil, table: nil) != key)
+        let row = TerminalKeys(surface: session.surface).environment(\.locale, Locale(identifier: language))
+        let host = UIHostingController(rootView: row)
+        let control = try pasteKey(in: host, width: 296)
+        let target = try #require(control.target)
+        #expect(target.canPaste?([NSItemProvider(object: "sample" as NSString)]) == false)
     }
 
     @Test("[TC-PDTERM-279] keys, a paste, the mouse, and the focus reach the program of a native session")

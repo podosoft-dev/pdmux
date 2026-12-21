@@ -42,7 +42,7 @@ final class TerminalClipboard {
 
     private func put(_ text: String) {
         guard let usedAt, now() - usedAt <= Self.window else { return }
-        let kept = String(String.UnicodeScalarView(text.unicodeScalars.filter(Self.isText)))
+        let kept = Self.cleaned(text)
         // An empty copy would wipe the clipboard.
         guard !kept.isEmpty else { return }
         pasteboard.string = kept
@@ -50,6 +50,10 @@ final class TerminalClipboard {
 
     /// Control characters other than tabs and line breaks go: an escape that survived could end another
     /// terminal's bracketed paste and run what follows it.
+    static func cleaned(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter(isText)))
+    }
+
     private static func isText(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x09, 0x0a, 0x0d, 0x20..<0x7f: true

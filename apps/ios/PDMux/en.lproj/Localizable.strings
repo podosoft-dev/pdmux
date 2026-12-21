@@ -62,6 +62,7 @@
 "terminal.keys.escape" = "Escape";
 "terminal.keys.control" = "Control";
 "terminal.keys.tab" = "Tab";
+"terminal.keys.paste" = "Paste";
 "terminal.keys.delete" = "Delete Backward";
 "terminal.keys.arrows" = "Arrow Keys";
 "terminal.keys.special" = "Terminal Keys";

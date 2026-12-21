@@ -20,6 +20,8 @@ When a connection fails, the form says why: the host was not found, refused the 
 
 The server must include the mobile authentication endpoints and browser approval page. Enter its HTTPS origin, complete the server's sign-in and approval flow, and choose a workspace from the Hosts toolbar. The iOS session uses the same account and workspace permissions as the web dashboard.
 
+With the keyboard open, tap **Paste** in the key row or use the long-press menu to paste text. The app pastes the first text item without adding Return. Line breaks already in that text can run commands in a shell that does not support bracketed paste.
+
 Use **New Terminal Session** to choose a PDMux session on a supported agent, a named tmux session on a host with tmux, or a plain terminal. The first two can stay on the remote host after the app disconnects. A plain terminal or direct SSH connection ends when its connection closes. A separate named session on the SSH host can keep the work running there.
 
 The terminal key bar follows the terminal pane's safe area and appears while that pane has keyboard focus. Wider panes show individual arrow keys. Narrow panes group optional keys in menus and keep Delete reachable. Keyboard and session actions are in the system navigation toolbar.

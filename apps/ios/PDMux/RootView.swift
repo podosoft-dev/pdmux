@@ -1,5 +1,6 @@
 import SwiftTerm
 import SwiftUI
+import UIKit
 
 struct RootView: View {
     @Bindable var dashboard: Dashboard
@@ -395,7 +396,50 @@ struct TerminalPane: View {
     }
 }
 
-private struct TerminalKeys: View {
+/// The system checks the advertised types without reading the clipboard until a tap.
+private struct TerminalPasteKey: UIViewRepresentable {
+    let surface: PDMuxTerminalView
+
+    @MainActor
+    final class Target: NSObject, UIPasteConfigurationSupporting {
+        weak var surface: PDMuxTerminalView?
+        var pasteConfiguration: UIPasteConfiguration? = UIPasteConfiguration(forAccepting: NSString.self)
+
+        func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+            surface?.canReceivePaste?() == true && itemProviders.contains { $0.canLoadObject(ofClass: NSString.self) }
+        }
+
+        func paste(itemProviders: [NSItemProvider]) {
+            // A newline between separate items could run the first as a command.
+            guard let surface, surface.canReceivePaste?() == true,
+                  let first = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
+            // Keep the original destination even if the row is reused while the text loads.
+            first.loadObject(ofClass: NSString.self) { [weak surface] item, _ in
+                guard let text = item as? String else { return }
+                DispatchQueue.main.async { [weak surface] in surface?.pasteString(text) }
+            }
+        }
+    }
+
+    func makeCoordinator() -> Target { Target() }
+
+    func makeUIView(context: Context) -> UIPasteControl {
+        let configuration = UIPasteControl.Configuration()
+        configuration.displayMode = .iconOnly
+        let control = UIPasteControl(configuration: configuration)
+        context.coordinator.surface = surface
+        control.target = context.coordinator
+        control.accessibilityIdentifier = "terminal-paste"
+        control.accessibilityLabel = String(localized: "terminal.keys.paste")
+        return control
+    }
+
+    func updateUIView(_ control: UIPasteControl, context: Context) {
+        context.coordinator.surface = surface
+    }
+}
+
+struct TerminalKeys: View {
     let surface: PDMuxTerminalView
     @State private var control = false
 
@@ -408,6 +452,7 @@ private struct TerminalKeys: View {
                 arrow("terminal.keys.down", "arrow.down", surface.sendKeyDown)
                 arrow("terminal.keys.up", "arrow.up", surface.sendKeyUp)
                 arrow("terminal.keys.right", "arrow.right", surface.sendKeyRight)
+                pasteKey
                 deleteKey
             }
             HStack(spacing: 0) {
@@ -417,6 +462,7 @@ private struct TerminalKeys: View {
                 } label: {
                     keyIcon("terminal.keys.arrows", "arrow.up.and.down.and.arrow.left.and.right")
                 }
+                pasteKey
                 deleteKey
             }
             HStack(spacing: 0) {
@@ -429,6 +475,7 @@ private struct TerminalKeys: View {
                 } label: {
                     keyIcon("terminal.keys.special", "keyboard")
                 }
+                pasteKey
                 deleteKey
             }
         }
@@ -443,6 +490,10 @@ private struct TerminalKeys: View {
         .onReceive(NotificationCenter.default.publisher(for: .terminalViewControlModifierReset, object: surface)) { _ in
             control = false
         }
+    }
+
+    private var pasteKey: some View {
+        TerminalPasteKey(surface: surface).frame(width: 44, height: 44)
     }
 
     private var arrowActions: some View {

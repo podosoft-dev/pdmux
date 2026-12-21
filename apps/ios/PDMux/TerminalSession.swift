@@ -98,10 +98,11 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
             guard let self, let view else { return }
             self.submit(bytes[...], from: view, isPerson: TerminalClipboard.isButton(bytes))
         }
-        view.pasted = { [weak self, weak view] in
-            guard let self, view === self.surface, self.acceptsInput else { return }
-            self.clipboard.used()
+        view.canReceivePaste = { [weak self, weak view] in
+            guard let self else { return false }
+            return view === self.surface && self.acceptsInput
         }
+        view.pasted = { [weak self] in self?.clipboard.used() }
         view.accessibilityIdentifier = "terminal-surface"
         return view
     }
@@ -472,7 +473,8 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
 
 final class PDMuxTerminalView: TerminalView {
     var focusChanged: ((Bool) -> Void)?
-    /// A person pasted.
+    /// Checking the clipboard types does not count as a person using this terminal.
+    var canReceivePaste: (() -> Bool)?
     var pasted: (() -> Void)?
     /// What the terminal sends by itself: answers to a program's queries, the focus, and mouse reports.
     /// SwiftTerm sends the text of a paste this way too.
@@ -492,8 +494,17 @@ final class PDMuxTerminalView: TerminalView {
     }
 
     override func paste(_ sender: Any?) {
+        guard canReceivePaste?() == true else { return }
+        pasteString(UIPasteboard.general.string ?? "")
+    }
+
+    func pasteString(_ text: String) {
+        guard canReceivePaste?() == true else { return }
         pasted?()
-        super.paste(sender)
+        let clean = TerminalClipboard.cleaned(text)
+        guard !clean.isEmpty else { return }
+        selectNone()
+        pasteText(clean)
     }
 
     /// SwiftTerm would hand these to the delegate method that also gets a person's keys, on a later turn
