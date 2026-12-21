@@ -1621,6 +1621,7 @@ describe("[TC-PDAUTO-484][TC-PDAUTO-485] a model is told which sessions are ther
       expect(said, name).toMatch(/put a session\.look before the session\.pick: pick is the id of that later pick/);
       expect(said, name).toMatch(/unclearWhen lists the reasons that count \(unknown, close, busy; all when left out\) and closePct \(0-50, 10 when left out\)/);
       expect(said, name).toMatch(/It holds nothing and branches clear, unclear or none/);
+      expect(said, name).toMatch(/let a host\.exec \(retryLost true, for it only looks\) take/);
       expect(said, name).toMatch(/choicesFrom \(the id of the look, in the place of choices, votes and undecided\) choose one: its one branch is decided/);
       expect(said, name).toMatch(/prefer of the session\.pick, a template, then names the hosts to try first, by id or name \(lines, commas or a JSON array\)/);
       expect(said, name).toMatch(/the failure of the script or the judge too, so that the run goes on by order/);

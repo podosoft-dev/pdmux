@@ -53,10 +53,13 @@ export function judgeArgs(ids: readonly string[], model: string | undefined): st
   return ["-p", ...CLI_OUTPUT_FLAGS, "--json-schema", judgeSchema(ids), "--permission-prompts", "none", JUDGE_NO_RECORD, ...(model ? ["--model", model] : [])];
 }
 
-/** The prompt, a blank line, and the fixed instruction listing the answers. `null` when it exceeds what an exec may carry. */
-export function judgeStdin(prompt: string, choices: readonly JudgeChoice[]): string | null {
+/**
+ * The prompt, a blank line, and the fixed instruction listing the answers, with a `note` about them where they need one. `null`
+ * when it exceeds what an exec may carry.
+ */
+export function judgeStdin(prompt: string, choices: readonly JudgeChoice[], note?: string): string | null {
   const listed = choices.map((choice) => `- ${choice.id}: ${choice.description}`).join("\n");
-  const text = `${prompt}\n\nAnswer with exactly one of the following choices, and give a short reason.\n${listed}\n`;
+  const text = `${prompt}\n\nAnswer with exactly one of the following choices, and give a short reason.\n${note ? `${note}\n` : ""}${listed}\n`;
   return text.length > EXEC_STDIN_MAX ? null : text;
 }
 

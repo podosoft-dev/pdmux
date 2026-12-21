@@ -2,6 +2,7 @@ import { HOST_SAID } from "./agent-run";
 import type { KeyBackedSession } from "../auth/key-surface";
 import { withoutWrittenNames } from "../issue-trackers/issue-save-write";
 import { withoutTranscripts } from "./exec-attempts";
+import { choosesHost, keptOffer } from "./judge-hosts";
 import type { RunGroupView } from "./run-group-views";
 import type { QueueReason } from "./workflow-engine";
 import type { PausedView } from "./workflow-pause";
@@ -127,11 +128,17 @@ const WITHHELD_DEFINITION_KEYS: ReadonlySet<string> = new Set(["cwd", "hostId", 
 
 /**
  * A workflow's definition as a member reads it through a team share, as `shown` gives them a run: no step's
- * working folder, no host id of the owner's and no approver's user id. The steps, their commands and edges stay,
+ * working folder, no host id of the owner's, no host a pick is to prefer and no approver's user id. The steps, their commands and edges stay,
  * to draw. Not the owner-only export, which is the document as saved.
  */
 export function definitionForSharedReader<T>(definition: T): T {
-  return withoutKeys(definition, WITHHELD_DEFINITION_KEYS) as T;
+  return withoutPrefer(withoutKeys(definition, WITHHELD_DEFINITION_KEYS)) as T;
+}
+
+/** A definition whose picks do not say what they `prefer`: it may name hosts. Another kind's setting of that name is not a host's. */
+function withoutPrefer(definition: unknown): unknown {
+  if (definition === null || typeof definition !== "object" || !("nodes" in definition) || !Array.isArray(definition.nodes)) return definition;
+  return { ...definition, nodes: definition.nodes.map((node: { type?: unknown }) => (node.type === "session.pick" ? withoutKeys(node, new Set(["prefer"])) : node)) };
 }
 
 /**
@@ -154,7 +161,7 @@ function withoutOwnerFields(value: unknown): unknown {
  * `definitionForSharedReader` gives it, and no field of the owner's places (`OWNER_FIELD`) in any part of a step
  * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
  * typed into (`stopped`, `typedSinceEnd`). Nor is the place in the line a command reported its conversation with
- * (`withoutTranscripts`), nor what a pick did not take (`withoutSkipped`). What the steps did and said, their states and the session's name stay,
+ * (`withoutTranscripts`), nor which hosts a step found or passed over (`withoutOtherHosts`) or asked a model about (`withoutHostQuestions`). What the steps did and said, their states and the session's name stay,
  * to draw the run and say that somebody typed. A queued run's reason keeps its code alone (`queueReasonForSharedReader`),
  * and its lock group how many are ahead (`groupForSharedReader`).
  * An answer that holds a run (`{ run }`) is given with its run so.
@@ -165,10 +172,11 @@ function withoutOwnerFields(value: unknown): unknown {
  */
 export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(value: T): T {
   if (!("steps" in value)) return { ...value, run: runForSharedReader(value.run) };
+  const run = withoutHostQuestions(value);
   return {
-    ...value,
-    definition: definitionForSharedReader(value.definition),
-    steps: value.steps.map(withoutSkipped).map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output, step.nodeType) }) as StepView), hostId: null })),
+    ...run,
+    definition: definitionForSharedReader(run.definition),
+    steps: run.steps.map(withoutOtherHosts).map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output, step.nodeType) }) as StepView), hostId: null })),
     stopped: value.stopped.map(withoutOwnerFields),
     typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
     changes: value.changes.map(({ byId: _byId, ...change }) => change),
@@ -178,15 +186,60 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
 }
 
 /**
- * A `session.pick` without the hosts and sessions it did not take (`skippedOutput`): they have no part in the run that is shared, and
- * their names are what other people called their own work. ⚠ THE WHOLE LIST, and the number left off it. Without its hosts
- * it would still say how many the owner has and what their sessions are doing. Only a pick's: an `issue.find` says
- * under the same name which issues it passed over.
+ * What a step says of hosts that have no part in the run: the ones a `session.look` found (`session-look.ts`), and those a `session.pick`
+ * did not take (`skippedOutput`) or was to try first (`pick-prefer.ts`). ⚠ BY KIND: an `issue.find` says under `skipped` which issues it passed over.
  */
-function withoutSkipped(step: StepView): StepView {
-  if (step.nodeType !== "session.pick" || !step.output) return step;
-  const { skipped: _hosts, skippedMore: _more, ...output } = step.output;
-  return { ...step, output };
+const OTHER_HOSTS: Readonly<Record<string, readonly string[]>> = {
+  "session.look": ["hosts", "hostsMore", "count"],
+  "session.pick": ["skipped", "skippedMore", "prefer"],
+};
+
+/**
+ * A step without them: their names are what other people called their own work. ⚠ THE WHOLE LIST, and the number left off it.
+ * Without its hosts it would still say how many the owner has and what their sessions are doing.
+ */
+function withoutOtherHosts(step: StepView): StepView {
+  const withheld = OTHER_HOSTS[step.nodeType];
+  if (!withheld || !step.output) return step;
+  return { ...step, output: Object.fromEntries(Object.entries(step.output).filter(([key]) => !withheld.includes(key))) };
+}
+
+/**
+ * A run without what its judges were asked of hosts (`choicesFrom`, `judge-hosts.ts`): the hosts they chose among, and what the model
+ * said, for its reason and the sentence of its failure name hosts in words. Which one was chosen goes as every host does
+ * (`OWNER_FIELD`). ⚠ IN SUCH A RUN EVERY SENTENCE THAT QUOTES A CLI GOES (`failureForReadKey`): a repeat group and the run
+ * repeat the one of the step that failed. A judge with choices its author wrote stays as it is, and so does a run without another.
+ */
+function withoutHostQuestions(run: RunDetail): RunDetail {
+  const asked = new Set((run.definition?.nodes ?? []).filter((node) => node.type === "agent.judge" && choosesHost(node.config)).map((node) => node.id));
+  // A run nobody changed is given without its definition, and one somebody did may no longer have the judge whose step it keeps.
+  for (const { nodeId, output } of run.steps) {
+    const attempts: unknown[] = Array.isArray(output?.previousAttempts) ? output.previousAttempts : [];
+    if ([output, ...attempts].some((one) => keptOffer(one as StepView["output"]).offered)) asked.add(nodeId);
+  }
+  if (asked.size === 0) return run;
+  return {
+    ...run,
+    message: failureForReadKey({ code: run.code, message: run.message }).message,
+    steps: run.steps.map((step) => ({ ...failureForReadKey(step), output: asked.has(step.nodeId) ? withoutAnswers(step.output) : step.output })),
+  };
+}
+
+function withoutAnswers(output: StepView["output"]): StepView["output"] {
+  if (!output) return output;
+  const { offered: _offered, offeredMore: _more, reason: _reason, verdict: _verdict, previousAttempts, failure, ...rest } = output;
+  const unsaid = ({ offered: _hosts, offeredMore: _others, ...attempt }: Record<string, unknown>): Record<string, unknown> => ({ ...attempt, message: null, ...(attempt.failure === undefined ? {} : { failure: withoutAnswer(attempt.failure) }) });
+  return {
+    ...rest,
+    ...(failure === undefined ? {} : { failure: withoutAnswer(failure) }),
+    ...(Array.isArray(previousAttempts) ? { previousAttempts: previousAttempts.map(unsaid) } : {}),
+  };
+}
+
+function withoutAnswer(failure: unknown): unknown {
+  if (failure === null || typeof failure !== "object" || !("answer" in failure)) return failure;
+  const { answer: _answer, ...rest } = failure;
+  return rest;
 }
 
 /** A step without the ids of the people it names: the approvers its approval opened with, and who decided it with which key. */

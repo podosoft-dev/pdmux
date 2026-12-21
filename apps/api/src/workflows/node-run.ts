@@ -3,6 +3,7 @@ import { hostInWorkflowScope, nodeRunProblem, nodeRunSteps, readableOutput, rend
 import { In, IsNull, Not, type EntityManager, type QueryDeepPartialEntity } from "typeorm";
 
 import { AppException } from "../common/app-exception";
+import { choosesHost, offerOf } from "./judge-hosts";
 import type { Workflow, WorkflowRun, WorkflowRunStatus, WorkflowStepStatus } from "./workflow.entity";
 import type { StepView, WorkflowActor, WorkflowRepositories } from "./workflows.service";
 
@@ -123,8 +124,10 @@ export function assertFilled(workflow: Pick<Workflow, "id">, node: WorkflowNode,
     nodes: Object.fromEntries(values.steps.map((step) => [step.nodeId, { output: step.output }])),
     ...(values.subject ? { subject: values.subject } : {}),
   });
-  if (problems.length === 0) return;
-  const expressions = [...new Set(problems.map((problem) => problem.expression))];
+  const look = choosesHost(node.config) ? String(node.config.choicesFrom) : null;
+  const noHosts = look !== null && offerOf(values.steps.find((step) => step.nodeId === look)?.output).hosts.length === 0;
+  if (problems.length === 0 && !noHosts) return;
+  const expressions = [...new Set([...problems.map((problem) => problem.expression), ...(noHosts ? [`nodes.${look}.output.hosts`] : [])])];
   throw new AppException("NODE_RUN_VALUES_MISSING", `Nothing was sent: no value for ${expressions.slice(0, 10).join(", ")}`, 400, { expressions: expressions.slice(0, 50) });
 }
 

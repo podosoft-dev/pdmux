@@ -1,5 +1,6 @@
 import { cutText } from "@pdmux/core";
 import { nextExecOutput } from "./exec-attempts";
+import { keptOffer } from "./judge-hosts";
 import { answerSignIns, apiKeyTogether, keptApiKey, signInOutput, signInsOf, withAnswer, type ApiKeySource, type JudgeApiKey } from "./judge-login";
 import { keptLost } from "./exec-lost";
 import { sumCosts as sum } from "./reported-cost";
@@ -60,6 +61,8 @@ export function nextAttemptOutput(output: Output | null | undefined, end: Attemp
     // Its answer may still come, after the step stopped waiting for it: what it cost is found by this (`withLateCost`).
     ...(end.commandId && (costUsd === null || Array.isArray(output?.votes)) && !isOutput(output?.result) ? { commandId: end.commandId } : {}),
     ...(output?.failure !== undefined ? { failure: output.failure } : {}),
+    // The hosts it could choose from: the answer it did not use names one of them by its id.
+    ...keptOffer(output),
     // The answers it had got, of a judge that asks several times: they were paid for, and nothing was decided by them.
     ...(Array.isArray(output?.votes) ? { votes: output.votes } : {}),
   };

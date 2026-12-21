@@ -191,14 +191,15 @@ export function hostsInReach(
 }
 
 /**
- * `candidates` in the order a pick with this `order` tries them, as a list of its own; any other `order` is `listed`. Nothing
- * is added or left out.
+ * `candidates` in the order a pick with this `order` tries them, as a list of its own; any other `order` is `listed`. Those on a
+ * host in `prefer` come first, in the order it names them (`readPrefer`). Nothing is added or left out.
  */
-export async function orderCandidates<T extends { hostId: string }>(candidates: readonly T[], order: unknown, by: { workflowId: string; turns: Pick<HostTurns, "sort">; usage: AccountUsage }): Promise<T[]> {
+export async function orderCandidates<T extends { hostId: string }>(candidates: readonly T[], order: unknown, by: { workflowId: string; turns: Pick<HostTurns, "sort">; usage: AccountUsage; prefer?: readonly string[] }): Promise<T[]> {
   const line = [...candidates];
   if (order === "leastRecent") await by.turns.sort(by.workflowId, line);
   if (order === "mostRemaining") by.usage.sort(line);
-  return line;
+  const { prefer = [] } = by;
+  return [...prefer.flatMap((hostId) => line.filter((one) => one.hostId === hostId)), ...line.filter((one) => !prefer.includes(one.hostId))];
 }
 
 function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (hostId: string) => string[] | null): HostInReach {
@@ -223,7 +224,7 @@ function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (ho
  * A name from outside as the output keeps it. ⚠ ALREADY AS THE DATABASE KEEPS IT (`cutText`: no NUL, no half character), or
  * what a waiting step reads back would never equal what it sees, and it would be written again with every heartbeat.
  */
-function shown(name: string): string {
+export function shown(name: string): string {
   const cut = cutText(name, SKIPPED_NAME_MAX);
   return cut.truncated ? `${cut.text}…` : cut.text;
 }

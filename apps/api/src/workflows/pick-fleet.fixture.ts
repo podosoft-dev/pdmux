@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AgentUsage } from "@pdmux/protocol";
 
 import { AppException } from "../common/app-exception";
 import type { HostView } from "../hosts/host-view";
@@ -10,6 +11,19 @@ import { WorkflowRun, WorkflowStep } from "./workflow.entity";
 /** Several hosts with sessions, for specs about which one a `session.pick` takes and what it says of the others. */
 
 export const MINUTE = 60_000;
+
+/** The id of the `n`th host, for a fleet whose hosts a step's settings name: those are held to the form of a real one. */
+export const hostId = (n: number): string => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
+
+export interface Reported { ago?: number; account?: string; provider?: string; resets?: Record<string, number>; behind?: number }
+
+/** What a host reports of one AI CLI, its limits by name: measured `ago` ms before `now`, on a clock `behind` ms behind the server's. */
+export function reported(now: number, left: Record<string, number | null>, { ago = 0, account, provider = "claude", resets = {}, behind = 0 }: Reported = {}): AgentUsage {
+  return {
+    provider, processes: 1, ts: Math.floor((now - ago - behind) / 1000), ...(account ? { account } : {}),
+    windows: Object.entries(left).map(([key, remainingPct]) => ({ key, remainingPct, usedPct: remainingPct === null ? null : 100 - remainingPct, resetsAt: Math.floor((now + (resets[key] ?? 60 * MINUTE)) / 1000) })),
+  };
+}
 
 export interface Fleet {
   f: EngineRun;

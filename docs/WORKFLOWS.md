@@ -3075,7 +3075,7 @@ written by people.
 
 ```json
 { "id": "score", "type": "host.exec", "config": {
-    "hostId": "5f0d6f0e-6b0a-4f4e-9d0c-0c7f3d1a2b3c", "readOnly": true, "execTimeoutMs": 10000,
+    "hostId": "5f0d6f0e-6b0a-4f4e-9d0c-0c7f3d1a2b3c", "readOnly": true, "retryLost": true, "execTimeoutMs": 10000,
     "command": "python3",
     "args": ["-c", "import json, sys\ndef score(h):\n    left = (h['usage'] or {'remainingPct': 50})['remainingPct']\n    return left - (h['memPct'] or 0) / 2 - (100 if h['blocked'] else 0)\nprint(max(json.loads(sys.argv[1]), key=score)['hostId'])", "{{ nodes.look.output.hosts }}"] } }
 ```
@@ -3086,18 +3086,24 @@ The pick after it has `"prefer": "{{ nodes.score.output.stdout }}"`.
 `"prefer": "{{ nodes.judge.output.hostId }}"`. It uses the account of the host it runs on (`hostId`): where that account has nothing
 left, the judge fails and `order` decides.
 
-⚠ **Draw the failure of the script or the judge to the pick as well.** Without that edge a failure ends the run, as any step's does. The
-same goes for `retry`: a second try only makes the pick wait longer.
+⚠ **Let the failure of the script or the judge lead to the pick as well**, or it ends the run, as any step's does. Draw a `failure` edge,
+or give the step `"onError": "continue"` and one `success` edge: that one is taken when it decided and when it failed. Leave `retry`
+out: a second try only makes the pick wait longer.
 
 **From the gallery.** *Choose a host → AI session* is this workflow. It asks who decides, a script that needs nothing but `sh` or an AI, and
 on which host that step runs, since no session is held yet. Its failure carries on (`onError: "continue"`) rather than having an edge of its
 own, so the one edge to the pick is a `success` one, for the judge as well: a failure that carries on follows no `decided` edge.
 
-⚠ **An answer that never arrives**, because the host went away while it was asked, is a failure of a judge with `choicesFrom`
-(`EXEC_UNCONFIRMED`), and the run goes on to the pick: nothing but a preference was asked. A command may have done more than that, so its
-run waits for a person (`needs-attention`, §5 *Retries*). Run the script on a host that stays up, or with `retryLost: true`.
+**When the host that decides is away.** A script or a judge that cannot be sent is tried three more times over 35 seconds, then fails and
+`order` decides. An answer that is lost, because the host went away while it was asked, is another matter:
 
-A member who reads the run through a team share gets no `hosts`, no `count`, none of the hosts a judge chose among nor its reason, and no
+- A judge with `choicesFrom` fails (`EXEC_UNCONFIRMED`) and the run goes on to the pick: nothing but a preference was asked.
+- A script may have done more than that, so without `retryLost: true` its run waits for a person at once. Give it to a script that only
+  looks and answers, as above: it is then asked again, three times over 35 seconds (§5 *Retries*).
+- ⚠ **A script that lost an answer and gets none in those tries still waits for a person** (`needs-attention`), for as long as it takes
+  somebody to try it again or pass it over. Let it run on the host least likely to go away.
+
+A member who reads the run through a team share gets no `hosts`, `hostsMore` or `count`, none of the hosts a judge chose among nor its reason, and no
 `prefer`, in the run and in its definition: they name hosts and accounts of the owner's. What a script printed is shown as any command's
 output is.
 

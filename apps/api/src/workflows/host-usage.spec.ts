@@ -4,7 +4,7 @@ import type { AgentUsage } from "@pdmux/protocol";
 import type { HostView } from "../hosts/host-view";
 import { cleanEngineRuns, type Json } from "./engine-run.fixture";
 import { AccountUsage } from "./host-usage";
-import { fleet, MINUTE, type Fleet } from "./pick-fleet.fixture";
+import { fleet, MINUTE, reported, type Fleet } from "./pick-fleet.fixture";
 import { orderCandidates } from "./pick-look";
 
 /** Which host a `session.pick` takes a session on when it goes by what the hosts' accounts have left. */
@@ -14,16 +14,6 @@ afterEach(cleanEngineRuns);
 const HOUR = 60 * MINUTE;
 const NOW = Date.parse("2026-12-16T09:00:00Z");
 const MOST: Json = { order: "mostRemaining", program: "claude" };
-
-interface Given { ago?: number; account?: string; provider?: string; resets?: Record<string, number>; behind?: number }
-
-/** What a host reports of one AI CLI, its limits by name: measured `ago` ms before `now`, on a clock `behind` ms behind the server's. */
-function reported(now: number, left: Record<string, number | null>, { ago = 0, account, provider = "claude", resets = {}, behind = 0 }: Given = {}): AgentUsage {
-  return {
-    provider, processes: 1, ts: Math.floor((now - ago - behind) / 1000), ...(account ? { account } : {}),
-    windows: Object.entries(left).map(([key, remainingPct]) => ({ key, remainingPct, usedPct: remainingPct === null ? null : 100 - remainingPct, resetsAt: Math.floor((now + (resets[key] ?? HOUR)) / 1000) })),
-  };
-}
 
 const view = (id: string, usage: AgentUsage[], extra: Partial<HostView> = {}): HostView => ({ id, label: id, online: true, enabled: true, tags: [], usage, accountLabels: {}, clockBehindMs: 0, ...extra }) as unknown as HostView;
 

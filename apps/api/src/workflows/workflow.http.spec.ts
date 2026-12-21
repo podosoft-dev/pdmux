@@ -438,7 +438,7 @@ describe("[TC-PDFLOW-195] an agent.task is saved, exported and imported with its
 });
 
 describe("[TC-PDFLOW-300] the server places a workflow built from the newer kinds, and no two cards touch", () => {
-  it("places a task, a session check, the claim steps, a repeat group, a timed approval, a stop, a hand-over and a clean-up", async () => {
+  it("places a look at the hosts, a task, a session check, the claim steps, a repeat group, a timed approval, a stop, a hand-over and a clean-up", async () => {
     const f = await fixture();
     const definition = {
       schema: WORKFLOW_SCHEMA,
@@ -447,6 +447,7 @@ describe("[TC-PDFLOW-300] the server places a workflow built from the newer kind
       layout: "auto",
       nodes: [
         { id: "start", type: "trigger.manual", config: {} },
+        { id: "hosts", type: "session.look", config: { pick: "pick" } },
         { id: "pick", type: "session.pick", config: { want: "idle" } },
         { id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "{{ subject.key }}", stage: "implement" } },
         { id: "work", type: "repeat", config: { max: 3 } },
@@ -462,7 +463,8 @@ describe("[TC-PDFLOW-300] the server places a workflow built from the newer kind
         { id: "said", type: "notify", config: { title: "Cleaned up" } },
       ],
       edges: [
-        { id: "e1", from: "start", to: "pick", when: "success" },
+        { id: "e1", from: "start", to: "hosts", when: "success" },
+        ...["clear", "unclear", "none"].map((when) => ({ id: `h-${when}`, from: "hosts", to: "pick", when })),
         { id: "e2", from: "pick", to: "claim", when: "success" },
         { id: "e3", from: "claim", to: "work", when: "clear" },
         { id: "e4", from: "claim", to: "person", when: "overlap" },

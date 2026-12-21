@@ -9,6 +9,7 @@ import { promptAdded, withAdded } from "./prompt-added";
 
 import {
   aiStartBlocked,
+  answersOnly,
   answerKeys,
   applyRunEdit,
   APPROVAL_TIMEOUT_BRANCH,
@@ -170,7 +171,10 @@ import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dis
 import { dryClaims, dryFileWriter, dryNotifier, dryJob, drySender, dryTags, dryTracker, NotSent, type AgentRunNotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { hostLast, HostTurns } from "./host-turns";
 import { AccountUsage } from "./host-usage";
-import { hostsInReach, orderCandidates, PickLook, poolAsk, type PickCandidate, type SeenSession } from "./pick-look";
+import { hostsInReach, orderCandidates, PickLook, poolAsk, type HostInReach, type PickCandidate, type SeenSession } from "./pick-look";
+import { readPrefer, type Preference } from "./pick-prefer";
+import { chosenHost, choosesHost, HOST_CHOICES_NOTE, hostChoices, keptOffer, offerOf, onlyHost, type Offer } from "./judge-hosts";
+import { lookAtHosts } from "./session-look";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -3298,12 +3302,14 @@ export class WorkflowEngine {
   private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<LookResult> {
     if (node.type.startsWith("trigger.") || node.type === CLEANUP_ENTRY_TYPE) return done("succeeded");
     const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
-    // `agent.judge` runs a command, `agent.run` a job, and `session.check` asks the host a question; none sends
-    // input to a session, so none is held by this switch.
-    if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && node.type !== "agent.run" && node.type !== "session.check" && node.type !== "session.tag" && !(await this.deps.flags.automation())) {
+    // `agent.judge` runs a command, `agent.run` a job, `session.check` asks the host a question and `session.look` only reads;
+    // none sends input to a session, so none is held by this switch.
+    if (sessionNode && node.type !== "lease.release" && node.type !== "session.look" && node.type !== "agent.judge" && node.type !== "agent.run" && node.type !== "session.check" && node.type !== "session.tag" && !(await this.deps.flags.automation())) {
       return fail("AUTOMATION_DISABLED", "Automated input is turned off on this server");
     }
     switch (node.type) {
+      case "session.look":
+        return this.lookForPick(run, definition, node);
       case "session.pick":
         return this.pick(run, definition, node, step);
       case "agent.start":
@@ -3366,12 +3372,16 @@ export class WorkflowEngine {
   private async context(run: WorkflowRun): Promise<TemplateContext> {
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     const nodes: TemplateContext["nodes"] = {};
+    const read = new Map<string, WorkflowStep>();
     // A command that had ended, or was stopped, as its run was: a clean-up reads what it gave, although its step is cancelled.
     const endedWithRun = (step: WorkflowStep): boolean => step.status === "cancelled" && step.nodeType === "host.exec" && typeof step.output?.exitCode === "number" && steps.some((one) => one.cleanup);
     // A step inside a repeat group has a row per pass: the latest that finished is the one read.
     for (const step of [...steps].sort((a, b) => a.pass - b.pass)) {
-      if (step.status === "succeeded" || step.status === "failed" || step.status === "skipped" || endedWithRun(step)) nodes[step.nodeId] = { output: readableOutput(step.nodeType, step.output) };
+      if (step.status !== "succeeded" && step.status !== "failed" && step.status !== "skipped" && !endedWithRun(step)) continue;
+      nodes[step.nodeId] = { output: readableOutput(step.nodeType, step.output) };
+      read.set(step.nodeId, step);
     }
+    const unanswered = new Set([...read.values()].filter((step) => step.status !== "succeeded").map((step) => step.nodeId));
     // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
     const end = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
     // The subject is set once and never changes, so a run loaded before it was set is read again; one that has it is not.
@@ -3380,19 +3390,21 @@ export class WorkflowEngine {
       : await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true, subjectUrl: true } }).then((row) => (row?.subjectKey ? { key: row.subjectKey, url: row.subjectUrl ?? null } : null));
     const own = { id: run.id, workflowId: run.workflowId, dryRun: run.dryRun, continuedFromRunId: run.continuedFromRunId ?? null };
     const groups = steps.filter((step) => step.pass === 0 && !step.cleanup && step.nodeType === REPEAT_TYPE);
-    if (groups.length === 0) return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), ...(subject ? { subject } : {}) };
+    if (groups.length === 0) return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, unanswered: [...unanswered], ...(end ? { end } : {}), ...(subject ? { subject } : {}) };
     const { definition } = await this.runDefinition(run);
     const repeat: NonNullable<TemplateContext["repeat"]> = {};
     const loose: string[] = [];
     for (const group of groups) {
       const node = definition.nodes.find((candidate) => candidate.id === group.nodeId);
       const inside = insideOf(definition, group.nodeId);
-      repeat[group.nodeId] = { pass: passOf(steps, inside), max: (node && repeatPasses(node.config)) ?? 0 };
+      const pass = passOf(steps, inside);
+      repeat[group.nodeId] = { pass, max: (node && repeatPasses(node.config)) ?? 0 };
+      for (const id of inside) if ((read.get(id)?.pass ?? pass) < pass) unanswered.add(id);
       // ⚠ ONLY A STEP INSIDE READS A GROUP UNDER WAY (the save check holds every other one to
       // what ran before it), so its steps that have not run yet read as empty, not as missing.
       if (ACTIVE_STEP.includes(group.status)) loose.push(...inside);
     }
-    return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
+    return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, unanswered: [...unanswered], ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
   private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string, own?: { nodeId: string; output: Record<string, unknown> }, empty?: EmptySetting): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
@@ -3457,15 +3469,39 @@ export class WorkflowEngine {
     }
   }
 
+  /**
+   * The hosts the `session.pick` `node` may use now and its candidates there, in the order it tries them.
+   * ⚠ ONE ANSWER FOR THE PICK AND FOR THE `session.look` BEFORE IT, which would else point to a host the pick does not take.
+   * `prefer`: the pick's own setting, filled in; a look comes before there is one.
+   */
+  private async pickable(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, prefer = ""): Promise<{ reach: HostInReach[]; look: PickLook; accounts: AccountUsage; candidates: PickCandidate[]; preference: Preference }> {
+    const views = await this.deps.hosts.list(run.organizationId);
+    const reach = hostsInReach(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId));
+    const look = new PickLook(reach);
+    const accounts = new AccountUsage(views, programOfPick(node), this.now());
+    const preference = readPrefer(prefer, reach, look.candidates);
+    const candidates = await orderCandidates(look.candidates, node.config.order, { workflowId: run.workflowId, turns: this.hostTurns, usage: accounts, prefer: preference.hostIds });
+    return { reach, look, accounts, candidates, preference };
+  }
+
+  /** `session.look`: what the pick it names would find now. It holds nothing and waits for nothing. */
+  private async lookForPick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
+    const pick = definition.nodes.find((one) => one.id === node.config.pick && one.type === "session.pick");
+    if (!pick) return fail("LOOK_PICK_INVALID", `${String(node.config.pick)} is not a session.pick of this workflow`, "never");
+    const { reach, accounts, candidates } = await this.pickable(run, definition, pick);
+    const { branch, output } = lookAtHosts(node.config, { reach, accounts, candidates, coresOf: (hostId) => this.ports.coresOf(hostId) });
+    return done("succeeded", { branch, output });
+  }
+
   private async pick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     const deadline = this.deadline(step, node, PICK_TIMEOUT_MS);
     if (deadline.getTime() <= this.now()) return fail("NO_SESSION", NO_SESSION_MESSAGE);
-    const views = await this.deps.hosts.list(run.organizationId);
     const program = programOfPick(node);
     const ttl = (typeof node.config.leaseTtlSec === "number" ? node.config.leaseTtlSec : LEASE_TTL_MS / 1000) * 1000;
-    const look = new PickLook(hostsInReach(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId)));
-    const accounts = new AccountUsage(views, program, this.now());
-    const candidates = await orderCandidates(look.candidates, node.config.order, { workflowId: run.workflowId, turns: this.hostTurns, usage: accounts });
+    // ⚠ FILLED IN AT EVERY LOOK, from outputs that do not change while this step waits.
+    const filled = node.config.prefer === undefined ? null : await this.fields(run, node, ["prefer"]);
+    if (filled && !filled.ok) return filled.result;
+    const { look, accounts, candidates, preference } = await this.pickable(run, definition, node, filled ? fieldOf(filled.rendered, "prefer") : "");
     const turns = node.config.order === "leastRecent" ? this.hostTurns : null;
     // Said only where it decided something.
     const usage = node.config.order === "mostRemaining" ? accounts : null;
@@ -3522,12 +3558,13 @@ export class WorkflowEngine {
           ...(account ? { account } : {}),
           ...(usage ? { usage: usage.leftOn(candidate.hostId) } : {}),
           ...look.skippedOutput(candidate.hostId, usage),
+          ...(preference.said ? { prefer: preference.said } : {}),
         },
       });
     }
     // ⚠ WRITTEN ONLY WHEN IT SAYS SOMETHING NEW: a waiting pick looks again with every heartbeat of its organization. Compared as
     // values and not as text, since `jsonb` gives an object's keys back in an order of its own.
-    const output = look.skippedOutput(null, usage);
+    const output = { ...look.skippedOutput(null, usage), ...(preference.said ? { prefer: preference.said } : {}) };
     return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt: deadline, ...(isDeepStrictEqual(step.output, output) ? {} : { output }) };
   }
 
@@ -4475,7 +4512,8 @@ export class WorkflowEngine {
   /**
    * Takes a slot on the host, records the command on the step and sends it without waiting.
    * `stdin` is never logged and never recorded; `judge` (the choice ids) makes the answer be read
-   * as a verdict while the full output is still in hand.
+   * as a verdict while the full output is still in hand. `offer`: the hosts those ids are of, kept on the step before the
+   * question leaves, so that a server that starts again meanwhile reads the answer against the same list.
    */
   private async launchExec(
     run: WorkflowRun,
@@ -4485,7 +4523,7 @@ export class WorkflowEngine {
     args: string[],
     cwd: string | undefined,
     timeoutMs: number,
-    extra: ExecReading & { stdin?: string; live?: boolean } = {},
+    extra: ExecReading & { stdin?: string; live?: boolean; offer?: Offer } = {},
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const commandId = randomUUID();
@@ -4498,7 +4536,8 @@ export class WorkflowEngine {
     if (!slot) return { kind: "blocked", wakeKey: family, hostId };
     // ⚠ ONTO WHAT THE STEP HOLDS NOW, NOT WHEN THIS LOOK BEGAN: an earlier attempt's cost may have come before the claim. From the
     // claim on it waits (`addLateCost`).
-    const launched = step.nodeType === "host.exec" ? { output: launchedOutput((await this.repos.steps.findOne({ where: { id: step.id } }))?.output, this.date()) } : {};
+    const held = step.nodeType === "host.exec" || extra.offer ? (await this.repos.steps.findOne({ where: { id: step.id } }))?.output : null;
+    const launched = step.nodeType === "host.exec" ? { output: launchedOutput(held, this.date()) } : extra.offer ? { output: { ...held, ...extra.offer } } : {};
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: commandId, hostId, ...launched, updatedAt: this.date() }));
     if (!recorded.affected) {
       // ⚠ THE PLACE TAKEN HERE, NOT THE STEP'S: the step holds the place of the command that the other loop has just sent.
@@ -4615,7 +4654,7 @@ export class WorkflowEngine {
         const { rows, kept: wait } = auditedCall(held, call, !over && pending !== undefined && this.waitsOn(pending, held, result), this.now());
         // Who ended the step wrote down the last of the calls answered alike before this one (`auditLastCall`).
         audited = over ? [call] : rows;
-        const output = { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...counted, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...wait }) };
+        const output = { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...counted, ...(judge ? { ...keptVotes(held), ...keptAttempts(held), ...keptOffer(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...wait }) };
         // ⚠ NOBODY LOOKS AT A STEP THAT IS OVER: its answer goes where the look would have put it. Its code goes on saying how the step
         // ended, and `goneAt` that a job which could not be seen to stop is gone since, as of an `agent.run`.
         return { output: over ? { ...unreadOutput(output), ...(job ? { goneAt: this.date().toISOString() } : {}) } : output };
@@ -5055,16 +5094,20 @@ export class WorkflowEngine {
       const counted = countVote(step.output, this.awaitJudge(step, node), node.config);
       return "end" in counted ? counted.end : { kind: "again", output: counted.again };
     }
+    const found = choosesHost(node.config) ? offerOf(answersOnly(await this.context(run)).nodes[String(node.config.choicesFrom)]?.output) : null;
+    if (found?.hosts.length === 0) return fail("JUDGE_NO_HOSTS", `${String(node.config.choicesFrom)} found no host to choose from, or did not run`, "never");
+    const only = found && onlyHost(found.offer);
+    if (only) return done("succeeded", only);
     const target = await this.execTarget(run, definition, node, step);
     if ("result" in target) return target.result;
     const { hostId } = target;
     const host = await this.deps.hosts.getView(run.organizationId, hostId);
     if (!agentAtLeast(host.agentVersion, "execStdin")) return this.tooOld(host.id, agentTooOldMessage("execStdin"));
-    const choices = (Array.isArray(node.config.choices) ? node.config.choices : []) as JudgeChoice[];
+    const choices = found ? hostChoices(found.hosts) : judgeChoices(node.config);
     const ids = choices.map((choice) => choice.id);
     const filled = await this.fields(run, node);
     if (!filled.ok) return filled.result;
-    const stdin = judgeStdin(fieldOf(filled.rendered, "prompt") ?? "", choices);
+    const stdin = judgeStdin(fieldOf(filled.rendered, "prompt") ?? "", choices, found ? HOST_CHOICES_NOTE : undefined);
     if (stdin === null) return fail("JUDGE_PROMPT_TOO_LONG", "The prompt, once filled in, is too long to send");
     const tooLong = commandTextProblem(node.type, filled.rendered.fields);
     if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
@@ -5072,7 +5115,7 @@ export class WorkflowEngine {
     const model = typeof node.config.model === "string" ? node.config.model : undefined;
     const command = typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND;
     const seconds = typeof node.config.timeoutSec === "number" ? node.config.timeoutSec : JUDGE_DEFAULT_TIMEOUT_SEC;
-    return this.launchExec(run, step, hostId, command, judgeArgs(ids, model), cwd, seconds * 1000, { stdin, judge: ids });
+    return this.launchExec(run, step, hostId, command, judgeArgs(ids, model), cwd, seconds * 1000, { stdin, judge: ids, ...(found ? { offer: found.offer } : {}) });
   }
 
   /**
@@ -5186,12 +5229,16 @@ export class WorkflowEngine {
       if (base.kind === "done" && base.code === "COMMAND_NOT_FOUND") {
         return fail(base.code, `${String(step.output?.command ?? node.config.command ?? JUDGE_DEFAULT_COMMAND)} was not found on the host: ${base.message ?? ""}`.trim(), "never");
       }
-      return base.kind !== "wait" && "output" in base && base.output ? { ...base, output: { ...base.output, ...keptAttempts(step.output) } } : base;
+      const ended = base.kind !== "wait" && "output" in base && base.output ? { ...base, output: { ...base.output, ...keptAttempts(step.output), ...keptOffer(step.output) } } : base;
+      // ⚠ NOTHING FOR A PERSON TO SETTLE: which host to try first is all that was asked, and the run can go on without it.
+      return ended.kind === "attention" && choosesHost(node.config) ? fail(ended.code, ended.message, "policy", ended.output) : ended;
     }
     const verdict = isRecord(step.output?.verdict) ? step.output.verdict : null;
     if (!verdict) return fail("JUDGE_NO_ANSWER", "No answer was recorded");
     if (verdict.ok === true && typeof verdict.choice === "string") {
-      return done("succeeded", { branch: verdict.choice, output: { choice: verdict.choice, reason: verdict.reason, costUsd: verdict.costUsd, durationMs: verdict.durationMs, ...signInOutput(verdict), ...keptAttempts(step.output) } });
+      const chosen = choosesHost(node.config) ? chosenHost(step.output, verdict.choice) : { branch: verdict.choice, output: { choice: verdict.choice } };
+      if (!chosen) return fail("JUDGE_NO_ANSWER", "The answer did not name one of the hosts");
+      return done("succeeded", { branch: chosen.branch, output: { ...chosen.output, reason: verdict.reason, costUsd: verdict.costUsd, durationMs: verdict.durationMs, ...signInOutput(verdict), ...keptAttempts(step.output) } });
     }
     const { failure, costUsd, durationMs, apiKeySource: _signIn, ...said } = verdict;
     const output = { ...step.output, verdict: said, costUsd, durationMs, ...signInOutput(verdict), failure };
@@ -7256,9 +7303,14 @@ function sendsCommands(node: WorkflowNode, output: Record<string, unknown> | nul
   return (node.type === "agent.wait" || node.type === TASK_TYPE) && deskState(output).ask !== null && isRecord(node.config.questions);
 }
 
+/** The answers the author of a judge wrote. */
+function judgeChoices(config: Record<string, unknown>): JudgeChoice[] {
+  return (Array.isArray(config.choices) ? config.choices : []) as JudgeChoice[];
+}
+
 function execReading(node: WorkflowNode, output: Record<string, unknown> | null): ExecReading & { command: string; argCount: number } {
   if (node.type === "agent.judge") {
-    const ids = ((Array.isArray(node.config.choices) ? node.config.choices : []) as JudgeChoice[]).map((choice) => choice.id);
+    const ids = choosesHost(node.config) ? (keptOffer(output).offered ?? []).map(({ hostId }) => hostId) : judgeChoices(node.config).map((choice) => choice.id);
     const model = typeof node.config.model === "string" ? node.config.model : undefined;
     return { command: typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND, argCount: judgeArgs(ids, model).length, judge: ids };
   }

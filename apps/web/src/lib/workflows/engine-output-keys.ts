@@ -77,6 +77,12 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   since: "shown", skipped: "shown", skippedMore: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
   text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unanswered: "shown", unconnected: "shown", url: "shown", usage: "shown",
   value: "shown", values: "shown", verdicts: "shown", votes: "shown", waitedMs: "shown", wouldSend: "shown",
+  // What `session.look` finds.
+  hosts: "shown", count: "shown", hostsMore: "shown", unclear: "shown",
+  // What became of the hosts a `session.pick` was to try first.
+  prefer: "shown",
+  // The hosts a judge chose among (`choicesFrom`), and whether the model was asked at all.
+  offered: "shown", offeredMore: "shown", asked: "shown",
   // What `agent.run` ends with.
   answer: "shown", goneAt: "shown", turns: "shown",
   // The tool a question the stop key refused was about (`agent-stop.ts`): a result a person reads, said as the stop
