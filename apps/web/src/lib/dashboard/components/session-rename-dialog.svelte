@@ -11,7 +11,7 @@
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import DialogClose from "#lib/popups/dialog-close.svelte";
   import { getI18n } from "#lib/i18n/index.js";
-  import { canRename, renameSession } from "../session-rename.js";
+  import { canRename, renameCopy, renameSession } from "../session-rename.js";
 
   let { open = $bindable(false), slot, onRenamed }: {
     open?: boolean;
@@ -35,7 +35,7 @@
     busy = true;
     error = "";
     try {
-      const renamed = await renameSession(slot, name, i18n.t.sessionRename);
+      const renamed = await renameSession(slot, name, renameCopy(i18n.t));
       await onRenamed(renamed).catch(() => undefined);
       open = false;
     } catch (cause: unknown) {

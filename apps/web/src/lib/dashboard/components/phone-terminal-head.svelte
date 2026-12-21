@@ -75,7 +75,7 @@
   const copy = $derived(i18n.t.shellNav);
   let open = $state(false);
   const shell = useShellState();
-  const rowActions = new SessionRowActions(shell, () => i18n.t.sessionRename, () => true);
+  const rowActions = new SessionRowActions(shell, () => i18n.t, () => true);
   const phase = $derived<SessionPhase>(sessionPhase(current?.activity));
   /** The run as drawn: cleaned of what reorders or hides text; its sentence is what the button's name says (the head is too narrow to show it). */
   const heldRun = $derived(current?.run ? sessionRun({ run: current.run }) : null);

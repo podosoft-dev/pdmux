@@ -3,6 +3,7 @@
  * one reading of the agent's refusal codes.
  */
 import type { TerminalSlot } from "@pdmux/core";
+import type { Messages } from "#lib/i18n/messages.js";
 import { errorCode, terminalApi } from "./api.js";
 
 export interface RenameCopy {
@@ -10,6 +11,8 @@ export interface RenameCopy {
   missing: string;
   engineUpdate: string;
   update: string;
+  /** The host is not connected, in the words the rest of the app has for it. */
+  offline: string;
   failed: string;
 }
 
@@ -20,12 +23,18 @@ export interface RenamedSession {
   name: string;
 }
 
+/** The rename's own words, and the app's for a host that is not connected. */
+export function renameCopy(t: Messages): Messages["sessionRename"] & RenameCopy {
+  return { ...t.sessionRename, offline: t.dash.agent.offline };
+}
+
 /** The words for a failed rename, by the error envelope's code. */
 export function renameErrorText(code: string | null | undefined, copy: RenameCopy): string {
   if (code === "SESSION_EXISTS") return copy.duplicate;
   if (code === "SESSION_NOT_FOUND") return copy.missing;
   if (code === "SESSION_ENGINE_UPDATE_REQUIRED") return copy.engineUpdate;
   if (code === "SESSION_RENAME_UNSUPPORTED" || code === "NATIVE_SESSIONS_UNSUPPORTED") return copy.update;
+  if (code === "HOST_OFFLINE") return copy.offline;
   return copy.failed;
 }
 

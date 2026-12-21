@@ -4,7 +4,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { openPaneOutput } from "../pane-output.js";
 import { revealSession, sessionCell } from "../reveal-session.js";
 import type { ListedSession } from "../session-list.js";
-import { renameSession } from "../session-rename.js";
+import { renameCopy, renameSession } from "../session-rename.js";
 import type { ShellState } from "../shell-state.svelte.js";
 import { noteRef } from "#lib/notes/notes-model.js";
 import type { NoteSessionRef } from "#lib/notes/types.js";
@@ -24,7 +24,7 @@ export class SessionRowActions {
 
   constructor(
     private readonly shell: ShellState,
-    private readonly copy: () => Messages["sessionRename"],
+    private readonly messages: () => Messages,
     /** A phone shows one pane: revealing a session swaps it in rather than adding a pane. */
     private readonly stacked: () => boolean,
   ) {}
@@ -46,12 +46,12 @@ export class SessionRowActions {
     const name = this.draft.trim();
     if (name === session.name) return this.cancelRename();
     if (!SESSION_NAME_PATTERN.test(name)) {
-      this.renameError = this.copy().hint;
+      this.renameError = this.messages().sessionRename.hint;
       return;
     }
     this.renameBusy = true;
     try {
-      const renamed = await renameSession(session.slot, name, this.copy());
+      const renamed = await renameSession(session.slot, name, renameCopy(this.messages()));
       // The panes showing it follow the new name, as the rename dialog's do.
       const next = renameSlotSessions(this.shell.layout, renamed.hostId, renamed, renamed.name);
       if (next !== this.shell.layout) this.shell.apply(next);
@@ -59,7 +59,7 @@ export class SessionRowActions {
       this.renameError = "";
       await this.shell.feed.refresh();
     } catch (cause: unknown) {
-      this.renameError = cause instanceof Error ? cause.message : this.copy().failed;
+      this.renameError = cause instanceof Error ? cause.message : this.messages().sessionRename.failed;
     } finally {
       this.renameBusy = false;
     }

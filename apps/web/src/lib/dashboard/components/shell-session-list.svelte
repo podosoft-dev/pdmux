@@ -137,7 +137,7 @@
   const POWER_ICONS: Partial<Record<PowerItem["label"], LucideIcon>> = { hibernate: MoonIcon };
 
   // The row menu's handlers, shared with the phone's session sheet.
-  const rowActions = new SessionRowActions(shell, () => i18n.t.sessionRename, () => false);
+  const rowActions = new SessionRowActions(shell, () => i18n.t, () => false);
 
   /** On the page of every exchange no pane is on screen, so no row is the selected one. */
   const onNotes = $derived(page.url.pathname === NOTES_PATH);
