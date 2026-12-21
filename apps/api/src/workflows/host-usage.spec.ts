@@ -207,7 +207,7 @@ describe("[TC-PDAUTO-604] old measures, limits that were reset and hosts nobody 
 });
 
 /** What a host sends of an account whose limits have all reset, the last of them `since` ms before `now`. */
-const allReset = (since: number, given: Given = {}, now = NOW): AgentUsage => ({ ...reported(now, {}, given), processes: 0, resetAt: Math.floor((now - since) / 1000) });
+const allReset = (since: number, given: Parameters<typeof reported>[2] = {}, now = NOW): AgentUsage => ({ ...reported(now, {}, given), processes: 0, resetAt: Math.floor((now - since) / 1000) });
 const leftOn = (id: string, ...views: HostView[]) => new AccountUsage(views, "claude", NOW).leftOn(id);
 
 describe("[TC-PDAUTO-617] an account whose limits have all reset has everything left", () => {
