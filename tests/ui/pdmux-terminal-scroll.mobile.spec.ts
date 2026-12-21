@@ -1,4 +1,4 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
@@ -38,6 +38,13 @@ async function onlineHost(request: APIRequestContext): Promise<HostRow | null> {
   if (!response.ok()) return null;
   const hosts = (await response.json()) as HostRow[];
   return hosts.find((host) => host.online && host.enabled) ?? null;
+}
+
+async function fillScrollback(page: Page, surface: Locator): Promise<void> {
+  // xterm paints empty rows before the relay attaches. Wait for shell output so the first
+  // keystrokes reach the PTY even on a cold connection.
+  await expect(surface.locator(".xterm-rows")).toHaveText(/\S/, { timeout: 30_000 });
+  await typeLine(page, surface, "seq 1 500");
 }
 
 /**
@@ -143,7 +150,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
       expect(await viewport.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight)).toBe(0);
 
       // 500 lines of real output, typed the way a phone types.
-      await typeLine(page, surface, "seq 1 500");
+      await fillScrollback(page, surface);
       await expect
         .poll(async () => viewport.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight), {
           timeout: 25_000,
@@ -205,7 +212,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       const viewport = surface.locator(".xterm-viewport");
-      await typeLine(page, surface, "seq 1 500");
+      await fillScrollback(page, surface);
       await expect
         .poll(async () => viewport.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight), { timeout: 25_000 })
         .toBeGreaterThan(0);
@@ -429,7 +436,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       const viewport = surface.locator(".xterm-viewport");
-      await typeLine(page, surface, "seq 1 500");
+      await fillScrollback(page, surface);
       await expect
         .poll(async () => viewport.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight), { timeout: 25_000 })
         .toBeGreaterThan(0);
