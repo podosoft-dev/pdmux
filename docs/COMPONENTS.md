@@ -333,14 +333,14 @@ the line's height belongs to the terminal: [`IME_INPUT.md`](IME_INPUT.md).
 | `sets` | `HelperKeySet[]` | the pages, defaults to `HELPER_KEY_SETS` (three of seven keys, below) |
 | `ctrl` | `boolean` | the Ctrl latch indicator — the state belongs to the caller |
 | `t` | `Translate` | optional translator for the spoken labels |
-| `onKey` | `(id: HelperKeyId) => void` | the key pressed. Byte conversion is `pressHelperKey` in `@pdmux/core` |
+| `onKey` | `(id: HelperKeyId) => void` | the key pressed. Byte conversion is `pressHelperKey` in `@pdmux/core`; `paste` has no bytes, the caller reads the clipboard |
 
 The pages, in the order a coding CLI's questions need them:
 
 | page | keys |
 |---|---|
 | `main` | esc, Shift+Tab (drawn as the word `⇧tab`), left, down, up, right, Enter |
-| `control` | tab, Ctrl+C, Ctrl+D, Ctrl+R, Ctrl+L, Ctrl+Z, delete |
+| `control` | Paste (drawn as an icon), tab, Ctrl+C, Ctrl+D, Ctrl+R, Ctrl+L, Ctrl+Z |
 | `move` | home, end, pgup, pgdn, `/`, `\|`, `~` |
 
 The row shows **as many whole pages side by side as leave every key at least 44px wide** (it measures
@@ -349,14 +349,19 @@ itself with a `ResizeObserver`; 4px gaps and padding). At 320px that is one page
 834px pane shows two pages; a pane wide enough for all three has no page button. The page button is the
 **last** cell and its face is one dot per screen with the current one filled; its spoken label names the
 page it will bring. The first paint, before the row is measured, is one page, and a resize keeps the page
-that was showing when it still exists. Backspace is not on the row (the phone's own keyboard has it);
-its bytes stay in `pressHelperKey`.
+that was showing when it still exists. Backspace is not on the row (the phone's own keyboard has it), and
+neither is the forward delete (the arrows and Backspace do its work); their bytes stay in `pressHelperKey`.
 
-**Hold to repeat.** The arrows, delete, pgup and pgdn repeat while held: the first repeat after 400ms,
+**Hold to repeat.** The arrows, pgup and pgdn repeat while held (the forward delete too, for a caller whose
+own `sets` offer it): the first repeat after 400ms,
 then every 100ms (`HELPER_REPEAT_*` in `@pdmux/core`). Every other key sends once however long it is
 held. The repeat stops when the finger lifts, the press is cancelled or its capture is lost, the finger
 leaves the key, the keys on the row change (a page turn, a fold, other `sets`), the row unmounts, the
 window loses the focus or the page is hidden. The keys have no long-press menu and no text selection.
+
+**Paste acts when the finger is lifted on it** (`HELPER_LIFT_KEYS`), not when it lands: for a touch, a browser
+counts `pointerup` as something a person did and hands out the clipboard only then. `onKey('paste')` is called
+inside that event. Lifting elsewhere, a cancelled press and a change of the row are no press.
 
 ⚠ **Every press is `pointerdown` + `preventDefault`, never `click`.** A button that takes focus steals
 it from the terminal's hidden textarea, and at that moment a mobile browser closes the soft keyboard —
@@ -381,6 +386,34 @@ with the row's drawn height in px whenever that changes, and with 0 when the row
 a closed pane). An app that floats something over the bottom edge needs it: the dashboard lifts its toasts
 by the tab bar's height plus this one (`toastOffsets` in `apps/web`), because a toast used to cover the keys.
 Contract = TC-PDWEB-494.
+
+### `TerminalPaste` (pasting on a phone)
+
+Drawn by `TerminalPane` with the key row; an app does not place it itself. The terminal's input field is hidden, so a long press
+offers no "Paste", and a phone has no Ctrl+V. The Paste key calls `read()`, which reads the clipboard at once
+(`adapters/clipboard-read.ts`) and gives the text to the pane:
+
+- The text is cleaned with `pasteText` (`@pdmux/core`): every control character but the tab and the line ends
+  is taken out, the bracketed-paste markers with it, so the text cannot end the paste early or press a key.
+  `TerminalSurface.paste` then sends it as the engine pastes, as one piece of input. A character that is still
+  being built goes out first, and no Enter is added. Without bracketed paste a program gets the line ends as
+  Enter, as it does for a paste on a desktop.
+- It is one question to the browser and one paste per press, however often the key is pressed while the browser
+  asks. `clipboard.read()` is used where it exists, because it answers for text and pictures at once (Safari
+  would show its "Paste" bubble again for a second read); `readText()` is for a browser without it. Text wins
+  over a picture, and a picture alone is said to be no text.
+- **Where the page may not read** (plain http, an older browser, a permission turned off) a panel opens above
+  the row with a field in which the phone's own "Paste" works. What is pasted there goes the same way. What a
+  keyboard's own clipboard puts there arrives like typed text, so an **Insert** button shows for it. Escape
+  and the close button send nothing.
+- **A person who turned the browser's question away gets a line, not the panel.** Both end in the same
+  `NotAllowedError`; what tells them apart is the time (`ASKED_MS`).
+- **The text belongs to the session the key was pressed in.** When the pane shows another session by the time
+  the text arrives, left the screen, or cannot send (`TerminalConnection.canSend`), nothing is sent and a line
+  says so. The same line says that the clipboard has no text.
+- The text is never logged, stored or put into an error.
+
+The panel and the line lie over the terminal's last rows and never resize it.
 
 ### Reaching earlier output — the gesture and the sheet
 

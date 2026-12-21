@@ -539,11 +539,22 @@
       "slash": "Slash",
       "pipe": "Vertical bar",
       "tilde": "Tilde",
+      "paste": "Paste",
       "set": {
         "main": "Main keys",
         "control": "Control keys",
         "move": "Movement and symbols"
       }
+    },
+    "paste": {
+      "title": "Paste here",
+      "how": "This browser does not let pdmux read the clipboard. Press and hold the box and choose Paste.",
+      "insert": "Insert",
+      "close": "Close",
+      "empty": "The clipboard has no text to paste.",
+      "lost": "Nothing was pasted: this terminal is not connected.",
+      "moved": "Nothing was pasted: another terminal was opened meanwhile.",
+      "dismissed": "Nothing was pasted. Press Paste again to allow it."
     },
     "history": {
       "title": "Terminal output",

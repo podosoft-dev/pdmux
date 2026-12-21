@@ -37,6 +37,7 @@ describe('core builds no regular expression from a pattern it was given', () => 
 			"path-candidates.ts:word.replace(TRAILING, '')": 'fixed constant',
 			'terminal-use.ts:data.matchAll(SGR_MOUSE)': 'fixed constant',
 			"terminal-use.ts:data.replace(BY_ITSELF, '')": 'fixed constant',
+			"terminal-paste.ts:text.replace(NOT_TEXT, '')": 'fixed constant',
 			// A fixed constant (a regular-expression literal in workflow-task.ts) applied to the issue text being cut.
 			"workflow-task.ts:kept.replace(LONE_SURROGATE, '\\ufffd')": 'fixed constant',
 			// A property of a URL object, not the string method.

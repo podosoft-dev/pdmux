@@ -364,6 +364,8 @@ export class TerminalRelay implements TerminalAdapter {
         if (isTerminalUse(data, source)) entry.usedAt = this.now();
         this.sendFor(connection, entry, { type: "input", data, ...(source ? { source } : {}) });
       },
+      // `attached` is this pane's own, so another pane that never attaches does not answer for it.
+      canSend: (): boolean => !entry.closed && entry.attached && connection.socket?.readyState === OPEN,
       // ⚠ ONLY A HOST THAT SAID SO IS SENT ONE. An older one is not sent the same report as text
       // either: from column 96 on its program would read other characters. The click is dropped.
       mouse: (report): void => {

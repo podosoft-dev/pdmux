@@ -15,6 +15,12 @@
 	 * a prevented pointerdown may never produce a click on Safari. This applies to the page
 	 * button exactly as it does to the keys.
 	 *
+	 * ⚠ ONE KIND OF KEY ANSWERS LATER: WHEN THE FINGER IS LIFTED ON IT (`HELPER_LIFT_KEYS`, Paste).
+	 * A browser hands out the clipboard only after a `pointerup` of a touch, never on its
+	 * `pointerdown`. The press is prevented all the same, so the keyboard stays as it was, and
+	 * `onKey` is called inside the `pointerup` itself. Lifted anywhere else, cancelled, or with the
+	 * row changed under the finger, it is no press at all.
+	 *
 	 * ⚠ THE ROW SHOWS AS MANY WHOLE PAGES AS FIT, AND TURNS IN PLACE.
 	 *
 	 * The pages are `@pdmux/core`'s (`HELPER_KEY_SETS`): three of seven. At 320px one page and
@@ -35,6 +41,7 @@
 	 */
 	import {
 		HELPER_KEY_SETS,
+		HELPER_LIFT_KEYS,
 		HELPER_REPEAT_DELAY_MS,
 		HELPER_REPEAT_INTERVAL_MS,
 		HELPER_REPEAT_KEYS,
@@ -45,6 +52,7 @@
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
+	import ClipboardPasteIcon from '@lucide/svelte/icons/clipboard-paste';
 	import CornerDownLeftIcon from '@lucide/svelte/icons/corner-down-left';
 	import { type Component, untrack } from 'svelte';
 	import { type Translate, translator } from '../i18n.js';
@@ -118,6 +126,7 @@
 		left: ArrowLeftIcon,
 		right: ArrowRightIcon,
 		enter: CornerDownLeftIcon,
+		paste: ClipboardPasteIcon,
 	};
 
 	/** Keys whose face is a word or a character. `⇧tab` is a word on purpose: an icon for it
@@ -167,6 +176,7 @@
 		slash: 'Slash',
 		pipe: 'Vertical bar',
 		tilde: 'Tilde',
+		paste: 'Paste',
 	};
 
 	/** Page names, for the page button's spoken label — the keys on the row say which is showing. */
@@ -221,12 +231,22 @@
 		held = { key: event.currentTarget as HTMLElement, pointer: event.pointerId, timer: setTimeout(again, HELPER_REPEAT_DELAY_MS) };
 	}
 
+	/* --- the key that acts when the finger lifts ---------------------------- */
+
+	/** The press that acts when it is lifted: the key it landed on, and the finger that is on it. */
+	let lifting: { id: HelperKeyId; key: HTMLElement; pointer: number } | undefined;
+
+	const within = (key: HTMLElement, event: PointerEvent): boolean => {
+		const box = key.getBoundingClientRect();
+		return event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+	};
+
 	/** Every key on the row and how it is paged: what a finger aimed at, as one value. */
 	const shown = $derived([screenCount, ...screen.map((page) => `${page.id}:${page.keys.join()}`)].join(' '));
 
 	/**
 	 * ⚠ EVERY WAY A HELD KEY ENDS IS HERE, AND THE KEY ITSELF IS NOT ASKED. A key that leaves the
-	 * row under the finger (a foldable closed while `del` is held) never hears the finger lift, and
+	 * row under the finger (a foldable closed while an arrow is held) never hears the finger lift, and
 	 * a handler on the button would leave it typing for ever. So the document is listened to, and
 	 * this effect runs again, stopping the repeat first, whenever `shown` changes or the row goes.
 	 */
@@ -236,6 +256,16 @@
 		const on = { capture: true, signal: ending.signal };
 		const lifted = (event: PointerEvent): void => {
 			if (event.pointerId === held?.pointer) stopRepeat();
+			if (!lifting || event.pointerId !== lifting.pointer) return;
+			const { id, key } = lifting;
+			lifting = undefined;
+			// A touch is captured by the key it landed on, so the event names that key wherever the
+			// finger is: its place is what says where it was lifted.
+			if (event.type === 'pointerup' && within(key, event)) onKey?.(id);
+		};
+		const letGo = (): void => {
+			stopRepeat();
+			lifting = undefined;
 		};
 		document.addEventListener('pointerup', lifted, on);
 		document.addEventListener('pointercancel', lifted, on);
@@ -246,23 +276,24 @@
 			'pointermove',
 			(event) => {
 				if (!held || event.pointerId !== held.pointer) return;
-				const box = held.key.getBoundingClientRect();
-				const inside =
-					event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-				if (!inside) stopRepeat();
+				if (!within(held.key, event)) stopRepeat();
 			},
 			on,
 		);
-		document.addEventListener('visibilitychange', () => document.hidden && stopRepeat(), on);
-		window.addEventListener('blur', stopRepeat, { signal: ending.signal });
+		document.addEventListener('visibilitychange', () => document.hidden && letGo(), on);
+		window.addEventListener('blur', letGo, { signal: ending.signal });
 		return () => {
 			ending.abort();
-			stopRepeat();
+			letGo();
 		};
 	});
 
 	function press(event: PointerEvent, id: HelperKeyId): void {
 		event.preventDefault();
+		if (HELPER_LIFT_KEYS.has(id)) {
+			lifting = { id, key: event.currentTarget as HTMLElement, pointer: event.pointerId };
+			return;
+		}
 		onKey?.(id);
 		startRepeat(id, event);
 	}

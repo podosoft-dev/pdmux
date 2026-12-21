@@ -588,6 +588,129 @@
 	color: var(--pdmux-card);
 }
 
+/* --- pasting on a phone --------------------------------------------------- */
+
+/* Stands on the key row's upper edge and has no height, so what it shows lies over the terminal's
+   last rows and never resizes the terminal. */
+.pdmux-paste {
+	position: relative;
+	flex: none;
+	height: 0;
+}
+
+/* Over the terminal's own notes and the cut-off cover (z-index 3 and 4): what is said here is about
+   the press that was just made. */
+.pdmux-paste-panel,
+.pdmux-paste-note {
+	position: absolute;
+	left: 4px;
+	right: 4px;
+	bottom: 4px;
+	z-index: 5;
+	box-sizing: border-box;
+	/* Korean breaks between words, not inside one. */
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
+
+.pdmux-paste-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 4px 4px 8px 12px;
+	border-radius: var(--pdmux-radius);
+	background: var(--pdmux-popover);
+	color: var(--pdmux-popover-fg);
+	box-shadow:
+		inset 0 0 0 1px color-mix(in oklab, var(--pdmux-fg) 10%, transparent),
+		var(--pdmux-shadow-md);
+}
+
+.pdmux-paste-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.pdmux-paste-title {
+	font-size: var(--pdmux-text-sm);
+	font-weight: 600;
+}
+
+.pdmux-paste-close {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--pdmux-radius-sm);
+	background: none;
+	color: var(--pdmux-muted);
+	cursor: pointer;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.pdmux-paste-close > svg {
+	width: 16px;
+	height: 16px;
+}
+
+.pdmux-paste-how {
+	margin: 0;
+	padding-right: 8px;
+	color: var(--pdmux-muted);
+	font-size: var(--pdmux-text-xs);
+	line-height: 1.4;
+}
+
+.pdmux-paste-row {
+	display: flex;
+	gap: 8px;
+	padding: 4px 8px 0 0;
+}
+
+/* ⚠ 16px, AND IT IS NOT A TASTE: an iPhone zooms the whole page when a field under 16px gets the
+   keyboard. One line and 44px: the box is only there to be pressed. */
+.pdmux-paste-field {
+	flex: 1;
+	min-width: 0;
+	box-sizing: border-box;
+	height: 44px;
+	margin: 0;
+	padding: 9px 10px;
+	border: 1px solid var(--pdmux-line);
+	border-radius: var(--pdmux-radius-md);
+	background: var(--pdmux-bg);
+	color: var(--pdmux-fg);
+	font: inherit;
+	font-size: var(--pdmux-text-base);
+	line-height: 24px;
+	resize: none;
+}
+
+.pdmux-paste-insert {
+	flex: none;
+	min-height: 44px;
+}
+
+/* The same surface as "Reconnecting…": something did not happen, and it is no error. It wraps, and
+   the finger goes through it to the terminal. */
+.pdmux-paste-note {
+	width: fit-content;
+	margin: 0;
+	padding: 4px 8px;
+	border-radius: var(--pdmux-radius-sm);
+	background: var(--pdmux-idle);
+	color: var(--pdmux-card);
+	font-size: var(--pdmux-text-xs);
+	line-height: 1.4;
+	pointer-events: none;
+}
+
 /* --- view tabs (phones) --------------------------------------------------- */
 
 /* The app draws this bar (its phone bottom tabs); the package's own `ShellViewTabs` was removed in

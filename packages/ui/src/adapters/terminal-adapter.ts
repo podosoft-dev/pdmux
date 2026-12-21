@@ -83,6 +83,12 @@ export interface TerminalConnection {
 	onAccess?(listener: (access: TerminalAccess) => void): () => void;
 	send(data: string, source?: 'wheel'): void;
 	/**
+	 * Whether what is sent now can leave at all. A key typed into a connection that is away is one
+	 * key; pasted text would be gone with nothing on screen to say so, so it is asked first. Absent
+	 * where the transport cannot tell.
+	 */
+	canSend?(): boolean;
+	/**
 	 * Send one mouse report in the older encoding. Drops it where the host does not take one, and is
 	 * absent where the transport has no frame for it: sent as text it would reach the program as
 	 * other characters.

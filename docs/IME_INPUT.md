@@ -125,7 +125,7 @@ for (const type of ["compositionstart", "compositionupdate", "compositionend", "
 ## 5. Wording for users (usable as-is)
 
 > Tap the terminal and type. Korean is sent character by character: the underlined one at the cursor is
-> still being written, and goes out with your next key. Esc, Tab, Ctrl and the arrows are on the key row
+> still being written, and goes out with your next key. Esc, Tab, Ctrl, the arrows and Paste are on the key row
 > below.
 
 ---

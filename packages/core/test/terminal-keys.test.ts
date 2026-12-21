@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	HELPER_KEYS,
 	HELPER_KEY_SETS,
+	HELPER_LIFT_KEYS,
 	HELPER_REPEAT_DELAY_MS,
 	HELPER_REPEAT_INTERVAL_MS,
 	HELPER_REPEAT_KEYS,
@@ -143,11 +144,12 @@ describe('[TC-PDCORE-089] the special-key table covers what a phone keyboard can
 	});
 
 	it('gives every advertised key a sequence, and never an empty one', () => {
-		// A button that sends nothing is indistinguishable from a broken one. `ctrl` is the
-		// only id allowed to send nothing, and the row deliberately does not offer it.
+		// A button that sends nothing is indistinguishable from a broken one. `ctrl` may, and the row
+		// deliberately does not offer it; `paste` is answered by the caller, with the clipboard.
 		for (const set of HELPER_KEY_SETS) {
 			for (const key of set.keys) {
 				expect(key, `${key} is the latch, which the row must not offer`).not.toBe('ctrl');
+				if (key === 'paste') continue; // the clipboard's text, not bytes of its own
 				expect(pressHelperKey({ ctrl: false }, key).data, `${key} sends nothing`).not.toBe('');
 			}
 		}
@@ -167,7 +169,7 @@ describe('[TC-PDTERM-235] the key row is three pages of seven, the keys a CLI ne
 	it('lists the pages in the agreed order', () => {
 		expect(HELPER_KEY_SETS.map((set) => set.id)).toEqual(['main', 'control', 'move']);
 		expect(ids('main')).toEqual(['esc', 'shiftTab', 'left', 'down', 'up', 'right', 'enter']);
-		expect(ids('control')).toEqual(['tab', 'ctrlC', 'ctrlD', 'ctrlR', 'ctrlL', 'ctrlZ', 'delete']);
+		expect(ids('control')).toEqual(['paste', 'tab', 'ctrlC', 'ctrlD', 'ctrlR', 'ctrlL', 'ctrlZ']);
 		expect(ids('move')).toEqual(['home', 'end', 'pageUp', 'pageDown', 'slash', 'pipe', 'tilde']);
 		expect(HELPER_KEYS).toEqual(ids('main'));
 	});
@@ -177,13 +179,14 @@ describe('[TC-PDTERM-235] the key row is three pages of seven, the keys a CLI ne
 		for (const set of HELPER_KEY_SETS) {
 			for (const key of set.keys) {
 				expect(key, `${key} is the latch, which the row must not offer`).not.toBe('ctrl');
+				if (key === 'paste') continue;
 				const data = pressHelperKey({ ctrl: false }, key).data;
 				expect(data, `${key} sends nothing`).not.toBe('');
 				sent.set(key, data);
 			}
 		}
-		expect(sent.size).toBe(21);
-		expect(new Set(sent.values()).size, 'two keys send the same bytes').toBe(21);
+		expect(sent.size).toBe(20);
+		expect(new Set(sent.values()).size, 'two keys send the same bytes').toBe(20);
 		expect(sent.get('slash')).toBe('/');
 		expect(sent.get('pipe')).toBe('|');
 		expect(sent.get('tilde')).toBe('~');
@@ -210,19 +213,40 @@ describe('[TC-PDTERM-235] the key row is three pages of seven, the keys a CLI ne
 
 	it('reaches the keys a phone has no other way to send', () => {
 		const reachable = new Set(HELPER_KEY_SETS.flatMap((set) => [...set.keys]));
-		for (const key of ['shiftTab', 'tab', 'enter', 'delete', 'home', 'end', 'pageUp', 'pageDown', 'ctrlC'] as const) {
+		for (const key of ['shiftTab', 'tab', 'enter', 'paste', 'home', 'end', 'pageUp', 'pageDown', 'ctrlC'] as const) {
 			expect(reachable.has(key), `${key} is unreachable from a phone`).toBe(true);
 		}
 	});
 });
 
 describe('[TC-PDTERM-238] only the keys a keyboard repeats are marked to repeat', () => {
-	it('names the arrows, delete and the page keys, with a 400ms then 100ms rhythm', () => {
+	it('names the arrows, the page keys and the forward delete, with a 400ms then 100ms rhythm', () => {
 		expect([...HELPER_REPEAT_KEYS].sort()).toEqual(['delete', 'down', 'left', 'pageDown', 'pageUp', 'right', 'up']);
 		expect(HELPER_REPEAT_DELAY_MS).toBe(400);
 		expect(HELPER_REPEAT_INTERVAL_MS).toBe(100);
-		for (const key of ['enter', 'esc', 'tab', 'ctrlC', 'shiftTab', 'slash'] as const) {
+		for (const key of ['enter', 'esc', 'tab', 'ctrlC', 'shiftTab', 'slash', 'paste'] as const) {
 			expect(HELPER_REPEAT_KEYS.has(key), `${key} must not repeat`).toBe(false);
 		}
+	});
+});
+
+describe('[TC-PDTERM-287] Paste is the first key of the second page, in the place of the forward delete', () => {
+	it('offers Paste there and the forward delete nowhere', () => {
+		expect(HELPER_KEY_SETS[1]?.id).toBe('control');
+		expect(HELPER_KEY_SETS[1]?.keys[0]).toBe('paste');
+		const offered = HELPER_KEY_SETS.flatMap((set) => [...set.keys]);
+		expect(offered.filter((key) => key === 'paste')).toHaveLength(1);
+		expect(offered).not.toContain('delete');
+		// A caller with pages of its own can still offer it.
+		expect(pressHelperKey({ ctrl: false }, 'delete').data).toBe('\u001b[3~');
+	});
+
+	it('acts when the finger lifts, and only that key does', () => {
+		expect([...HELPER_LIFT_KEYS]).toEqual(['paste']);
+	});
+
+	it('has no bytes, and spends a latched Ctrl so that the text does not become a chord', () => {
+		expect(pressHelperKey({ ctrl: true }, 'paste')).toEqual({ data: '', state: { ctrl: false } });
+		expect(pressHelperKey({ ctrl: false }, 'paste')).toEqual({ data: '', state: { ctrl: false } });
 	});
 });

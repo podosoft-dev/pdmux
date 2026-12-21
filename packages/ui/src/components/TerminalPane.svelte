@@ -55,6 +55,7 @@
 	import type { TerminalPaneActionContext } from '../types.js';
 	import { writeClipboard } from '../adapters/terminal-surface.js';
 	import TerminalKeyBar from './TerminalKeyBar.svelte';
+	import TerminalPaste from './TerminalPaste.svelte';
 	import TerminalHistory from './TerminalHistory.svelte';
 	import type { TerminalAdapter, TerminalConnection, TerminalSize } from '../adapters/terminal-adapter.js';
 	import { sizeOffer, sizeText } from '../pane-size.js';
@@ -912,9 +913,29 @@
 		return ctrlChord(data) ?? data;
 	}
 
+	let paster = $state<ReturnType<typeof TerminalPaste>>();
+
+	/**
+	 * The clipboard's text, to this pane's terminal as one paste. False when it went nowhere.
+	 *
+	 * ⚠ IT IS ASKED WHETHER IT CAN LEAVE BEFORE ANYTHING IS SENT, the held character included. A key
+	 * sent to a connection that is away is one lost key; a lost paste is a page of text that nothing
+	 * on screen says is gone.
+	 */
+	function pasteInput(text: string): boolean {
+		if (refuseInput() || inputState === 'ended' || !surface?.paste || !connection || connection.canSend?.() === false) return false;
+		surface.paste(text);
+		return true;
+	}
+
 	function helperKey(id: HelperKeyId): void {
 		const press = pressHelperKey({ ctrl: ctrlLatch }, id);
 		ctrlLatch = press.state.ctrl;
+		if (id === 'paste') {
+			// ⚠ NOTHING MAY BE AWAITED ON THE WAY: the browser reads the clipboard for this very event.
+			if (!refuseInput()) void paster?.read();
+			return;
+		}
 		// ⚠ NO `focus()` AFTER IT. A press takes no focus (`pointerdown` is prevented), so there is
 		// none to give back, and on Android focusing a field that already has the focus opens a
 		// keyboard the person had closed.
@@ -1576,6 +1597,11 @@
 			</p>
 		{/if}
 	</div>
+	<!-- For as long as the device has the row, not only while the row shows: an answer can come back
+	     after the pane was left, and must find something that says no to it. -->
+	{#if keyBar}
+		<TerminalPaste bind:this={paster} session={connection} shown={visible && onScreen} keys={touchBar} onText={pasteInput} {t} />
+	{/if}
 	<!-- Under the terminal, above the keyboard: the keys a phone does not have. Only while this is
 	     the one terminal on screen, focused or not — see `touchBar`. -->
 	{#if touchBar}

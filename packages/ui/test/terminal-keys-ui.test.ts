@@ -1,7 +1,9 @@
 import { render } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
-import { HELPER_KEY_SETS, HELPER_REPEAT_KEYS } from '@pdmux/core';
+import { HELPER_KEY_SETS, HELPER_LIFT_KEYS, HELPER_REPEAT_KEYS } from '@pdmux/core';
+import english from '../../../apps/web/src/lib/i18n/catalogs/app/en.json';
+import korean from '../../../apps/web/src/lib/i18n/catalogs/app/ko.json';
 import TerminalKeyBar from '../src/components/TerminalKeyBar.svelte';
 
 /**
@@ -133,7 +135,7 @@ describe('[TC-PDUI-179] the row reaches every key a phone cannot type', () => {
 	it('offers Shift+Tab, the editing keys, and the movement keys somewhere in the cycle', async () => {
 		const { container } = await renderAt(320);
 		const keys = await reachable(container);
-		for (const key of ['shiftTab', 'tab', 'enter', 'delete', 'home', 'end', 'pageUp', 'pageDown', 'slash', 'pipe', 'tilde']) {
+		for (const key of ['shiftTab', 'tab', 'enter', 'paste', 'home', 'end', 'pageUp', 'pageDown', 'slash', 'pipe', 'tilde']) {
 			expect(keys.has(key), `${key} is unreachable from a phone`).toBe(true);
 		}
 		// Backspace is the phone keyboard's own key.
@@ -250,8 +252,8 @@ describe('[TC-PDUI-197] the row turns to the next page, keys first and the butto
 		const onKey = vi.fn();
 		const { container } = await renderAt(320, { onKey });
 		await turn(container);
-		firePointerDown(container.querySelector('[data-pdmux-key]') as HTMLElement);
-		expect(onKey).toHaveBeenCalledWith(HELPER_KEY_SETS[1]?.keys[0]);
+		firePointerDown(container.querySelectorAll('[data-pdmux-key]')[1] as HTMLElement);
+		expect(onKey).toHaveBeenCalledWith(HELPER_KEY_SETS[1]?.keys[1]);
 	});
 });
 
@@ -307,7 +309,7 @@ describe('[TC-PDTERM-237] the row shows as many whole pages as leave every key 4
 	});
 });
 
-describe('[TC-PDTERM-238] arrows, delete and the page keys repeat while held, and nothing else does', () => {
+describe('[TC-PDTERM-238] arrows and the page keys repeat while held, and nothing else does', () => {
 	beforeEach(() => vi.useFakeTimers());
 
 	const heldKey = async (id: string, width = 1100) => {
@@ -339,7 +341,8 @@ describe('[TC-PDTERM-238] arrows, delete and the page keys repeat while held, an
 				const { key, onKey, unmount } = await heldKey(id);
 				fire(key, 'pointerdown');
 				vi.advanceTimersByTime(1000);
-				const expected = HELPER_REPEAT_KEYS.has(id) ? 1 + 1 + 6 : 1;
+				// Paste waits for the finger to lift; every other key has been pressed once.
+				const expected = HELPER_REPEAT_KEYS.has(id) ? 1 + 1 + 6 : HELPER_LIFT_KEYS.has(id) ? 0 : 1;
 				expect(onKey, `${id}`).toHaveBeenCalledTimes(expected);
 				fire(key, 'pointerup');
 				unmount();
@@ -395,8 +398,8 @@ describe('[TC-PDTERM-238] arrows, delete and the page keys repeat while held, an
 
 	it('stops when the row changes under the finger, also when the key is gone and never hears it lift', async () => {
 		for (const [id, from, change, stays] of [
-			// A foldable closed while `del` is held: its page leaves the row.
-			['delete', 834, () => resize(390), false],
+			// A foldable closed while `pgdn` is held: its page leaves the row.
+			['pageDown', 1100, () => resize(390), false],
 			['right', 390, () => resize(834), true],
 			['right', 834, () => resize(1100), true],
 		] as const) {
@@ -464,6 +467,82 @@ describe('[TC-PDTERM-238] arrows, delete and the page keys repeat while held, an
 		document.dispatchEvent(new Event('visibilitychange'));
 		vi.advanceTimersByTime(1000);
 		expect(onKey).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('[TC-PDTERM-287] Paste is the first key of the second page', () => {
+	it('is drawn as an icon, with a spoken name in both languages, and del is gone', async () => {
+		for (const [catalogue, name] of [[english, 'Paste'], [korean, korean.pdmux.keys.paste]] as const) {
+			const words = catalogue.pdmux.keys as unknown as Record<string, string>;
+			const { container, unmount } = await renderAt(320, { t: (key: string, fallback: string) => words[key.replace('pdmux.keys.', '')] ?? fallback });
+			await turn(container);
+			expect(faces(container)).toEqual(['paste', 'tab', 'ctrlC', 'ctrlD', 'ctrlR', 'ctrlL', 'ctrlZ']);
+			const key = keyOf(container, 'paste');
+			expect(key.getAttribute('aria-label')).toBe(name);
+			expect(key.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+			expect(key.textContent?.trim()).toBe('');
+			unmount();
+		}
+		expect(korean.pdmux.keys.paste).not.toBe(english.pdmux.keys.paste);
+	});
+});
+
+describe('[TC-PDTERM-288] Paste acts when the finger is lifted on it', () => {
+	const BOX = { left: 100, right: 140, top: 10, bottom: 54, width: 40, height: 44, x: 100, y: 10, toJSON: () => ({}) };
+	const ON = { clientX: 120, clientY: 30 };
+	const pressed = async () => {
+		const onKey = vi.fn();
+		const view = await renderAt(834, { onKey });
+		const key = keyOf(view.container, 'paste');
+		vi.spyOn(key, 'getBoundingClientRect').mockReturnValue(BOX);
+		expect(fire(key, 'pointerdown', { pointerId: 1, ...ON }), 'the press would take the focus').toBe(true);
+		expect(onKey, 'it acted when the finger landed').not.toHaveBeenCalled();
+		return { ...view, key, onKey };
+	};
+
+	it('calls once, inside the pointerup itself, also after the finger moved about on the key', async () => {
+		const { key, onKey } = await pressed();
+		fire(key, 'pointermove', { pointerId: 1, clientX: 500, clientY: 500 });
+		fire(key, 'pointerup', { pointerId: 1, clientX: 139, clientY: 53 });
+		expect(onKey.mock.calls).toEqual([['paste']]);
+		fire(key, 'lostpointercapture', { pointerId: 1 });
+		fire(key, 'pointerup', { pointerId: 1, ...ON });
+		expect(onKey, 'one press called twice').toHaveBeenCalledTimes(1);
+	});
+
+	it('is no press when the finger lifts elsewhere, the press is cancelled, or the row changed', async () => {
+		const ends: Record<string, (view: Awaited<ReturnType<typeof pressed>>) => unknown> = {
+			// A touch is captured: the key itself hears the finger lift somewhere else.
+			'lifted beside the key': ({ key }) => fire(key, 'pointerup', { pointerId: 1, clientX: 141, clientY: 30 }),
+			'lifted above the row': ({ key }) => fire(key, 'pointerup', { pointerId: 1, clientX: 120, clientY: 9 }),
+			'cancelled by a scroll': ({ key }) => fire(key, 'pointercancel', { pointerId: 1, ...ON }),
+			'another finger': ({ key }) => fire(key, 'pointerup', { pointerId: 2, ...ON }),
+			'the page turned': ({ container }) => turn(container),
+			'the foldable closed': () => resize(390),
+			'the window left': () => window.dispatchEvent(new Event('blur')),
+			'the page hidden': () => {
+				vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+				document.dispatchEvent(new Event('visibilitychange'));
+			},
+		};
+		for (const [name, end] of Object.entries(ends)) {
+			const view = await pressed();
+			await end(view);
+			if (name !== 'another finger') fire(document.body, 'pointerup', { pointerId: 1, ...ON });
+			expect(view.onKey, name).not.toHaveBeenCalled();
+			view.unmount();
+			vi.restoreAllMocks();
+			vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => rowWidth);
+		}
+	});
+
+	it('is not pressed by a finger that landed on another key', async () => {
+		const onKey = vi.fn();
+		const { container } = await renderAt(834, { onKey });
+		vi.spyOn(keyOf(container, 'paste'), 'getBoundingClientRect').mockReturnValue(BOX);
+		fire(keyOf(container, 'tab'), 'pointerdown', { pointerId: 1 });
+		fire(keyOf(container, 'tab'), 'pointerup', { pointerId: 1, ...ON });
+		expect(onKey.mock.calls).toEqual([['tab']]);
 	});
 });
 

@@ -96,6 +96,13 @@ export interface TerminalSurface {
 	 * connection is `lost` stays drawn at the cursor and goes out first when input is `open` again.
 	 */
 	setInputState?(state: TerminalInputState): void;
+	/**
+	 * Paste text as the engine pastes: one piece of input, its line ends made the terminal's, and
+	 * wrapped in the bracketed-paste markers when the program asked for them. The character being
+	 * built goes out first. The text must have been through `pasteText` (`@pdmux/core`): the engine
+	 * wraps it as it is.
+	 */
+	paste?(text: string): void;
 	/** Releases the character being built to the listeners still attached, then takes the terminal down. */
 	dispose(): void;
 	/**
@@ -1448,6 +1455,10 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		},
 		releaseInput: () => fieldInput.release(),
 		setInputState: (state) => fieldInput.setInput(state),
+		paste: (text) => {
+			fieldInput.release();
+			term.paste(text);
+		},
 		scrollPages: (delta) => spinWheel(delta < 0 ? -1 : 1, pageNotches()),
 		/**
 		 * Whether a wheel would reach anything here — the three cases in `spinWheel`, in order.

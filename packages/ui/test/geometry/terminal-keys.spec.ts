@@ -142,15 +142,15 @@ test.describe('terminal key row', () => {
 	});
 
 	test('[TC-PDTERM-238] a held key stops when the row changes under the finger', async ({ page }) => {
-		await open(page, 834, false);
+		await open(page, 1100, false);
 		const sent = (): Promise<string[]> => page.evaluate(() => (globalThis as unknown as { keysSent: string[] }).keysSent.slice());
-		const box = (await page.locator('[data-pdmux-key="delete"]').boundingBox())!;
+		const box = (await page.locator('[data-pdmux-key="pageDown"]').boundingBox())!;
 		const finger = await page.context().newCDPSession(page);
 		await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
 		await expect.poll(async () => (await sent()).length, 'it repeats while held').toBeGreaterThan(3);
-		// The foldable is closed: the page with `del` on it leaves the row, and the finger is still down.
+		// The foldable is closed: the page with `pgdn` on it leaves the row, and the finger is still down.
 		await page.locator('#app').evaluate((node) => ((node as HTMLElement).style.width = '390px'));
-		await expect(page.locator('[data-pdmux-key="delete"]')).toHaveCount(0);
+		await expect(page.locator('[data-pdmux-key="pageDown"]')).toHaveCount(0);
 		const count = (await sent()).length;
 		await page.waitForTimeout(500);
 		expect(await sent(), 'it went on by itself').toHaveLength(count);

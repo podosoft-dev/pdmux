@@ -121,7 +121,9 @@ export type HelperKeyId =
 	// buries two layers down. Literal characters, not chords.
 	| 'slash'
 	| 'pipe'
-	| 'tilde';
+	| 'tilde'
+	// Not a key of any keyboard: the clipboard's text, which the caller reads and sends.
+	| 'paste';
 
 /**
  * The keys the helper row shows first, in display order: what a coding CLI's questions
@@ -156,7 +158,7 @@ export interface HelperKeySet {
  * are now three of SEVEN, ordered by how often a CLI asks for them:
  *
  *   - `main`: esc, Shift+Tab, the arrows, Enter — what every question needs.
- *   - `control`: tab, the Ctrl chords, delete.
+ *   - `control`: paste, tab, the Ctrl chords.
  *   - `move`: home, end, page up and down, and the three characters (`/`, `|`, `~`) that a
  *     phone keyboard buries.
  *
@@ -164,21 +166,24 @@ export interface HelperKeySet {
  * button are eight cells, which is 35px each at the narrowest supported width (320px). An
  * eighth key in a set narrows every cell, the arrows included.
  *
- * WHAT IS NOT HERE: Backspace (the phone's keyboard has it), `ctrlA`/`ctrlE`/`ctrlK`/`ctrlU`/
- * `ctrlW` and F1–F12. Their bytes stay in `PLAIN` below — that table is xterm's own encoding
+ * WHAT IS NOT HERE: Backspace (the phone's keyboard has it), the forward delete (the arrows and
+ * Backspace do its work, and its cell went to Paste, which a phone offers nowhere else over a
+ * terminal), `ctrlA`/`ctrlE`/`ctrlK`/`ctrlU`/`ctrlW` and F1–F12.
+ * Their bytes stay in `PLAIN` below — that table is xterm's own encoding
  * (the SS3/CSI split, the gaps at 16, 22 and 25) rather than a guess, it is pinned by its own
  * tests, and `pressHelperKey` is a public entry point a consumer can still call. What this
  * table decides is what a THUMB reaches.
  */
 export const HELPER_KEY_SETS: readonly HelperKeySet[] = [
 	{ id: 'main', keys: HELPER_KEYS },
-	{ id: 'control', keys: ['tab', 'ctrlC', 'ctrlD', 'ctrlR', 'ctrlL', 'ctrlZ', 'delete'] },
+	{ id: 'control', keys: ['paste', 'tab', 'ctrlC', 'ctrlD', 'ctrlR', 'ctrlL', 'ctrlZ'] },
 	{ id: 'move', keys: ['home', 'end', 'pageUp', 'pageDown', 'slash', 'pipe', 'tilde'] },
 ];
 
 /**
- * The keys that repeat while a finger holds them, as a keyboard's do: the arrows, the
- * forward delete and the two page keys. Every other key — Enter, Esc, a Ctrl chord — is one
+ * The keys that repeat while a finger holds them, as a keyboard's do: the arrows, the two
+ * page keys, and the forward delete for a caller whose own pages offer it.
+ * Every other key — Enter, Esc, a Ctrl chord — is one
  * press however long it is held, because a repeated Enter answers a question twice.
  */
 export const HELPER_REPEAT_KEYS: ReadonlySet<HelperKeyId> = new Set<HelperKeyId>([
@@ -191,6 +196,15 @@ export const HELPER_REPEAT_KEYS: ReadonlySet<HelperKeyId> = new Set<HelperKeyId>
 	'pageDown',
 ]);
 
+/**
+ * The keys that act when the finger is LIFTED on them, not when it lands.
+ *
+ * ⚠ THIS IS THE BROWSER'S RULE, NOT A TASTE. For a touch, a browser counts `pointerup` as
+ * something a person did and `pointerdown` as nothing yet, and it hands out the clipboard only
+ * to a person. Read on landing, every paste would be refused.
+ */
+export const HELPER_LIFT_KEYS: ReadonlySet<HelperKeyId> = new Set<HelperKeyId>(['paste']);
+
 /** Held-key timing: the first repeat after `HELPER_REPEAT_DELAY_MS`, then every `HELPER_REPEAT_INTERVAL_MS`. */
 export const HELPER_REPEAT_DELAY_MS = 400;
 export const HELPER_REPEAT_INTERVAL_MS = 100;
@@ -202,7 +216,7 @@ export const HELPER_REPEAT_INTERVAL_MS = 100;
  * DECCKM set, and readline, vim and tmux all accept the normal form — while the
  * application form is misread by a plain shell.
  */
-const PLAIN: Record<Exclude<HelperKeyId, 'ctrl'>, string> = {
+const PLAIN: Record<Exclude<HelperKeyId, 'ctrl' | 'paste'>, string> = {
 	esc: '\u001b',
 	tab: '\t',
 	enter: '\r',
@@ -302,6 +316,8 @@ export interface HelperPress {
 export function pressHelperKey(state: HelperState, id: HelperKeyId): HelperPress {
 	const ctrl = state?.ctrl === true;
 	if (id === 'ctrl') return { data: '', state: { ctrl: !ctrl } };
+	// No bytes of its own: the caller reads the clipboard. The latch is spent, as by any other key.
+	if (id === 'paste') return { data: '', state: { ctrl: false } };
 	if (ctrl && (id === 'up' || id === 'down' || id === 'left' || id === 'right')) {
 		return { data: CTRL_ARROW[id], state: { ctrl: false } };
 	}
