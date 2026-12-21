@@ -558,6 +558,64 @@ export class WorkflowNotifyMemory {
   held!: number;
 }
 
+/** How this workflow's runs about an issue ended, counted from the runs that are gone. */
+export interface FoldedTries {
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  "handed-over": number;
+  /** ISO 8601: the last of those ends, and the same with the clean-up after it. */
+  lastEndAt: string | null;
+  lastWriteAt: string | null;
+  /** A reset already folded, so a run that expires later but started earlier cannot add its try back. */
+  reset?: { createdAt: string; id: string };
+}
+
+/**
+ * What a workflow remembers of one issue (`workflow-issues.ts`): the values `subject.set` wrote. It outlives the runs and goes with
+ * the workflow. ⚠ THE VALUES MAY BE STRANGERS' WORDS: never logged or audited.
+ */
+@Entity("workflow_issues")
+@Index("IDX_workflow_issues_touched", ["workflowId", "updatedAt"])
+export class WorkflowIssueRecord {
+  @PrimaryColumn({ type: "uuid" })
+  workflowId!: string;
+
+  @ManyToOne(() => Workflow, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "workflowId" })
+  workflow?: Workflow;
+
+  @PrimaryColumn({ type: "varchar", length: 200, transformer: WELL_FORMED_TEXT })
+  subjectKey!: string;
+
+  @Column({ type: "varchar", length: 128 })
+  organizationId!: string;
+
+  @Column({ type: "varchar", length: 2048, nullable: true, transformer: WELL_FORMED_TEXT })
+  subjectUrl!: string | null;
+
+  @Column({ type: "jsonb", default: () => "'{}'", transformer: WELL_FORMED_JSON })
+  state!: Record<string, string>;
+
+  /** Null until a run about the issue was removed for its age. */
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
+  tries!: FoldedTries | null;
+
+  /** When a person had the tries forgotten: a run that ended before this is no try. */
+  @Column({ type: "timestamptz", nullable: true })
+  triesFrom!: Date | null;
+
+  /** Goes up with every write, which names the one it read: two at the same moment cannot both win. */
+  @Column({ type: "integer", default: 0 })
+  revision!: number;
+
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ type: "timestamptz" })
+  updatedAt!: Date;
+}
+
 /**
  * What an AI conversation had cost in total when the workflow last heard of it (`cost-marks.ts`): the next total of it counts
  * only what is above this. One row per workflow and conversation, removed with the workflow.

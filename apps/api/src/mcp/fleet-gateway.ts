@@ -207,7 +207,7 @@ export interface FleetWorkflowTools {
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
     | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "listRunsPage" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
-    | "decide"
+    | "decide" | "issues" | "forgetIssue"
   >;
   /** Holding new runs back on the whole server (`workflow-drain.ts`); absent where nothing drains it. */
   drain?: Pick<WorkflowDrain, "view" | "turn">;
@@ -1048,6 +1048,30 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const updated = await this.workflows.service.setEnabled(this.scope, workflowId, await this.workflowActor(), enabled);
     this.deps.audit({ tool: "workflow_set_enabled", target: { type: "workflow", id: updated.id, label: updated.name }, metadata: { enabled } });
     return { workflow: updated };
+  }
+
+  async workflowIssuesList(workflowId: string, filter: { search?: string; stage?: string; cursor?: string; limit?: number }): Promise<unknown> {
+    return this.workflows.service.issues(this.scope, workflowId, filter, this.tier === "read");
+  }
+
+  async workflowIssueForgetPlan(workflowId: string, subject: string, names?: string[]): Promise<DestroyPlan> {
+    const input = { subject, ...(names ? { names } : {}) };
+    const plan = await this.workflows.service.forgetIssue(this.scope, workflowId, await this.workflowActor(), input, true);
+    return {
+      willDestroy: [
+        ...plan.names.map((name) => ({ type: "issue-value", id: subject, label: name })),
+        ...(names ? [] : [{ type: "issue-tries", id: subject }]),
+      ],
+      reversible: false,
+      retryWith: { workflowId, ...input, confirm: true },
+    };
+  }
+
+  async workflowIssueForget(workflowId: string, subject: string, names?: string[]): Promise<unknown> {
+    if (this.tier === "read") throw new AppException("TIER_INSUFFICIENT", "Forgetting issue values requires operate", 403);
+    const result = await this.workflows.service.forgetIssue(this.scope, workflowId, await this.workflowActor(), { subject, ...(names ? { names } : {}) });
+    this.deps.audit({ tool: "workflow_issue_forget", target: { type: "workflow", id: workflowId }, metadata: { subject, names: result.names } });
+    return { issue: result.issue };
   }
 
   async workflowDeletePlan(workflowId: string): Promise<DestroyPlan> {

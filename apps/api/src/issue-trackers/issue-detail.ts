@@ -112,7 +112,8 @@ export function capComments(raw: RawComment[], wanted: number, account: string |
   const kept: TrackedComment[] = [];
   let used = 0;
   let omitted = 0;
-  for (const comment of newestFirst(raw).slice(0, wanted)) {
+  // For equal timestamps without numeric ids, take the last entries in the tracker's original order.
+  for (const comment of newestFirst([...raw].reverse()).slice(0, wanted)) {
     const body = cut(comment.body, ISSUE_GET_LIMITS.commentBody);
     if (used + textLength(body.text) > ISSUE_GET_LIMITS.commentsTotal) {
       omitted++;

@@ -18,6 +18,8 @@ const LOOKS: Readonly<Record<string, (config: Record<string, unknown>) => boolea
   condition: () => true,
   delay: () => true,
   "issue.find": () => true,
+  // It remembers a value for this workflow's later runs and changes nothing outside pdmux.
+  "subject.set": () => true,
   // Reading changes nothing; saving writes files to a host, which a person would want to hear a run did.
   "issue.get": (config) => config.save === undefined,
   // It compares the session's claims with the others and sets nothing.

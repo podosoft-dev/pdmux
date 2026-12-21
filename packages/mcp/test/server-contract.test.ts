@@ -198,6 +198,9 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     workflowsList: (period) => note(period === undefined ? "workflowsList" : `workflowsList:${period}`, { workflows: [] }),
     workflowGet: (workflowId) => note(`workflowGet:${workflowId}`, { id: workflowId }),
     workflowExport: (workflowId) => note(`workflowExport:${workflowId}`, { schema: "pdmux.workflow/v1" }),
+    workflowIssuesList: (id, filter) => note(`workflowIssuesList:${id}:${filter.search}`, { issues: [], cursor: null, total: 0 }),
+    workflowIssueForgetPlan: (workflowId, subject, names) => note("workflowIssueForgetPlan", { willDestroy: [], reversible: false, retryWith: { workflowId, subject, names, confirm: true } }),
+    workflowIssueForget: (id, subject, names) => note(`workflowIssueForget:${id}:${subject}:${names?.join(",")}`, { issue: null }),
     workflowTrace: (workflowId, input) => note(`workflowTrace:${workflowId}:${JSON.stringify(input)}`, { trace: { visits: [] } }),
     workflowCreate: () => {
       calls.push("workflowCreate");
@@ -516,6 +519,7 @@ const FLEET_READ_TOOLS = [
   "workflow_get",
   "workflow_export",
   "workflow_trace",
+  "workflow_issues_list",
   "workflow_runs_list",
   "workflow_run_get",
   "workflow_approvals_list",
@@ -541,6 +545,7 @@ const FLEET_OPERATE_ADDS = [
   "workflow_create",
   "workflow_update",
   "workflow_set_enabled",
+  "workflow_issue_forget",
   "workflow_delete",
   "workflow_run_start",
   "workflow_run_continue",
@@ -872,6 +877,7 @@ const WORKFLOW_READ = [
   "workflow_get",
   "workflow_export",
   "workflow_trace",
+  "workflow_issues_list",
   "workflow_runs_list",
   "workflow_run_get",
   "workflow_approvals_list",
@@ -882,6 +888,7 @@ const WORKFLOW_OPERATE = [
   "workflow_create",
   "workflow_update",
   "workflow_set_enabled",
+  "workflow_issue_forget",
   "workflow_delete",
   "workflow_run_start",
   "workflow_run_continue",
@@ -916,6 +923,22 @@ describe("[TC-PDMCP-104] workflows through a fleet token", () => {
     const [first, second] = textOf(result).split("\n");
     expect(first).toBe("WORKFLOW_INVALID: The workflow is not valid");
     expect(JSON.parse(second ?? "{}")).toEqual({ details: { issues: [expect.objectContaining({ path: "nodes[1].config.text", nodeId: "send" })] } });
+  });
+
+  it("[TC-PDAUTO-659] reads issues, previews a forget and acts only with confirmation", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const args = { workflowId: "w1", subject: "OPS-1", names: ["seen"] };
+    await client.callTool({ name: "workflow_issues_list", arguments: { workflowId: args.workflowId, search: "OPS" } });
+    const planned = body(await client.callTool({ name: "workflow_issue_forget", arguments: args }));
+    expect(planned.retryWith).toEqual({ ...args, confirm: true });
+    expect(gateway.calls).toEqual(["workflowIssuesList:w1:OPS", "workflowIssueForgetPlan"]);
+    await client.callTool({ name: "workflow_issue_forget", arguments: planned.retryWith as Record<string, unknown> });
+    expect(gateway.calls.at(-1)).toBe("workflowIssueForget:w1:OPS-1:seen");
+    await client.callTool({ name: "workflow_trace", arguments: { workflowId: args.workflowId, subjectState: { seen: "yes" } } });
+    expect(gateway.calls.at(-1)).toContain('"subjectState":{"seen":"yes"}');
+    const tool = (await client.listTools()).tools.find((item) => item.name === "workflow_create");
+    const description = (tool?.inputSchema.properties as Record<string, { description?: string }>).definition?.description ?? "";
+    for (const key of ["issues.state", "subject.set", "subject.state.", "@lastComment"]) expect(description).toContain(key);
   });
 
   it("[TC-PDMCP-104] plans a delete without confirm and deletes only with its own retryWith", async () => {

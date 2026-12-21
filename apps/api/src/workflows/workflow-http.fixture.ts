@@ -128,6 +128,7 @@ export async function fixture(): Promise<Fixture> {
           id, organizationId: ORG, workflowId: input.workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
           ownerTier: null, trigger: input.trigger, deliveryId: input.deliveryId, status: "pending", revision: 0, inputs: input.inputs, triggerData: null,
           code: null, message: null, startedById: null, startedByName: null, startedAt: null, finishedAt: null, dryRun: input.dryRun === true, dryRunFiles: input.dryRunFiles === true ? "kept" : null,
+          subjectKey: input.subject?.key ?? null, subjectUrl: input.subject?.url ?? null,
           startedViaKeyId: input.startedViaKeyId ?? null,
         });
       } catch {

@@ -134,7 +134,7 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
       return { method: "GET" };
     case "issue.find":
       // A queue should not hand the same issue to two runs, or to a run again and again: the default passes those over.
-      return { skip: { ...ISSUE_SKIP_DEFAULT } };
+      return { skip: { ...ISSUE_SKIP_DEFAULT, remember: "always" } };
     case "claim.set":
       // The issue the run is about, when it has one (a queue's run, or one started on an issue); empty otherwise.
       return { issue: "{{ subject.key }}", stage: "implement" };

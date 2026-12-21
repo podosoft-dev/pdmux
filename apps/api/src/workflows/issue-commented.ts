@@ -10,6 +10,7 @@ import { ISSUE_LAST_COMMENT_BY, ISSUE_LAST_COMMENT_LIMITS, type IssueLastComment
 import { TrackerFailure, type IssueTrackerClient, type ListedIssue, type PassOver, type ReadBudget } from "../issue-trackers";
 import { lastCommentOutput } from "../issue-trackers/comment-author";
 import { isoTime } from "../issue-trackers/issue-detail";
+import type { StateFilter } from "./workflow-issues";
 
 export interface CommentRule {
   by: IssueLastCommentBy | null;
@@ -43,31 +44,45 @@ export class CommentedIssues {
   private readonly fitting = new Map<string, TrackedCommentHead>();
   private connectionAccount: string | null = null;
 
-  constructor(private readonly client: Pick<IssueTrackerClient, "account" | "lastComment">, private readonly rule: CommentRule, private readonly now: () => number) {}
+  constructor(private readonly client: Pick<IssueTrackerClient, "account" | "lastComment">, private readonly rule: CommentRule | null, private readonly now: () => number, private readonly state: StateFilter | null = null) {}
 
-  static of(config: Record<string, unknown>, client: IssueTrackerClient, now: () => number): CommentedIssues | null {
+  /** Whether comments are read at all: a `state` filter alone may need none, and then no account is asked for either. */
+  private get reading(): boolean {
+    return this.rule !== null || this.state?.needsComment === true;
+  }
+
+  /** `state`: the node's filter by what the workflow remembers, which may compare with the last comment. */
+  static of(config: Record<string, unknown>, client: IssueTrackerClient, now: () => number, state: StateFilter | null = null): CommentedIssues | null {
     const rule = commentRuleOf(config);
-    return rule ? new CommentedIssues(client, rule, now) : null;
+    return rule || state ? new CommentedIssues(client, rule, now, state) : null;
   }
 
   /** ⚠ BEFORE THE SEARCH: without the account no comment can be told from the connection's own, and "none" would be a guess. */
   async ready(): Promise<void> {
+    if (!this.reading) return;
     const account = await this.client.account();
     this.connectionAccount = account.id;
-    if (account.id === null && this.rule.by !== null) {
+    if (account.id === null && this.rule !== null && this.rule.by !== null) {
       throw new TrackerFailure("ISSUE_ACCOUNT_UNKNOWN", `The connection cannot say which account it is, so whose a comment is cannot be told: ${account.why}`, account.retry);
     }
   }
 
   /** For `CandidateOptions.passOver`, after everything that needs no request. */
   async passOver(issue: ListedIssue): Promise<PassOver> {
+    // What is remembered costs no request, so it goes first.
+    const remembered = this.state ? await this.state.meets(issue.key) : null;
+    if (remembered === false) {
+      this.filtered += 1;
+      return true;
+    }
+    if (!this.reading) return false;
     const last = await this.client.lastComment(issue, this.reads);
     if (last === "unread") {
       this.stopped = true;
       return "stop";
     }
-    if (last !== null && commentFits(last, this.rule, this.now())) {
-      this.fitting.set(issue.key, last);
+    if ((this.rule === null || commentFits(last, this.rule, this.now())) && (remembered === null || remembered(last?.id ?? ""))) {
+      if (last !== null) this.fitting.set(issue.key, last);
       return false;
     }
     this.filtered += 1;
@@ -75,7 +90,8 @@ export class CommentedIssues {
   }
 
   /** What the output says of an issue that was let through. */
-  foundOutput(key: string): { lastComment: TrackedLastComment; connectionAccount: string | null } {
+  foundOutput(key: string): { lastComment: TrackedLastComment; connectionAccount: string | null } | Record<string, never> {
+    if (!this.reading) return {};
     return { lastComment: lastCommentOutput(this.fitting.get(key) ?? null), connectionAccount: this.connectionAccount };
   }
 }

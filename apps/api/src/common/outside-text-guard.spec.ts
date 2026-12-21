@@ -77,7 +77,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "DesktopLink.userId", "DesktopLink.deviceId", "DesktopLinkBlock.scopeId",
     "DesktopLinkBlock.userId", "DesktopConnection.userId", "Workflow.organizationId",
     "Workflow.ownerId", "WorkflowVersion.allowBypassSetById", "WorkflowVersion.createdById",
-    "WorkflowRun.organizationId", "WorkflowRun.ownerId", "WorkflowRun.deliveryId",
+    "WorkflowRun.organizationId", "WorkflowIssueRecord.organizationId", "WorkflowRun.ownerId", "WorkflowRun.deliveryId",
     "WorkflowRun.startedById", "WorkflowRun.startedViaKeyId", "WorkflowRun.continuedFromNodeId", "WorkflowRun.onlyNodeId",
     "WorkflowStep.organizationId", "WorkflowStep.nodeId", "WorkClaim.organizationId",
     "AiProgram.organizationId", "AiProgram.programId", "UserHostPref.userId",
@@ -194,7 +194,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
 /** Varchar columns fed from outside (a host, a provider, a chat): each must carry the transformer. */
 const FED_VARCHARS = [
   "HostVm.externalId", "HostVm.name", "HostVm.operationTask", "HostConnector.externalId", "HostConnector.name", "VmProvider.lastErrorCode",
-  "SessionDispatch.folderTrustFolder", "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",
+  "SessionDispatch.folderTrustFolder", "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "WorkflowIssueRecord.subjectKey", "WorkflowIssueRecord.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",
 ];
 
 const SRC = join(__dirname, "..");

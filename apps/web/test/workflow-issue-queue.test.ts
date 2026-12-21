@@ -11,13 +11,15 @@ const koCopy = ko.workflows as never;
 const ko_ = ko.workflows;
 
 describe("[TC-PDWEB-189] the editor gives a new issue.find the queue's defaults, and an old one is left as it was", () => {
-  it("a new node has held: workflow, 3 tries and 30 minutes; the document is valid", () => {
-    expect(defaultConfig("issue.find")).toEqual({ skip: { held: "workflow", maxAttempts: 3, cooldownMinutes: 30 } });
+  it("[TC-PDAUTO-660] a new node has persistent tries, a hold and a cool-down", () => {
+    expect(defaultConfig("issue.find")).toEqual({ skip: { held: "workflow", maxAttempts: 3, cooldownMinutes: 30, remember: "always" } });
     expect(defaultConfig("issue.find").skip).not.toBe(ISSUE_SKIP_DEFAULT);
+    const rule = skipOf(defaultConfig("issue.find").skip);
+    expect(withSkip(rule!, "maxAttempts", 4)).toMatchObject({ maxAttempts: 4, remember: "always" });
     const base = { schema: WORKFLOW_SCHEMA, name: "Q", inputs: [], nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }], edges: [] };
     const added = addNode(base as never, "issue.find", { position: { x: 0, y: 100 }, after: "start" });
     const node = added.definition.nodes.find((candidate) => candidate.id === added.id);
-    expect(node?.config.skip).toEqual({ held: "workflow", maxAttempts: 3, cooldownMinutes: 30 });
+    expect(node?.config.skip).toEqual({ held: "workflow", maxAttempts: 3, cooldownMinutes: 30, remember: "always" });
     expect(parseWorkflow({ ...added.definition, nodes: added.definition.nodes.map((item) => (item.id === added.id ? { ...item, config: { connection: "tracker", project: "acme/app", ...item.config } } : item)) }).ok).toBe(true);
   });
 

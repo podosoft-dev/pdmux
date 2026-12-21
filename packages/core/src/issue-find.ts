@@ -24,9 +24,9 @@ export function issueFindProblems(config: Record<string, unknown>, stored = fals
 	if (!stored && typeof config.jql === 'string' && config.jql.includes('{{')) {
 		problems.push({ field: 'jql', message: 'jql is not a template: write the query itself. For issues made after the workflow was switched on, use skip.createdBefore' });
 	}
-	for (const field of ['lastCommentBy', 'quietMinutes'] as const) {
+	for (const field of ['lastCommentBy', 'quietMinutes', 'state'] as const) {
 		if (config[field] !== undefined && config.recentMinutes !== undefined) {
-			problems.push({ field, message: `${field} reads each issue's last comment, and recentMinutes asks what is new without reading any: leave one of them out` });
+			problems.push({ field, message: `${field} reads ${field === 'state' ? 'what is remembered of each issue' : "each issue's last comment"}, and recentMinutes asks what is new without reading any: leave one of them out` });
 		}
 	}
 	if (findOnlyLooks(config) && config.skip !== undefined) {

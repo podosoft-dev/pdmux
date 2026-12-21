@@ -1384,7 +1384,8 @@ const DEFINITION = z
       "pauseOn lists the ends of a run after which the workflow turns itself off until a person turns it on: any of failed, cancelled, handed-over, succeeded, each once, such as [\"failed\"] for a deploy nobody should repeat before it was looked at. Runs still waiting to start then stay queued. The reason people see is the failed step's message, or a handoff step's message. No step turns a workflow on again. Leave it out where people you do not know can make a run fail, such as a queue over a public issue tracker: they could stop it. " +
       "To undo or report after a run that failed, was cancelled or was handed over, add one clean-up entry (type cleanup.start; config when: failed, cancelled or both, the default; or handed-over, or a list such as [\"failed\", \"cancelled\", \"handed-over\"], for a hand-over runs no clean-up unless when names it, and then a person may be at work in the session and its folder: no step there types into it, but its commands run on the host, so put a condition on {{ end.status }} before one that removes or resets files; timeoutSec 10-1800, default 300) with no edge into it, and steps after it: host.exec with its hostId, http.request, notify, condition, delay, issue.update (to put an issue's status back: issue {{ subject.key }}) or claim.check (session: one of the run's session.pick ids) only; a host.exec there may name such a pick as its session instead of a hostId: it runs on the host that pick chose, which is checked against the organization and the hostScope again (SESSION_NOT_PICKED when it never picked; it goes to no other host); the run's claims end with its lease before the clean-up, so claim.set, claim.release and session.tag are refused there. " +
         "Every step of a run reads the same {{ run.id }}, {{ run.workflowId }}, {{ run.dryRun }} (true in a dry run) and {{ run.continuedFromRunId }} (the run this one continues; empty in any other run, so exists is false), the clean-up and repeat passes included; no other name under run exists. A command a run starts (host.exec, agent.judge) also has PDMUX_RUN_ID, PDMUX_WORKFLOW_ID and PDMUX_NODE_ID in its environment when the host's agent is 0.1.51 or newer; run_command has none of them. They label a run, they prove nothing. " +
-        "A run is about one issue (its subject, read as {{ subject.key }} and {{ subject.url }}), set by the first issue.find that finds one or the first issue.get that reads one. issue.find may carry skip { held: workflow | any | off, maxAttempts 1-20, cooldownMinutes 0-1440 } to pass over an issue an open run of this workflow (or of any workflow) holds, one this workflow already ran that many times, or one whose last run ended less than that ago; without skip nothing is skipped. Beside maxAttempts, countStatuses names the endings that count as a try (any of succeeded, failed, cancelled, handed-over; absent, all of them), such as countStatuses: [\"failed\", \"cancelled\"] so that a run that ended well without taking the issue on is no try; the cool-down follows every ended run all the same. resetOnChange: true counts from the start again once the issue changed after this workflow's last run about it ended (a bot's comment is a change too, so keep a cool-down); the find then answers attemptsReset: true. skip.createdBefore: \"enabled\" (its only value) passes over the issues made before the workflow was last switched on, for a project that already has many: switching it off and on starts from then again, saving a new definition does not, and a workflow never switched on finds nothing (workflow_get says enabledAt). jql is no template: one holding {{ is refused. Taking an issue is atomic, so two runs never hold the same one when held is not off. " +
+        "Declare issues.state (at most 16 names, matching ^[a-z][A-Za-z0-9_]{0,31}$). A subject.set step takes values, a map of these names to text templates, and remembers up to 500 characters each for the run's own issue. Empty text clears a value. Read {{ subject.state.name }} in a later step or run (empty if unset). In issue.find, state maps names to {is: text} or {isNot: text}, all must match. @lastComment stands for the newest non-app comment's id. " +
+        "A run is about one issue (its subject, read as {{ subject.key }} and {{ subject.url }}), set by the first issue.find that finds one or the first issue.get that reads one. issue.find may carry skip { held: workflow | any | off, maxAttempts 1-20, cooldownMinutes 0-1440 } to pass over an issue an open run of this workflow (or of any workflow) holds, one this workflow already ran that many times, or one whose last run ended less than that ago; without skip nothing is skipped. Use skip.remember: \"always\" to keep tries after runs expire. Without it only retained runs count. Beside maxAttempts, countStatuses names the endings that count as a try (any of succeeded, failed, cancelled, handed-over; absent, all of them), such as countStatuses: [\"failed\", \"cancelled\"] so that a run that ended well without taking the issue on is no try; the cool-down follows every ended run all the same. resetOnChange: true counts from the start again once the issue changed after this workflow's last run about it ended (a bot's comment is a change too, so keep a cool-down); the find then answers attemptsReset: true. skip.createdBefore: \"enabled\" (its only value) passes over the issues made before the workflow was last switched on, for a project that already has many: switching it off and on starts from then again, saving a new definition does not, and a workflow never switched on finds nothing (workflow_get says enabledAt). jql is no template: one holding {{ is refused. Taking an issue is atomic, so two runs never hold the same one when held is not off. " +
       "Its steps read {{ end.status }}, {{ end.code }}, {{ end.message }} and {{ end.nodeId }} (the step that ended the run) beside inputs and nodes; no edge joins them to the main steps. " +
       "A notify message over 4,000 characters is cut and says so; the full text is in the step's output (not shown to a read-tier key), and the notification links to the run. " +
       "A notify step says it only needs saying once in a while with a key (a template, up to 200 characters) and minIntervalMinutes (1 to 43200), both or neither: a notification whose key sent less than that long ago is held back, the step still succeeds, and the message may name {{ notify.held }}, how many were held since the last one sent. The same key in another workflow is independent. " +
@@ -1462,6 +1463,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
         outputs: z.array(z.object({ nodeId: z.string().min(1).max(64), pass: z.number().int().min(0).max(10).optional(), branch: z.string().min(1).max(64).optional(), output: z.record(z.string(), z.unknown()).optional() })).max(200).optional().describe("Outputs given by hand; they win over the past run's"),
         inputs: z.record(z.string(), z.unknown()).optional().describe("The workflow's inputs, over the run's. Given, even {}, it is the whole of them, as a run takes them: one left out takes its default or is absent, and what a start refuses is refused here the same way (WORKFLOW_INVALID). Left out, a workflow a schedule, webhook or event starts is followed with what that start has (an INPUTS_FROM_TRIGGER note says so), and one started by hand leaves each input with no default not given"),
         trigger: z.record(z.string(), z.unknown()).optional().describe("The trigger's payload"),
+        subjectState: z.record(z.string(), z.string()).optional().describe("Values for subject.state declared by issues.state. Omitted names stay unknown. A trace never reads or changes stored values."),
         subject: z.string().min(1).max(200).optional().describe("The issue the run would be about, by the tracker's key ({{ subject.key }}), over the past run's. Without either, the first issue an issue.find finds or an issue.get reads, as in a run"),
         subjectUrl: z.string().max(2048).regex(/^https?:\/\/\S+$/).optional().describe("The page a person opens for it ({{ subject.url }})"),
         maxVisits: z.number().int().min(1).max(300).optional(),
@@ -1469,6 +1471,20 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
       },
     },
     ({ workflowId, ...input }) => call(() => gateway.workflowTrace(workflowId, input)),
+  );
+  server.registerTool(
+    "workflow_issues_list",
+    {
+      description: "List issues a workflow remembers. Search by part of the issue key. Pass cursor from the previous page to continue. A read key sees the names with null values.",
+      inputSchema: {
+        workflowId: WORKFLOW_ID,
+        search: z.string().max(200).optional(),
+        stage: z.string().max(200).optional(),
+        cursor: z.string().max(200).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      },
+    },
+    ({ workflowId, ...filter }) => call(() => gateway.workflowIssuesList(workflowId, filter)),
   );
   server.registerTool(
     "workflow_runs_list",
@@ -1552,6 +1568,23 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
       inputSchema: { workflowId: WORKFLOW_ID, enabled: z.boolean() },
     },
     ({ workflowId, enabled }) => call(() => gateway.workflowSetEnabled(workflowId, enabled)),
+  );
+  server.registerTool(
+    "workflow_issue_forget",
+    {
+      description: "Forget named values for one issue. Without names forget every value and reset tries. Only the workflow owner or an administrator may do this. Preview first, then confirm.",
+      inputSchema: {
+        workflowId: WORKFLOW_ID,
+        subject: z.string().min(1).max(200),
+        names: z.array(z.string().regex(/^[a-z][A-Za-z0-9_]{0,31}$/)).min(1).max(16).optional(),
+        confirm: z.boolean().optional(),
+      },
+    },
+    (input) => guard(() => destructive(
+      "workflow_issue_forget", input,
+      () => gateway.workflowIssueForgetPlan(input.workflowId, input.subject, input.names),
+      () => gateway.workflowIssueForget(input.workflowId, input.subject, input.names),
+    )),
   );
   server.registerTool(
     "workflow_delete",
@@ -1729,6 +1762,7 @@ const WORKFLOW_READ_TOOLS = [
   "workflow_get",
   "workflow_export",
   "workflow_trace",
+  "workflow_issues_list",
   "workflow_runs_list",
   "workflow_run_get",
   "workflow_approvals_list",
@@ -1739,6 +1773,7 @@ const WORKFLOW_OPERATE_TOOLS = [
   "workflow_create",
   "workflow_update",
   "workflow_set_enabled",
+  "workflow_issue_forget",
   "workflow_delete",
   "workflow_run_start",
   "workflow_run_continue",

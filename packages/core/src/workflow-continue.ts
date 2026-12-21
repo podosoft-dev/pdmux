@@ -33,6 +33,7 @@
  */
 import { cleanupNodeIds, effectiveGraph, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, onSessionHost, REPEAT_TYPE, repeatBody, repeatPasses, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 import { takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
+import { issueStateNames, issueStateValues } from './issue-state.js';
 import { emptySetting } from './workflow-empty-inputs.js';
 import { missingRule } from './workflow-person-text.js';
 import { readableOutput } from './workflow-step-output.js';
@@ -154,6 +155,8 @@ function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: 
 		const rendered = renderTemplate(text, node.type === 'agent.task' ? { ...own, task: { resultPath: '' } } : own, { missing: missingRule(node, field), empty: emptySetting(node, field, text) });
 		if (rendered.ok) continue;
 		if (!checkTrigger && (rendered.path === 'trigger' || rendered.path.startsWith('trigger.'))) continue;
+		// What the workflow remembers is read when the step runs, and is always a text; whether it is empty then, the step says.
+		if (rendered.path.startsWith('subject.state.')) continue;
 		// A command's outcome values read its own result, which it makes when it runs again.
 		if (node.type === 'host.exec' && field === 'outcomes' && rendered.path.startsWith(`nodes.${node.id}.output.`)) continue;
 		return rendered.path;
@@ -172,7 +175,7 @@ function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: 
  * that is not given that data (a webhook's body): the server, which has it, checks them.
  */
 export function planRunContinue(
-	given: WorkflowGraph,
+	given: WorkflowGraph & Pick<WorkflowDefinition, 'issues'>,
 	run: { steps: readonly ContinueSourceStep[]; inputs: Record<string, unknown>; trigger: Record<string, unknown> | null; subject?: { key: string; url: string | null } | null },
 	startNodeId: string,
 	options: { checkTrigger?: boolean } = {},
@@ -262,7 +265,8 @@ export function planRunContinue(
 	}
 	const loose = first.group !== undefined ? definition.nodes.filter((node) => node.group === first.group).map((node) => node.id) : [];
 	// The new run has values of its own for `run.*`, whatever they are: given here so that a step that reads them can be started from.
-	const context: TemplateContext = { inputs: run.inputs, trigger: run.trigger ?? {}, nodes, run: { id: '', workflowId: '', dryRun: false, continuedFromRunId: null }, ...(run.subject ? { subject: run.subject } : {}), ...(Object.keys(repeat).length > 0 ? { repeat } : {}), ...(loose.length > 0 ? { loose } : {}) };
+	const names = issueStateNames(given);
+	const context: TemplateContext = { inputs: run.inputs, trigger: run.trigger ?? {}, nodes, run: { id: '', workflowId: '', dryRun: false, continuedFromRunId: null }, ...(run.subject || names.length > 0 ? { subject: { ...run.subject, state: issueStateValues(names, {}) } } : {}), ...(Object.keys(repeat).length > 0 ? { repeat } : {}), ...(loose.length > 0 ? { loose } : {}) };
 	const path = unresolved(first, context, options.checkTrigger !== false);
 	if (path !== null) return { ok: false, code: 'REFERENCE_UNRESOLVED', message: `${first.id} reads ${path}, which this run does not have`, path };
 

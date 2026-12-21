@@ -37,6 +37,7 @@ import {
 import { issueFindProblems } from './issue-find.js';
 import { ISSUE_SKIP_CHECKED_KEYS, issueSkipProblems } from './issue-skip.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleLooksAtRun, ruleReadsRecord } from './session-check.js';
+import { ISSUE_STATE_LIMITS, issueStateNames, parseWorkflowIssues, stateFilterProblems, stateValueEntries, stateValuesProblems, type WorkflowIssueRules } from './issue-state.js';
 import { RUN_TAG_LIMITS } from './run-tags.js';
 import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
 import {
@@ -128,6 +129,8 @@ export interface WorkflowDefinition {
 	/** How many runs go together, and the lock group they share with other workflows' runs. */
 	concurrency?: WorkflowConcurrency;
 	hostScope?: { hostIds?: string[]; tags?: string[] };
+	/** What it decides about the issues its runs are about (`issue-state.ts`). ⚠ A server before this key cannot read a definition that has it. */
+	issues?: WorkflowIssueRules;
 	allowBypass?: boolean;
 	requireStartApproval?: boolean;
 	/**
@@ -225,6 +228,10 @@ export type WorkflowFieldKind =
 	| 'skip'
 	/** `issue.get`'s `save` block: `{ folder?, attachments?, maxFileMiB?, maxFiles?, keep? }` (`ISSUE_SAVE_LIMITS`, `ISSUE_SAVE_KEEPS`). */
 	| 'save'
+	/** `subject.set`: 1 to `maxLength` names of `issues.state`, each with a template (`stateValuesProblems`). */
+	| 'stateValues'
+	/** `issue.find`: up to `maxLength` names of `issues.state`, each with `{ is }` or `{ isNot }` (`stateFilterProblems`). */
+	| 'stateFilter'
 	/** `approval`: up to `maxLength` facts `{ label, labels?, value }`, `value` a template (`approval-facts.ts`). */
 	| 'facts'
 	/** `approval`: up to `maxLength` members by user id, each once; membership is the server's check (`approval-facts.ts`). */
@@ -386,13 +393,19 @@ export type CleanupWhen = 'both' | CleanupEnd | readonly CleanupEnd[];
  * The kinds a clean-up may hold after its entry. No approval (nobody is asked after the
  * end) and nothing that works on a session (the run gave its sessions back when it ended).
  */
-export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update', 'claim.check'];
+export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update', 'subject.set', 'claim.check'];
 
 /** The whole clean-up's time limit, in seconds: the default and the most a definition may ask for. */
 export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as const;
 
 /** What a step reads as `{{ subject.* }}`. */
 export const RUN_SUBJECT_KEYS = ['key', 'url'] as const;
+
+/** Whether `subject.<rest>` names something a run has: its key or address, or a value the workflow remembers (`issues.state`). */
+function namesSubject(rest: readonly string[], names: readonly string[]): boolean {
+	if (rest[0] === 'state') return rest.length === 2 && names.includes(rest[1] ?? '');
+	return rest.length === 1 && (RUN_SUBJECT_KEYS as readonly string[]).includes(rest[0] ?? '');
+}
 
 /** What a clean-up step reads as `{{ end.* }}`. After a hand-over `message` is what the hand-over step told the person. */
 export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId'] as const;
@@ -788,6 +801,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			lastCommentBy: { kind: 'enum', values: ISSUE_LAST_COMMENT_BY },
 			/** Only an issue whose last comment is at least this many minutes old. */
 			quietMinutes: { kind: 'number', min: ISSUE_QUIET_MINUTES.min, max: ISSUE_QUIET_MINUTES.max },
+			/** Only an issue whose remembered values meet these (`issues.state`); `@lastComment` is the newest comment's id. */
+			state: { kind: 'stateFilter', maxLength: ISSUE_STATE_LIMITS.names },
 			order: { kind: 'enum', values: ISSUE_FIND_ORDERS },
 			/** Which issues to pass over (see `ISSUE_SKIP_LIMITS`); absent, none. */
 			skip: { kind: 'skip' },
@@ -879,6 +894,14 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			session: { kind: 'sessionRef' },
 			/** Empty: every claim the run set on the session. */
 			repo: { kind: 'template', maxLength: CLAIM_TEMPLATE_MAX, valueMax: CLAIM_LIMITS.repo },
+		},
+	},
+	// Remembers values about the run's issue, for later runs of this workflow (`issue-state.ts`). An empty text clears one.
+	'subject.set': {
+		trigger: false,
+		session: false,
+		fields: {
+			values: { kind: 'stateValues', required: true, maxLength: ISSUE_STATE_LIMITS.names },
 		},
 	},
 	// What the run says on the session it holds, beside its chip (`RUN_TAG_LIMITS`). Replaces the run's
@@ -1674,6 +1697,12 @@ function parseField(
 			});
 			return;
 		}
+		case 'stateValues':
+			// The names are looked at with the whole definition (`stateProblems`); here only that the texts are templates.
+			for (const [entry, text] of stateValueEntries(value)) checkTemplate(text, `${fieldPath}.${entry}`, issues, at);
+			return;
+		case 'stateFilter':
+			return;
 		case 'skip': {
 			if (!isRecord(value)) {
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} is { held, maxAttempts, cooldownMinutes }`, at);
@@ -2326,6 +2355,7 @@ function checkDefaults(definition: WorkflowDefinition, edges: WorkflowEdge[], cl
 
 function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 	const inputKeys = new Set(definition.inputs.map((input) => input.key));
+	const names = issueStateNames(definition);
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
 	const cleanup = cleanupNodeIds(definition);
 	// What runs before a step counts the default branches, as the run does: computed once.
@@ -2368,8 +2398,8 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 					if (root === 'notify' && (node.type !== 'notify' || name === 'key' || node.config.key === undefined)) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_NOTIFY_OUTSIDE', 'Only the title and the message of a notify step with a key and an interval name notify.held', at);
 					}
-					if (root === 'subject' && (segments.length !== 2 || !(RUN_SUBJECT_KEYS as readonly string[]).includes(first ?? ''))) {
-						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_SUBJECT', `subject has ${RUN_SUBJECT_KEYS.join(', ')}`, at);
+					if (root === 'subject' && !namesSubject(segments.slice(1), names)) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_SUBJECT', `subject has ${[...RUN_SUBJECT_KEYS, ...names.map((each) => `state.${each}`)].join(', ')}${names.length === 0 ? '; a value a workflow remembers is named in issues.state first' : ''}`, at);
 					}
 					if (root === 'end' && !cleanup.has(node.id)) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_END_OUTSIDE_CLEANUP', 'Only a clean-up step reads end: how the run ended is known only after it has', at);
@@ -2457,6 +2487,8 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		if (node.type.startsWith('claim.')) claimIssues(node, path, at, issues);
 		if (node.type === 'issue.update') issueUpdateIssues(node.config, path, at, issues);
+		if (node.type === 'subject.set' && node.config.values !== undefined) for (const { at: where, code, message } of stateValuesProblems(node.config.values, names)) issues.add(`${path}.values${where}`, code, message, at);
+		if (node.type === 'issue.find' && node.config.state !== undefined) for (const { at: where, code, message } of stateFilterProblems(node.config.state, names)) issues.add(`${path}.state${where}`, code, message, at);
 		if (node.type === 'issue.find') for (const problem of issueFindProblems(node.config, issues.stored)) issues.add(`${path}.${problem.field}`, problem.code ?? 'FIELD_INVALID', problem.message, at);
 		if (node.type === 'issue.find' && typeof node.config.jql === 'string' && /\border\s+by\b/i.test(node.config.jql)) {
 			issues.add(`${path}.jql`, 'ISSUE_QUERY_ORDER', 'The node orders the matches itself (order); leave ORDER BY out of the JQL', at);
@@ -2710,6 +2742,7 @@ function templateTexts(field: WorkflowField, value: unknown): string[] {
 	if (field.kind === 'template') return typeof value === 'string' ? [value] : [];
 	if (field.kind === 'templates') return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 	if (field.kind === 'json') return jsonStrings(value);
+	if (field.kind === 'stateValues') return stateValueEntries(value).map(([, text]) => text);
 	if (field.kind === 'questions') return isRecord(value) && typeof value.rules === 'string' ? [value.rules] : [];
 	if (field.kind === 'execOutcomes' && Array.isArray(value)) {
 		return value.flatMap((outcome) => (isRecord(outcome) && isRecord(outcome.set) ? Object.values(outcome.set).filter((text): text is string => typeof text === 'string') : []));
@@ -2808,7 +2841,7 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean; place
 		});
 	}
 	const limits = options.expanded ? EXPANDED_WORKFLOW_LIMITS : WORKFLOW_LIMITS;
-	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel', 'pauseOn', 'defaults', 'layout'], '', issues);
+	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'issues', 'allowBypass', 'requireStartApproval', 'onCancel', 'pauseOn', 'defaults', 'layout'], '', issues);
 	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);
 	const name = typeof value.name === 'string' ? value.name.trim() : '';
 	if (name.length === 0 || name.length > WORKFLOW_LIMITS.name) issues.add('name', 'FIELD_INVALID', `name is 1 to ${WORKFLOW_LIMITS.name} characters`);
@@ -2853,6 +2886,7 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean; place
 	}
 	const onCancel = (WORKFLOW_ON_CANCEL as readonly unknown[]).includes(value.onCancel) ? (value.onCancel as WorkflowOnCancel) : undefined;
 	if (value.onCancel !== undefined && !onCancel) issues.add('onCancel', 'FIELD_INVALID', `onCancel is one of ${WORKFLOW_ON_CANCEL.join(', ')}`);
+	const remembered = parseWorkflowIssues(value.issues, (path, code, message) => issues.add(path, code, message));
 	const pauseOn = value.pauseOn === undefined ? undefined : parsePauseOn(value.pauseOn, (path, code, message) => issues.add(path, code, message));
 	const defaults = parseDefaults(value.defaults, issues);
 	if (value.layout !== undefined && value.layout !== WORKFLOW_LAYOUT_AUTO) issues.add('layout', 'FIELD_INVALID', `layout is "${WORKFLOW_LAYOUT_AUTO}", or left out`);
@@ -2872,6 +2906,7 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean; place
 		edges,
 		...(concurrency ? { concurrency } : {}),
 		...(hostScope ? { hostScope } : {}),
+		...(remembered ? { issues: remembered } : {}),
 		...(typeof value.allowBypass === 'boolean' ? { allowBypass: value.allowBypass } : {}),
 		...(typeof value.requireStartApproval === 'boolean' ? { requireStartApproval: value.requireStartApproval } : {}),
 		...(onCancel ? { onCancel } : {}),

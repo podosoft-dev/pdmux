@@ -17,7 +17,7 @@
  * `Object.prototype`; a body is data from another machine.
  */
 
-import { emptyInputMessage, notYetMessage, refusesNotYet, type EmptyInputRule, type EmptySetting } from './workflow-empty-inputs.js';
+import { emptyInputMessage, mayComeEmpty, notYetMessage, refusesNotYet, type EmptyInputRule, type EmptySetting } from './workflow-empty-inputs.js';
 import { marksMissing, MISSING_MARK, type MissingRule } from './workflow-person-text.js';
 
 /** What a template can name. Node outputs are keyed by node id. */
@@ -45,7 +45,10 @@ export interface TemplateContext {
 	notGiven?: (path: readonly string[]) => boolean;
 	/** For an `agent.task`'s own prompt and reminder: the file this attempt's result goes in. */
 	task?: { resultPath: string };
-	/** The issue the run is about (`RunSubject`); absent until the run has one, so naming it then is a missing path. */
+	/**
+	 * The issue the run is about (`RunSubject`); its `key` is absent until the run has one, so naming it then is a missing path.
+	 * `state`: what the workflow remembers of it, every name it has; "" where nothing was written, and before there is an issue.
+	 */
 	subject?: Record<string, unknown>;
 	/** The run the text is filled in for (`RUN_KEYS`). Absent in a trace: there is no run yet, and an id is not made up. */
 	run?: RunValues;
@@ -183,9 +186,9 @@ function stringify(value: unknown): string {
 	return JSON.stringify(value) ?? '';
 }
 
-/** Whether a run input that is "" may not fill in `token` here (`EmptyInputRule`). */
+/** Whether a run input or a remembered value that is "" may not fill in `token` here (`EmptyInputRule`). */
 function refusesEmpty(rule: EmptyInputRule | undefined, tokens: readonly Token[], token: Token, value: string): boolean {
-	if (rule === undefined || rule === 'allow' || value !== '' || token.path?.[0] !== 'inputs') return false;
+	if (rule === undefined || rule === 'allow' || value !== '' || !mayComeEmpty(token.path)) return false;
 	// The whole text is this one template when nothing else in it says anything: not a letter, not a space, not another template.
 	return rule === 'any' || tokens.some((other) => other !== token && (other.literal !== '' || other.path !== null));
 }

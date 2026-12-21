@@ -21,7 +21,7 @@ import { audit, fileSessionFor, hostAccess, sessionFor } from "../pdmux/pdmux.ht
 import { PDMUX } from "../pdmux/pdmux.services";
 import { liveStepView } from "./live-step";
 import { conversationQuery, StepConversations } from "./step-conversation";
-import { WorkflowDecisionDto, WorkflowDrainDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowRunSkipDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
+import { WorkflowIssueForgetDto, WorkflowDecisionDto, WorkflowDrainDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowRunSkipDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, subjectGiven, traceGivenOf } from "./trace-input";
 import type { WorkflowRunStatus } from "./workflow.entity";
@@ -476,6 +476,26 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         },
         (removed) => ({ type: "workflow", id: removed.id, label: removed.name }));
     })
+    .get("/workflows/:workflowId/issues", async ({ request, params, query }) => {
+      const session = await sessionFor(pdmux, request);
+      const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/issues");
+      return service.issues(reach.scope, params.workflowId, query, isReadKey(session));
+    })
+    .get("/workflows/:workflowId/issues/moves", async ({ request, params, query }) => {
+      const session = await sessionFor(pdmux, request);
+      const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/issues/moves");
+      return service.issueMoves(reach.scope, params.workflowId, query.subject);
+    })
+    .post("/workflows/:workflowId/issues/forget", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      if (isReadKey(session)) throw new AppException(API_KEY_SURFACE_REFUSED, "Forgetting issue values requires a write key", 403);
+      const input = dto(WorkflowIssueForgetDto, body);
+      const scope = await ownWorkflowScope(pdmux.access, session, params.workflowId);
+      const { issue } = await audit(pdmux, request, session, "workflow.issue.forgotten",
+        () => service.forgetIssue(scope, params.workflowId, actorOf(session), input),
+        ({ names }) => ({ type: "workflow", id: params.workflowId, metadata: { subject: input.subject, names } }));
+      return { issue };
+    })
     .get("/workflows/:workflowId/versions", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
       const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/versions");
@@ -519,6 +539,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
         ...(input.maxVisits !== undefined ? { maxVisits: input.maxVisits } : {}),
         ...(input.evaluatePatterns !== undefined ? { evaluatePatterns: input.evaluatePatterns } : {}),
+        ...(input.subjectState !== undefined ? { subjectState: input.subjectState } : {}),
         ...subjectGiven(input.subject, input.subjectUrl),
         given: traceGivenOf(input.outputs),
       }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) }) };

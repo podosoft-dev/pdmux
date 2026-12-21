@@ -349,6 +349,7 @@ lets you collapse each call separately. A server without block support cannot lo
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
+| `subject.set` | remembers a map of `values` for the run’s issue. An empty value clears the name (§3.4). |
 | `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`, and none of `withoutLabels`; with `fromMembers`, only one a member of the GitHub organization opened (§3.4); with `lastCommentBy` or `quietMinutes`, only one whose last comment is somebody else's, or that old (§3.4); with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, `lastComment` and `connectionAccount` when it asked about the last comment (§3.4), and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10) |
 | `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `hostId` or a `session`, the issue and its files written to that host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `authorId`, `assignee`, `assigneeId`, `connectionAccount`, `commentCount`, `comments` (`id`, `author`, `authorId`, `byApp`, `byConnection`, `createdAt`, `body`, `bodyTruncated`), `lastComment` (§3.4), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
@@ -556,6 +557,30 @@ the method, a path and a body.
   administrator; every member can list them by name and address.
 
 ### 3.4 Issue trackers
+
+#### Remembering values per issue
+
+Declare up to 16 names in the workflow document, for example `"issues": {"state": ["judged", "watch"]}`.
+Each name matches `^[a-z][A-Za-z0-9_]{0,31}$`. A `subject.set` step writes values for the issue the run is about.
+For example, this step remembers the id of the comment a person just reviewed and clears the watch flag.
+
+```json
+{ "id": "remember", "type": "subject.set", "config": {
+  "values": { "judged": "{{ nodes.get.output.lastComment.id }}", "watch": "" }
+} }
+```
+
+Each value is text of up to 500 characters. With a longer value (`SUBJECT_VALUE_TOO_LONG`) or no issue
+(`SUBJECT_MISSING`), the step fails and writes nothing. Steps can read `{{ subject.state.judged }}` in templates
+and conditions. It is empty before a write or without a subject. The value persists across runs and versions.
+Export and import carry the declared names. Only this workflow keeps its stored values, until it is deleted.
+A workflow remembers up to 10,000 issues. When full, an empty row or an issue untouched for over a year gives
+way. Otherwise the step fails with `SUBJECT_STATE_FULL`. The owner or an administrator can forget named values,
+or forget all values and reset the issue's tries.
+
+An `issue.find` can require all of `"state": { "watch": { "is": "" }, "judged": { "isNot": "@lastComment" } }`.
+Use literal text or `@lastComment`, the newest non-app comment's id (empty without one).
+Leave `recentMinutes` out when filtering by state.
 
 A connection has a **kind**: `http` (any API, §3.3), `github` or `jira`. A GitHub or Jira
 connection is still a connection — the same pinned address, encrypted headers, private-address
@@ -1936,7 +1961,7 @@ it, so the rule then fails with `not-after-change` until the review runs again.
 ### 3.10 The issue queue: a run's subject, and what `issue.find` passes over
 
 A run may be **about one issue**. That issue is the run's *subject* (`{{ subject.key }}`,
-`{{ subject.url }}`; a reference to it is refused as `TEMPLATE_UNKNOWN_SUBJECT` for any other key).
+`{{ subject.url }}` and `{{ subject.state.<name> }}` for each name in `issues.state`, §3.4).
 It is set, once, by the first `issue.find` that finds an issue or the first `issue.get` that reads
 one; a later one does not change it. A person can give it when starting a run by hand (`subject`,
 and `subjectUrl`, on the start route and on the MCP tool `workflow_run_start`), and a run that
@@ -1956,13 +1981,17 @@ leaves dry runs out unless `includeDry=true` (`includeDry` on the tool) asks for
 | `held` | `workflow`: pass over an issue an open run of **this workflow** is about. `any`: an open run of **any workflow** of the organisation. `off`: do not look at open runs |
 | `maxAttempts` | 1 to 20. Pass over an issue this workflow has already run that many times. Empty is no limit |
 | `countStatuses` | The endings that count as an attempt: one or more of `succeeded`, `failed`, `cancelled`, `handed-over`, each once. Absent, all four. Only beside `maxAttempts` |
+| `remember` | `"always"` keeps counts and last activity after runs expire. Omit it to count only retained runs. |
 | `resetOnChange` | `true`: count the attempts from the start again once the issue changed after this workflow's last run about it ended. Only beside `maxAttempts` |
 | `cooldownMinutes` | 0 to 1440. Pass over an issue whose last run of this workflow ended less than this long ago. 0 is no wait |
 | `createdBefore` | `"enabled"`, its only value: pass over an issue made before the workflow was last switched on. Absent, an issue's age does not matter |
 
 Without `countStatuses` every **ended run of this workflow** about the issue counts as an attempt,
 however it ended (succeeded, failed, cancelled or handed over), and the runs are remembered for 30
-days. A queue whose runs often end well without taking the issue on (a check that decides "not for
+days by default. If the current workflow asks to keep tries when a run expires, the sweep stores its
+ending together with the deletion. A find with `remember: "always"` counts these endings as well.
+A reset on change starts a fresh count. Forgetting the whole issue ignores runs that ended before the
+reset, even if the runs themselves are still visible. A queue whose runs often end well without taking the issue on (a check that decides "not for
 me") names `["failed", "cancelled"]`, so that only the runs that broke use up the limit. The
 cool-down does not read `countStatuses`: it follows **every** ended run, or an issue the query
 still returns would be started again at once.
@@ -2008,7 +2037,7 @@ try: continue the run (§5.2), or start a run by hand with that issue as its sub
 
 A stored definition **without** a `skip` block behaves exactly as before: it takes the first
 matching issue, whatever other runs did. The editor gives a **new** `issue.find` node the block
-`held: workflow`, 3 attempts and 30 minutes.
+`held: workflow`, 3 attempts, 30 minutes and `remember: "always"`.
 
 - **How far it looks.** It looks past the issues it passes over, but at a bounded number of them:
   **90 on GitHub** (three pages of 30, read as it goes) and **500 on Jira**, where it first asks for
@@ -3844,6 +3873,9 @@ failure anywhere, inside the group or out, reaches the hand-over through the one
 
 ### 5.6 Dry runs: try a workflow without writing to outside services
 
+A dry run's `subject.set` reports `sent: false` and the values in `wouldSend`. Later steps in that dry run
+see the change. Other runs still see the original values.
+
 A workflow that changes issues, calls an API or notifies people can only be tried against the real
 services: switched off and started by hand, it still writes. A **dry run** is a run that sends none
 of those writes. A person starts one with the *Dry run* switch in the run dialog; a key with
@@ -3976,6 +4008,8 @@ same afterwards (`[TC-PDFLOW-402]`).
   choice when the step has a way for it, as a run asks (`branchLeaves`): its own edge, one a default gives, or, for a
   step inside a repeat group, the group's (§5.5). So a wait whose `interrupted` comes only from `defaults.any`, or from
   its group, stops the path there too, as a run could take it (`[TC-PDFLOW-637]`).
+- **Issue memory.** Supply `subjectState` to trace templates that read stored values. A trace leaves omitted names
+  unfilled and uses the values of a `subject.set` for subsequent steps. It never reads or writes live issue memory.
 - **The subject is a run's.** `{{ subject.key }}` and `{{ subject.url }}` are the issue given with `subject`, else the past run's, else
   the first issue an `issue.find` was given as found or an `issue.get` was given as read (its output's `key` and `url`), as a real
   run takes it (§3.4). One that is there is not replaced by a later step. A `subject` whose `subjectUrl` is left out has no page, also
@@ -4372,9 +4406,12 @@ audit row with `refused`. A person signed in is not asked.
 | `POST /workflows/import` | create from an exported document, saved turned off; the body may carry `enabled: true` beside the document to save it turned on |
 | `GET /workflows/drain` · `PUT /workflows/drain` `{ draining }` | hold new runs back on the whole server, and how far it is (§5.11): `state`, `since`, `by`, `running`, `cleanups`, `waitingForPerson`, `queued`, `standing`, `workflowsOff`. A server administrator's, or an `admin` key of one; also while workflows are switched off |
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
+| `GET /workflows/:workflowId/issues` | list remembered issues by key with `search`, `cursor` and `limit` (1–200, default 50). A team share can read them. A read key gets null for each value. |
+| `GET /workflows/:workflowId/issues/moves?subject=…` | read recorded moves for that key. |
+| `POST /workflows/:workflowId/issues/forget` | give `subject` and optionally `names`. Omit names to reset tries too. The audit records the key and names only. |
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file. `positions=omit` on the last two, and on `GET /workflows/:workflowId`, leaves out where the cards stand (§2.1) |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
-| `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, maxVisits?, evaluatePatterns? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
+| `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, subjectState?, maxVisits?, evaluatePatterns? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
 | `POST /workflows/:workflowId/node-runs` `{ nodeId, definition?, fromRunId?, outputs?, inputs?, trigger?, subject?, subjectUrl?, hostId? }` | run one `agent.judge` by itself (202, `{ run }`); asks the AI for real (§5.10). A signed-in person only: an API key gets `NODE_RUN_NEEDS_PERSON` (403). Ten a minute; no MCP tool |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, dryRunFiles?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run, and `dryRunFiles: true` with it lets it save its issue files to a temporary folder (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. `status` is one status, or `open`: every run that has not ended, and every run whose clean-up still runs; the answer then has `total`, how many there are in all, also when `limit` cuts the list. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |

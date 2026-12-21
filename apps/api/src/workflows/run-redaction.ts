@@ -68,6 +68,12 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
 /** What an `agent.run` is asked, and where it works. */
 const AGENT_RUN_WITHHELD: ReadonlySet<string> = new Set(["prompt", "hostId", "cwd"]);
 
+/** A literal saved on subject.set must not be available through a definition or a later trace input. */
+export function withoutStateValues<T extends { type?: unknown; config?: unknown }>(node: T): T {
+  if (node.type !== "subject.set") return node;
+  return { ...node, config: {} };
+}
+
 /** A call argument can supply a withheld setting under any name. Keep the block id, never its bindings. */
 function redactNodes<T>(definition: T, reader: "key" | "team"): T {
   if (definition === null || typeof definition !== "object" || !("nodes" in definition) || !Array.isArray(definition.nodes)) return definition;
@@ -81,7 +87,7 @@ function redactNodes<T>(definition: T, reader: "key" | "team"): T {
     if (reader === "key" && node.type === "agent.run") {
       return { ...node, config: Object.fromEntries(Object.entries(node.config).filter(([key]) => !AGENT_RUN_WITHHELD.has(key))) };
     }
-    return node;
+    return withoutStateValues(node);
   });
   const blocks = "blocks" in definition && Array.isArray(definition.blocks)
     ? definition.blocks.map((block: unknown) => redactNodes(block, reader))

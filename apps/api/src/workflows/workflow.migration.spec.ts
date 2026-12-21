@@ -22,7 +22,8 @@ import { AddWorkflowRunSubjectReset1793000000000 } from "../migrations/179300000
 import { AddWorkflowEnabledAt1793000000100 } from "../migrations/1793000000100-AddWorkflowEnabledAt";
 import { AddWorkflowCostMarks1797401200000 } from "../migrations/1797401200000-AddWorkflowCostMarks";
 import { AddRunStartNotice1797401300000 } from "../migrations/1797401300000-AddRunStartNotice";
-import { Workflow, WorkflowCostMark, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { AddWorkflowIssues1797401400000 } from "../migrations/1797401400000-AddWorkflowIssues";
+import { Workflow, WorkflowCostMark, WorkflowIssueRecord, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
   return {
@@ -228,6 +229,19 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowNotifyMemory1792890000000().down(recordingRunner(down));
     expect(down).toEqual(['DROP TABLE "workflow_notify_memory"']);
+  });
+
+  it("[TC-PDAUTO-656] adds what is remembered of an issue as a new table that goes with its workflow, and drops it again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowIssues1797401400000().up(recordingRunner(up));
+    expect(up).toHaveLength(2);
+    expect(up[0]).toContain('PRIMARY KEY ("workflowId", "subjectKey")');
+    expect(up[0]).toContain('REFERENCES "workflows"("id") ON DELETE CASCADE');
+    expect(up.join("\n")).not.toContain("ALTER TABLE");
+    for (const column of getMetadataArgsStorage().columns.filter((entry) => entry.target === WorkflowIssueRecord)) expect(up[0]).toContain(`"${column.propertyName}" `);
+    const down: string[] = [];
+    await new AddWorkflowIssues1797401400000().down(recordingRunner(down));
+    expect(down).toEqual(['DROP TABLE "workflow_issues"']);
   });
 
   it("[TC-PDAUTO-500] adds what a conversation had cost as a new table that goes with its workflow, and drops it again", async () => {

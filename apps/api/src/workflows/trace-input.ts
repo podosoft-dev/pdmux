@@ -1,4 +1,4 @@
-import { CALLER_LIMITS, cutText, inspectCaller, RUN_SUBJECT_KEY_MAX, type RunSubject, type TraceGiven } from "@pdmux/core";
+import { ISSUE_STATE_LIMITS, issueStateNames, textLength, type WorkflowDefinition, CALLER_LIMITS, cutText, inspectCaller, RUN_SUBJECT_KEY_MAX, type RunSubject, type TraceGiven } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
 
@@ -87,6 +87,15 @@ export class TraceMeter {
 
 /** One meter for the process: every gateway made for a call shares it. */
 export const MCP_TRACE_METER = new TraceMeter();
+
+/** A trace takes only the values supplied by its caller. It never reads the live memory. */
+export function checkedSubjectState(state: unknown, definition: WorkflowDefinition): Record<string, string> {
+  const names = issueStateNames(definition);
+  if (!isRecord(state) || Object.entries(state).some(([name, value]) => !names.includes(name) || typeof value !== "string" || textLength(value) > ISSUE_STATE_LIMITS.value)) {
+    throw new AppException("VALIDATION_ERROR", "subjectState gives text up to 500 characters for names in issues.state", 400);
+  }
+  return state as Record<string, string>;
+}
 
 /** The issue a caller says a run is about, as a run keeps it. Nothing without a key: a page's address alone names no issue. */
 export function subjectGiven(key: string | undefined, url: string | undefined): { subject?: RunSubject } {

@@ -922,6 +922,7 @@ export function paletteGroup(type: string): "triggers" | "session" | "agent" | "
 /** A node's `skip` block as the form draws it; null when the node has none (it looks at every issue). */
 export interface SkipForm {
   held: string;
+  remember?: "always";
   maxAttempts?: number;
   cooldownMinutes?: number;
   countStatuses?: string[];
@@ -935,6 +936,7 @@ export function skipOf(value: unknown): SkipForm | null {
   const block = value as Record<string, unknown>;
   return {
     held: typeof block.held === "string" ? block.held : "off",
+    ...(block.remember === "always" ? { remember: block.remember } : {}),
     ...(typeof block.maxAttempts === "number" ? { maxAttempts: block.maxAttempts } : {}),
     ...(typeof block.cooldownMinutes === "number" ? { cooldownMinutes: block.cooldownMinutes } : {}),
     ...(Array.isArray(block.countStatuses) ? { countStatuses: block.countStatuses.filter((status): status is string => typeof status === "string") } : {}),

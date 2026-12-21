@@ -221,7 +221,7 @@ describe("[TC-PDAUTO-648] what a later step makes of a last comment", () => {
       definition(
         [
           { id: "get", type: "issue.get", config: { connection: "github", issue: b.key(1) } },
-          { id: "any", type: "condition", config: { left, op: "eq", right: "" } },
+          { id: "any", type: "condition", config: { left: `[${left}]`, op: "eq", right: "[]" } },
         ],
         [["start", "get"], ["get", "any"]],
       );

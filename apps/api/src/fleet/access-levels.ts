@@ -106,6 +106,9 @@ export const ROUTE_LEVELS: Readonly<Record<string, RouteNeed>> = {
   "POST /terminal/:hostId/sessions/automation": home,
   // Workflows: viewing hides secrets and webhook addresses.
   "GET /workflows/:workflowId": { need: "view", note: "Without secrets or the webhook address." },
+  "GET /workflows/:workflowId/issues": view,
+  "GET /workflows/:workflowId/issues/moves": view,
+  "POST /workflows/:workflowId/issues/forget": home,
   "GET /workflows/:workflowId/versions": view,
   "GET /workflows/:workflowId/versions/:version": { need: "view", note: "Without secrets or the webhook address." },
   "GET /workflows/runs/:runId": { need: "view", note: "Decided through the run's workflow." },

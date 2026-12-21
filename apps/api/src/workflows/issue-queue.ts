@@ -4,7 +4,7 @@
  *
  * The memory is the runs themselves. A run that is about an issue carries its key (`subjectKey`),
  * so "held by an open run", "tried three times" and "ended ten minutes ago" are all questions
- * about those rows. They live 30 days, which is how long a workflow remembers an issue.
+ * about those rows. With remember: always, expired runs also count through workflow_issues.
  */
 import {
   ISSUE_CREATED_BEFORE_ENABLED,
@@ -19,13 +19,14 @@ import {
 
 import type { IssueQuery, IssueTrackerClient } from "../issue-trackers";
 import type { CommentedIssues } from "./issue-commented";
-import type { WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
+import type { WorkflowIssueRecord, WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
 
 const OPEN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 
 /** A node's `skip` block with its defaults filled in; null when the node has none, which skips nothing. */
 export interface SkipRule {
   held: IssueSkipHeld;
+  remember: boolean;
   maxAttempts: number | null;
   /** The endings `maxAttempts` counts. */
   countStatuses: readonly IssueSkipCountStatus[];
@@ -41,6 +42,7 @@ export function skipRuleOf(config: unknown): SkipRule | null {
   const block = config as Record<string, unknown>;
   const named = Array.isArray(block.countStatuses) ? ISSUE_SKIP_COUNT_STATUSES.filter((status) => (block.countStatuses as unknown[]).includes(status)) : [];
   return {
+    remember: block.remember === "always",
     held: block.held === "workflow" || block.held === "any" ? block.held : "off",
     maxAttempts: typeof block.maxAttempts === "number" ? block.maxAttempts : null,
     countStatuses: named.length > 0 ? named : ISSUE_SKIP_COUNT_STATUSES,
@@ -56,13 +58,19 @@ export function skipIsActive(rule: SkipRule): boolean {
 }
 
 /** The part of a run `QueueMemory` reads. */
-export type RunMemory = Pick<WorkflowRun, "id" | "workflowId" | "subjectKey" | "subjectReset" | "status" | "finishedAt" | "updatedAt" | "cleanupStatus">;
+export type RunMemory = Pick<WorkflowRun, "id" | "createdAt" | "workflowId" | "subjectKey" | "subjectReset" | "status" | "finishedAt" | "updatedAt" | "cleanupStatus">;
 
 /**
  * How long after a run's end (its clean-up's, when it had one) a change to the issue is still the run's own: its last write,
  * a tracker's rule answering that write, and two servers' clocks that differ. Chosen, not measured.
  */
 export const RESET_GRACE_MS = 60_000;
+
+/** Compare starts just as the queue orders its database pages, with id breaking ties. */
+export function beforeReset(row: Pick<WorkflowRun, "createdAt" | "id">, reset: { createdAt: string; id: string }): boolean {
+  const started = row.createdAt.toISOString();
+  return started < reset.createdAt || (started === reset.createdAt && row.id < reset.id);
+}
 
 /** What the runs say about one issue. */
 interface Remembered {
@@ -96,10 +104,21 @@ export class QueueMemory {
     memory: readonly RunMemory[],
     private readonly rule: SkipRule,
     private readonly context: { workflowId: string; runId: string; ownKey: string | null; now: number; /** With `createdAfterEnabled`: when the workflow was switched on; null when it never was. */ createdAfter?: number | null },
+    private readonly stored = new Map<string, Pick<WorkflowIssueRecord, "tries" | "triesFrom">>(),
   ) {
+    this.add(memory);
+  }
+
+  /** Consume another page from the same database snapshot, newest first. */
+  add(memory: readonly RunMemory[]): void {
+    const { context, rule } = this;
     for (const row of memory) {
       const key = row.subjectKey;
       if (key === null || key === context.ownKey || row.id === context.runId) continue;
+      const prior = this.stored.get(key);
+      if (row.workflowId === context.workflowId && row.finishedAt && prior?.triesFrom && row.finishedAt < prior.triesFrom) continue;
+      const reset = rule.remember && prior?.tries?.reset;
+      if (reset && row.workflowId === context.workflowId && row.finishedAt && beforeReset(row, reset)) continue;
       const entry = this.byKey.get(key) ?? { held: false, attempts: 0, counted: false, lastEnd: 0, lastWrite: 0, cleaning: false };
       this.byKey.set(key, entry);
       const own = row.workflowId === context.workflowId;
@@ -113,6 +132,19 @@ export class QueueMemory {
         if (row.cleanupStatus === "running") entry.cleaning = true;
       }
       if (own && row.subjectReset) entry.counted = true;
+    }
+  }
+
+  /** Add only what has expired. A retained run that reset the counter ends the search. */
+  finish(): void {
+    if (!this.rule.remember) return;
+    for (const [key, { tries }] of this.stored) {
+      if (key === this.context.ownKey || !tries) continue;
+      const entry = this.byKey.get(key) ?? { held: false, attempts: 0, counted: false, lastEnd: 0, lastWrite: 0, cleaning: false };
+      if (!entry.counted) for (const status of this.rule.countStatuses) entry.attempts += tries[status];
+      if (tries.lastEndAt) entry.lastEnd = Math.max(entry.lastEnd, Date.parse(tries.lastEndAt));
+      if (tries.lastWriteAt) entry.lastWrite = Math.max(entry.lastWrite, Date.parse(tries.lastWriteAt));
+      this.byKey.set(key, entry);
     }
   }
 

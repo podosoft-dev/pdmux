@@ -12,6 +12,7 @@ import { compareCondition } from './workflow-runtime.js';
 import type { PatternAsk } from './workflow-match.js';
 import { execOutcomeBranches } from './workflow-exec.js';
 import { emptyInputMessage, emptySetting } from './workflow-empty-inputs.js';
+import { stateValueEntries } from './issue-state.js';
 import { JUDGE_HOST_BRANCH, lookBranch } from './workflow-host-choice.js';
 import { missingRule, readsAnswersOnly } from './workflow-person-text.js';
 import { textLength } from './workflow-task.js';
@@ -104,7 +105,7 @@ function templateSettings(node: Pick<WorkflowNode, 'type'>): Array<[string, stri
 	const spec = WORKFLOW_NODE_TYPES[node.type];
 	if (!spec) return [];
 	return Object.entries(spec.fields)
-		.filter(([, field]) => field.kind === 'template' || field.kind === 'templates' || field.kind === 'json' || field.kind === 'localized' || field.kind === 'save')
+		.filter(([, field]) => field.kind === 'template' || field.kind === 'templates' || field.kind === 'json' || field.kind === 'localized' || field.kind === 'save' || field.kind === 'stateValues')
 		.map(([name, field]) => [name, field.kind]);
 }
 
@@ -212,6 +213,8 @@ export function renderNodeFields(node: Pick<WorkflowNode, 'type' | 'config'> & {
 				for (const item of syntax) problems.push({ field: name, expression: `{{ ${item.path} }}`, code: 'TEMPLATE_SYNTAX', message: item.message });
 				for (const path of missing) problems.push({ field: name, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: nothingAt(path) });
 			}
+		} else if (kind === 'stateValues') {
+			for (const [entry, template] of stateValueEntries(value)) if (!done()) text(`${name}.${entry}`, name, template);
 		} else if (kind === 'save') {
 			// `issue.get`'s `save` block: the folder on the host is a template (the other settings of the block are not).
 			if (isRecord(value) && typeof value.folder === 'string') text('save.folder', 'save', value.folder);

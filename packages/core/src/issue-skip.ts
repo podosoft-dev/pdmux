@@ -6,7 +6,7 @@
 import { ISSUE_CREATED_BEFORE_ENABLED, ISSUE_SKIP_COUNT_STATUSES } from './issue-tracker.js';
 
 /** The keys of the block that this file checks. */
-export const ISSUE_SKIP_CHECKED_KEYS = ['countStatuses', 'resetOnChange', 'createdBefore'] as const;
+export const ISSUE_SKIP_CHECKED_KEYS = ['countStatuses', 'resetOnChange', 'createdBefore', 'remember'] as const;
 
 /** A key's field inside the block (empty: the block itself) and what is wrong with it. */
 export interface IssueSkipProblem {
@@ -18,6 +18,9 @@ export interface IssueSkipProblem {
 export function issueSkipProblems(block: Record<string, unknown>): IssueSkipProblem[] {
 	const problems: IssueSkipProblem[] = [];
 	const { countStatuses, resetOnChange, createdBefore, maxAttempts } = block;
+	if (block.remember !== undefined && block.remember !== 'always') {
+		problems.push({ field: 'remember', message: 'Set remember to "always" to keep tries after a run expires, or leave it out' });
+	}
 	if (countStatuses !== undefined) {
 		const known: readonly unknown[] = ISSUE_SKIP_COUNT_STATUSES;
 		const listed = `countStatuses lists at least one of ${ISSUE_SKIP_COUNT_STATUSES.join(', ')}, each once`;

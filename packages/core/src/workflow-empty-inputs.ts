@@ -37,6 +37,11 @@ const RULES: Readonly<Record<string, Readonly<Record<string, EmptyInputRule>>>> 
 	'claim.release': { repo: 'any' },
 };
 
+/** Whether the value at `path` may be "" for a reason a command or a path has to refuse: an input nobody filled in, or a value the workflow never remembered. */
+export function mayComeEmpty(path: readonly string[] | null): boolean {
+	return path?.[0] === 'inputs' || (path?.[0] === 'subject' && path[1] === 'state');
+}
+
 /** Settings typed into a coding CLI: a line that starts with `!` is one it runs in a shell, also when only templates come before the `!`. */
 const TYPED: Readonly<Record<string, readonly string[]>> = { 'agent.prompt': ['text'], 'agent.answer': ['text'], 'agent.task': ['text', 'nudge'] };
 

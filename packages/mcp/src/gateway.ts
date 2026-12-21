@@ -682,6 +682,7 @@ export interface SessionKeysSent {
 }
 
 export interface WorkflowTraceInput {
+  subjectState?: Record<string, string>;
   version?: number;
   definition?: Record<string, unknown>;
   fromRunId?: string;
@@ -762,6 +763,9 @@ export interface PdmuxFleetGateway {
   /** A version's definition exactly as saved; importing it gives the same workflow. `positions: "omit"` leaves out every node's position. */
   workflowExport(workflowId: string, version?: number, positions?: "omit"): Promise<unknown>;
   /** Where the workflow would go with the outputs given, and the text each step would send. Reads only. */
+  workflowIssuesList(workflowId: string, filter: { search?: string; stage?: string; cursor?: string; limit?: number }): Promise<unknown>;
+  workflowIssueForgetPlan(workflowId: string, subject: string, names?: string[]): Promise<DestroyPlan>;
+  workflowIssueForget(workflowId: string, subject: string, names?: string[]): Promise<unknown>;
   workflowTrace(workflowId: string, input: WorkflowTraceInput): Promise<unknown>;
   workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown>;
   workflowUpdate(workflowId: string, input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown>;

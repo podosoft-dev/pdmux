@@ -18,6 +18,11 @@ function refusals(skip: Record<string, unknown>, config: Record<string, unknown>
 	return parsed.ok ? [] : parsed.issues.map((issue) => `${issue.code} ${issue.path.replace('nodes[1].config.', '')}`);
 }
 
+it('[TC-PDAUTO-660] asks for persistent tries only with remember: always', () => {
+	expect(refusals({ maxAttempts: 1, remember: 'always' })).toEqual([]);
+	for (const remember of ['never', '', true, false, null]) expect(refusals({ remember })).toEqual(['FIELD_INVALID skip.remember']);
+});
+
 describe('[TC-PDFLOW-783] skip.countStatuses names at least one ending, each once, beside a limit', () => {
 	it('takes any of the four, and the reset beside it', () => {
 		expect(refusals({ maxAttempts: 3, countStatuses: ['failed', 'cancelled'], resetOnChange: true })).toEqual([]);

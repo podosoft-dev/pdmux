@@ -11,6 +11,16 @@ export class WorkflowSaveDto {
   definition!: Record<string, unknown>;
 }
 
+export class WorkflowIssueForgetDto {
+  @IsString()
+  subject!: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  names?: string[];
+}
+
 export class WorkflowPatchDto {
   @IsBoolean()
   enabled!: boolean;
@@ -224,6 +234,10 @@ export class WorkflowRunEditDto extends WorkflowRunRevisionDto {
  * hand (`outputs`, which win). Each item of `outputs` is checked by `traceGivenOf`.
  */
 export class WorkflowTraceDto {
+  @IsOptional()
+  @IsObject()
+  subjectState?: Record<string, string>;
+
   @IsOptional()
   @IsInt()
   @Min(1)

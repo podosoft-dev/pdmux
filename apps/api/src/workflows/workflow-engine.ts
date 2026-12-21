@@ -83,6 +83,9 @@ import {
   type StepState,
   type TaskNoResult,
   type TaskReading,
+  issueStateNames,
+  issueStateValues,
+  stateValueEntries,
   type TemplateContext,
   type WorkflowDefinition,
   type WorkflowIssue,
@@ -148,6 +151,7 @@ import { issueTrackerClient, systemClock, TrackerFailure, TrackerMemory, type Is
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
+import { WorkflowIssueRecord } from "./workflow.entity";
 import type {
   Workflow,
   WorkflowCleanupStatus,
@@ -183,6 +187,8 @@ import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-sa
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
 import { removeSavedOf, removesSaved, savedGone, SavedFilesLook } from "./saved-files";
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
+import { expireRuns } from "./issue-retention";
+import { changeOf, dryState, IssueMemoryFailure, StateFilter, WorkflowIssueMemory } from "./workflow-issues";
 import { findFirst, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine, waitingSince } from "./run-groups";
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
@@ -407,7 +413,7 @@ function typedNothing(row: SessionDispatch): boolean {
   if (row.status === "expired") return true;
   return row.status === "refused" && (row.sentAt === null || REFUSED_BEFORE_TYPING.has(row.code ?? ""));
 }
-/** Rows of run memory read for one `issue.find`; the newest first, so a very busy organization forgets its oldest. */
+/** Page size of an issue queue snapshot. */
 const SUBJECT_MEMORY_ROWS = 5_000;
 const OPEN_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 /**
@@ -3414,6 +3420,8 @@ export class WorkflowEngine {
         return this.claimStep(run, definition, node, step);
       case "session.tag":
         return this.tagStep(run, definition, node, step);
+      case "subject.set":
+        return this.rememberStep(run, node);
       default:
         return fail("UNKNOWN_NODE_TYPE", `This server cannot run ${node.type}`);
     }
@@ -3445,8 +3453,10 @@ export class WorkflowEngine {
       : await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true, subjectUrl: true } }).then((row) => (row?.subjectKey ? { key: row.subjectKey, url: row.subjectUrl ?? null } : null));
     const own = { id: run.id, workflowId: run.workflowId, dryRun: run.dryRun, continuedFromRunId: run.continuedFromRunId ?? null };
     const groups = steps.filter((step) => step.pass === 0 && !step.cleanup && step.nodeType === REPEAT_TYPE);
-    if (groups.length === 0) return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, unanswered: [...unanswered], ...(end ? { end } : {}), ...(subject ? { subject } : {}) };
     const { definition } = await this.runDefinition(run);
+    const names = issueStateNames(definition);
+    const about = names.length === 0 ? subject : { ...subject, state: issueStateValues(names, subject ? await this.remembered(run, subject.key, steps) : {}) };
+    if (groups.length === 0) return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, unanswered: [...unanswered], ...(end ? { end } : {}), ...(about ? { subject: about } : {}) };
     const repeat: NonNullable<TemplateContext["repeat"]> = {};
     const loose: string[] = [];
     for (const group of groups) {
@@ -3459,7 +3469,35 @@ export class WorkflowEngine {
       // what ran before it), so its steps that have not run yet read as empty, not as missing.
       if (ACTIVE_STEP.includes(group.status)) loose.push(...inside);
     }
-    return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, unanswered: [...unanswered], ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
+    return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, unanswered: [...unanswered], ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(about ? { subject: about } : {}) };
+  }
+
+  private issueMemory(): WorkflowIssueMemory {
+    return new WorkflowIssueMemory(this.repos.runs.manager.getRepository(WorkflowIssueRecord), () => this.now());
+  }
+
+  /** What the workflow remembers of an issue, as this run reads it: a dry run with what its own steps would have written. */
+  private async remembered(run: WorkflowRun, key: string, steps?: readonly WorkflowStep[]): Promise<Record<string, string>> {
+    const stored = await this.issueMemory().read(run.workflowId, key);
+    return run.dryRun ? dryState(key, stored, steps ?? (await this.repos.steps.find({ where: { runId: run.id, nodeType: "subject.set" } }))) : stored;
+  }
+
+  /** `subject.set`: the values the workflow remembers of the run's own issue from now on. */
+  private async rememberStep(run: WorkflowRun, node: WorkflowNode): Promise<StepResult> {
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const row = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true, subjectUrl: true } });
+    if (!row?.subjectKey) return fail("SUBJECT_MISSING", "The run is about no issue yet, so there is nothing to remember a value of: put an issue.find or issue.get before this step");
+    try {
+      const change = changeOf(stateValueEntries(node.config.values).map(([name]) => [name, fieldOf(filled.rendered, `values.${name}`) ?? ""]));
+      const output = { subject: row.subjectKey, ...change };
+      if (run.dryRun) return done("succeeded", { output: { ...output, sent: false, wouldSend: { kind: "subject-state", values: { ...change.values, ...Object.fromEntries(change.cleared.map((name) => [name, ""])) } } } });
+      await this.issueMemory().write({ workflowId: run.workflowId, organizationId: run.organizationId, subject: { key: row.subjectKey, url: row.subjectUrl ?? null } }, change);
+      return done("succeeded", { output });
+    } catch (error) {
+      if (error instanceof IssueMemoryFailure) return fail(error.code, error.message);
+      throw error;
+    }
   }
 
   private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string, own?: { nodeId: string; output: Record<string, unknown> }, empty?: EmptySetting): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
@@ -5487,7 +5525,7 @@ export class WorkflowEngine {
       };
       const rule = skipRuleOf(node.config.skip);
       const limit = ISSUE_SKIP_LIMITS.candidates[connection.kind === "jira" ? "jira" : "github"];
-      const commented = CommentedIssues.of(node.config, client, () => this.now());
+      const commented = CommentedIssues.of(node.config, client, () => this.now(), StateFilter.of(node.config, (key) => this.remembered(run, key)));
       const asked = commented ? { commented, limit } : null;
       operation = async () => {
         await commented?.ready();
@@ -5696,17 +5734,36 @@ export class WorkflowEngine {
 
   /** The runs that decide what `rule` skips: those still open anywhere in the organization, and this workflow's ended ones. */
   private async skipMemory(run: WorkflowRun, rule: SkipRule, ownKey: string | null, enabled: EnabledWindow | null): Promise<QueueMemory> {
-    const rows = !skipIsActive(rule) ? [] : await this.repos.runs.find({
-      where: [
-        // ⚠ NOT A DRY RUN'S: a dry run changes nothing outside itself, so it holds nothing, is no try and starts no cool-down.
-        { organizationId: run.organizationId, subjectKey: Not(IsNull()), status: In(OPEN_RUN), dryRun: false },
-        { organizationId: run.organizationId, workflowId: run.workflowId, subjectKey: Not(IsNull()), status: In(FINAL_RUN), dryRun: false },
-      ],
-      select: { id: true, workflowId: true, subjectKey: true, subjectReset: true, status: true, finishedAt: true, updatedAt: true, cleanupStatus: true },
-      order: { createdAt: "DESC" },
-      take: SUBJECT_MEMORY_ROWS,
-    });
-    return new QueueMemory(rows, rule, { workflowId: run.workflowId, runId: run.id, ownKey, now: this.now(), ...(enabled ? { createdAfter: enabled.after } : {}) });
+    const context = { workflowId: run.workflowId, runId: run.id, ownKey, now: this.now(), ...(enabled ? { createdAfter: enabled.after } : {}) };
+    if (!skipIsActive(rule)) return new QueueMemory([], rule, context);
+    // Read both halves in the same snapshot. A sweep between the two reads could count a run twice, or miss it.
+    const read = async (manager: EntityManager): Promise<QueueMemory> => {
+      const stored = await manager.getRepository(WorkflowIssueRecord).find({
+        where: [
+          { workflowId: run.workflowId, triesFrom: Not(IsNull()) },
+          ...(rule.remember ? [{ workflowId: run.workflowId, tries: Not(IsNull()) }] : []),
+        ],
+        select: { subjectKey: true, tries: true, triesFrom: true },
+      });
+      const memory = new QueueMemory([], rule, context, new Map(stored.map((row) => [row.subjectKey, row])));
+      for (let skip = 0; ; skip += SUBJECT_MEMORY_ROWS) {
+        const rows = await manager.getRepository(this.repos.runs.target).find({
+          where: [
+            { organizationId: run.organizationId, subjectKey: Not(IsNull()), status: In(OPEN_RUN), dryRun: false },
+            { organizationId: run.organizationId, workflowId: run.workflowId, subjectKey: Not(IsNull()), status: In(FINAL_RUN), dryRun: false },
+          ],
+          select: { id: true, createdAt: true, workflowId: true, subjectKey: true, subjectReset: true, status: true, finishedAt: true, updatedAt: true, cleanupStatus: true },
+          order: { createdAt: "DESC", id: "DESC" },
+          take: SUBJECT_MEMORY_ROWS, skip,
+        });
+        memory.add(rows);
+        if (!rule.remember || rows.length < SUBJECT_MEMORY_ROWS) break;
+      }
+      memory.finish();
+      return memory;
+    };
+    const manager = this.repos.runs.manager;
+    return manager.connection.options.type === "postgres" ? manager.transaction("REPEATABLE READ", read) : manager.transaction(read);
   }
 
   /**
@@ -7283,7 +7340,8 @@ export class WorkflowEngine {
     }
     const old = { status: In(FINAL_RUN as WorkflowRunStatus[]), finishedAt: LessThan(new Date(now - RETENTION_MS)) };
     await this.leaveDryRunFiles(old);
-    await this.repos.runs.delete(old);
+    const kept = await expireRuns(this.repos.runs, old, now);
+    if (kept) this.logger.warn(`Retain expired runs because issue memory is full or busy count=${kept}`);
     await sweepNoticeMemory(this.repos.notifyMemory, now);
     await sweepCostMarks(this.repos.steps.manager, now);
     await this.sweepQuietRuns(now);
@@ -7331,7 +7389,8 @@ export class WorkflowEngine {
           .limit(QUIET_SWEEP_SLICE)
           .getMany();
         if (stale.length === 0) break;
-        await this.repos.runs.delete({ id: In(stale.map((run) => run.id)) });
+        const kept = await expireRuns(this.repos.runs, { id: In(stale.map((run) => run.id)), checkOnly: true, finishedAt: LessThan(cutoff) }, now);
+        if (kept) break;
         if (stale.length < QUIET_SWEEP_SLICE) break;
       }
     }

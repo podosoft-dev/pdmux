@@ -35,6 +35,7 @@ import {
 } from './workflow-definition.js';
 import { answerKeys, edgeConditions } from './workflow-definition.js';
 import { findOnlyLooks } from './issue-find.js';
+import { stateValueEntries } from './issue-state.js';
 import { cleanSubject } from './issue-tracker.js';
 import { mayBeEmpty } from './workflow-empty-inputs.js';
 import { execOutcomes } from './workflow-exec.js';
@@ -95,6 +96,8 @@ export interface TraceRequest {
 	definition: WorkflowDefinition;
 	/** The issue the run is about (`{{ subject.key }}`): given, or a past run's. Without one a trace takes the first issue an `issue.find` finds or an `issue.get` reads. */
 	subject?: { key: string; url: string | null } | null;
+	/** What the workflow remembers of that issue (`{{ subject.state.<name> }}`). A name left out is not given, which is not the same as "". */
+	subjectState?: Record<string, string>;
 	/** The workflow's inputs; one left out reads its default, unless `inputsNotGiven` says what is missing. */
 	inputs?: Record<string, unknown>;
 	/**
@@ -250,7 +253,13 @@ function undecidedMessage(nodeId: string, code: TraceUndecidedCode): string {
 /** The branch name of a step the trace cannot take: no edge is called this, so none is followed. */
 const UNDECIDED = '~undecided';
 
-const NODE_TEMPLATE_KINDS = new Set(['template', 'templates', 'json', 'localized']);
+/** The remembered values a trace knows (`subject.state`). */
+function stateRemembered(context: TemplateContext): Record<string, unknown> {
+	const state = context.subject?.state;
+	return typeof state === 'object' && state !== null ? (state as Record<string, unknown>) : {};
+}
+
+const NODE_TEMPLATE_KINDS = new Set(['template', 'templates', 'json', 'localized', 'stateValues']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -350,7 +359,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	const visitedThisPass = new Set<string>();
 	const passed = stepsPassed(definition);
 	const unanswered = new Set<string>();
-	const base: TemplateContext = { inputs, trigger: request.trigger ?? {}, nodes: {}, unanswered: { includes: (id) => unanswered.has(id) }, ...(request.subject?.key ? { subject: { key: request.subject.key, url: request.subject.url ?? null } } : {}) };
+	const base: TemplateContext = { inputs, trigger: request.trigger ?? {}, nodes: {}, unanswered: { includes: (id) => unanswered.has(id) }, ...(request.subject?.key || request.subjectState ? { subject: { ...(request.subject?.key ? { key: request.subject.key, url: request.subject.url ?? null } : {}), state: { ...request.subjectState } } } : {}) };
 	base.notGiven = (path) => {
 		switch (path[0]) {
 			// The trigger the caller gave is the whole of it: a key it lacks is absent, as in a run with that trigger.
@@ -430,6 +439,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		// An input the trace has is named here only where it is "" and the setting refuses that (`emptyInputRule`), and one that is
 		// absent for certain has no value in a run either: the run fails too.
 		if (path[0] === 'inputs') return path[1] !== undefined && !(base.notGiven?.(path) ?? true);
+		if (path[0] === 'subject') return path[1] === 'state' && Object.hasOwn(stateRemembered(base), path[2] ?? '');
 		if (path[0] !== 'nodes' || path[2] !== 'output' || path[1] === undefined) return false;
 		if (without.has(path[1]) || passed.neverRan(path[1])) return true;
 		const target = byId.get(path[1]);
@@ -679,8 +689,18 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		passed.visited(node.id);
 		// The first issue a search finds, or a step reads, is the run's subject (the engine's `takeSubject`); a search that only looks takes none.
 		const reads = node.type === 'issue.get' || (node.type === 'issue.find' && branch === 'found' && !findOnlyLooks(node.config));
-		const subject = reads && status === 'succeeded' && context.subject === undefined ? cleanSubject(visit.output) : null;
-		if (subject) context.subject = { ...subject };
+		const subject = reads && status === 'succeeded' && context.subject?.key === undefined ? cleanSubject(visit.output) : null;
+		if (subject) context.subject = { ...context.subject, ...subject };
+		// Nothing is written; a later step reads what this one would have, and a value that could not be filled in is not known.
+		if (node.type === 'subject.set' && status === 'succeeded') {
+			const state = { ...stateRemembered(context) };
+			for (const [name] of stateValueEntries(node.config.values)) {
+				const field = `values.${name}`;
+				if (rendered.problems.some((problem) => problem.field === field)) delete state[name];
+				else state[name] = fieldOf(rendered, field) ?? '';
+			}
+			context.subject = { ...context.subject, state };
+		}
 		if (node.type !== REPEAT_TYPE) {
 			visit.edges = takenEdges(graph, node, state).edges;
 			for (const id of visit.edges) followedEdgeIds.add(id);

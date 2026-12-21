@@ -9,7 +9,8 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
 import { savedGraph } from "./saved-graph";
-import { assertTraceCaller } from "./trace-input";
+import { assertTraceCaller, checkedSubjectState } from "./trace-input";
+import { checkIssueKey, IssueLedger, type Forgotten, type ForgetIssue, type IssueFilter, type IssuesPage } from "./issue-ledger";
 import { firstStartedAt, launchedAt, withoutTranscripts } from "./exec-attempts";
 import { pendingView, type PendingView } from "./exec-pending";
 import { ANSWERING_STEPS, answersCost, attemptCosts } from "./judge-attempts";
@@ -19,7 +20,7 @@ import type { DryRunFiles } from "./dry-run-files";
 import { assertFilled, assertNodeRunPerson, onlyNode, putIn, type NodeRunInput } from "./node-run";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
-import { runForReadKey, traceForReadKey, type Unsaid } from "./run-redaction";
+import { runForReadKey, traceForReadKey, withoutStateValues, type Unsaid } from "./run-redaction";
 import { unsaidRuns } from "./unsaid-runs";
 import type { SeenTyping, StoppedLease, TypedSinceEnd } from "./run-leases";
 import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
@@ -78,6 +79,7 @@ export interface WorkflowRepositories {
 
 /** What a trace is asked: a saved version or a draft, the outputs to follow it with, and its bounds. */
 export interface TraceInput {
+  subjectState?: Record<string, string>;
   version?: number;
   definition?: Record<string, unknown>;
   fromRunId?: string;
@@ -590,6 +592,22 @@ export class WorkflowsService {
     return this.get(organizationId, id);
   }
 
+  async issues(organizationId: string, id: string, filter: IssueFilter, readKey: boolean): Promise<IssuesPage> {
+    await this.find(organizationId, id);
+    return new IssueLedger(this.repos.runs.manager, id, this.now).list(filter, readKey);
+  }
+
+  async issueMoves(organizationId: string, id: string, subject: unknown): Promise<{ moves: never[] }> {
+    await this.find(organizationId, id);
+    checkIssueKey(subject);
+    return { moves: [] };
+  }
+
+  async forgetIssue(organizationId: string, id: string, actor: WorkflowActor, input: ForgetIssue, preview = false): Promise<Forgotten> {
+    this.assertMay(await this.find(organizationId, id), actor);
+    return new IssueLedger(this.repos.runs.manager, id, this.now).forget(input, preview);
+  }
+
   async remove(organizationId: string, id: string, actor: WorkflowActor): Promise<{ id: string; name: string }> {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
@@ -845,12 +863,13 @@ export class WorkflowsService {
     if (!resolved.ok) throw invalid(resolved.issues);
     const { traced } = resolved;
     const request: TraceRequest = {
-      definition,
+      definition: reader.readKey && version !== null ? { ...definition, nodes: definition.nodes.map(withoutStateValues) } : definition,
       inputs: traced.inputs,
       inputsNotGiven: traced.notGiven,
       // ⚠ UNCHANGED: a trigger the caller did not give is NOT GIVEN to the trace, not an empty one (a key of `{}` would be absent).
       ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
       subject: input.subject ?? subject,
+      ...(input.subjectState !== undefined ? { subjectState: checkedSubjectState(input.subjectState, definition) } : {}),
       past,
       given: input.given ?? [],
       ...(input.maxVisits !== undefined ? { maxVisits: input.maxVisits } : {}),
