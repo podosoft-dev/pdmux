@@ -145,6 +145,14 @@ describe('local workflow blocks', () => {
 		const expanded = compile(repeated).definition;
 		expect(expanded.nodes.filter((n) => n.group === 'retry').map((n) => n.id)).toEqual(['work__test', 'work__say']);
 		expect(expanded.edges).toContainEqual(expect.objectContaining({ from: 'work__test', when: 'false', to: 'retry' }));
+		// A group must not silently pick up an unconnected, renamed branch from inside the call.
+		repeated.edges = [line('start', 'retry'), line('retry', 'finish', 'false')];
+		expect(rejected(repeated)).toContain('EDGE_BAD_CONDITION');
+		repeated.edges = [line('start', 'retry'), line('retry', 'finish', 'done')];
+		repeated.defaults = { kinds: { repeat: { false: 'finish' } } };
+		expect(rejected(repeated)).toContain('EDGE_BAD_CONDITION');
+		repeated.edges.push(line('work', 'retry', 'empty'));
+		compile(repeated);
 		const f = sample();
 		f.definition.nodes.push(node('clean', 'cleanup.start'), call('final', 'cleaning'));
 		f.definition.edges.push(line('clean', 'final'));

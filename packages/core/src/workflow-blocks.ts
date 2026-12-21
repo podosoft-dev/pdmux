@@ -3,7 +3,7 @@
  * routing or running anything. Keep the drawing separately for the next edit.
  */
 import {
-	CLEANUP_ENTRY_TYPE, WORKFLOW_LIMITS, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA, edgeConditions,
+	CLEANUP_ENTRY_TYPE, WORKFLOW_LIMITS, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA, edgeConditions, effectiveEdges,
 	type WorkflowDefinition, type WorkflowEdge, type WorkflowIssue, type WorkflowNode, type WorkflowParseResult,
 } from './workflow-definition.js';
 import { layoutPositions } from './workflow-layout.js';
@@ -260,6 +260,27 @@ function exitsOf(block: WorkflowBlock, branch: string): { from: string; when: st
 		.map((n) => ({ from: n.id, when: 'failure' }));
 }
 
+// The engine lets a repeat take over unhandled branches from its steps, including
+// through defaults. It must not discover an inner branch the call did not expose.
+function checkRepeatRoutes(definition: WorkflowDefinition, calls: Map<string, Call>, outer: Map<string, WorkflowNode>): void {
+	const grouped = [...calls.values()].filter(({ node }) => node.group !== undefined);
+	if (!grouped.length) return;
+	const routes = effectiveEdges(definition);
+	const handled = new Set(routes.map((e) => e.from + ':' + e.when));
+	for (const call of grouped) {
+		const group = outer.get(call.node.group!)!;
+		const own = new Set(edgeConditions(group));
+		for (const edge of routes) {
+			if (edge.from !== group.id || own.has(edge.when)) continue;
+			for (const inner of call.block.nodes) {
+				if (!edgeConditions(inner).includes(edge.when)) continue;
+				check(handled.has(scoped(call, inner.id) + ':' + edge.when), group.id,
+					'Connect the exit on the block call before leaving the repeat group', 'EDGE_BAD_CONDITION');
+			}
+		}
+	}
+}
+
 function expand(raw: RecordValue, options: Options, parse: Parser, checkNode: CheckNode, checkBlock: CheckBlock): WorkflowParseResult {
 	check(Array.isArray(raw.blocks) && raw.blocks.length <= WORKFLOW_LIMITS.nodes, 'blocks', 'Expected a list of local blocks');
 	const graph = readGraph(raw, '', false);
@@ -358,6 +379,7 @@ function expand(raw: RecordValue, options: Options, parse: Parser, checkNode: Ch
 	} : defaults;
 	const parsed = parse({ ...rest, defaults: routed, nodes, edges }, { stored: options.stored, expanded: true });
 	if (!parsed.ok) return parsed;
+	checkRepeatRoutes(parsed.definition, calls, outer);
 	const source: WorkflowDefinition = { ...parsed.definition, ...graph, blocks: [...blocks.values()] };
 	if (source.defaults) source.defaults = defaults as WorkflowDefinition['defaults'];
 	// The drawing stays where its author put it. The run shows all the steps,
