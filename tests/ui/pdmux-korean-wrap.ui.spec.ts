@@ -1,5 +1,6 @@
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
+import { startAfterEnabling } from "../helpers/workflows-switch";
 import { ready } from "../helpers/pdmux-hydration";
 import { text } from "../helpers/catalogue";
 
@@ -26,15 +27,7 @@ async function createWorkflow(request: APIRequestContext): Promise<string> {
 }
 
 async function startRun(request: APIRequestContext, workflowId: string): Promise<{ runId: string; hostId: string | null }> {
-  // The server caches the switch for three seconds. Retry only an explicit refusal while it refreshes.
-  const deadline = Date.now() + 5_000;
-  const start = () => request.post(`/api/workflows/${workflowId}/runs`, { data: {} });
-  let started = await start();
-  while (started.status() === 403 && Date.now() < deadline) {
-    if ((await started.json()).error?.code !== "WORKFLOWS_DISABLED") break;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    started = await start();
-  }
+  const started = await startAfterEnabling(request, workflowId, {});
   expect(started.ok(), await started.text()).toBe(true);
   const body = (await started.json()) as { run?: { id: string }; id?: string };
   const hosts = (await (await request.get("/api/hosts")).json()) as Array<{ id: string }>;

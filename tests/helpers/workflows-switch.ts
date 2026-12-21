@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, APIResponse, Page } from "@playwright/test";
 import { fetchRoute } from "./pdmux-route";
 
 /**
@@ -47,4 +47,21 @@ export async function mockWorkflowsSwitch(page: Page, on: boolean): Promise<void
       await route.fulfill({ response, body: rewritten });
     },
   );
+}
+
+export async function startAfterEnabling(
+  request: APIRequestContext,
+  workflowId: string,
+  data: Record<string, unknown>,
+): Promise<APIResponse> {
+  // The server caches the switch for three seconds. Retry only an explicit refusal while it refreshes.
+  const deadline = Date.now() + 5_000;
+  const start = () => request.post(`/api/workflows/${workflowId}/runs`, { data });
+  let started = await start();
+  while (started.status() === 403 && Date.now() < deadline) {
+    if ((await started.json()).error?.code !== "WORKFLOWS_DISABLED") break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    started = await start();
+  }
+  return started;
 }

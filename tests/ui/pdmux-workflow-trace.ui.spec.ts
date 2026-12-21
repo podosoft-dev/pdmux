@@ -1,5 +1,6 @@
 import { type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
+import { startAfterEnabling } from "../helpers/workflows-switch";
 import { ready } from "../helpers/pdmux-hydration";
 import { mockAppearance } from "../helpers/appearance";
 import korean from "../../apps/web/src/lib/i18n/catalogs/app/ko.json";
@@ -55,7 +56,7 @@ async function withWorkflow(request: APIRequestContext, body: (workflowId: strin
     const created = await request.post("/api/workflows", { data: { definition: definition(`trace-${Date.now().toString(36)}`) } });
     expect(created.status(), await created.text()).toBe(201);
     workflowId = ((await created.json()) as { id: string }).id;
-    const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: { build: "v7" }, dryRun: true } });
+    const started = await startAfterEnabling(request, workflowId, { inputs: { build: "v7" }, dryRun: true });
     expect(started.status(), await started.text()).toBe(202);
     const runId = ((await started.json()) as { run: { id: string } }).run.id;
     await expect
@@ -159,7 +160,8 @@ for (const scenario of [
       await expect(page.getByTestId("workflow-trace-unfilled-item")).toHaveAttribute("data-fails", "false");
       await expect(page.getByTestId("workflow-trace-unfilled-item")).toContainText(catalogue.workflows.trace.unfilledWhy.MARKED);
       await expect(page.getByTestId("workflow-trace-end")).toHaveAttribute("data-kind", "succeeded");
-      await expect(page.getByTestId("workflow-trace-end")).toHaveText(catalogue.workflows.trace.end.succeeded);
+      expect(real.visits).toContainEqual(expect.objectContaining({ source: "assumed" }));
+      await expect(page.getByTestId("workflow-trace-end")).toHaveText(catalogue.workflows.trace.end["succeeded-if"]);
       // A person reads the step's name where the trace says a step, never its id.
       await expect(page.getByTestId("workflow-trace-unfilled-name")).toContainText("Close");
       await expect(page.getByTestId("workflow-trace-unfilled-name")).not.toContainText("n11");
