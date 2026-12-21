@@ -1,4 +1,5 @@
-import type { Pool, PoolClient } from "pg";
+import type { PoolClient } from "pg";
+import type { AuthPostgresPool } from "../auth/postgres-pool";
 import { isDatabaseUnavailable } from "./database";
 import { SchemaNotCurrentError } from "./schema-readiness";
 
@@ -77,7 +78,7 @@ export function withoutConnectionDetails(error: unknown): unknown {
   return failure ? Object.assign(new Error(connectionFailureText(failure)), { code: failure.code }) : error;
 }
 
-const reporters = new WeakMap<Pool, (failure: ConnectionFailure) => void>();
+const reporters = new WeakMap<AuthPostgresPool, (failure: ConnectionFailure) => void>();
 
 /**
  * Keeps the process running when PostgreSQL closes a connection of `pool`, and
@@ -91,16 +92,16 @@ const reporters = new WeakMap<Pool, (failure: ConnectionFailure) => void>();
  * say so: the next query opens a new connection. Calling this again for the
  * same pool replaces `report`.
  *
- * PodoKit's auth pool listens to the same events and logs a line of its own
- * through its `report`. The line the operations guide names is this one, with
- * the reason and through the app's logger, so the pool's own is silenced: one
- * line per lost connection, not two.
+ * PodoKit's auth pool listens to the same events and logs a line of its own. The
+ * line the operations guide names is this one, with the reason and through the
+ * app's logger, so the pool's own is turned off: one line per lost connection,
+ * not two.
  */
-export function surviveConnectionLoss(pool: Pool, report: (failure: ConnectionFailure) => void): void {
+export function surviveConnectionLoss(pool: AuthPostgresPool, report: (failure: ConnectionFailure) => void): void {
   const watched = reporters.has(pool);
   reporters.set(pool, report);
   if (watched) return;
-  if (typeof Reflect.get(pool, "report") === "function") Reflect.set(pool, "report", () => undefined);
+  pool.setConnectionLossReport(() => undefined);
   const known = new WeakSet<PoolClient>();
   const lost = new WeakSet<PoolClient>();
   const onLoss = (error: Error, client: PoolClient): void => {
