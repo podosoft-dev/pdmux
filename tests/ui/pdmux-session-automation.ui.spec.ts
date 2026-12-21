@@ -116,9 +116,19 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
     const toggle = menu.locator("[data-pdmux-automation-switch]");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
 
+    // The badge is already absent after release. Wait for the switch to be saved before
+    // asking for a lease, since a successful probe would itself take one.
+    async function setAutomation(enabled: boolean): Promise<void> {
+      const [response] = await Promise.all([
+        page.waitForResponse((reply) => reply.request().method() === "POST" && new URL(reply.url()).pathname === `/api/terminal/${hostId}/sessions/automation`),
+        toggle.click(),
+      ]);
+      expect(response.ok(), await response.text()).toBe(true);
+      expect(await response.json()).toMatchObject({ enabled });
+    }
+
     // A person turns it off from the pane menu: the server refuses to hold it.
-    await toggle.click();
-    await expect.poll(async () => (await request.post(`/api/terminal/${hostId}/sessions/lease`, { data: target })).status()).toBe(409);
+    await setAutomation(false);
     const refused = await request.post(`/api/terminal/${hostId}/sessions/lease`, { data: target });
     expect(refused.status()).toBe(409);
     expect((await refused.json() as { error: { code: string } }).error.code).toBe("SESSION_AUTOMATION_OFF");
@@ -128,7 +138,7 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
     menu = await menuOf(pane);
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await page.screenshot({ path: test.info().outputPath("off-menu.png") });
-    await toggle.click();
+    await setAutomation(true);
     await page.keyboard.press("Escape");
     await expect(badge).toHaveCount(0);
 
@@ -182,9 +192,11 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
     // Turned off from the same menu: nothing can hold it.
     menu = await menuOf(pane);
     await expect(menu.locator("[data-pdmux-automation-switch]")).toHaveAttribute("aria-checked", "true");
-    await menu.locator("[data-pdmux-automation-switch]").click();
+    await setAutomation(false);
     await expect(badge).toHaveCount(0);
-    expect((await request.post(`/api/terminal/${hostId}/sessions/lease`, { data: target })).status()).toBe(409);
+    const afterRelease = await request.post(`/api/terminal/${hostId}/sessions/lease`, { data: target });
+    expect(afterRelease.status()).toBe(409);
+    expect(await afterRelease.json()).toMatchObject({ error: { code: "SESSION_AUTOMATION_OFF" } });
   } finally {
     await page.goto("about:blank").catch(() => undefined);
     await writeLayout(request, saved).catch(() => undefined);
