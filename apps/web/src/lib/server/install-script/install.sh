@@ -951,12 +951,15 @@ if [ "$with_service" -eq 1 ]; then
       ;;
     launchd)
       step "Registering $LAUNCHD_LABEL"
+      # RunAtLoad may have started this very binary during bootstrap. A plain
+      # kickstart leaves that process alone and starts it if needed.
+      set -- "$launchd_domain/$LAUNCHD_LABEL"
       if ! launchctl bootstrap "$launchd_domain" "$plist_path" >/dev/null 2>&1; then
-        # Already bootstrapped is the normal case on a re-run; kickstart below is
-        # what actually proves the job is loaded and running.
+        # A job that survived bootout can still be running the old binary.
         note "already registered; restarting it"
+        set -- -k "$@"
       fi
-      if ! launchctl kickstart -k "$launchd_domain/$LAUNCHD_LABEL" >/dev/null 2>&1; then
+      if ! launchctl kickstart "$@" >/dev/null 2>&1; then
         die "$EX_SERVICE" "launchctl kickstart $launchd_domain/$LAUNCHD_LABEL failed"
       fi
       stopped=0

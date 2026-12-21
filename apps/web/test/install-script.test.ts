@@ -360,6 +360,23 @@ esac`;
     expect([failed.status, failed.said]).toEqual([7, "install.sh: pdmux-agent is installed and the service was started, but 'doctor' reported a problem (above)\n"]);
   });
 
+  it("[TC-PDAGENT-549] launchd keeps a newly loaded agent and replaces an older registration", () => {
+    const fresh = reinstall("launchd", 0, { idle: true });
+    expect(fresh.status, fresh.said).toBe(0);
+    expect(fresh.calls.slice(-2)).toEqual([
+      "bootstrap gui ~/Library/LaunchAgents/dev.pdmux.agent.plist",
+      "kickstart gui/dev.pdmux.agent",
+    ]);
+    const existing = reinstall("launchd", 0, { startFails: true });
+    expect(existing.status, existing.said).toBe(0);
+    expect(existing.calls.at(-1)).toBe("kickstart -k gui/dev.pdmux.agent");
+    for (const startFails of [false, true]) {
+      const failed = reinstall("launchd", 0, { startFails, registerFails: true });
+      expect(failed.status, failed.said).toBe(6);
+      expect(failed.told).not.toContain("is installed and connected.");
+    }
+  });
+
   const oldUnit = "[Unit]\nDescription=pdmux host agent\n\n[Service]\nExecStart=%h/.local/bin/pdmux-agent run\nRestart=always\n";
   const agent: Process = { pid: 100, name: "pdmux-agent", parent: 1, argv: ["/opt/pdmux/bin/pdmux-agent", "run"] };
   const tmuxServer: Process = { pid: 200, name: "tmux: server", parent: 1, argv: ["tmux", "new", "-A", "-s", "work"] };
