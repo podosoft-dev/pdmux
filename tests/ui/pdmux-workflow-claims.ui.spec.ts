@@ -176,8 +176,29 @@ test("[TC-PDWEB-244] the editor has the claim steps in their own group, names th
     const group = (when: string): Locator => page.locator(`[data-testid="workflow-edge"][data-source="claim"][data-when="${when}"]`);
     await expect(group("clear")).toHaveAttribute("data-route", "straight");
     await expect(group("overlap")).toHaveAttribute("data-route", "detour");
+    // Tidy fits the viewport on the next frame. Wait for the zoom to settle before
+    // taking the picture, then read both labels in one frame at the same scale.
+    await page.locator(".svelte-flow__viewport").evaluate(async (viewport) => {
+      let last = "";
+      let stable = 0;
+      while (stable < 3) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        const transform = getComputedStyle(viewport).transform;
+        stable = transform === last ? stable + 1 : 0;
+        last = transform;
+      }
+    });
     await page.screenshot({ path: test.info().outputPath("tidied-1440.png") });
-    const [clear, overlap] = [await rect(group("clear")), await rect(group("overlap"))];
+    const { clear, overlap } = await group("clear").or(group("overlap")).evaluateAll((labels) => {
+      if (labels.length !== 2) throw new Error(`Expected two claim branches, got ${labels.length}`);
+      const read = (when: string): Rect => {
+        const label = labels.find((node) => node.getAttribute("data-when") === when);
+        if (!label) throw new Error(`Missing claim branch: ${when}`);
+        const { left, top, right, bottom, width, height } = label.getBoundingClientRect();
+        return { left, top, right, bottom, width, height };
+      };
+      return { clear: read("clear"), overlap: read("overlap") };
+    });
     const apart = clear.right + 4 <= overlap.left || overlap.right + 4 <= clear.left || clear.bottom + 4 <= overlap.top || overlap.bottom + 4 <= clear.top;
     expect(apart, `the branch labels cover each other: ${JSON.stringify({ clear, overlap })}`).toBe(true);
 
