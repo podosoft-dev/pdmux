@@ -72,7 +72,11 @@ async function sentinel(page: Page): Promise<void> {
 
 /** Types a line into the pane's shell. */
 async function line(page: Page, text: string): Promise<void> {
-  await page.locator("[data-pdmux-surface] .xterm-rows").first().click();
+  // A new attachment can paint empty rows before it will take input. Losing the first
+  // few characters of a quoted command leaves the shared shell at a continuation prompt.
+  const rows = page.locator("[data-pdmux-surface] .xterm-rows").first();
+  await expect(rows).toHaveText(/\S/, { timeout: 20_000 });
+  await rows.click();
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
 }
@@ -249,6 +253,7 @@ for (const [name, viewport, locale, words] of [["wide", { width: 1440, height: 9
       await ready(own, phone ? "/terminals" : `/terminal?${new URLSearchParams({ host: host!.id, kind: "attach", backend: "native", session: workerSession() })}`);
       const surface = own.locator("[data-pdmux-pane]:not([hidden]) [data-pdmux-surface]");
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 20_000 });
+      if (phone) await expect(surface.locator(".xterm-rows")).toHaveText(/\S/, { timeout: 20_000 });
       await sentinel(own);
       await own.evaluate(() => { (window as unknown as Watched).__refuse = true; });
       const command = `printf '\\033]52;c;%s\\a' '${base64(text)}'`;

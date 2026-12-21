@@ -82,7 +82,8 @@ struct TerminalAnswersTests {
             try receive("screen", ["data": "\u{1b}[?2004l", "sequence": 0])
             await settle()
             let row = UIHostingController(rootView: TerminalKeys(surface: session.surface))
-            let key = try pasteKey(in: row, width: 296)
+            let (window, key) = try await pasteKey(in: row, width: 296)
+            defer { window.isHidden = true }
             let target = try #require(key.target)
             let items = [NSItemProvider(object: "first" as NSString), NSItemProvider(object: "second" as NSString)]
             #expect(target.canPaste?(items) == true)
@@ -96,7 +97,6 @@ struct TerminalAnswersTests {
             }
             target.paste?(itemProviders: items)
             try await until(session, "the first text item was pasted") { sent }
-            withExtendedLifetime(row) {}
         }
         #expect(inputs == ["first"])
     }
@@ -116,11 +116,24 @@ struct TerminalAnswersTests {
         #expect(inputs.isEmpty)
     }
 
-    private func pasteKey<V: View>(in row: UIHostingController<V>, width: CGFloat) throws -> UIPasteControl {
+    private func pasteKey<V: View>(in row: UIHostingController<V>, width: CGFloat) async throws -> (UIWindow, UIPasteControl) {
+        // SwiftUI can measure an offscreen row without creating its UIKit controls.
+        // Keep the narrow row in a visible window until the paste finishes.
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        parent.addChild(row)
+        parent.view.addSubview(row.view)
+        row.didMove(toParent: parent)
         let size = row.sizeThatFits(in: CGSize(width: width, height: 100))
         #expect(size.width > 0 && size.width <= width)
-        row.view.frame = CGRect(origin: .zero, size: size)
+        row.view.frame = CGRect(x: 0, y: 100, width: size.width, height: size.height)
+        window.isHidden = false
+        window.layoutIfNeeded()
+        await settle()
         row.view.layoutIfNeeded()
+        #expect(row.view.bounds.width <= width)
         func find(_ view: UIView) -> UIPasteControl? {
             if let control = view as? UIPasteControl { return control }
             for child in view.subviews {
@@ -133,18 +146,19 @@ struct TerminalAnswersTests {
         #expect(row.view.bounds.contains(box))
         #expect(box.width >= 44 && box.height >= 44)
         #expect(control.accessibilityLabel == String(localized: "terminal.keys.paste"))
-        return control
+        return (window, control)
     }
 
     @Test("[TC-PDTERM-306] the key row fits a narrow phone and names Paste", arguments: ["en", "ko"])
-    func pasteLabel(language: String) throws {
+    func pasteLabel(language: String) async throws {
         let path = try #require(Bundle.main.path(forResource: language, ofType: "lproj"))
         let strings = try #require(Bundle(path: path))
         let key = "terminal.keys.paste"
         #expect(strings.localizedString(forKey: key, value: nil, table: nil) != key)
         let row = TerminalKeys(surface: session.surface).environment(\.locale, Locale(identifier: language))
         let host = UIHostingController(rootView: row)
-        let control = try pasteKey(in: host, width: 296)
+        let (window, control) = try await pasteKey(in: host, width: 296)
+        defer { window.isHidden = true }
         let target = try #require(control.target)
         #expect(target.canPaste?([NSItemProvider(object: "sample" as NSString)]) == false)
     }
