@@ -28,6 +28,20 @@ describe('[TC-PDAUTO-504] the order a session.pick tries hosts in is one of a fe
 });
 
 describe('a session.pick that goes by what the accounts have left', () => {
+	it('[TC-PDAUTO-713] keeps the optional account hold separate from the required program', () => {
+		for (const holdAccount of [true, false]) {
+			const config = { program: 'claude', order: 'mostRemaining', holdAccount };
+			const result = parsed(config);
+			expect(result.ok && result.definition.nodes[1]?.config).toEqual({ want: 'shell', ...config });
+		}
+		for (const holdAccount of ['false', 0, null, {}]) {
+			const result = parsed({ program: 'claude', holdAccount });
+			expect(result.ok ? [] : result.issues.map(({ path, code }) => [path, code])).toEqual([['nodes[1].config.holdAccount', 'FIELD_INVALID']]);
+		}
+		const missing = parsed({ order: 'mostRemaining', holdAccount: false });
+		expect(missing.ok ? [] : missing.issues.map(({ code }) => code)).toEqual(['PICK_PROGRAM_REQUIRED']);
+	});
+
 	it.each(['shell', 'idle'])('[TC-PDAUTO-602] is kept as written, for %s', (want) => {
 		const result = parsed({ want, order: 'mostRemaining', program: 'claude' });
 		expect(result.ok && result.definition.nodes[1]?.config).toEqual({ want, order: 'mostRemaining', program: 'claude' });

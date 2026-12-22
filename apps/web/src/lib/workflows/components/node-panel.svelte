@@ -664,7 +664,9 @@
     <Input class="tap-target" {id} inputmode="numeric" value={choicesText(value)} disabled={!editable} onchange={(event) => setField(spec.name, choicesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.choicesHint}</p>
   {:else if spec.widget === "switch"}
-    <Switch {id} aria-describedby={described} class="tap-area" checked={value === true} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked)} data-testid="workflow-field-input" />
+    {@const defaultOn = spec.name === "holdAccount"}
+    <Switch {id} aria-describedby={described} class="tap-area" checked={value === undefined ? defaultOn : value === true} disabled={!editable}
+      onCheckedChange={(checked) => setField(spec.name, defaultOn && checked ? undefined : checked)} data-testid="workflow-field-input" />
   {:else if spec.widget === "lines"}
     <Textarea {id} aria-describedby={described} rows={3} class="max-h-60 font-mono text-xs" value={Array.isArray(value) ? value.join("\n") : ""} disabled={!editable} oninput={(event) => setField(spec.name, linesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.onePerLine}</p>

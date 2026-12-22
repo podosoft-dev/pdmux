@@ -44,7 +44,7 @@ const HINTS: Record<string, readonly (readonly [string, ...string[]])[]> = {
 };
 /** What a person goes wrong or gets stuck without stands on the page, where nobody has to ask for it. */
 const ON_THE_PAGE: Record<string, readonly string[]> = {
-  "session.pick": ["nodeRules/session.pick", "typeFieldRules/session.pick/prefer", "fieldRules/maxPerHost"],
+  "session.pick": ["nodeRules/session.pick", "fieldRules/holdAccount", "typeFieldRules/session.pick/prefer", "fieldRules/maxPerHost"],
   "session.look": ["typeFieldRules/session.look/closePct"],
   "agent.wait": ["fieldRules/waitBackground", "sheet/questionsPersonMinutesEmpty", "sheet/questionsAiCost"],
   "agent.stop": ["typeFieldRules/agent.stop/interrupt"],
@@ -252,6 +252,23 @@ if (process.env.SHOTS) {
 }
 
 for (const lang of ["en", "ko"] as const) {
+  test(`[TC-PDAUTO-716] the program account is reserved by default and can be shared (${lang})`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 850 });
+    const config = { want: "shell", program: "claude", order: "mostRemaining" };
+    const panel = await openNode(page, "session.pick", { look: `lang=${lang}`, config });
+    const hold = panel.getByRole("switch", { name: word(lang, "fields/holdAccount") });
+    await expect(hold).toBeChecked();
+    await hold.click();
+    await expect(hold).not.toBeChecked();
+    await expect(panel.locator('[data-field="order"]')).toContainText(word(lang, "values/order/mostRemaining"));
+    expect(await crowded(panel)).toEqual([]);
+    expect(await clipped(page, '[data-field="holdAccount"]')).toEqual([]);
+    await openNode(page, "session.pick", { look: `lang=${lang}`, config: { ...config, holdAccount: false } });
+    await expect(hold).not.toBeChecked();
+    await hold.click();
+    await expect(hold).toBeChecked();
+  });
+
   test(`[TC-PDAUTO-712] the session pool and per-host limit fit a phone (${lang})`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 850 });
     const panel = await openNode(page, "session.pick", { look: `lang=${lang}`, config: { want: "shell", offered: "chosen", maxPerHost: 1 } });

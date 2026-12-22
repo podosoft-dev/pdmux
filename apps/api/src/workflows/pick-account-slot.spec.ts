@@ -7,7 +7,7 @@ import { AutomationSlot } from "../automation/automation-slot.entity";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import { cleanEngineRuns, flow, HOST, ORG, OWNER } from "./engine-run.fixture";
 import { heldSession, stopHeldSessions, type HeldSession } from "./held-session.fixture";
-import { fleet, MINUTE, type Fleet } from "./pick-fleet.fixture";
+import { fleet, MINUTE, reported, type Fleet } from "./pick-fleet.fixture";
 import { FLOW_START_JOB } from "./workflow-engine";
 import { WorkflowRun } from "./workflow.entity";
 
@@ -36,12 +36,42 @@ async function accounts(db: DataSource): Promise<string[]> {
 }
 
 /** A run that took a session for `program` and holds it: its pick as it is then. */
-async function holding(at: Fleet, program: string) {
-  const node = { id: "pick", type: "session.pick", config: { want: "shell", program } };
+async function holding(at: Fleet, program: string, holdAccount?: boolean) {
+  const node = { id: "pick", type: "session.pick", config: { want: "shell", program, ...(holdAccount === undefined ? {} : { holdAccount }) } };
   const ask = { id: "ask", type: "approval", config: { title: "Hold", options: [{ id: "ok", label: "OK" }] } };
   const { id } = await at.f.service.create(ORG, OWNER, flow([node, ask], [["start", "pick"], ["pick", "ask"]], { name: program }));
   return at.pick(await at.start(id));
 }
+
+it("[TC-PDAUTO-714] ranks the remaining sessions on a shared account even when the first choice is taken", async () => {
+  const at = await fleet({ low: ["w1"], missing: ["w1"], gone: ["w1"], first: ["w1"], second: ["w1"] });
+  const next = at.f.clock.now + MINUTE;
+  for (const [host, left] of Object.entries({ low: 10, missing: 100, gone: 99, first: 80, second: 70 })) {
+    const account = host === "first" || host === "second" ? "work" : host;
+    named(host, { claude: account });
+    at.views[host] = { usage: [reported(next, { weekly: left }, { account })] };
+  }
+  at.f.engine.setPorts({ programsOf: (id) => id === "missing" ? ["codex"] : ["claude"] });
+  at.refused.add("gone/w1");
+  const pick = { id: "pick", type: "session.pick", config: { want: "shell", program: "claude", order: "mostRemaining", holdAccount: false } };
+  const ask = { id: "ask", type: "approval", config: { title: "Hold", options: [{ id: "ok", label: "OK" }] } };
+  const { id } = await at.f.service.create(ORG, OWNER, flow([pick, ask], [["start", "pick"], ["pick", "ask"]]));
+  for (const hostId of ["first", "second"]) {
+    const step = await at.pick(await at.start(id));
+    expect(step).toMatchObject({ status: "succeeded", output: { hostId, account: "work", usage: { remainingPct: 70 } } });
+    expect(await accounts(at.f.db)).toEqual([]);
+  }
+  expect(await at.go(id)).toBe("low/w1");
+});
+
+it("[TC-PDAUTO-715] a pick that shares an account leaves another run's hold alone", async () => {
+  const at = await fleet({ h1: ["w1"], h2: ["w1"], h3: ["w1"] });
+  for (const host of ["h1", "h2", "h3"]) named(host, { claude: "work" });
+  expect((await holding(at, "claude")).output?.hostId).toBe("h1");
+  expect((await holding(at, "claude", true)).status).toBe("waiting");
+  expect((await holding(at, "claude", false)).output?.hostId).toBe("h2");
+  expect(await accounts(at.f.db)).toEqual(["account:claude/work"]);
+});
 
 describe("[TC-PDAUTO-616] the slot of an account names its AI CLI too", () => {
   it("[TC-PDAUTO-616] a Claude and a Codex account of one name do not block each other", async () => {
@@ -69,13 +99,13 @@ describe("[TC-PDAUTO-616] a run continued from a step holds the same slot again"
   const SECOND = "Now commit it";
 
   /** A run that drove the account `Work` and whose second prompt failed, and what is known of the host since: nothing. */
-  async function ended(): Promise<{ h: HeldSession; run: WorkflowRun }> {
+  async function ended(holdAccount?: boolean): Promise<{ h: HeldSession; run: WorkflowRun }> {
     const h = await heldSession();
     named(HOST, { claude: "Work" });
     h.refuses.push(SECOND);
     const run = await h.start(flow(
       [
-        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude", ...(holdAccount === undefined ? {} : { holdAccount }) } },
         { id: "second", type: "agent.prompt", config: { text: SECOND } },
       ],
       [["start", "pick"], ["pick", "second"]], { name: "Fix" },
@@ -113,6 +143,13 @@ describe("[TC-PDAUTO-616] a run continued from a step holds the same slot again"
       ["a skip", async (h, run) => h.service.skipStep(ORG, run.id, (await h.steps(run.id)).get("second")!.id, OWNER, run.revision)],
     ];
     const held = async (h: HeldSession): Promise<string[]> => (await h.db.getRepository(AutomationSlot).find()).map(({ resource }) => resource).filter((resource) => !resource.startsWith("dispatch:") && !resource.startsWith("session:")).sort();
+
+    it.each([...ways, ["a continuation", goOn] as const])("[TC-PDAUTO-715] %s keeps the account label without taking its slot", async (_name, again) => {
+      const { h, run } = await ended(false);
+      expect(await taken(h, "account:claude/work")).toBe(true);
+      await again(h, run);
+      expect(await accounts(h.db)).toEqual(["account:claude/work"]);
+    });
 
     it.each(ways)("[TC-PDAUTO-624] %s is refused while another run drives that account, and nothing is left half taken", async (_name, again) => {
       const { h, run } = await ended();

@@ -357,6 +357,7 @@
     "workflows.fieldRules.choices": "format",
     "workflows.fieldRules.comments": "format",
     "workflows.fieldRules.fromMembers": "format",
+    "workflows.fieldRules.holdAccount": "danger",
     "workflows.fieldRules.lastCommentBy": "danger",
     "workflows.fieldRules.max": "format",
     "workflows.fieldRules.maxPerHost": "format",

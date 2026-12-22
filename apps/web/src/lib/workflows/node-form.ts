@@ -180,6 +180,7 @@ export const RESUME_PLACES: readonly string[] = ["session", "hostId", "cwd"];
  * no answer grants anything to it.
  */
 function inapplicable(type: string, name: string, config: Record<string, unknown>): boolean {
+  if (type === "session.pick" && name === "holdAccount") return !config.program;
   if (type === "approval" && name === "session") return approvalGrants(config).size === 0;
   if (type === TASK_TYPE) {
     const format = taskFormat(config);

@@ -2575,6 +2575,7 @@
       "facts": "Each value is filled from earlier steps when the approval opens, and shown as one line under the message. A value that names nothing shows as “Not given”."
     },
     "fieldRules": {
+      "holdAccount": "Turn off to let runs share this account, even when another run has reserved it. Each session stays exclusive.",
       "maxPerHost": "Counts all runs of this workflow. If several picks set a limit, the lowest applies.",
       "report": "The script prints a line like this to its standard output: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. On another attempt, report only what is new, or the conversation's total so far as totalCostUsd with its conversationId. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know.",
       "retryLost": "When the host's agent restarts or the connection drops while the command runs, nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), so the command may run twice: turn it on only for one that may. Off: the run waits for a person, as it does when no attempt is left.",
@@ -2614,6 +2615,7 @@
       "tags": "Tags",
       "offered": "Eligible sessions",
       "maxPerHost": "Session limit per host",
+      "holdAccount": "Reserve the program’s account",
       "keepFree": "Keep free per host",
       "prefer": "Hosts to try first",
       "pick": "Session pick it looks for",

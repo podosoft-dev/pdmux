@@ -1679,6 +1679,17 @@ describe("[TC-PDAUTO-484][TC-PDAUTO-485] a model is told which sessions are ther
     }
   });
 
+  it("[TC-PDAUTO-717] distinguishes sharing an account from limiting sessions per host", async () => {
+    const { client } = await connectFleet("admin");
+    const { tools } = await client.listTools();
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const said = JSON.stringify(tools.find((tool) => tool.name === name));
+      expect(said, name).toContain("reserves the named account by default");
+      expect(said, name).toMatch(/holdAccount: false.*program check and mostRemaining/);
+      expect(said, name).toContain("maxPerHost: 1");
+    }
+  });
+
   it("[TC-PDAUTO-602] that a pick can go by what the accounts have left, what it needs for that, and what it says of the hosts it did not take", async () => {
     const { client } = await connectFleet("admin");
     const { tools } = await client.listTools();
@@ -1686,7 +1697,7 @@ describe("[TC-PDAUTO-484][TC-PDAUTO-485] a model is told which sessions are ther
       const said = JSON.stringify(tools.find((tool) => tool.name === name));
       expect(said, name).toMatch(/mostRemaining, the host whose account of program \(required with it\) has the most usage left/);
       expect(said, name).toMatch(/The order hostIds names hosts in is not used/);
-      expect(said, name).toMatch(/skipped lists the hosts in its reach with a reason \(offline, disabled, program-missing, no-session, keep-free, account-busy, behind\)/);
+      expect(said, name).toMatch(/skipped lists the hosts in its reach with a reason \(offline, disabled, program-missing, no-session, keep-free, host-limit, account-busy, behind\)/);
       expect(said, name).toMatch(/automation-off, held, pending, state, background, other-program, not-offered, taken/);
     }
   });

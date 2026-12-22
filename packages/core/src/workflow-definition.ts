@@ -513,6 +513,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		fields: {
 			want: { kind: 'enum', required: true, values: ['shell', 'idle'] },
 			program: { kind: 'string', maxLength: 32, pattern: WORKFLOW_PROGRAM_PATTERN },
+			/** By default the lease also reserves the program's account when the host names it. */
+			holdAccount: { kind: 'boolean' },
 			hostIds: { kind: 'strings', maxLength: 64, pattern: UUID_PATTERN },
 			tags: { kind: 'strings', maxLength: 32, pattern: TAG_PATTERN },
 			/** Which of those hosts comes first; `listed` when left out. It never adds a host or a session to what may be picked. */

@@ -63,6 +63,16 @@ describe("[TC-PDAUTO-505] the editor leaves a step without an order as it is", (
   });
 });
 
+it("[TC-PDAUTO-716] offers account holds with a program and keeps false until the program is cleared", () => {
+  const fields = (config: Record<string, unknown>) => nodeFields("session.pick", config).find(({ name }) => name === "holdAccount");
+  expect(fields({ want: "shell" })).toBeUndefined();
+  const configured = { want: "shell", program: "claude" };
+  expect(fields(configured)?.widget).toBe("switch");
+  const shared = configWith("session.pick", configured, "holdAccount", false);
+  expect(configWith("session.pick", shared, "order", "mostRemaining")).toEqual({ ...configured, holdAccount: false, order: "mostRemaining" });
+  expect(configWith("session.pick", shared, "program", undefined)).toEqual({ want: "shell" });
+});
+
 it("[TC-PDAUTO-712] sets and clears a chosen pool and per-host limit without rewriting older picks", () => {
   const fields = nodeFields("session.pick");
   const offered = fields.find((field) => field.name === "offered")!;

@@ -1057,6 +1057,13 @@ function programOfPick(node: WorkflowNode | undefined): string | null {
   return typeof node?.config.program === "string" ? node.config.program : null;
 }
 
+/** An account label still describes usage when the pick shares it. Apply the same rule when restoring a lease. */
+function pickAccountResource(node: WorkflowNode | undefined, account: unknown): string | null {
+  const program = programOfPick(node);
+  return program && node?.config.holdAccount !== false && typeof account === "string" && account
+    ? accountResource(program, account) : null;
+}
+
 /** All picks of a workflow share the same ceiling. When several name one, honor the lowest. */
 function pickLimit(workflowId: string, definition: WorkflowDefinition, carrying = false) {
   const limits = definition.nodes.flatMap(({ type, config }) =>
@@ -1860,10 +1867,10 @@ export class WorkflowEngine {
    * The output says the account's name alone, and the node whose it is: a node that has started can no longer change.
    */
   private async accountAgain(run: WorkflowRun, definition: WorkflowDefinition, pick: WorkflowStep, { leaseId, expiresAt }: { leaseId: string; expiresAt: string }): Promise<boolean> {
-    const program = programOfPick(definition.nodes.find((node) => node.id === pick.nodeId));
     const { account, hostId } = pick.output ?? {};
-    if (!program || typeof account !== "string" || typeof hostId !== "string") return true;
-    return this.deps.slots.claim([{ resource: accountResource(program, account), organizationId: run.organizationId, hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
+    const resource = pickAccountResource(definition.nodes.find((node) => node.id === pick.nodeId), account);
+    if (!resource || typeof hostId !== "string") return true;
+    return this.deps.slots.claim([{ resource, organizationId: run.organizationId, hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
   }
 
   /**
@@ -3683,10 +3690,11 @@ export class WorkflowEngine {
         continue;
       }
       const account = program ? this.ports.accountOf(candidate.hostId, program) : null;
-      if (program && account) {
+      const resource = pickAccountResource(node, account);
+      if (resource) {
         // An account's slot belongs to the lease: releasing the lease gives both back.
         const taken = await this.deps.slots.claim([{
-          resource: accountResource(program, account),
+          resource,
           organizationId: run.organizationId,
           hostId: candidate.hostId,
           kind: "flow",

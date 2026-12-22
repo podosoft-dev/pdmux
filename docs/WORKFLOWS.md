@@ -3070,13 +3070,27 @@ the `session.pick` step. A `session.look` that names this step uses the same set
 - **Installed programs.** For `want: "shell"` with a `program`, a host that reports its CLIs and
   does not list the program is skipped. A host that reports nothing is **not** skipped: unknown is
   not "not installed".
-- **Accounts.** Where the host reports which account a CLI uses, the pick also holds the slot
-  `account:<provider>/<label>`, released with the lease, so two runs do not drive one account at
-  once. The provider is the step's `program` and the label is in lower case: a Claude and a Codex account that are both
-  called `work` do not block each other, and `Work` on one host is `work` on another. `account` in the output is the
-  label as the host gives it. A run continued from a step (§5.2) holds the same slot again.
+- **Accounts.** By default (`holdAccount: true`), when a host reports an account for `program`, the pick reserves
+  `account:<provider>/<label>` for the lease. The provider is the step's `program` and the label is in lower case.
+  A Claude and a Codex account both called `work` have separate slots. `Work` on one host and `work` on another
+  share a slot for the same provider. The output keeps the host's original label in `account`.
+- **Sharing an account.** Set `holdAccount: false` to skip the account reservation. This pick can use an account
+  even while another run has reserved it. It leaves that reservation alone. The session stays exclusive. A retry or
+  continuation (§5.2) follows the original pick's setting when it takes the session again. The installed program
+  check, the idle session's program filter, usage ordering and the `account` and `usage` outputs stay the same.
 - **Nothing fits**: the step waits. Heartbeats and automation changes in its organization wake
   it; it does not poll. It fails with `NO_SESSION` at its timeout (30 minutes unless set).
+
+For example, to run on two hosts signed in to the same account, with at most one session per host for this
+workflow, put these settings on the `session.pick` that takes the session:
+
+```json
+{ "want": "shell", "program": "claude", "order": "mostRemaining", "holdAccount": false, "maxPerHost": 1 }
+```
+
+If the first session is taken in the meantime, the pick tries the next candidate in usage order.
+There is no need to pass a single host through `prefer`. A `session.look` used for other decisions can point
+to this same pick. To restrict the pool to sessions explicitly enabled for automation, add `"offered": "chosen"`.
 
 **What the accounts have left** (`order: "mostRemaining"`). Hosts are compared by the tightest limit of the account `program`
 uses there: an account with 90% of its session and 20% of its week left counts as 20.
@@ -3111,7 +3125,7 @@ and `tags` is not listed, so an empty list without a session means that no host 
 | `no-session` | none of its sessions is free; `sessions` says why |
 | `host-limit` | this workflow already holds its maximum number of sessions on the host |
 | `keep-free` | no more are free than `keepFree` leaves to people |
-| `account-busy` | another run drives the account `program` uses there |
+| `account-busy` | this pick requires an account reservation and another run holds it |
 | `behind` | it had a session, and another host came first; with `mostRemaining` its `usage` says what it had left |
 
 | Session `reason` | Meaning |
@@ -3691,7 +3705,7 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
     `details.nodeId`): continue from that step;
   - the step reads something neither the inputs, the trigger data nor a carried output has, or
     works on a session no carried pick chose (`CONTINUE_REFERENCE_UNRESOLVED`, `details.path`);
-  - a session a carried `session.pick` held is gone, held by someone else, or its account is busy
+  - a session a carried `session.pick` held is gone, held by someone else, or the pick needs an account reservation that is busy
     (`SESSION_TAKEN`, `details.nodeId`, `details.reason`), may be another session by now
     (`SESSION_MAY_BE_ANOTHER`, `details.nodeId`, §5.1), or a person typed into it
     (`LEASE_INTERVENED`, `details.typed`): the question of a retry (§5.1), so a person signed in goes on by

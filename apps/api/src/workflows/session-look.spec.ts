@@ -253,6 +253,25 @@ describe("[TC-PDAUTO-614] a run read through a team share", () => {
   });
 });
 
+it("[TC-PDAUTO-714] a look and a pick can rank by usage without reserving the account, still respecting the host limit", async () => {
+  const at = await fleet({ [H1]: ["w1"], [H2]: ["w1"], [H3]: ["w1"] });
+  const next = at.f.clock.now + MINUTE;
+  at.views[H1] = { usage: [reported(next, { weekly: 20 })] };
+  at.views[H2] = { usage: [reported(next, { weekly: 60 })] };
+  at.views[H3] = { usage: [reported(next, { weekly: 90 })] };
+  const raw = looking({ ...MOST, holdAccount: false, maxPerHost: 1 }, {}, ["none", "clear", "unclear"]);
+  const { id } = await at.f.service.create(ORG, OWNER, raw);
+  const first = await at.start(id);
+  expect((await at.pick(first)).output?.hostId).toBe(H3);
+  await at.f.slots.claim([{
+    kind: "lease", hostId: H3, organizationId: ORG, holderId: crypto.randomUUID(), resource: `lease:${H3}/tmux/$3`, runId: first,
+    expiresAt: new Date(next + 10 * MINUTE),
+  }]);
+  const steps = await at.f.steps(await at.start(id));
+  expect(hostsOf(steps.get("look")!)).toEqual([H2, H1]);
+  expect(steps.get("pick")?.output).toMatchObject({ hostId: H2, usage: { remainingPct: 60 } });
+});
+
 it("[TC-PDAUTO-711] a look and its pick both skip a full host and default-only shells", async () => {
   const at = await fleet({ [H1]: ["w1", "w2"], [H2]: ["w1"], [H3]: ["w1"] });
   at.views[H2] = { reportedAt: NOW / 1000, terminal: { startClearsLine: true } as HostView["terminal"] };
