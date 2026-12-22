@@ -3633,6 +3633,8 @@
         "STAGE_UNREACHABLE": "Choose a stage the tracker can reach from the current status.",
         "STAGE_NOT_IN_PROJECT": "Add the issue to the GitHub project before moving it.",
         "ISSUE_ELSEWHERE": "The issue is no longer available to move. Check its stage and assignee.",
+        "ISSUE_PARTIAL": "The status changed before assignment failed. Check the return below.",
+        "ISSUE_NOT_RECLAIMED": "The issue changed or another run took it. This run continued without holding it.",
         "ISSUE_KEPT": "The run ended without returning the issue to its previous stage.",
         "ISSUE_TRANSITION_REFUSED": "The tracker refused the move. Check permissions and required fields.",
         "ISSUE_READ_TIMEOUT": "The tracker did not answer in time. Nothing was changed, and the step can be tried again.",

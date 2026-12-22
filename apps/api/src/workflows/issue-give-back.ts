@@ -55,11 +55,12 @@ export async function releaseReturned(db: EntityManager, run: Pick<WorkflowRun, 
 }
 
 export async function giveBackView(db: EntityManager, run: WorkflowRun): Promise<GiveBackView | null> {
-  if (!run.finishedAt || run.dryRun) return null;
+  if (run.dryRun || (!run.finishedAt && !run.continuedFromRunId)) return null;
   const moves = await db.getRepository(WorkflowIssueMove).find({
     where: [
       { workflowId: run.workflowId, runId: run.id, kind: "give-back" },
       { workflowId: run.workflowId, runId: run.id, kind: "claim", code: "ISSUE_KEPT" },
+      { workflowId: run.workflowId, runId: run.id, kind: "claim", code: "ISSUE_NOT_RECLAIMED" },
     ],
     select: { kind: true, status: true, code: true },
   });
@@ -170,8 +171,21 @@ export class IssueReturns {
     if (rows.some((row) => row.giveBackDueAt && row.giveBackTries === 0)) return null;
     const view = await giveBackView(db, run);
     if (view?.state === "waiting" && !view.code) return null;
-    if (!view || view.state === "kept") return "";
+    if (!view || view.state === "kept" || view.code === "ISSUE_NOT_RECLAIMED") return "";
     return view.state === "waiting" ? "later" : view.state;
+  }
+
+  /** A missing return is distinct from one attempted but left alone or scheduled for later. */
+  async reason(run: WorkflowRun, outcome: unknown): Promise<string> {
+    if (outcome) return "";
+    const claims = await this.ports.db.getRepository(WorkflowIssueMove).find({
+      where: { workflowId: run.workflowId, runId: run.id, kind: "claim" },
+      select: { status: true, code: true, stepId: true }, order: { createdAt: "DESC" },
+    });
+    const [last] = claims;
+    if (!last) return "never-held";
+    if (last.status === "done") return "released";
+    return last.stepId ? "take-failed" : "not-reclaimed";
   }
 
   /** A continuation can be approved or queued for some time. Only take the issue once it can actually start. */
@@ -179,27 +193,42 @@ export class IssueReturns {
     if (!run.continuedFromRunId || run.dryRun || !canGiveBack(definition)) return "ready";
     const { db, now } = this.ports;
     const moves = db.getRepository(WorkflowIssueMove);
-    const previous = await moves.findBy({ workflowId: run.workflowId, runId: run.continuedFromRunId, kind: "give-back" });
+    const steps = db.getRepository(WorkflowStep);
+    // If the claiming step is going to execute again, let it compare the carried read and
+    // make the single write. Running a second take before that step would invalidate the read.
+    const carried = await steps.findBy({ runId: run.id, carriedFromRunId: run.continuedFromRunId, nodeType: "issue.move", status: "succeeded" });
+    if (!carried.length) return "ready";
+    const owner = { workflowId: run.workflowId, runId: run.continuedFromRunId };
+    const previous = await moves.find({ where: [
+      { ...owner, kind: "give-back" },
+      { ...owner, kind: "claim", status: "done", code: "ISSUE_KEPT" },
+    ] });
     for (const back of previous) {
-      if (back.status !== "done" || !back.fromStage || !back.toStage) return "elsewhere";
+      const handed = back.kind === "claim";
+      if (handed && !await db.existsBy(WorkflowRun, { id: owner.runId, workflowId: owner.workflowId, status: "handed-over" })) continue;
       const { workflowId, subjectKey, organizationId } = back;
       const where = { workflowId, subjectKey };
-      const latest = await moves.findOneBy({ ...where, runId: run.id, kind: "claim", stepId: IsNull() });
-      if (latest?.status === "done") continue;
-      if (latest && latest.status !== "sending") return "elsewhere";
-      const prior = await moves.findOne({
-        where: { ...where, runId: run.continuedFromRunId, kind: "claim", status: "done", toStage: back.fromStage },
+      const prior = handed ? back : await moves.findOne({
+        where: { ...where, runId: owner.runId, kind: "claim", status: "done", toStage: back.fromStage ?? IsNull() },
         order: { createdAt: "DESC" },
       });
-      const source = prior?.stepId ? await db.getRepository(WorkflowStep).findOneBy({ id: prior.stepId }) : null;
-      const matching = definition.nodes.filter((node) => node.type === "issue.move" && node.config.to === back.fromStage && node.config.giveBack !== undefined);
-      const node = source ? matching.find((candidate) => candidate.id === source.nodeId) : matching.length === 1 ? matching[0] : null;
+      const source = prior?.stepId ? await steps.findOneBy({ id: prior.stepId, runId: owner.runId }) : null;
+      const to = handed ? back.toStage : back.fromStage;
+      const from = handed ? back.fromStage : back.toStage;
+      const take = carried.find((step) => step.output?.key === subjectKey && step.output.to === to &&
+        (!source || step.nodeId === source.nodeId) && definition.nodes.some((n) => n.id === step.nodeId && n.config.giveBack !== undefined));
+      if (!take) continue;
+      if (back.status !== "done" || !from || !to) return "elsewhere";
+      const node = definition.nodes.find((n) => n.id === take.nodeId && n.type === "issue.move");
       if (!node) return "elsewhere";
+      const latest = await moves.findOneBy({ ...where, runId: run.id, kind: "claim", stepId: IsNull() });
+      if (latest?.status === "done" || latest?.code === "ISSUE_NOT_RECLAIMED") continue;
+      if (latest && latest.status !== "sending") return "elsewhere";
       const at = new Date(now());
       const claim: IssueClaim = {
         nodeId: node.id, moveId: latest?.id ?? randomUUID(), connection: String(node.config.connection),
-        giveBack: giveBackOn(node.config.giveBack), from: back.toStage, to: back.fromStage,
-        assigneeBefore: back.assigneeAfter, assigneeAfter: back.assigneeBefore,
+        giveBack: giveBackOn(node.config.giveBack), from, to,
+        assigneeBefore: handed ? back.assigneeBefore : back.assigneeAfter, assigneeAfter: handed ? back.assigneeAfter : back.assigneeBefore,
       };
       const move = latest ?? moves.create({
         ...where, id: claim.moveId, organizationId, runId: run.id, kind: "claim", status: "sending", createdAt: at,
@@ -231,18 +260,37 @@ export class IssueReturns {
         if (await rows.countBy({ organizationId, subjectKey, claimRunId: Not(IsNull()) })) return "elsewhere";
         throw error;
       }
-      const { code, seen } = await attempt(this.ports, run, definition, claim, move, Boolean(latest), now() + RETURN_BUDGET);
+      // A handover only adopts an unchanged issue. A return followed by a clean-up move
+      // has a different expected source, but the claim still owes the original return.
+      let expected = move;
+      if (handed) {
+        expected = { ...move, fromStage: claim.to, assigneeBefore: claim.assigneeAfter };
+      } else {
+        const last = await moves.findOne({
+          where: { ...where, runId: owner.runId, kind: "move", status: "done" },
+          order: { endedAt: "DESC", createdAt: "DESC" },
+        });
+        if (last?.stepId && last.toStage && last.endedAt && back.endedAt && last.endedAt >= back.endedAt) {
+          const cleanup = await steps.findOneBy({ id: last.stepId, runId: owner.runId, cleanup: true, status: "succeeded" });
+          if (cleanup && definition.nodes.some((n) => n.id === cleanup.nodeId && n.config.connection === claim.connection)) {
+            expected = { ...move, fromStage: last.toStage, assigneeBefore: last.assigneeAfter };
+          }
+        }
+      }
+      const result = await attempt(this.ports, run, definition, claim, expected, Boolean(latest), now() + RETURN_BUDGET);
+      const { seen } = result;
+      const code = handed && result.code === "ISSUE_ELSEWHERE" ? "ISSUE_NOT_RECLAIMED" : result.code;
       const endedAt = new Date(now());
       await db.transaction(async (manager) => {
         await manager.getRepository(WorkflowIssueMove).update({ id: move.id, status: "sending" }, { status: code ? "left" : "done", code, endedAt });
         await manager.getRepository(WorkflowIssueRecord).update({ ...where, claimRunId: run.id, giveBackDueAt: IsNull() }, {
-          ...(code ? { claimRunId: null, claim: null } : { ownWriteAt: endedAt }),
+          ...(code ? { claimRunId: null, claim: null } : handed ? {} : { ownWriteAt: endedAt }),
           ...(seen ? { stage: seen.stage, stageSeenAt: endedAt } : {}),
           updatedAt: endedAt, revision: () => '"revision" + 1',
         });
       });
       this.ports.changed(run, move, code);
-      if (code) return "elsewhere";
+      if (code && code !== "ISSUE_NOT_RECLAIMED") return "elsewhere";
     }
     return "ready";
   }

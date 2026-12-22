@@ -12,26 +12,29 @@ afterAll(dropSchema);
 const subjectKey = "acme/app#7";
 const ends: GiveBackEnd[] = ["failed", "cancelled", "handed-over"];
 
-function flow(giveBack: GiveBackEnd[], clean: boolean, skip: Json = { held: "any", maxAttempts: 1, resetOnChange: true }): Json {
+function flow(giveBack: GiveBackEnd[], clean: boolean, skip: Json = { held: "any", maxAttempts: 1, resetOnChange: true }, cleanMove = false, restore?: string): Json {
   const issues = { stages: [
     { id: "waiting", github: { state: "open" } },
     { id: "working", github: { state: "open", label: "working" } },
-    { id: "done", github: { state: "closed" }, peopleOnly: true },
+    { id: "waiting-closed", github: { state: "closed" }, peopleOnly: true },
   ] };
   return definition([
     { id: "find", type: "issue.find", config: { connection: "github", project: "acme/app", skip } },
+    { id: "check", type: "condition", config: { left: "{{ nodes.find.output.stage }}", op: "exists" } },
     { id: "claim", type: "issue.move", config: { connection: "github", to: "working", from: ["waiting"], assignee: "bot", giveBack } },
     { id: "hold", type: "approval", config: { title: "Finish?", options: ["go", "fail", "hand"].map((id) => ({ id, label: id })) } },
     { id: "broken", type: "http.request", config: { connection: "nobody", method: "GET", path: "/" } },
     { id: "over", type: "handoff", config: { message: "Yours" } },
-    { id: "well", type: "condition", config: { left: "a", op: "exists" } },
+    restore ? { id: "well", type: "issue.move", config: { connection: "github", to: restore, assignee: "@none" } }
+      : { id: "well", type: "condition", config: { left: "a", op: "exists" } },
     ...(clean ? [
       { id: "clean", type: "cleanup.start", config: { timeoutSec: 10 } },
       { id: "wait", type: "delay", config: { ms: 1000 } },
-      { id: "report", type: "notify", config: { title: "Return {{ end.giveBack }}" } },
+      cleanMove ? { id: "report", type: "issue.move", config: { connection: "github", to: "working", assignee: "reviewer" } }
+        : { id: "report", type: "notify", config: { title: "Return {{ end.giveBack }}" } },
     ] : []),
   ], [
-    ["start", "find"], ["find", "claim", "found"], ["claim", "hold", "moved"],
+    ["start", "find"], ["find", "check", "found"], ["check", "claim", "true"], ["claim", "hold", "moved"],
     ["hold", "well", "go"], ["hold", "broken", "fail"], ["hold", "over", "hand"],
     ...(clean ? [["clean", "wait"] as [string, string], ["wait", "report"] as [string, string]] : []),
   ], { issues });
@@ -48,7 +51,7 @@ interface ClaimFixture extends IssueHarness {
 }
 
 /** Take an issue through the tracker and the engine, then wait for the run to ask how to finish. */
-async function claimed(clean = false, giveBack = ends): Promise<ClaimFixture> {
+async function claimed(clean = false, giveBack = ends, cleanMove = false, restore?: string): Promise<ClaimFixture> {
   const h = await issueHarness();
   const issue = h.github.add(7, h.clock.now, { labels: ["other"], assignees: [] });
   const original = h.github.answer.bind(h.github);
@@ -73,7 +76,7 @@ async function claimed(clean = false, giveBack = ends): Promise<ClaimFixture> {
     }
     return original(request);
   };
-  const { id: workflowId } = await h.service.create(ORG, OWNER, flow(giveBack, clean));
+  const { id: workflowId } = await h.service.create(ORG, OWNER, flow(giveBack, clean, undefined, cleanMove, restore));
   const runId = await h.start(workflowId);
   const moves = h.db.getRepository(WorkflowIssueMove);
   const rows = h.db.getRepository(WorkflowIssueRecord);
@@ -252,6 +255,74 @@ describe("return an unfinished issue", () => {
       }
     }
   });
+});
+
+async function resume(h: ClaimFixture, nodeId: string): Promise<string> {
+  const next = await h.service.continueRun(ORG, h.runId, OWNER, { nodeId }, { allowDisabled: true });
+  await h.settle();
+  return next.id;
+}
+
+it("[TC-PDAUTO-719] holds a handed-over issue without a second write, and returns it on failure or cancellation", async () => {
+  for (const outcome of ["fail", "cancel"]) {
+    const h = await claimed(false, ["failed", "cancelled"]);
+    await h.answer(h.runId, "hand");
+    const id = await resume(h, "hold");
+    expect(await h.row()).toMatchObject({ claimRunId: id, claim: { from: "waiting", to: "working", giveBack: ["failed", "cancelled"] } });
+    expect(h.github.sent.every((each) => each.method === "GET")).toBe(true);
+    if (outcome === "fail") await h.answer(id, "fail");
+    else await h.service.cancelRun(ORG, id, OWNER);
+    expect(h.issue).toMatchObject({ labels: ["other"], assignees: [] });
+    expect(await h.row()).toMatchObject({ claimRunId: null });
+  }
+});
+
+it("[TC-PDAUTO-719] reports a changed handover, and never claims it on a later advance", async () => {
+  const h = await claimed(true, ["failed", "cancelled"]);
+  await h.answer(h.runId, "hand");
+  h.clock.now += 1_000;
+  await h.settle();
+  h.issue.assignees = ["person"];
+  const id = await resume(h, "hold");
+  expect((await h.step(id, "hold"))?.status).toBe("waiting");
+  expect((await h.row()).claimRunId).toBeNull();
+  expect(await h.service.getRun(ORG, id)).toMatchObject({ giveBack: { code: "ISSUE_NOT_RECLAIMED" } });
+  h.issue.assignees = ["bot"];
+  await h.answer(id, "fail");
+  expect(h.github.sent.every((each) => each.method === "GET")).toBe(true);
+});
+
+it.each(["claim", "check"])("[TC-PDAUTO-720] makes the only take at the claim step when continuing at %s", async (nodeId) => {
+  const h = await claimed();
+  await h.answer(h.runId, "fail");
+  h.github.sent.length = 0;
+  const id = await resume(h, nodeId);
+  expect(await h.step(id, "claim")).toMatchObject({ status: "succeeded", branch: "moved" });
+  expect((await h.step(id, "hold"))?.status).toBe("waiting");
+  expect(await h.db.getRepository(WorkflowIssueMove).findBy({ runId: id, kind: "claim" })).toHaveLength(1);
+  await h.answer(id, "fail");
+  expect(h.issue).toMatchObject({ labels: ["other"], assignees: [] });
+});
+
+it("[TC-PDAUTO-721] a move in the same clean-up is a known source, a later reassignment is not", async () => {
+  for (const changed of [false, true]) {
+    const h = await claimed(true, ends, true);
+    await h.answer(h.runId, "fail");
+    h.clock.now += 1_000;
+    await h.settle();
+    expect(h.issue).toMatchObject({ labels: ["other", "working"], assignees: ["reviewer"] });
+    if (changed) h.issue.assignees = ["person"];
+    const id = await resume(h, "hold");
+    if (changed) {
+      expect(await h.run(id)).toMatchObject({ code: "ISSUE_ELSEWHERE" });
+      expect(h.issue.assignees).toEqual(["person"]);
+    } else {
+      expect((await h.row()).claimRunId).toBe(id);
+      expect(h.issue.assignees).toEqual(["bot"]);
+      await h.answer(id, "fail");
+      expect(h.issue.assignees).toEqual([]);
+    }
+  }
 });
 
 it("[TC-PDAUTO-718] compensates a Jira transition when assignment fails, without undoing a person's edit", async () => {
