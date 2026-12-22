@@ -123,7 +123,7 @@
     },
     ".env.example": {
       "tier": "owned",
-      "outHash": "sha256:85dc9cb640745ba77924542041deba50b7ac6748dade02fff0f87c4d10d645d1",
+      "outHash": "sha256:ed2267c4468ae783c572af0f8d37784a2c473b0bece68f741c71e53d01797bf8",
       "templateHash": "sha256:7709135b3c585883acde7fed3f2745d5d7fe2bff855c4ca436f1ae6b5eb40fa4"
     },
     ".github/copilot-instructions.md": {
@@ -148,7 +148,7 @@
     },
     "AGENTS.md": {
       "tier": "owned",
-      "outHash": "sha256:b7b23c7874b6e0bc06e549903a85e883df2daba13035083d4591b3a715f818d5",
+      "outHash": "sha256:4362005871bea3fff874148dbb58f95c0a6b4efe6103820aee9a420d7e7cba20",
       "templateHash": "sha256:57278ead4d92fee9c387d761ff7df5ee74532a58fabd717c3788f03356275db2"
     },
     "CLAUDE.md": {
@@ -178,7 +178,7 @@
     },
     "apps/api/package.json": {
       "tier": "managed",
-      "outHash": "sha256:0dddbd716bebe753f5ac3bd1531760fe77aa2e7d2ff4c47bb45227399afc1c4d"
+      "outHash": "sha256:e1bc8857f89c54a108c4b668cc46ccddd1b1715535c38b372c2b58fa211aaa60"
     },
     "apps/api/scripts/.keep": {
       "tier": "managed",
@@ -919,7 +919,7 @@
     },
     "apps/api/src/jobs-local/local-job.queue.ts": {
       "tier": "managed",
-      "outHash": "sha256:dafe357b5594804716f8398cac4f5807f1e66a92b0ecf6a8150f9abd318cf5a9"
+      "outHash": "sha256:e706fb78d75baa8b551f3ac0139234fcd39ca2f82c69d755e96ace548c767e50"
     },
     "apps/api/src/jobs/bullmq-job.queue.spec.ts": {
       "tier": "managed",
@@ -927,7 +927,7 @@
     },
     "apps/api/src/jobs/bullmq-job.queue.ts": {
       "tier": "managed",
-      "outHash": "sha256:1a0274b9434927f3bdfbd52c6661170b6fad4e6890420a8c9ffb15919c723ccf"
+      "outHash": "sha256:8615ba53b32597f74ff3f8568e8e32947d962a85353eb3ec87c9a5a13811adde"
     },
     "apps/api/src/jobs/demo.processor.spec.ts": {
       "tier": "managed",
@@ -1327,7 +1327,7 @@
     },
     "apps/web/src/app.extensions.css": {
       "tier": "owned",
-      "outHash": "sha256:59db63be0567854be3a83cdbbf6f1af1595418e5e8a9e25096a950e4d1d68838",
+      "outHash": "sha256:2364faee2980800465e6d46a08dd2445fed28231cbca1aef2ea857db99e5d5d1",
       "templateHash": "sha256:0f785cd432169e422d74e1bd91b6e947b64bd62ba0eb56ffcc35c4a750031b7b"
     },
     "apps/web/src/app.html": {
@@ -2565,12 +2565,12 @@
     },
     "apps/web/src/lib/i18n/catalogs/app/en.json": {
       "tier": "owned",
-      "outHash": "sha256:6aecf361836cf43d9b1dd33592364d56ad9104f60e2e7f4252b67389ecc62669",
+      "outHash": "sha256:f840609e5951368794a58e4419095398770a96cb6f1f82569119bd534b2ae5a8",
       "templateHash": "sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
     },
     "apps/web/src/lib/i18n/catalogs/app/ko.json": {
       "tier": "owned",
-      "outHash": "sha256:a978b11d79538a9d763260959ff272a861cbad833f0f498a45e635ea5e77d9bd",
+      "outHash": "sha256:daccae25c86e6a968436ad531c2339b7133c940eec4549a4d14f326c921c8f9d",
       "templateHash": "sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
     },
     "apps/web/src/lib/i18n/format-date-time.test.ts": {
@@ -3345,7 +3345,7 @@
     },
     "tests/helpers/app-paths.ts": {
       "tier": "owned",
-      "outHash": "sha256:4ad28bee2b023ea6fe123af2b355dbeffa1de1730a9e85c88b5f9f929ae73052",
+      "outHash": "sha256:3368b28b7289db58082abccc62dd7eaa11767a5705d444dab2af34d83d60b2ff",
       "templateHash": "sha256:1ab0a7800bd483bbd264117d083c627ebbd9264b9671c941fcce66cddcabfe5c"
     },
     "tests/helpers/devices.ts": {

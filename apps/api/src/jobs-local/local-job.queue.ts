@@ -1,5 +1,5 @@
 import type { SQL } from "bun";
-import cronParser from "cron-parser";
+import { CronExpressionParser } from "cron-parser";
 import {
   assertProcessOptions,
   assertRepeatOptions,
@@ -147,8 +147,8 @@ export function retryDelayMs(backoff: BackoffOptions, attemptsMade: number): num
 /** The first time after `after` (epoch milliseconds) that `repeat` adds a job. */
 export function nextScheduledTime(repeat: RepeatOptions, after: number): number {
   if (repeat.everyMs !== undefined) return (Math.floor(after / repeat.everyMs) + 1) * repeat.everyMs;
-  return cronParser
-    .parseExpression(repeat.cron ?? "", { currentDate: new Date(after), tz: repeat.timezone ?? "UTC" })
+  return CronExpressionParser
+    .parse(repeat.cron ?? "", { currentDate: new Date(after), tz: repeat.timezone ?? "UTC" })
     .next()
     .getTime();
 }

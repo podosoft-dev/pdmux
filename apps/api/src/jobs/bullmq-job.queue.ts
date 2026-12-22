@@ -1,6 +1,6 @@
 import { AppException } from "@podosoft/podokit-contracts";
 import { Queue, RedisConnection, Worker, type ConnectionOptions, type RedisClient } from "bullmq";
-import cronParser from "cron-parser";
+import { CronExpressionParser } from "cron-parser";
 import {
   assertProcessOptions,
   assertRepeatOptions,
@@ -69,7 +69,7 @@ interface Schedule {
 function assertSchedule(repeat: RepeatOptions): void {
   assertRepeatOptions(repeat);
   if (repeat.cron !== undefined) {
-    cronParser.parseExpression(repeat.cron, { tz: repeat.timezone ?? "UTC" }).next();
+    CronExpressionParser.parse(repeat.cron, { tz: repeat.timezone ?? "UTC" }).next();
   }
 }
 
