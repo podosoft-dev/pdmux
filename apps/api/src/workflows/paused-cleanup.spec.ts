@@ -70,7 +70,7 @@ describe("a clean-up while the organization's automation is paused", () => {
     expect([await state(h, runId), commands(h)]).toEqual([["running", "queued", null], []]);
     await automation(h, true);
     expect([await state(h, runId), commands(h)]).toEqual([["succeeded", "succeeded", null], ["stop-it", "remove-it"]]);
-    expect([(await h.run(runId)).status, (await h.steps(runId)).get("tidy")?.output]).toEqual(["cancelled", { status: "cancelled", code: "CANCELLED", message: expect.any(String), nodeId: null }]);
+    expect([(await h.run(runId)).status, (await h.steps(runId)).get("tidy")?.output]).toEqual(["cancelled", { status: "cancelled", code: "CANCELLED", message: expect.any(String), nodeId: null, giveBackReason: "never-held" }]);
   });
 
   it("[TC-PDAUTO-467] its steps look at once after the pause: a limit shorter than the sweeper's round is not over first", async () => {

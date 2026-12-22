@@ -9178,7 +9178,9 @@ describe("[TC-PDFLOW-564] what a trace puts on the trigger step and the clean-up
     const entry = result.visits.find((visit) => visit.nodeId === "clean")?.output ?? {};
     expect(entry).toEqual({ status: "failed", nodeId: "tests" });
     for (const [key, value] of Object.entries(entry)) expect(real[key], key).toEqual(value);
-    expect(Object.keys(real).sort()).toEqual(["code", "message", "nodeId", "status"]);
+    expect(Object.keys(real).sort()).toEqual(["code", "giveBackReason", "message", "nodeId", "status"]);
+    expect(real.giveBackReason).toBe("never-held");
+    expect(entry).not.toHaveProperty("giveBackReason");
   });
 });
 

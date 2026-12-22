@@ -62,12 +62,14 @@ describe('[TC-PDFLOW-163] a clean-up can put an issue back, reading the subject 
 		expect(issues(withCleanup({ issue: '{{ subject.key }}', status: 'open', comment: 'Stopped: {{ end.status }} at {{ end.nodeId }}, see {{ subject.url }}' }))).toEqual([]);
 	});
 
-	it('[TC-PDFLOW-164] still refuses the issue steps that only look, and a subject key nobody has', () => {
-		for (const type of ['issue.find', 'issue.get']) {
-			const definition = withCleanup({ issue: 'acme/app#1', status: 'open' });
-			(definition.nodes as Array<Record<string, unknown>>).find((node) => node.id === 'back')!.type = type;
-			expect(issues(definition).filter((issue) => issue.code === 'CLEANUP_KIND').map((issue) => issue.nodeId), type).toEqual(['back']);
-		}
+	it('[TC-PDFLOW-164] allows a read in clean-up but refuses a search or an unknown subject key', () => {
+		const definition = withCleanup({ issue: 'acme/app#1' });
+		const back = (definition.nodes as Array<Record<string, unknown>>).find((node) => node.id === 'back')!;
+		back.type = 'issue.get';
+		expect(issues(definition)).toEqual([]);
+		back.type = 'issue.find';
+		back.config = { connection: 'github', project: 'acme/app' };
+		expect(issues(definition).filter((issue) => issue.code === 'CLEANUP_KIND').map((issue) => issue.nodeId)).toEqual(['back']);
 		expect(codes(withCleanup({ issue: '{{ subject.number }}', status: 'open' }))).toEqual(['TEMPLATE_UNKNOWN_SUBJECT nodes[4].config.issue']);
 		expect(codes(withCleanup({ issue: '{{ subject }}', status: 'open' }))).toEqual(['TEMPLATE_SYNTAX nodes[4].config.issue']);
 	});
