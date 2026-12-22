@@ -280,8 +280,14 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       const plan = await planTransition(request, path, key, current, stages, target.jira!.statuses);
       await applyTransition(request, path, plan);
       // An unreachable or refused transition must not reassign the issue or leave a comment.
-      const result = await client.update(key, { addLabels: [], removeLabels: [], status: null, assignee, comment });
-      return { ...result, status: plan.status };
+      try {
+        const result = await client.update(key, { addLabels: [], removeLabels: [], status: null, assignee, comment });
+        return { ...result, status: plan.status };
+      } catch (error) {
+        if (plan.id === null) throw error;
+        if (error instanceof TrackerFailure) throw new TrackerFailure(error.code, error.message, "never", error.status, to);
+        throw new TrackerFailure("ISSUE_UNCONFIRMED", "The status changed but the rest of the move was not confirmed", "never", null, to);
+      }
     },
 
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {

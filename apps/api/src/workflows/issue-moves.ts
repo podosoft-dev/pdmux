@@ -128,22 +128,28 @@ export class IssueMoves {
   }
 
   /** A restart can use the same acknowledgement without replaying a write or its comment. */
-  async confirm(move: WorkflowIssueMove, after: Snapshot, error: string | null = null, cleanup = false): Promise<boolean> {
+  async confirm(move: WorkflowIssueMove, after: Snapshot, error: string | null = null, cleanup = false, appliedStage?: string): Promise<boolean> {
     const matches = after.stage === move.toStage && after.assigneeId === move.assigneeAfter;
+    // A failed request alone is no evidence that this run changed the issue. Jira confirms
+    // the transition separately. Only compensate the exact intermediate state it wrote.
+    const partial = !matches && move.kind === "claim" && appliedStage === move.toStage && move.fromStage !== move.toStage &&
+      after.stage === move.toStage && after.assigneeId === move.assigneeBefore;
     const at = new Date(this.now());
     await this.db.transaction(async (m) => {
       const changed = await m.update(WorkflowIssueMove, { id: move.id, status: "sending" }, {
-        status: matches ? "done" : error ? "refused" : "left", code: error ?? (matches ? null : "ISSUE_ELSEWHERE"), endedAt: at,
+        status: matches ? "done" : error ? "refused" : "left", code: partial ? "ISSUE_PARTIAL" : error ?? (matches ? null : "ISSUE_ELSEWHERE"), endedAt: at,
       });
       if (!changed.affected) return;
       const where = { ...this.keys(move.subjectKey), claimRunId: move.runId ?? IsNull() };
       const row = await m.findOneBy(WorkflowIssueRecord, where);
       if (!row) return;
-      const keep = matches ? move.kind === "claim" || (cleanup && row.claim !== null) : row.claim !== null && row.claim.moveId !== move.id;
+      const part = partial && row.claim?.moveId === move.id ? { ...row.claim, assigneeAfter: after.assigneeId } : null;
+      const keep = matches ? move.kind === "claim" || (cleanup && row.claim !== null) : row.claim !== null && (part || row.claim.moveId !== move.id);
       await m.update(WorkflowIssueRecord, where, {
         stage: after.stage, stageSeenAt: at, updatedAt: at, subjectUrl: after.url ?? row.subjectUrl,
         revision: () => '"revision" + 1',
-        ...(matches ? { ownWriteAt: at } : {}),
+        ...(matches || part ? { ownWriteAt: at } : {}),
+        ...(part ? { claim: part } : {}),
         ...(matches && !cleanup ? { giveBackCode: null, giveBackDueAt: null, giveBackTries: 0 } : {}),
         ...(!keep ? { claim: null, claimRunId: null } : {}),
       });
@@ -184,8 +190,10 @@ export class IssueMoves {
       if (!unchanged) posted = (await this.client.moveStage(key, this.stages, to, assignee === "@me" ? afterId : assignee, comment)).comment;
     } catch (error) {
       const code = error instanceof TrackerFailure ? error.code : "ISSUE_UNCONFIRMED";
+      const appliedStage = error instanceof TrackerFailure ? error.appliedStage : undefined;
       const observed = await this.read(key).catch(() => null);
-      if (observed) await this.confirm(move, observed, code, input.cleanup);
+      if (observed) await this.confirm(move, observed, code, input.cleanup, appliedStage);
+      else if (appliedStage) await this.confirm(move, { ...before, stage: appliedStage }, code, input.cleanup, appliedStage);
       if (code === "ISSUE_ELSEWHERE" && observed) return elsewhere(observed.stage !== source.id ? "stage" : "assignee", observed);
       throw new TrackerFailure(code, error instanceof TrackerFailure ? error.message : "The issue change was not confirmed", "never");
     }

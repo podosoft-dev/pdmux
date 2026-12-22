@@ -165,6 +165,8 @@ export class TrackerFailure extends Error {
     message: string,
     readonly retry: "policy" | "never",
     readonly status: number | null = null,
+    /** A transition was acknowledged before a later write failed. */
+    readonly appliedStage?: string,
   ) {
     super(message);
   }

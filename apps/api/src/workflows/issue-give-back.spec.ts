@@ -253,3 +253,47 @@ describe("return an unfinished issue", () => {
     }
   });
 });
+
+it("[TC-PDAUTO-718] compensates a Jira transition when assignment fails, without undoing a person's edit", async () => {
+  for (const scenario of ["partial", "changed", "refused"]) {
+    const h = await issueHarness();
+    const item = h.jira.add(7, h.clock.now, { assignees: ["owner"] });
+    const original = h.jira.answer.bind(h.jira);
+    let status = "1";
+    let failed = false;
+    let reads = 0;
+    h.jira.answer = (request) => {
+      if (request.path.endsWith("/transitions")) {
+        if (request.method === "GET") return { status: 200, json: { transitions: ["1", "2"].map((id) => ({ id, name: id, to: { id, name: id } })) } };
+        if (scenario === "refused") return { status: 400, json: {} };
+        status = String((request.body.transition as Json).id);
+        return { status: 204 };
+      }
+      if (request.method === "PUT" && request.path.endsWith("/assignee")) {
+        failed = true;
+        return { status: 400, json: { errorMessages: ["Refused"] } };
+      }
+      if (request.method === "GET" && request.path.endsWith("/issue/OPS-7")) {
+        if (failed && ++reads > 1 && scenario === "changed") item.assignees = ["person"];
+        return { status: 200, json: { key: item.key, fields: { status: { id: status, name: status }, assignee: { accountId: item.assignees?.[0] } } } };
+      }
+      return original(request);
+    };
+    const stages = [{ id: "waiting", jira: { statuses: ["1"] } }, { id: "working", jira: { statuses: ["2"] } }];
+    const spec = definition([
+      { id: "take", type: "issue.move", config: { issue: item.key, connection: "jira", to: "working", assignee: "bot", giveBack: true } },
+      { id: "clean", type: "cleanup.start" },
+      { id: "note", type: "notify", config: { title: "Outcome {{ end.giveBack }}" } },
+    ], [["start", "take"], ["clean", "note"]], { issues: { stages } });
+    const id = await h.start((await h.service.create(ORG, OWNER, spec)).id);
+    expect(await h.run(id)).toMatchObject({ status: "failed" });
+    const changed = scenario === "changed";
+    expect(status).toBe(changed ? "2" : "1");
+    if (scenario !== "refused") {
+      expect(await h.db.getRepository(WorkflowIssueMove).findOneBy({ runId: id, kind: "claim" })).toMatchObject({ code: "ISSUE_PARTIAL" });
+    }
+    expect(item.assignees).toEqual([changed ? "person" : "owner"]);
+    if (scenario !== "refused") expect(await h.output(id, "clean")).toMatchObject({ giveBack: changed ? "left" : "done" });
+    expect(h.jira.sent.filter((s) => s.method === "PUT")).toHaveLength(scenario === "refused" ? 0 : 1);
+  }
+});
