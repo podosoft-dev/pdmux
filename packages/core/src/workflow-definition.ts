@@ -395,7 +395,7 @@ export type CleanupWhen = 'both' | CleanupEnd | readonly CleanupEnd[];
  * The kinds a clean-up may hold after its entry. No approval (nobody is asked after the
  * end) and nothing that works on a session (the run gave its sessions back when it ended).
  */
-export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update', 'issue.move', 'subject.set', 'claim.check'];
+export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.get', 'issue.update', 'issue.move', 'subject.set', 'claim.check'];
 
 /** The whole clean-up's time limit, in seconds: the default and the most a definition may ask for. */
 export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as const;
@@ -410,7 +410,7 @@ function namesSubject(rest: readonly string[], names: readonly string[]): boolea
 }
 
 /** What a clean-up step reads as `{{ end.* }}`. After a hand-over `message` is what the hand-over step told the person. */
-export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId', 'giveBack'] as const;
+export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId', 'giveBack', 'giveBackReason'] as const;
 
 /**
  * The hand-over: a step that ends the run as `handed-over`, which is neither a success nor a
@@ -2319,7 +2319,9 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 			issues.add(`nodes[${index}].type`, 'REPEAT_IN_CLEANUP', 'A clean-up does not repeat: it runs once, after the run has ended', { nodeId: node.id });
 			return;
 		}
-		const refusal = cleanupKindRefusal(node.type);
+		const refusal = node.type === 'issue.get' && node.config.save !== undefined
+			? 'A clean-up can read an issue but cannot save files to a host'
+			: cleanupKindRefusal(node.type);
 		if (refusal && !isTriggerType(node.type)) issues.add(`nodes[${index}].type`, 'CLEANUP_KIND', refusal, { nodeId: node.id });
 	});
 

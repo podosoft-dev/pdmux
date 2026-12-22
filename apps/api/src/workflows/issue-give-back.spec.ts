@@ -277,7 +277,7 @@ it("[TC-PDAUTO-719] holds a handed-over issue without a second write, and return
   }
 });
 
-it("[TC-PDAUTO-719] reports a changed handover, and never claims it on a later advance", async () => {
+it("[TC-PDAUTO-719] [TC-PDAUTO-723] reports a changed handover, and never claims it on a later advance", async () => {
   const h = await claimed(true, ["failed", "cancelled"]);
   await h.answer(h.runId, "hand");
   h.clock.now += 1_000;
@@ -289,6 +289,7 @@ it("[TC-PDAUTO-719] reports a changed handover, and never claims it on a later a
   expect(await h.service.getRun(ORG, id)).toMatchObject({ giveBack: { code: "ISSUE_NOT_RECLAIMED" } });
   h.issue.assignees = ["bot"];
   await h.answer(id, "fail");
+  expect(await h.output(id, "clean")).toMatchObject({ giveBackReason: "not-reclaimed" });
   expect(h.github.sent.every((each) => each.method === "GET")).toBe(true);
 });
 
@@ -325,7 +326,33 @@ it("[TC-PDAUTO-721] a move in the same clean-up is a known source, a later reass
   }
 });
 
-it("[TC-PDAUTO-718] compensates a Jira transition when assignment fails, without undoing a person's edit", async () => {
+it("[TC-PDAUTO-722] [TC-PDAUTO-723] reads the current issue in clean-up, without taking a subject or saving files", async () => {
+  const h = await issueHarness();
+  h.github.add(7, h.clock.now, { assignees: ["owner"] });
+  const read = (save: boolean) => definition([
+    { id: "bad", type: "http.request", config: { connection: "missing", method: "GET", path: "/" } },
+    { id: "clean", type: "cleanup.start" },
+    { id: "read", type: "issue.get", config: { issue: subjectKey, connection: "github", comments: 0, ...(save ? { save: { folder: "/tmp/out" } } : {}) } },
+    { id: "tell", type: "notify", config: { title: "{{ end.giveBackReason }} {{ nodes.read.output.stage }} {{ nodes.read.output.assigneeId }}" } },
+  ], [["start", "bad"], ["clean", "read"], ["read", "tell"]], { issues: { stages: [{ id: "waiting", github: { state: "open" } }] } });
+  const invalid = parseWorkflow(read(true));
+  expect(invalid.ok ? [] : invalid.issues.map((each) => each.code)).toContain("CLEANUP_KIND");
+  const id = await h.start((await h.service.create(ORG, OWNER, read(false))).id);
+  expect((await h.run(id)).subjectKey).toBeNull();
+  expect(h.notes.map((note) => note.title)).toContain("never-held waiting owner");
+  expect(h.github.sent.every((each) => each.method === "GET")).toBe(true);
+});
+
+it("[TC-PDAUTO-723] distinguishes an intentional release from an actual return", async () => {
+  const h = await claimed(true, ["cancelled"]);
+  await h.answer(h.runId, "fail");
+  expect(await h.output(h.runId, "clean")).toMatchObject({ giveBackReason: "released" });
+  const returned = await claimed(true);
+  await returned.answer(returned.runId, "fail");
+  expect(await returned.output(returned.runId, "clean")).toMatchObject({ giveBack: "done", giveBackReason: "" });
+});
+
+it("[TC-PDAUTO-718] [TC-PDAUTO-723] compensates a Jira transition when assignment fails, without undoing a person's edit", async () => {
   for (const scenario of ["partial", "changed", "refused"]) {
     const h = await issueHarness();
     const item = h.jira.add(7, h.clock.now, { assignees: ["owner"] });
@@ -364,7 +391,7 @@ it("[TC-PDAUTO-718] compensates a Jira transition when assignment fails, without
       expect(await h.db.getRepository(WorkflowIssueMove).findOneBy({ runId: id, kind: "claim" })).toMatchObject({ code: "ISSUE_PARTIAL" });
     }
     expect(item.assignees).toEqual([changed ? "person" : "owner"]);
-    if (scenario !== "refused") expect(await h.output(id, "clean")).toMatchObject({ giveBack: changed ? "left" : "done" });
+    expect(await h.output(id, "clean")).toMatchObject(scenario === "refused" ? { giveBackReason: "take-failed" } : { giveBack: changed ? "left" : "done" });
     expect(h.jira.sent.filter((s) => s.method === "PUT")).toHaveLength(scenario === "refused" ? 0 : 1);
   }
 });

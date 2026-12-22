@@ -3502,7 +3502,7 @@ export class WorkflowEngine {
     const unanswered = new Set([...read.values()].filter((step) => step.status !== "succeeded" || (!carriedAnswers && step.carriedFromRunId !== null)).map((step) => step.nodeId));
     // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
     const recorded = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
-    const end = recorded ? { giveBack: "", ...recorded } : null;
+    const end = recorded ? { giveBack: "", giveBackReason: "", ...recorded } : null;
     // The subject is set once and never changes, so a run loaded before it was set is read again; one that has it is not.
     const subject = run.subjectKey !== null && run.subjectKey !== undefined
       ? { key: run.subjectKey, url: run.subjectUrl ?? null }
@@ -5666,10 +5666,10 @@ export class WorkflowEngine {
       }
       operation = async () => {
         const detail = await client.get(target, read);
-        await this.takeSubject(run, requestId, detail, "off");
+        if (!step.cleanup) await this.takeSubject(run, requestId, detail, "off");
         if (stages.length) {
           const at = await moves.read(detail.key);
-          await moves.observe(detail.key, at);
+          if (!step.cleanup) await moves.observe(detail.key, at);
           Object.assign(detail, { stage: at.stage, assigneeId: at.assigneeId });
         }
         // The addresses are kept whole for the fetch; what the step stores and shows has no query (a signed link's token).
@@ -7036,7 +7036,8 @@ export class WorkflowEngine {
 
   /** Records how the run ended on the clean-up's entry step, and queues the clean-up and its time limit. */
   private async startCleanup(run: WorkflowRun, entry: WorkflowNode, end: Record<string, unknown>): Promise<void> {
-    await this.insertStep(run, entry, { status: "succeeded", cleanup: true, startedAt: this.date(), finishedAt: this.date(), output: end });
+    const output = { ...end, giveBackReason: await this.returns.reason(run, end.giveBack) };
+    await this.insertStep(run, entry, { status: "succeeded", cleanup: true, startedAt: this.date(), finishedAt: this.date(), output });
     await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id, cleanup: true }, { deduplicationKey: `run:${run.id}:cleanup:start` });
     await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id, cleanup: true }, { delayMs: cleanupLimitMs(entry) + 1_000, deduplicationKey: `run:${run.id}:cleanup:deadline` });
   }
@@ -7067,13 +7068,15 @@ export class WorkflowEngine {
     }
     // The entry step is written when the run ends; a worker that died before writing it left
     // the clean-up marked, and this writes it. Which step's failure ended the run is lost then; a hand-over's step is not.
-    await this.insertStep(run, entry, {
-      status: "succeeded",
-      cleanup: true,
-      startedAt: this.date(),
-      finishedAt: this.date(),
-      output: { ...await this.endOf(run.id, { status: run.status, code: run.code, message: run.message, nodeId: null }), ...(canGiveBack(definition) ? { giveBack: await this.returns.forCleanup(run) } : {}) },
-    });
+    if (!await this.repos.steps.existsBy({ runId, nodeId: entry.id, cleanup: true })) {
+      const giveBack = canGiveBack(definition) ? await this.returns.forCleanup(run) : "";
+      if (giveBack === null) return;
+      const end = await this.endOf(run.id, { status: run.status, code: run.code, message: run.message, nodeId: null });
+      await this.insertStep(run, entry, {
+        status: "succeeded", cleanup: true, startedAt: this.date(), finishedAt: this.date(),
+        output: { ...end, giveBack, giveBackReason: await this.returns.reason(run, giveBack) },
+      });
+    }
     const steps = await this.repos.steps.find({ where: { runId, cleanup: true } });
     const states = new Map<string, StepState>();
     for (const step of steps) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });

@@ -99,7 +99,7 @@ describe('[TC-PDFLOW-080] a workflow holds at most one clean-up, a graph of its 
 		expect(typed.find((issue) => issue.nodeId === 'type')?.message).toMatch(/cannot use a session.*host\.exec with hostId/);
 		// No second, less useful complaint about which pick the session step works on.
 		expect(typed.map((issue) => issue.code)).not.toContain('SESSION_REF_REQUIRED');
-		expect(cleanupKindRefusal('issue.get')).toMatch(/issue\.get is not one of them/);
+		expect(cleanupKindRefusal('issue.get')).toBeNull();
 		// issue.update is allowed: a clean-up puts an issue's status back (TC-PDFLOW-163).
 		for (const kind of ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update']) expect(cleanupKindRefusal(kind), kind).toBeNull();
 	});
