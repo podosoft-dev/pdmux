@@ -86,29 +86,30 @@ afterAll(async () => {
 describe.skipIf(server === null)("the drain over two servers on PostgreSQL", () => {
   it("[TC-PDAUTO-524] once the switch is on, no start of another server that read it off commits after it", async () => {
     const id = (await a.service.create(ORG, OWNER, holding("Raced", { concurrency: undefined }))).id;
-    const started = { before: 0, held: 0 };
-    for (let round = 0; round < ROUNDS; round++) {
+    // Exercise both orders explicitly. On a busy database even the longest of the
+    // short delays below can let the switch win all 25 races.
+    const timings = ["before", "after", ...Array.from({ length: ROUNDS }, (_, round) => round % 6)] as const;
+    for (const timing of timings) {
       // An owner of its own for each round, so no round counts against another's limit.
       const owner = { ...OWNER, id: `owner-${randomUUID().slice(0, 8)}` };
       const runs: Array<Pick<WorkflowRun, "id" | "revision">> = [];
       for (let n = 0; n < 4; n++) runs.push(await a.service.runManual(ORG, id, owner, {}));
       a.jobs.splice(0);
       const running = (): Promise<number> => b.db.getRepository(WorkflowRun).count({ where: { id: In(runs.map((run) => run.id)), status: "running" } });
-      const starts = Promise.all(runs.map((run) => a.engine.start({ runId: run.id, revision: run.revision })));
-      await Bun.sleep(round % 6);
+      const startAll = () => Promise.all(runs.map((run) => a.engine.start({ runId: run.id, revision: run.revision })));
+      const starts = timing === "after" ? null : startAll();
+      if (timing === "before") await starts;
+      if (typeof timing === "number") await Bun.sleep(timing);
       await b.turn.turn(true, "Dana");
       const atTurn = await running();
-      await starts;
+      if (timing === "before") expect(atTurn).toBe(runs.length);
+      if (timing === "after") expect(atTurn).toBe(0);
+      await (starts ?? startAll());
       expect(await running()).toBe(atTurn);
-      started.before += atTurn;
-      started.held += runs.length - atTurn;
       await b.turn.turn(false, "Dana");
       await b.db.getRepository(WorkflowRun).update({ id: In(runs.map((run) => run.id)) }, { status: "cancelled" });
       a.jobs.splice(0);
     }
-    // Both sides of the race were seen, or this proved nothing.
-    expect(started.before).toBeGreaterThan(0);
-    expect(started.held).toBeGreaterThan(0);
   });
 
   it("[TC-PDAUTO-524] a start whose statement waits while the switch is being turned is held when it goes on", async () => {
