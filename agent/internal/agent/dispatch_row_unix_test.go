@@ -23,7 +23,11 @@ func TestEnterOnAReadScreen(t *testing.T) {
 				waitUntil(t, shows, func() bool {
 					var err error
 					seen, err = s.target.look(context.Background())
-					return err == nil && slices.Contains(seen.screen.Lines, shows) && seen.screen.CursorX == 0 // the line is done
+					// tmux reads the cursor before it captures the text. A new
+					// line can appear between the two reads, with X still zero
+					// on the previous row. Each echo here ends with a newline.
+					row := slices.Index(seen.screen.Lines, shows)
+					return err == nil && row >= 0 && seen.screen.CursorX == 0 && seen.screen.CursorY == row+1
 				})
 				return seen
 			}
