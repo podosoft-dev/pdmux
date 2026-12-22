@@ -8,7 +8,7 @@ to accept** — but a speed-up must never drop something the release proves.
 
 | Workflow | Trigger | Runners | What it proves |
 |---|---|---|---|
-| `ci.yml` | push to `main`, every pull request (superseded runs cancelled) | Linux plus the native terminal matrix | build, lint, unit tests, the web app's component suites in a browser, migrations, database recovery, native migration images, agent version bump, reproducible agent binaries against the committed `SHA256SUMS` |
+| `ci.yml` | push to `main`, every pull request (superseded runs cancelled) | Linux plus the native terminal matrix when required | build, lint, unit tests, the web app's component suites in a browser, migrations, database recovery, native migration images, agent version bump, reproducible agent binaries against the committed `SHA256SUMS` |
 | `native-terminal.yml` | called by `ci.yml` and `desktop.yml` | Linux, macOS, Windows | real PTYs and persistent sessions without installer packaging |
 | `readiness.yml` | pull request, manual | `ubuntu-24.04` | the production runtime with a real agent on SQLite and PostgreSQL |
 | `desktop.yml` | explicit manual run or called by `release.yml` | one shared agent job, four native installer runners, four clean verification runners | installers for macOS Intel and Apple Silicon, Windows x64, Linux x64, verified on fresh machines |
@@ -23,9 +23,28 @@ fork would run its code on that machine.
 ### Source validation and installer packaging
 
 A commit, push, merge, or pull request does not request installer packaging or a release.
-Ordinary CI builds application code and tests contracts, runtime behavior, and native terminals.
+Ordinary CI builds application code and tests contracts and runtime behavior on every pull request.
 It does not create desktop installers or disposable update applications. Agent compilation and
 container image checks remain source validation; their results are not published as releases.
+
+### When to run the native terminal matrix
+
+The native terminal checks exercise the host agent on Linux, macOS and Windows. They also cover
+browser sessions on remote hosts. Every push to `main` and every desktop validation runs all three.
+On a pull request, `native-inputs` compares the checked-out merge with its base after verifying both
+parents against the event. It omits the matrix only when all changed paths belong to the explicit
+list in `ci.yml` (web source and tests, the API, selected TypeScript packages, documentation, tests
+and selected dependency metadata). Both sides of a rename count. Agent code, the wire protocol,
+desktop code, workflow files, unknown paths or an inconclusive comparison keep all three checks.
+A cancelled job is never evidence that the inputs were unchanged.
+
+### Server images and desktop installers
+
+After a tag, publishing the web and API images requires `verify`, the canonical signed agent
+and both architecture builds. Installer builds and their clean-machine checks can finish later.
+The signed agent still requires macOS even when its published files can be reused. The final
+GitHub Release waits for both the images and desktop artifacts. Retry missing artifacts on the
+same tag. Never move a tag whose images may already be in service.
 
 Installer creation and clean-machine installation checks run through `release.yml` or an explicit
 manual dispatch of `desktop.yml`. The self-signed update probe is also manual only. A manual
@@ -33,7 +52,7 @@ validation run uploads temporary Actions artifacts, while a release requires its
 publication workflow. Version changes, release publication, and deployment each require a separate
 explicit request; a commit/push/merge request authorizes none of them.
 
-The trigger boundary is checked by `[TC-PDDESKTOP-009]`. Native terminal tests share one reusable
+The trigger boundary is checked by `[TC-PDDESKTOP-009]` and `[TC-PDDESKTOP-068]`. Native terminal tests share one reusable
 workflow between normal CI and release packaging, so removing automatic installer jobs does not
 remove Windows, macOS, or Linux terminal coverage. The timing tables below describe the earlier
 configuration, when pull requests still triggered packaging.

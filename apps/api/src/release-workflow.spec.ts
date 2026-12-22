@@ -1,7 +1,9 @@
 import { YAML } from "bun";
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 function repositoryFile(relativePath: string): string {
   for (const root of [process.cwd(), resolve(process.cwd(), "../..")]) {
@@ -124,6 +126,63 @@ describe("release workflow", () => {
     expect(nativeWorkflow).not.toContain("package-desktop");
     expect(nativeWorkflow).not.toContain("upload-artifact");
   });
+
+  test("[TC-PDDESKTOP-068] only a proven web-only merge can omit native terminals", () => {
+    type Job = { if?: string; needs?: string; steps?: { id?: string; run?: string; if?: string }[] };
+    const jobs = (text: string) => (YAML.parse(text) as { jobs: Record<string, Job> }).jobs;
+    const ci = jobs(ciWorkflow);
+    const inputs = ci["native-inputs"]!;
+    expect(inputs.if).toBe("github.event_name == 'pull_request'");
+    expect(ci["native-terminal"]?.needs).toBe("native-inputs");
+    expect(ci["native-terminal"]?.if).toBe("${{ !cancelled() && (github.event_name != 'pull_request' || needs.native-inputs.result != 'success' || needs.native-inputs.outputs.unchanged != 'true') }}");
+    expect(ci.verify?.needs).toBeUndefined();
+    expect(jobs(desktopWorkflow)["native-terminal"]?.if).toBeUndefined();
+    const compare = inputs.steps?.find((step) => step.id === "compare");
+    expect(compare?.if).toBe("steps.source.outcome == 'success'");
+
+    // Use real merge parents, and run the exact script the runner executes. A pre-push
+    // hook can leave Git pointing at the outer repository even when cwd changes.
+    const cwd = mkdtempSync(join(tmpdir(), "native-scope-"));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, env, encoding: "utf8" }).trim();
+    const add = (path: string) => {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), "fixture");
+      git("add", "--", path);
+    };
+    try {
+      git("init", "-q");
+      add("agent/session.go");
+      const base = git("commit-tree", git("write-tree"), "-m", "base");
+      const check = (paths: string[], omit: boolean, wrongParent = false) => {
+        git("read-tree", base);
+        for (const path of paths) {
+          if (path.startsWith("-")) git("update-index", "--force-remove", path.slice(1));
+          else add(path);
+        }
+        const tree = git("write-tree");
+        const tip = git("commit-tree", tree, "-p", base, "-m", "tip");
+        const merge = git("commit-tree", tree, "-p", base, "-p", tip, "-m", "merge");
+        git("update-ref", "HEAD", merge);
+        const output = join(cwd, "output");
+        writeFileSync(output, "");
+        execFileSync("bash", ["-e", "-o", "pipefail", "-c", compare!.run!], {
+          cwd, env: { ...env, GITHUB_SHA: merge, BASE: base, TIP: wrongParent ? base : tip, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(cwd, "summary") },
+        });
+        expect(readFileSync(output, "utf8"), paths.join(", ")).toBe(omit ? "unchanged=true\n" : "");
+      };
+      check(["apps/web/src/page.svelte", "apps/api/routes.ts", "docs/CI.md"], true);
+      check(["apps/api/package.json", "bun.lock", ".podokit/manifest.json", ".podokit/files.lock"], true);
+      check(["apps/web/src/page.svelte"], false, true);
+      check(["-agent/session.go", "apps/api/session.go"], false);
+      for (const path of ["agent/go.mod", "packages/protocol/src/frame.ts", "apps/desktop/src/main.ts",
+        ".github/workflows/native-terminal.yml", ".github/workflows/ci.yml", "apps/web/static/agent/sums", "other"]) {
+        check(["apps/web/src/page.svelte", path], false);
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   test("[TC-PDDESKTOP-009] publishes only native desktop distributables", () => {
     for (const fragment of [

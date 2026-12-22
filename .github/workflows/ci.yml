@@ -14,7 +14,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  native-inputs:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      unchanged: ${{ steps.compare.outputs.unchanged }}
+    steps:
+      - uses: actions/checkout@v4
+        id: source
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check both parents of the pull request merge
+        id: compare
+        if: steps.source.outcome == 'success'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TIP: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          # Only known web, API and documentation paths are safe to omit. Look at
+          # both sides of renames. A missing commit or a diff error keeps the matrix.
+          if [[ -n "$BASE" && -n "$TIP" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" &&
+                "$(git rev-parse HEAD^1)" == "$BASE" && "$(git rev-parse HEAD^2)" == "$TIP" ]] &&
+             git diff --quiet --no-ext-diff --no-renames --ignore-submodules=none "$BASE" HEAD -- . \
+               ':(exclude)apps/api/**' ':(exclude)apps/web/src/**' ':(exclude)apps/web/test/**' \
+               ':(exclude)apps/web/package.json' ':(exclude)packages/core/**' ':(exclude)packages/ui/**' \
+               ':(exclude)packages/mcp/**' ':(exclude)tests/**' ':(exclude)docs/**' \
+               ':(exclude)README.md' ':(exclude)README-ko.md' ':(exclude)bun.lock' \
+               ':(exclude).podokit/files.lock' ':(exclude).podokit/manifest.json'; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+            echo "Native terminal inputs unchanged on this pull request." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Running the native terminal matrix."
+          fi
+
   native-terminal:
+    needs: native-inputs
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.native-inputs.result != 'success' || needs.native-inputs.outputs.unchanged != 'true') }}
     uses: ./.github/workflows/native-terminal.yml
 
   verify:
