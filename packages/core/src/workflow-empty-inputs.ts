@@ -30,7 +30,7 @@ const RULES: Readonly<Record<string, Readonly<Record<string, EmptyInputRule>>>> 
 	'host.exec': { args: 'part', cwd: 'any', outcomes: 'any' },
 	'http.request': { path: 'any' },
 	'issue.get': { issue: 'any', save: 'any' },
-	'issue.move': { issue: 'any' },
+	'issue.move': { issue: 'any', to: 'any' },
 	// A label short of a part is another label (`team-`), and an empty status none.
 	'issue.update': { issue: 'any', addLabels: 'any', removeLabels: 'any', status: 'any' },
 	'claim.set': { repo: 'any' },

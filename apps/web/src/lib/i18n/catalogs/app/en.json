@@ -3632,6 +3632,7 @@
         "SUBJECT_STATE_BUSY": "Another run changed the values. Try again.",
         "STAGE_PEOPLE_ONLY": "Only people can move issues into or out of this stage.",
         "STAGE_NOT_MAPPED": "Link a tracker value to this stage in workflow settings.",
+        "STAGE_UNKNOWN": "The destination is not a stage in this workflow. Check the stage ID or its template.",
         "STAGE_UNREACHABLE": "Choose a stage the tracker can reach from the current status.",
         "STAGE_NOT_IN_PROJECT": "Add the issue to the GitHub project before moving it.",
         "ISSUE_ELSEWHERE": "The issue is no longer available to move. Check its stage and assignee.",

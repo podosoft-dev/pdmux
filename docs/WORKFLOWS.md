@@ -620,10 +620,12 @@ For example, after an `issue.get` named `before` and a move to `working`, use th
 ```
 
 The result must identify a declared stage that allows automatic moves. A blank or unknown ID
-fails before a write. The move checks the most recent read or move of that issue on the same
+fails before a write. An empty run input cannot shorten a template into a different stage ID.
+The move checks the most recent read or move of that issue on the same
 connection. Connect `elsewhere` to a path that leaves the issue alone if its stage or assignee
 has changed. In clean-up, use a fresh `issue.get` for the comparison. The destination can
-still come from the earlier step. Direct `issue.update` calls retain their existing behavior.
+still come from the earlier step. The final read and write are separate tracker requests.
+An edit between them may still race the write. Direct `issue.update` calls retain their existing behavior.
 
 **Partial takes.** Jira may accept the transition and reject the assignment. The failed step
 keeps its original error. The move history records `ISSUE_PARTIAL` when the transition was

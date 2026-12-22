@@ -160,7 +160,7 @@ it("[TC-PDAUTO-724] renders a destination from a read and rejects undeclared and
     h.github.add(1, h.clock.now);
     const id = await h.start(await flow(h, [find(), move({ to: target })]));
     if (target === "{{ nodes.find.output.stage }}") expect(await h.output(id, "move")).toMatchObject({ to: "next", moved: false });
-    else expect((await h.step(id, "move"))?.status).toBe("failed");
+    else expect(await h.step(id, "move")).toMatchObject({ status: "failed", code: "STAGE_UNKNOWN" });
     expect(h.github.sent.every((r) => r.method === "GET")).toBe(true);
   }
 });
