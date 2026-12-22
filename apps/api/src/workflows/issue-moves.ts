@@ -22,6 +22,7 @@ export interface MoveInput {
   comment: string | null;
   giveBack: unknown;
   expected?: Pick<Snapshot, "stage" | "assigneeId">;
+  replay?: Pick<Snapshot, "stage" | "assigneeId">;
 }
 
 export async function accountId(client: IssueTrackerClient): Promise<string> {
@@ -159,14 +160,19 @@ export class IssueMoves {
   }
 
   async move(input: MoveInput): Promise<Output> {
-    const { key, from, to, assignee, comment, expected } = input;
+    const { key, from, to, assignee, comment } = input;
+    // Replaying a take after clean-up still owes the original return. Compare the live issue
+    // with the clean-up receipt, even if someone has since moved it back to the original state.
+    const expected = input.replay ?? input.expected;
     const before = await this.read(key);
     const elsewhere = (reason: string, at = before) => ({ key, stage: at.stage, assigneeId: at.assigneeId, reason });
     if (await this.held(key)) return elsewhere("claimed");
     const source = this.stages.find((stage) => stage.id === before.stage);
     const target = this.stages.find((stage) => stage.id === to);
     if (!source || !target) throw new TrackerFailure("STAGE_NOT_MAPPED", "The issue does not match a configured stage", "never");
-    if (source.peopleOnly || target.peopleOnly || (from.length && !from.includes(source.id)) || (expected && expected.stage !== source.id)) return elsewhere("stage");
+    const origin = input.replay ? input.expected : undefined;
+    const fromStage = origin?.stage ?? source.id;
+    if (source.peopleOnly || target.peopleOnly || (from.length && !from.includes(fromStage)) || (expected && expected.stage !== source.id)) return elsewhere("stage");
     if (expected && expected.assigneeId !== before.assigneeId) return elsewhere("assignee");
     const answer = (after: Snapshot, posted: unknown) => ({
       key, url: after.url, from: source.id, to, moved: source.id !== to, assignee: { from: before.assigneeId, to: after.assigneeId }, comment: posted,
@@ -181,8 +187,8 @@ export class IssueMoves {
       return answer(before, null);
     }
     const move = await this.reserve(input, before, {
-      nodeId: input.nodeId, moveId: randomUUID(), from: source.id, to, connection: input.connection,
-      assigneeBefore: before.assigneeId, assigneeAfter: afterId, giveBack,
+      nodeId: input.nodeId, moveId: randomUUID(), from: fromStage, to, connection: input.connection,
+      assigneeBefore: origin ? origin.assigneeId : before.assigneeId, assigneeAfter: afterId, giveBack,
     });
     if (typeof move === "string") return elsewhere(move);
     let posted = null;

@@ -30,7 +30,7 @@ export async function markReturns(db: EntityManager, run: WorkflowRun, status: W
   let due = false;
   for (const { claim, subjectKey } of claims) {
     if (!claim || !claim.giveBack.some((end) => end === status)) {
-      if (claim) await moves.update({ id: claim.moveId, runId: run.id, status: "done" }, { code: "ISSUE_KEPT" });
+      if (claim) await moves.update({ id: claim.moveId, runId: run.id, status: "done" }, { code: "ISSUE_KEPT", fromStage: claim.from, assigneeBefore: claim.assigneeBefore });
       if (!cleaning) await rows.update({ ...where, subjectKey }, { claim: null, claimRunId: null, updatedAt: now, revision: () => '"revision" + 1' });
       continue;
     }
@@ -188,6 +188,36 @@ export class IssueReturns {
     return last.stepId ? "take-failed" : "not-reclaimed";
   }
 
+  private async cleanupSource(definition: WorkflowDefinition, back: WorkflowIssueMove, connection: string) {
+    const { db } = this.ports;
+    if (!back.runId || !back.endedAt) return;
+    const last = await db.getRepository(WorkflowIssueMove).findOne({
+      where: { workflowId: back.workflowId, subjectKey: back.subjectKey, runId: back.runId, kind: "move", status: "done" },
+      order: { endedAt: "DESC", createdAt: "DESC" },
+    });
+    if (!last?.stepId || !last.toStage || !last.endedAt || last.endedAt < back.endedAt) return;
+    const cleanup = await db.findOneBy(WorkflowStep, { id: last.stepId, runId: back.runId, cleanup: true, status: "succeeded" });
+    if (cleanup && definition.nodes.some((n) => n.id === cleanup.nodeId && n.config.connection === connection)) {
+      return { stage: last.toStage, assigneeId: last.assigneeAfter };
+    }
+    return undefined;
+  }
+
+  /** Only replace a carried read with a verified later write by that same run, on the same issue and take. */
+  async replaySource(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, subjectKey: string, to: string,
+    read: { stage: string; assigneeId: string | null }) {
+    const { db } = this.ports;
+    const runId = run.continuedFromRunId;
+    if (!runId || run.dryRun || node.config.giveBack === undefined) return;
+    const back = await db.findOneBy(WorkflowIssueMove, {
+      runId, subjectKey, workflowId: run.workflowId, kind: "give-back", status: "done", fromStage: to, toStage: read.stage,
+    });
+    if (!back || back.assigneeAfter !== read.assigneeId) return;
+    const prior = await db.findOneBy(WorkflowStep, { runId, nodeId: node.id, cleanup: false, status: "succeeded", branch: "moved" });
+    if (prior?.output?.key !== subjectKey || prior.output.to !== to) return;
+    return this.cleanupSource(definition, back, String(node.config.connection));
+  }
+
   /** A continuation can be approved or queued for some time. Only take the issue once it can actually start. */
   async reclaim(run: WorkflowRun, definition: WorkflowDefinition): Promise<"ready" | "waiting" | "elsewhere"> {
     if (!run.continuedFromRunId || run.dryRun || !canGiveBack(definition)) return "ready";
@@ -266,16 +296,8 @@ export class IssueReturns {
       if (handed) {
         expected = { ...move, fromStage: claim.to, assigneeBefore: claim.assigneeAfter };
       } else {
-        const last = await moves.findOne({
-          where: { ...where, runId: owner.runId, kind: "move", status: "done" },
-          order: { endedAt: "DESC", createdAt: "DESC" },
-        });
-        if (last?.stepId && last.toStage && last.endedAt && back.endedAt && last.endedAt >= back.endedAt) {
-          const cleanup = await steps.findOneBy({ id: last.stepId, runId: owner.runId, cleanup: true, status: "succeeded" });
-          if (cleanup && definition.nodes.some((n) => n.id === cleanup.nodeId && n.config.connection === claim.connection)) {
-            expected = { ...move, fromStage: last.toStage, assigneeBefore: last.assigneeAfter };
-          }
-        }
+        const source = await this.cleanupSource(definition, back, claim.connection);
+        if (source) expected = { ...move, fromStage: source.stage, assigneeBefore: source.assigneeId };
       }
       const result = await attempt(this.ports, run, definition, claim, expected, Boolean(latest), now() + RETURN_BUDGET);
       const { seen } = result;

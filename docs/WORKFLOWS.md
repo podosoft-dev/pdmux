@@ -631,7 +631,8 @@ acknowledged and the old assignee remains. A return checks both fields again and
 only an unchanged intermediate state. A later edit takes precedence.
 
 **Continuing from a step.** Starting at or before the take lets that step take the issue itself.
-Starting after it carries the obligation to return the issue to its original stage and assignee.
+If the earlier clean-up moved it after a return, a replayed take compares the issue with that
+confirmed move and retains the original return destination. Starting after the take carries the obligation to return the issue to its original stage and assignee.
 After a return, the new run checks the returned state, or the last successful move by the
 same clean-up, before taking the issue again. If another person has changed it, the run
 stops with `ISSUE_ELSEWHERE`. After a handover that kept the issue, the new run can hold

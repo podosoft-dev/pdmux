@@ -5638,13 +5638,15 @@ export class WorkflowEngine {
           definition.nodes.some((source) => source.id === row.nodeId && source.config.connection === name));
         // SQLite and a fast tracker can put two successive steps in the same millisecond.
         const tied = recent.filter((row) => row.finishedAt?.getTime() === recent[0]?.finishedAt?.getTime());
-        const last = (tied.find((row) => definition.edges.some((edge) => edge.from === row.nodeId && edge.to === node.id))
-          ?? tied.find((row) => row.nodeType === "issue.move") ?? recent[0])?.output;
+        const latest = tied.find((row) => definition.edges.some((edge) => edge.from === row.nodeId && edge.to === node.id))
+          ?? tied.find((row) => row.nodeType === "issue.move") ?? recent[0];
+        const last = latest?.output;
         const expected = last && typeof last.stage === "string" ? { stage: last.stage, assigneeId: text(last.assigneeId) }
           : last && typeof last.to === "string" && isRecord(last.assignee) ? { stage: last.to, assigneeId: text(last.assignee.to) } : undefined;
+        const replay = latest?.carriedFromRunId && expected ? await this.returns.replaySource(run, definition, node, target, to, expected) : undefined;
         return moves.move({
           key: target, stepId: step.id, nodeId: node.id, cleanup: step.cleanup, connection: name, from: strings(node.config.from), to,
-          assignee: text(node.config.assignee), comment: fieldOf(issue.rendered, "comment") ?? null, giveBack: node.config.giveBack, expected,
+          assignee: text(node.config.assignee), comment: fieldOf(issue.rendered, "comment") ?? null, giveBack: node.config.giveBack, expected, replay,
         });
       };
     } else if (node.type === "issue.get") {

@@ -326,6 +326,29 @@ it("[TC-PDAUTO-721] a move in the same clean-up is a known source, a later reass
   }
 });
 
+it("[TC-PDAUTO-720] [TC-PDAUTO-721] replays the take after its own clean-up and still owes the original return", async () => {
+  for (const changed of ["", "person", "original"]) {
+    const h = await claimed(true, ends, true);
+    await h.answer(h.runId, "fail");
+    h.clock.now += 1_000;
+    await h.settle();
+    if (changed === "person") h.issue.assignees = ["person"];
+    if (changed === "original") Object.assign(h.issue, { labels: ["other"], assignees: [] });
+    h.github.sent.length = 0;
+    const id = await resume(h, "check");
+    if (changed) {
+      expect(await h.run(id)).toMatchObject({ code: "ISSUE_ELSEWHERE" });
+      expect(h.github.sent.every((each) => each.method === "GET")).toBe(true);
+      expect(h.issue.assignees).toEqual(changed === "person" ? ["person"] : []);
+    } else {
+      expect((await h.step(id, "claim"))?.branch).toBe("moved");
+      expect(await h.row()).toMatchObject({ claimRunId: id, claim: { from: "waiting", assigneeBefore: null } });
+      await h.answer(id, "fail");
+      expect(h.issue).toMatchObject({ labels: ["other"], assignees: [] });
+    }
+  }
+});
+
 it("[TC-PDAUTO-722] [TC-PDAUTO-723] reads the current issue in clean-up, without taking a subject or saving files", async () => {
   const h = await issueHarness();
   h.github.add(7, h.clock.now, { assignees: ["owner"] });
