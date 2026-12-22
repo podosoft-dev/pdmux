@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## 0.30.0
+
+### Upgrade notes
+
+- The host agent stays at **0.1.55**. There are no new database migrations.
+  Let active workflows finish before restarting the server.
+- Existing picks still reserve the program account by default. Keep this setting for
+  workflows that require exclusive access to an account.
+- Continuing after a handover now carries the original return policy when the issue
+  is unchanged. Review workflows that already reset issues in their own clean-up.
+
+### Session selection
+
+- Set `holdAccount: false` on `session.pick` to rank hosts by remaining usage and
+  check for an installed program without reserving its account. Hosts signed in
+  to the same account can work together. Session leases and `maxPerHost` still apply.
+
+### Issue workflows
+
+- Return an issue after Jira accepts a transition but rejects the assignment.
+  The return checks the stage and assignee again and preserves intervening edits.
+- Continue a handed-over run without an extra tracker write. If the issue changed,
+  the new run reports that it could not reclaim it and continues without a claim.
+- Resume at or before the claiming step without taking the issue twice. A confirmed
+  move by the earlier run's clean-up is recognized when retaking the issue.
+- Read the issue with `issue.get` during clean-up. Use `end.giveBackReason` to
+  distinguish a missing claim, a release, a failed take and a skipped reclaim.
+- Use an earlier step's stage as the destination of `issue.move`, for example
+  `{{ nodes.before.output.stage }}`. The stage must be declared. Connect the
+  `elsewhere` branch to handle a changed stage or assignee. Direct `issue.update`
+  calls keep their existing behavior. See [issue workflows](docs/WORKFLOWS.md#taking-handing-over-and-returning-work).
+
 ## 0.29.0
 
 ### Upgrade notes
