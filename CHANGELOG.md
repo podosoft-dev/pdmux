@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.29.0
+
+### Upgrade notes
+
+- The host agent stays at **0.1.55**. There are no new database migrations. Let active
+  workflows finish before restarting the server.
+- Since 0.28.0 a workflow asking for a shell can also pick an unattended shell after
+  more than ten idle minutes. To keep one explicitly enabled session per host, pause
+  the triggers, set `offered: "chosen"` and `maxPerHost: 1` on the affected picks,
+  publish the workflow, then resume. Queued and paused runs retain their original
+  definitions. See the [upgrade guide](docs/OPERATIONS.md).
+
+### Workflows
+
+- Choose explicitly enabled sessions in the editor or in a workflow definition.
+  `session.look` follows the settings of the `session.pick` it references.
+- Limit the number of sessions a workflow can hold on each host across concurrent
+  runs. Other workflows, named input and wake on notes keep their existing behavior.
+  Omitting both options preserves the previous selection behavior.
+
+### Maintenance
+
+- Update the schedule parser for both local and Redis queues. Retire legacy repeat
+  jobs without removing the active maintenance schedules.
+
 ## 0.28.0
 
 ### Upgrade notes
