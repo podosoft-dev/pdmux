@@ -5620,18 +5620,22 @@ export class WorkflowEngine {
         return search.show(await this.findPassingOver(run, requestId, source, query, rule, limit, commented));
       };
     } else if (node.type === "issue.move") {
-      const issue = await this.fields(run, node, ["issue", "comment"]);
+      const issue = await this.fields(run, node, ["issue", "comment", "to"]);
       if (!issue.ok) return issue.result;
       const about = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } });
       const target = node.config.issue === undefined ? about?.subjectKey : fieldOf(issue.rendered, "issue")?.trim();
       if (!target) return fail("SUBJECT_MISSING", "Name an issue or find one before moving it");
+      const to = fieldOf(issue.rendered, "to") ?? "";
+      if (!stages.some((stage) => stage.id === to)) return fail("STAGE_UNKNOWN", "Choose a stage defined by this workflow");
       key = target;
       operation = async () => {
         const steps = await this.repos.steps.find({
           where: { runId: run.id, nodeType: In(["issue.get", "issue.find", "issue.move"]), status: "succeeded" },
           order: { finishedAt: "DESC", createdAt: "DESC" },
         });
-        const recent = steps.filter((row) => row.output?.key === target);
+        // A return may have changed the issue before clean-up. A new read there supersedes the old steps.
+        const recent = steps.filter((row) => row.output?.key === target && row.cleanup === step.cleanup &&
+          definition.nodes.some((source) => source.id === row.nodeId && source.config.connection === name));
         // SQLite and a fast tracker can put two successive steps in the same millisecond.
         const tied = recent.filter((row) => row.finishedAt?.getTime() === recent[0]?.finishedAt?.getTime());
         const last = (tied.find((row) => definition.edges.some((edge) => edge.from === row.nodeId && edge.to === node.id))
@@ -5639,8 +5643,8 @@ export class WorkflowEngine {
         const expected = last && typeof last.stage === "string" ? { stage: last.stage, assigneeId: text(last.assigneeId) }
           : last && typeof last.to === "string" && isRecord(last.assignee) ? { stage: last.to, assigneeId: text(last.assignee.to) } : undefined;
         return moves.move({
-          key: target, stepId: step.id, nodeId: node.id, cleanup: step.cleanup, connection: name, from: strings(node.config.from), to: String(node.config.to),
-          assignee: text(node.config.assignee), comment: fieldOf(issue.rendered, "comment") ?? null, giveBack: node.config.giveBack, expected: step.cleanup ? undefined : expected,
+          key: target, stepId: step.id, nodeId: node.id, cleanup: step.cleanup, connection: name, from: strings(node.config.from), to,
+          assignee: text(node.config.assignee), comment: fieldOf(issue.rendered, "comment") ?? null, giveBack: node.config.giveBack, expected,
         });
       };
     } else if (node.type === "issue.get") {

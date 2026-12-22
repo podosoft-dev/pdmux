@@ -21,6 +21,8 @@
   const move = $derived(name === "from" || name === "to");
   const reopen = $derived(name === "reopen");
   const back = $derived(name === "giveBack");
+  let entering = $state(false);
+  const template = $derived(entering || (typeof value === "string" && value.includes("{{")));
   const settings = $derived((reopen && value && typeof value === "object" ? value : {}) as { stages?: unknown; quietMinutes?: number });
   const selected = $derived(list(reopen ? settings.stages : value));
   const options = $derived([...new Map(stages.filter((item) => item.id && (!move || !item.peopleOnly)).map((item) =>
@@ -46,7 +48,18 @@
   {:else if reopen && !held}<p class="text-muted-foreground text-xs">{copy.needHeld}</p>
   {:else if !choices.length}<p class="text-muted-foreground text-xs">{move ? copy.needMovable : copy.needStages}</p>{/if}
   {#if name === "to" && options.length}
-    <IssueChoice {id} {options} {editable} value={typeof value === "string" ? value : ""} placeholder={copy.chooseStage} {onChange} />
+    <IssueChoice {id} options={[...options, { value: "@template", label: copy.templateStage }]} {editable}
+      value={template ? "@template" : typeof value === "string" ? value : ""} placeholder={copy.chooseStage}
+      onChange={(next) => {
+        entering = next === "@template";
+        onChange(entering ? undefined : next);
+      }} />
+    {#if template}
+      <Label for={id + "-template"}>{copy.stageExpression}</Label>
+      <Input id={id + "-template"} class="tap-target" disabled={!editable} maxlength={300}
+        value={typeof value === "string" ? value : ""} placeholder={"{{ nodes.read.output.stage }}"}
+        oninput={(event) => { entering = true; onChange(event.currentTarget.value || undefined); }} />
+    {/if}
   {:else if name !== "to"}
     {#each choices as option, index (option.value)}
       {@const checked = selected.includes(option.value)}

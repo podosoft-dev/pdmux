@@ -395,3 +395,25 @@ it("[TC-PDAUTO-718] [TC-PDAUTO-723] compensates a Jira transition when assignmen
     expect(h.jira.sent.filter((s) => s.method === "PUT")).toHaveLength(scenario === "refused" ? 0 : 1);
   }
 });
+
+it("[TC-PDAUTO-724] moves back to the earlier read, preserving any intervening change", async () => {
+  for (const scenario of ["restore", "assignee", "stage", "protected", "empty"]) {
+    const to = scenario === "protected" ? "{{ nodes.find.output.stage }}-closed" : scenario === "empty" ? "{{ nodes.find.output.missing }}" : "{{ nodes.find.output.stage }}";
+    const h = await claimed(false, ends, false, to);
+    if (scenario === "assignee") h.issue.assignees = ["person"];
+    if (scenario === "stage") h.issue.labels = ["other"];
+    await h.answer(h.runId, "go");
+    if (scenario === "restore") {
+      expect(await h.output(h.runId, "well")).toMatchObject({ moved: true, from: "working", to: "waiting" });
+      expect(h.issue).toMatchObject({ labels: ["other"], assignees: [] });
+    } else {
+      expect((await h.step(h.runId, "well"))?.status).toBe("failed");
+      if (scenario === "assignee" || scenario === "stage") {
+        expect((await h.step(h.runId, "well"))?.code).toBe("ISSUE_ELSEWHERE");
+        expect(h.github.sent.every((r) => r.method === "GET")).toBe(true);
+      } else {
+        expect(h.github.sent.every((request) => request.method !== "POST")).toBe(true);
+      }
+    }
+  }
+});

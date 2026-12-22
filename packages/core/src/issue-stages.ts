@@ -133,7 +133,9 @@ export function checkStageSettings(
 		}
 	};
 	if (type === 'issue.move') {
-		if (config.to !== undefined) check('to', [config.to], true);
+		if (typeof config.to === 'string' && config.to.includes('{{')) {
+			if (!stages.some((stage) => !stage.peopleOnly)) report('to', 'STAGE_UNKNOWN', 'Define a stage that allows automatic moves');
+		} else if (config.to !== undefined) check('to', [config.to], true);
 		if (config.from !== undefined) check('from', config.from, true);
 		const back = config.giveBack;
 		if (back !== undefined && (cleanup || !(back === true || (Array.isArray(back) && back.length && giveBackOn(back).length === back.length)))) {

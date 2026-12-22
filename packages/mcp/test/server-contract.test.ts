@@ -1343,7 +1343,7 @@ describe("[TC-PDMCP-112] continuing an ended run through a fleet token", () => {
 });
 
 describe("[TC-PDMCP-114] the workflow tools tell an AI about the clean-up after a run", () => {
-  it("[TC-PDMCP-114] says how to define a clean-up, what its steps read, and where a run says how it went", async () => {
+  it("[TC-PDMCP-114] [TC-PDAUTO-722] [TC-PDAUTO-723] [TC-PDAUTO-724] says how to define a clean-up, what its steps read, and where a run says how it went", async () => {
     const tools = (await (await connectFleet("operate")).client.listTools()).tools;
     const describe = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
     const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
@@ -1355,6 +1355,9 @@ describe("[TC-PDMCP-114] the workflow tools tell an AI about the clean-up after 
     expect(definition).toMatch(/a host\.exec there may name such a pick as its session instead of a hostId: it runs on the host that pick chose/);
     expect(definition).toMatch(/claims end with its lease before the clean-up, so claim\.set, claim\.release and session\.tag are refused there/);
     expect(definition).toMatch(/\{\{ end\.status \}\}, \{\{ end\.code \}\}, \{\{ end\.message \}\} and \{\{ end\.nodeId \}\}/);
+    expect(definition).toContain("issue.get without save");
+    expect(definition).toContain("{{ end.giveBackReason }}");
+    expect(definition).toContain("{{ nodes.read.output.stage }}");
     expect(describe("workflow_run_get")).toMatch(/cleanup\.status says how the clean-up .* without changing the run's status; steps with cleanup: true/);
     expect(describe("workflow_step_retry")).toMatch(/CLEANUP_RAN/);
     expect(describe("workflow_run_continue")).toMatch(/CLEANUP_RUNNING/);

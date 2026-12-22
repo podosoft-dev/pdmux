@@ -609,6 +609,46 @@ minutes, 1 hour, 6 hours and 24 hours. Clean-up can read `{{ end.giveBack }}` as
 `later` or an empty string. With `giveBack: true` only failure and cancellation trigger a return.
 Set `skip.maxAttempts` on searches that take work so a failing issue cannot loop indefinitely.
 
+**Returning to a stage read earlier.** A move accepts a stage ID or a template in `to`.
+For example, after an `issue.get` named `before` and a move to `working`, use this step to return the issue.
+
+```json
+{ "id": "restore", "type": "issue.move", "config": {
+  "connection": "tracker", "issue": "{{ nodes.before.output.key }}",
+  "from": ["working"], "to": "{{ nodes.before.output.stage }}"
+} }
+```
+
+The result must identify a declared stage that allows automatic moves. A blank or unknown ID
+fails before a write. The move checks the most recent read or move of that issue on the same
+connection. Connect `elsewhere` to a path that leaves the issue alone if its stage or assignee
+has changed. In clean-up, use a fresh `issue.get` for the comparison. The destination can
+still come from the earlier step. Direct `issue.update` calls retain their existing behavior.
+
+**Partial takes.** Jira may accept the transition and reject the assignment. The failed step
+keeps its original error. The move history records `ISSUE_PARTIAL` when the transition was
+acknowledged and the old assignee remains. A return checks both fields again and restores
+only an unchanged intermediate state. A later edit takes precedence.
+
+**Continuing from a step.** Starting at or before the take lets that step take the issue itself.
+Starting after it carries the obligation to return the issue to its original stage and assignee.
+After a return, the new run checks the returned state, or the last successful move by the
+same clean-up, before taking the issue again. If another person has changed it, the run
+stops with `ISSUE_ELSEWHERE`. After a handover that kept the issue, the new run can hold
+the unchanged issue without moving it. If the stage or assignee changed, it continues
+without a claim and records `ISSUE_NOT_RECLAIMED` on the run.
+
+When `{{ end.giveBack }}` is empty, `{{ end.giveBackReason }}` explains why.
+
+| Reason | What happened |
+|---|---|
+| `never-held` | The run made no claim. |
+| `released` | A later move released the claim or this ending was outside the selected return policy. |
+| `take-failed` | A take failed without leaving a claim to return. |
+| `not-reclaimed` | The continuation did not acquire the earlier claim. |
+
+The reason is empty for `done`, `left` and `later`.
+
 Use `GET /workflows/:workflowId/issues` to read the last observed stage and its timestamp.
 `GET /workflows/:workflowId/issues/moves?subject=OPS-12` returns up to 50 recent changes.
 The tracker remains the source for the current state.
@@ -3744,7 +3784,9 @@ same definition.
   (`CLEANUP_MULTIPLE`, `CLEANUP_NOT_ROOT`), and ordinary steps after it. No edge joins a clean-up
   step and a step of the run (`CLEANUP_CROSSES`). After the entry, only `host.exec` (with its own
   `hostId`, or the `session` below, since a clean-up holds no session: `CLEANUP_HOST_REQUIRED`), `http.request`, `notify`,
-  `condition`, `delay`, `issue.update`, `issue.move`, `subject.set` and `claim.check` are allowed.
+  `condition`, `delay`, `issue.get`, `issue.update`, `issue.move`, `subject.set` and `claim.check` are allowed.
+  In clean-up, `issue.get` reads the issue without setting the subject or saving files to a host.
+  A `save` block is refused. See §3.4 for `end.giveBack` and `end.giveBackReason`.
   Other steps are refused with an explanation and an alternative (`CLEANUP_KIND`). An approval cannot ask a person after the run ended, and a session step cannot
   use a session the run already gave back. A `claim.check` names one of the run's picks in
   `session` (`SESSION_REF_REQUIRED`, `SESSION_REF_INVALID`), as does any clean-up step that takes

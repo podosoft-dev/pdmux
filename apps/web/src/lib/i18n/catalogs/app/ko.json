@@ -1917,6 +1917,8 @@
       "noCleanup": "정리 단계에서는 이슈를 맡을 수 없습니다.",
       "needStages": "워크플로 설정에서 이슈 단계를 추가하세요.",
       "needMovable": "워크플로 설정에서 자동으로 옮길 수 있는 단계를 정하세요.",
+      "templateStage": "템플릿 사용",
+      "stageExpression": "단계 ID 템플릿",
       "chooseStage": "단계 선택",
       "remember": "실행 기록이 지워져도 시도 횟수 기억",
       "ends": {

@@ -55,7 +55,12 @@ describe('workflow issue stages', () => {
 		for (const config of [{ to: 'done' }, { to: 'working', from: ['done'] }]) expect(errors('issue.move', config)).toContain('STAGE_PEOPLE_ONLY');
 		expect(errors('issue.update', { issue: 'BUG-1', status: 'closed:not_planned' })).toContain('STAGE_PEOPLE_ONLY');
 		expect(errors('issue.update', { issue: 'BUG-1', addLabels: ['in progress'] }, [waiting, { ...working, peopleOnly: true }])).toContain('STAGE_PEOPLE_ONLY');
-		expect(errors('issue.move', { to: '{{ inputs.step }}' })).toContain('FIELD_INVALID');
+	});
+	it('[TC-PDAUTO-724] checks stage names directly and validates references inside a destination', () => {
+		expect(errors('issue.move', { to: '{{ inputs.step }}' }).length).toBeGreaterThan(0);
+		expect(errors('issue.move', { to: '{{ subject.state.seen }}' })).toEqual([]);
+		expect(errors('issue.move', { to: '{{ invalid' })).toContain('TEMPLATE_SYNTAX');
+		expect(errors('issue.move', { to: '{{ subject.state.seen }}' }, [done])).toContain('STAGE_UNKNOWN');
 	});
 	it('[TC-PDAUTO-668] keeps a project mapping and refuses an ambiguous option', () => {
 		const project = { owner: 'sample', number: 4, fieldId: 789, optionId: '47fc9ee4' };

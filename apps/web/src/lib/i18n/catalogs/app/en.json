@@ -1917,6 +1917,8 @@
       "noCleanup": "A cleanup step cannot take an issue.",
       "needStages": "Add issue stages in workflow settings.",
       "needMovable": "Allow automatic moves for a stage in workflow settings.",
+      "templateStage": "Use a template",
+      "stageExpression": "Template for the stage ID",
       "chooseStage": "Choose a stage",
       "remember": "Keep counting tries after run history expires",
       "ends": {

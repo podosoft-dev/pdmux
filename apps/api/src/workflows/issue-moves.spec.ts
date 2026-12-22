@@ -153,3 +153,14 @@ it("[TC-PDAUTO-663] moving a run's subject records the before and after and a se
   expect((await ledger.moves(key, true)).moves).toMatchObject([{ assigneeBefore: null, assigneeAfter: null }]);
   expect((await ledger.moves(key, false)).moves).toMatchObject([{ assigneeBefore: "one", assigneeAfter: "two" }]);
 });
+
+it("[TC-PDAUTO-724] renders a destination from a read and rejects undeclared and protected destinations before sending", async () => {
+  for (const target of ["{{ nodes.find.output.stage }}", "{{ nodes.find.output.key }}", "{{ nodes.find.output.stage }}-unknown"]) {
+    const h = await issueHarness();
+    h.github.add(1, h.clock.now);
+    const id = await h.start(await flow(h, [find(), move({ to: target })]));
+    if (target === "{{ nodes.find.output.stage }}") expect(await h.output(id, "move")).toMatchObject({ to: "next", moved: false });
+    else expect((await h.step(id, "move"))?.status).toBe("failed");
+    expect(h.github.sent.every((r) => r.method === "GET")).toBe(true);
+  }
+});

@@ -852,7 +852,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			connection: { kind: 'string', required: true, maxLength: 48, pattern: CONNECTION_NAME_PATTERN },
 			issue: { kind: 'template', maxLength: 300 },
 			from: { kind: 'strings', maxLength: Number.MAX_SAFE_INTEGER, pattern: ISSUE_STAGE_ID },
-			to: { kind: 'string', required: true, maxLength: 32, pattern: ISSUE_STAGE_ID },
+			to: { kind: 'template', required: true, maxLength: 300, valueMax: 32 },
 			assignee: { kind: 'string', maxLength: 128, pattern: ISSUE_ASSIGNEE_PATTERN },
 			giveBack: { kind: 'stageRule' },
 			comment: { kind: 'template', maxLength: ISSUE_COMMENT_MAX },

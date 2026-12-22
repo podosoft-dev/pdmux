@@ -76,7 +76,7 @@ test("[TC-PDAUTO-653] [TC-PDWEB-562] remember a value, clear another and move on
   await openIn(page, definition("issue.move", { connection: "github" }), "work");
   await field("from-0").click();
   await field("to").click();
-  await expect(page.getByRole("option")).toHaveText(["waiting", "Review (review)"]);
+  await expect(page.getByRole("option")).toHaveText(["waiting", "Review (review)", "Use a template"]);
   await page.getByRole("option", { name: "Review (review)" }).click();
   await field("giveBack-0").click();
   await field("giveBack-2").click();
@@ -86,3 +86,28 @@ test("[TC-PDAUTO-653] [TC-PDWEB-562] remember a value, clear another and move on
     connection: "github", from: ["waiting"], to: "review", giveBack: ["failed", "handed-over"],
   });
 });
+
+for (const [width, height, lang] of screens) {
+  test(`[TC-PDAUTO-725] switch between a named stage and a destination template at ${width}px`, async ({ browser }) => {
+    const touch = width < 900;
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+    const look = "lang=" + lang + (width === 1440 ? "&dark" : "");
+    const panel = await openIn(page, definition("issue.move", { connection: "github", to: "review" }), "work", look);
+    const region = panel.getByTestId("issue-to");
+    const input = region.locator("#node-work-to-template");
+    await choose(page, "node-work-to", word(lang, "issueEditor/templateStage"));
+    await input.fill("{{ subject.state.watch }}");
+    const saved = await save(page);
+    expect(saved.nodes.find((node) => node.id === "work")?.config.to).toBe("{{ subject.state.watch }}");
+    await openIn(page, saved, "work", look);
+    await expect(input).toHaveValue("{{ subject.state.watch }}");
+    await input.evaluate((item) => item.scrollIntoView({ block: "center" }));
+    await measure(page, region, touch);
+    expect(await clipped(page, '[data-testid="issue-to"]')).toEqual([]);
+    await shot(page, "destination-" + width);
+    await choose(page, "node-work-to", "waiting");
+    await expect(input).toHaveCount(0);
+    expect((await save(page)).nodes.find((node) => node.id === "work")?.config.to).toBe("waiting");
+    await page.close();
+  });
+}
