@@ -55,6 +55,65 @@ function teamRow(page: Page, name: string) {
 test.describe("team sharing screens", () => {
   test.describe.configure({ mode: "serial" });
 
+  test("[TC-PDTEAM-145] [TC-PDTEAM-146] [TC-PDTEAM-147] only managers change membership and only within their organization", { tag: "@exclusive" }, async ({ page, browser, disposableUsers }) => {
+    test.slow();
+    const caps = await (await page.request.get("/api/account/capabilities")).json();
+    test.skip(!caps?.organization, "organizations not enabled");
+    const stamp = Date.now();
+    const create = async (role: string) => {
+      const email = `members-${role.toLowerCase()}-${stamp}@example.com`;
+      const name = `${role} ${stamp}`;
+      return { email, name, id: await disposableUsers.create({ name, email, password: PASSWORD }) };
+    };
+    const lead = await create("Lead");
+    const mate = await create("Mate");
+    const candidate = await create("Candidate");
+    const outside = await create("Outside");
+    const pages: Page[] = [];
+    let organizationId: string | undefined;
+    try {
+      await settle(page, { teams: true, teamSharing: true }, (c) => c.teams === true && sharingOn(c));
+      organizationId = (await post(page, "/api/auth/organization/create", { name: `Members ${stamp}`, slug: `members-${stamp}` })).id;
+      for (const { id: userId } of [lead, mate, candidate]) await post(page, "/api/account/org-member", { organizationId, userId, role: "member" });
+      const teamId = (await post(page, "/api/auth/organization/create-team", { name: `Review ${stamp}`, organizationId })).id;
+      for (const { id: userId } of [lead, mate]) await post(page, "/api/account/team-member", { teamId, userId });
+      const appointed = await page.request.put("/api/account/team-manager", { data: { teamId, userId: lead.id, manager: true }, headers });
+      expect(appointed.ok(), await appointed.text()).toBeTruthy();
+      const manager = await pageFor(browser, lead.email);
+      pages.push(manager);
+      const member = await pageFor(browser, mate.email);
+      pages.push(member);
+      const joining = await pageFor(browser, candidate.email);
+      pages.push(joining);
+      const access = async () => (await joining.request.get(`/api/shares?teamId=${teamId}`)).status();
+      const add = async (actor: Page, userId: string) => actor.request.post("/api/account/team-member", { data: { teamId, userId }, headers });
+      await ready(member, `/teams/${teamId}`);
+      await expect(member.getByRole("row", { name: new RegExp(lead.name) })).toBeVisible();
+      await expect(member.getByRole("button", { name: "Add to team" })).toHaveCount(0);
+      await expect(member.getByRole("button", { name: `Actions for ${lead.name}` })).toHaveCount(0);
+      expect((await add(member, candidate.id)).status()).toBe(403);
+      expect((await add(manager, outside.id)).status()).toBe(400);
+      expect(await access()).toBe(404);
+
+      await ready(manager, `/teams/${teamId}`);
+      await manager.getByLabel("Choose an organization member").click();
+      await manager.getByRole("option", { name: new RegExp(candidate.name) }).click();
+      await manager.getByRole("button", { name: "Add to team" }).click();
+      const row = manager.getByRole("row", { name: new RegExp(candidate.name) });
+      await expect(row).toContainText(candidate.email);
+      await expect.poll(access).toBe(200);
+      expect((await member.request.delete(`/api/account/team-member?teamId=${teamId}&userId=${candidate.id}`, { headers })).status()).toBe(403);
+      await row.getByRole("button", { name: `Actions for ${candidate.name}` }).click();
+      await manager.getByRole("menuitem", { name: "Remove", exact: true }).click();
+      await expect(row).toHaveCount(0);
+      await expect.poll(access).toBe(404);
+    } finally {
+      for (const opened of pages) await opened.context().close();
+      if (organizationId) await page.request.post("/api/auth/organization/delete", { data: { organizationId }, headers });
+      await page.request.put("/api/account/settings", { data: { teams: caps.teams === true, teamSharing: caps.appFlags?.teamSharing === true }, headers });
+    }
+  });
+
   // admin storageState (project default). Toggles the teams setting and the team sharing switch.
   test("[TC-PDTEAM-148] [TC-PDTEAM-149] [TC-PDTEAM-150] [TC-PDTEAM-151] [TC-PDTEAM-152] [TC-PDTEAM-153] [TC-PDTEAM-154] [TC-PDTEAM-155] [TC-PDTEAM-157] [TC-PDTEAM-158] [TC-PDTEAM-159] [TC-PDTEAM-161] [TC-PDTEAM-162] [TC-PDTEAM-163] [TC-PDTEAM-164] [TC-PDTEAM-001] a team shares, confirms Operate, and is reached from the settings and the account menu", { tag: "@exclusive" }, async ({ page, browser, disposableUsers }) => {
     test.slow();
