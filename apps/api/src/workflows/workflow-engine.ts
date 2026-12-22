@@ -1057,6 +1057,13 @@ function programOfPick(node: WorkflowNode | undefined): string | null {
   return typeof node?.config.program === "string" ? node.config.program : null;
 }
 
+/** All picks of a workflow share the same ceiling. When several name one, honor the lowest. */
+function pickLimit(workflowId: string, definition: WorkflowDefinition, carrying = false) {
+  const limits = definition.nodes.flatMap(({ type, config }) =>
+    type === "session.pick" && typeof config.maxPerHost === "number" ? [config.maxPerHost] : []);
+  return limits.length ? { workflowId, maxPerHost: Math.min(...limits), carrying } : undefined;
+}
+
 /** How many of the workflow's runs may be open for this one to start; null is no limit, as for a run of one node, which takes no place. */
 function maxRunsFor(run: Pick<WorkflowRun, "onlyNodeId">, definition: Pick<WorkflowDefinition, "concurrency">): number | null {
   return run.onlyNodeId ? null : (definition.concurrency?.maxRuns ?? null);
@@ -1827,7 +1834,7 @@ export class WorkflowEngine {
         let leaseId: string;
         let expiresAt: string;
         try {
-          ({ leaseId, expiresAt } = await this.deps.dispatch.lease(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, this.caller(from), LEASE_TTL_MS, runId));
+          ({ leaseId, expiresAt } = await this.deps.dispatch.lease(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, this.caller(from), LEASE_TTL_MS, runId, pickLimit(from.workflowId, definition, runId !== from.id)));
         } catch (error: unknown) {
           if (!(error instanceof AppException)) throw error;
           throw new AppException("SESSION_TAKEN", `The session ${name} is no longer free for a run`, 409, { nodeId: pick.nodeId, reason: error.code });
@@ -3111,7 +3118,7 @@ export class WorkflowEngine {
       const details = { revision: run.revision, nodeId: pick.nodeId };
       const target: DispatchTarget = { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey };
       try {
-        const { leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, output.hostId, target, this.caller(run), LEASE_TTL_MS, run.id);
+        const { leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, output.hostId, target, this.caller(run), LEASE_TTL_MS, run.id, pickLimit(run.workflowId, definition));
         const lease = { stepId: pick.id, leaseId, output: { ...output, leaseId } };
         taken.push(lease);
         const same = await this.sameAsHeld(run.organizationId, output.hostId, target, output);
@@ -3615,7 +3622,9 @@ export class WorkflowEngine {
    */
   private async pickable(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, prefer = ""): Promise<{ reach: HostInReach[]; look: PickLook; accounts: AccountUsage; candidates: PickCandidate[]; preference: Preference }> {
     const views = await this.deps.hosts.list(run.organizationId);
-    const reach = hostsInReach(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId));
+    const limit = pickLimit(run.workflowId, definition);
+    const full = limit ? await this.deps.slots.fullPickHosts(limit) : undefined;
+    const reach = hostsInReach(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId), full);
     const look = new PickLook(reach);
     const accounts = new AccountUsage(views, programOfPick(node), this.now());
     const preference = readPrefer(prefer, reach, look.candidates);
@@ -3654,7 +3663,7 @@ export class WorkflowEngine {
       let leaseId: string;
       let expiresAt: string;
       try {
-        ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl, run.id));
+        ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl, run.id, pickLimit(run.workflowId, definition)));
       } catch (error: unknown) {
         // Taken a moment ago, or the host went away: the next candidate.
         if (!(error instanceof AppException)) throw error;

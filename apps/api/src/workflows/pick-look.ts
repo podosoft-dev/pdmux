@@ -35,7 +35,7 @@ export interface PickCandidate {
  * Why no session was taken on a host. `keep-free`: no more are free than the step leaves to people. `account-busy`: another
  * run drives the account its AI CLI uses there. `behind`: it had one, and another host came first.
  */
-export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "account-busy" | "behind";
+export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind";
 
 /** `taken`: somebody else took hold of it as this step was about to. */
 export type SessionSkipReason = SessionRefusal | "taken";
@@ -70,7 +70,7 @@ export const SKIPPED_NAME_MAX = 64;
 /** What a `session.pick` asks of a session; the program is the one that runs in it, so an empty shell has none. */
 export function poolAsk(config: Record<string, unknown>): PoolAsk {
   const want = config.want === "idle" ? "idle" : "shell";
-  return { want, profile: want === "idle" && typeof config.program === "string" ? config.program : null };
+  return { want, chosenOnly: config.offered === "chosen", profile: want === "idle" && typeof config.program === "string" ? config.program : null };
 }
 
 /** A session as it was last looked at, and what is against it; null when nothing is. */
@@ -90,7 +90,7 @@ export interface HostInReach {
 }
 
 /** What a refused hold says of the host or of the session, by the code it was refused with (`SessionDispatchService.gate`). */
-const HOST_REFUSED: Readonly<Record<string, HostSkipReason>> = { HOST_OFFLINE: "offline", HOST_DISABLED: "disabled" };
+const HOST_REFUSED: Readonly<Record<string, HostSkipReason>> = { HOST_OFFLINE: "offline", HOST_DISABLED: "disabled", SESSION_HOST_LIMIT: "host-limit" };
 const SESSION_REFUSED: Readonly<Record<string, SessionSkipReason>> = {
   SESSION_LEASED: "taken",
   SESSION_AUTOMATION_OFF: "automation-off",
@@ -175,7 +175,7 @@ export class PickLook {
 }
 
 /** The reasons for which a host's sessions were not looked at, or no longer are what its last report said. */
-const NOT_LOOKED_INTO: ReadonlySet<HostSkipReason> = new Set<HostSkipReason>(["offline", "disabled", "program-missing"]);
+const NOT_LOOKED_INTO: ReadonlySet<HostSkipReason> = new Set<HostSkipReason>(["offline", "disabled", "program-missing", "host-limit"]);
 
 /**
  * The hosts a `session.pick` with `config` may use, in the order of `views`, each with what is against it and its sessions.
@@ -186,8 +186,9 @@ export function hostsInReach(
   scope: WorkflowDefinition["hostScope"],
   config: Record<string, unknown>,
   programsOf: (hostId: string) => string[] | null,
+  full: ReadonlySet<string> = new Set(),
 ): HostInReach[] {
-  return views.filter((view) => hostInWorkflowScope(view, scope, config)).map((view) => lookAt(view, config, programsOf));
+  return views.filter((view) => hostInWorkflowScope(view, scope, config)).map((view) => lookAt(view, config, programsOf, full.has(view.id)));
 }
 
 /**
@@ -202,9 +203,10 @@ export async function orderCandidates<T extends { hostId: string }>(candidates: 
   return [...prefer.flatMap((hostId) => line.filter((one) => one.hostId === hostId)), ...line.filter((one) => !prefer.includes(one.hostId))];
 }
 
-function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (hostId: string) => string[] | null): HostInReach {
+function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (hostId: string) => string[] | null, full: boolean): HostInReach {
   if (!view.enabled) return { view, reason: "disabled", free: 0, sessions: [] };
   if (!view.online) return { view, reason: "offline", free: 0, sessions: [] };
+  if (full) return { view, reason: "host-limit", free: 0, sessions: [] };
   const ask = poolAsk(config);
   // ⚠ UNKNOWN IS NOT "NOT INSTALLED". An agent that does not report its CLIs yet keeps
   // its hosts in play; only a list that leaves the program out excludes one.

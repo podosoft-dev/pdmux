@@ -252,3 +252,26 @@ describe("[TC-PDAUTO-614] a run read through a team share", () => {
     expect(JSON.stringify(shared)).not.toContain("hostsMore");
   });
 });
+
+it("[TC-PDAUTO-711] a look and its pick both skip a full host and default-only shells", async () => {
+  const at = await fleet({ [H1]: ["w1", "w2"], [H2]: ["w1"], [H3]: ["w1"] });
+  at.views[H2] = { reportedAt: NOW / 1000, terminal: { startClearsLine: true } as HostView["terminal"] };
+  at.sessions[`${H2}/w1`] = {
+    activity: { state: "shell", since: NOW / 1000 - 700, source: "process" } as HostSession["activity"],
+    automation: { enabled: true, enabledFrom: "organization", wakeOnNotes: true, wakeOnNotesFrom: "organization", lease: null, pending: null },
+  };
+  const raw = looking({ offered: "chosen", maxPerHost: 1 }, {}, ["none", "clear", "unclear"]);
+  const { id } = await at.f.service.create(ORG, OWNER, raw);
+  const first = await at.start(id);
+  expect((await at.pick(first)).output?.hostId).toBe(H1);
+  const holderId = crypto.randomUUID();
+  await at.f.slots.claim([{
+    kind: "lease", hostId: H1, organizationId: ORG, holderId, resource: `lease:${H1}/tmux/$3`, runId: first,
+    expiresAt: new Date(at.f.clock.now + 10 * MINUTE),
+  }]);
+  const steps = await at.f.steps(await at.start(id));
+  expect(hostsOf(steps.get("look")!)).toEqual([H3]);
+  expect(steps.get("pick")?.output).toMatchObject({ hostId: H3, skipped: [{ reason: "host-limit" }, { reason: "no-session" }] });
+  await at.f.slots.release(holderId);
+  expect((await at.pick(await at.start(id))).output?.hostId).toBe(H1);
+});

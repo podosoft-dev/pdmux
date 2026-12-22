@@ -359,6 +359,7 @@
     "workflows.fieldRules.fromMembers": "format",
     "workflows.fieldRules.lastCommentBy": "danger",
     "workflows.fieldRules.max": "format",
+    "workflows.fieldRules.maxPerHost": "format",
     "workflows.fieldRules.paths": "format",
     "workflows.fieldRules.peek": "state",
     "workflows.fieldRules.quietMinutes": "danger",

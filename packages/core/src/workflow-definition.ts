@@ -520,6 +520,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			/** The hosts to try before that order, by id or name. A template of a step that did not run reads as empty (`missingRule`). */
 			prefer: { kind: 'template', maxLength: PICK_PREFER_MAX },
 			keepFree: { kind: 'number', min: 0, max: 16 },
+			offered: { kind: 'enum', values: ['available', 'chosen'] },
+			maxPerHost: { kind: 'number', min: 1, max: 100 },
 			leaseTtlSec: { kind: 'number', min: 60, max: 14_400 },
 		},
 	},

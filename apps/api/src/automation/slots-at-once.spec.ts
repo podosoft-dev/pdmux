@@ -187,3 +187,28 @@ describe("the statements of the one connection", () => {
     }
   });
 });
+
+it("[TC-PDAUTO-710] different simultaneous sessions share one workflow limit until release or expiry", async () => {
+  const limit = { workflowId: randomUUID(), maxPerHost: 1, carrying: true };
+  const now = Date.now();
+  const pool = new AutomationSlots(db, rows, () => now);
+  const lease = (hostId = HOST) => ({ ...claimOf(`lease:${hostId}/tmux/${randomUUID()}`), kind: "lease" as const, runId: randomUUID(), hostId });
+  const attempts = await many(8, async () => {
+    const claim = lease();
+    try {
+      return await pool.claim([claim], limit) ? claim.holderId : null;
+    } catch (error: unknown) {
+      expect(error).toMatchObject({ code: "SESSION_HOST_LIMIT" });
+      return null;
+    }
+  });
+  const winners = attempts.filter((id) => id !== null);
+  expect(winners).toHaveLength(1);
+  expect(await pool.claim([lease(randomUUID())], limit)).toBe(true);
+  expect(await pool.claim([lease()], { ...limit, workflowId: randomUUID() })).toBe(true);
+  await pool.release(winners[0]!);
+  const next = lease();
+  expect(await pool.claim([next], limit)).toBe(true);
+  await pool.extend(next.holderId, new Date(now - 1));
+  expect(await pool.claim([lease()], limit)).toBe(true);
+});

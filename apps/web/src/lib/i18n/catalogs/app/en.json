@@ -2562,7 +2562,7 @@
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
-      "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them where automated input was switched on for that session itself (in its pane menu, with an API key or over MCP), or where it is an empty shell nobody used for ten minutes.",
+      "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them where automated input was switched on for that session itself (in its pane menu, with an API key or over MCP), or, if allowed, where it is an empty shell nobody used for ten minutes.",
       "assignee": "On GitHub, @none takes off every assignee. The step fails if the tracker does not do it.",
       "fromMembers": "The repository's owner counts as a member. Issues of people from outside are left out, also of those who were given access to the repository.",
       "attachments": "Lists the names and links of the attached files. Nothing is downloaded unless you also save the issue to a host. GitHub has no list: these are the uploaded files linked in the description and the comments.",
@@ -2575,6 +2575,7 @@
       "facts": "Each value is filled from earlier steps when the approval opens, and shown as one line under the message. A value that names nothing shows as “Not given”."
     },
     "fieldRules": {
+      "maxPerHost": "Counts all runs of this workflow. If several picks set a limit, the lowest applies.",
       "report": "The script prints a line like this to its standard output: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. On another attempt, report only what is new, or the conversation's total so far as totalCostUsd with its conversationId. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know.",
       "retryLost": "When the host's agent restarts or the connection drops while the command runs, nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), so the command may run twice: turn it on only for one that may. Off: the run waits for a person, as it does when no attempt is left.",
       "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee.",
@@ -2611,6 +2612,8 @@
       "program": "Program",
       "hostIds": "Hosts",
       "tags": "Tags",
+      "offered": "Eligible sessions",
+      "maxPerHost": "Session limit per host",
       "keepFree": "Keep free per host",
       "prefer": "Hosts to try first",
       "pick": "Session pick it looks for",
@@ -2695,6 +2698,10 @@
         "agents": "Until its subagents end (default)",
         "all": "Commands too",
         "none": "Do not wait for it"
+      },
+      "offered": {
+        "available": "Include eligible default shells",
+        "chosen": "Only sessions explicitly enabled"
       },
       "want": {
         "shell": "A free shell",
@@ -2880,7 +2887,7 @@
       "agent.judge": "Each run costs model usage.",
       "agent.run": "Each run costs model usage.",
       "handoff": "The run's clean-up steps do not run.",
-      "session.pick": "Takes a session whose own automated input was switched on (in the pane menu, with an API key or over MCP), or an empty shell that nobody has open and nobody used for ten minutes. An older agent offers no such shell."
+      "session.pick": "Takes a session whose own automated input was switched on (in the pane menu, with an API key or over MCP), or, if allowed, an empty shell that nobody has open and nobody used for ten minutes. An older agent offers no such shell."
     },
     "blocks": {
       "title": "Reusable blocks",
@@ -3757,7 +3764,7 @@
         "NOT_READY": "The AI program was not waiting for a prompt, so nothing was sent. Look at the session, then try the step again.",
         "NOT_SHELL": "The session is not an empty shell, or nothing showed that its command line was empty, so the program was not started. Use a free session.",
         "NOT_WAITING": "The AI program this step answers is not asking anything now, so the keys were not sent. Look at the session.",
-        "NO_SESSION": "No session was free to pick before the step's time ran out. A step picks only a session somebody switched automated input on for, or an empty shell that nobody has open and nobody used for ten minutes; an older agent offers no such shell. To offer another session, switch automated input off and on again in its pane menu, then try the step again.",
+        "NO_SESSION": "No session was free to pick in time. Check the per-host limit and which sessions you switched automated input on for. If allowed, an empty shell left alone for ten minutes is eligible too. An older agent offers no such shell.",
         "PASTE_UNCONFIRMED": "The text was pasted, but it did not show in the AI program's input box, so Enter was not pressed. Look at the session before you try again.",
         "PROGRAM_NOT_STARTABLE": "The agent has no command line to start this AI program. Pick another program.",
         "QUEUE_EXPIRED": "The server did not get to send this to the session in time, so nothing was sent. Try the step again.",
@@ -3958,7 +3965,7 @@
       },
       "waitingFor": {
         "session": "Waiting for the CLI",
-        "pick": "Waiting for a free session somebody switched automated input on for, or an empty shell left alone for ten minutes",
+        "pick": "Waiting for a free session somebody switched automated input on for, or, if allowed, an empty shell left alone for ten minutes",
         "slot": "Waiting for its turn",
         "dispatch": "Waiting for the agent",
         "exec": "Waiting for the command",
@@ -4288,6 +4295,7 @@
           "disabled": "Disabled",
           "program-missing": "The AI CLI of this step is not installed",
           "no-session": "No free session",
+          "host-limit": "This workflow has reached its session limit on this host",
           "keep-free": "No more free sessions than the step keeps free",
           "account-busy": "Another run uses its account",
           "behind": "Another host came first"

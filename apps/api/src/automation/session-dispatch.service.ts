@@ -14,7 +14,7 @@ import { ProductLogger } from "../logging/product-logger";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor, sentPermissionMode } from "../workflows/agent-floor";
 import type { AutomationEnabled } from "./automation-enabled";
 import type { AutomationSlot } from "./automation-slot.entity";
-import { aiStartResource, leaseResource, sessionResource, type AutomationSlots } from "./automation-slots";
+import { aiStartResource, leaseResource, sessionResource, type AutomationSlots, type PickLimit } from "./automation-slots";
 import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
 import { isNoteLine, isNoteNudge } from "./note-line";
 import { OffLife } from "./off-life";
@@ -668,14 +668,14 @@ export class SessionDispatchService {
 
   // ---------------------------------------------------------------- leases
 
-  async lease(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, ttlMs = LEASE_DEFAULT_MS, runId: string | null = null): Promise<LeaseView> {
+  async lease(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, ttlMs = LEASE_DEFAULT_MS, runId: string | null = null, limit?: PickLimit): Promise<LeaseView> {
     const refusal = await this.gate(organizationId, hostId, target, null);
     if (refusal) throw refusal;
     const leaseId = randomUUID();
     const expiresAt = new Date(this.now() + clampLease(ttlMs));
     const resource = leaseResource(hostId, target.backend, target.sessionKey);
     const sessionCreatedAt = await this.createdAtOf(organizationId, hostId, target);
-    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, runId, sessionCreatedAt, expiresAt }]);
+    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, runId, sessionCreatedAt, expiresAt }], limit);
     if (!claimed) throw new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
     this.changed(hostId);
     return leaseView(leaseId, hostId, target, expiresAt, { intervenedAt: null, intervenedBy: null });

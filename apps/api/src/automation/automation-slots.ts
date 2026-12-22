@@ -1,6 +1,7 @@
 import { accountKey } from "@pdmux/core";
 import { In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, type DataSource, type EntityManager, type Repository } from "typeorm";
 
+import { AppException } from "../common/app-exception";
 import type { AuditEntry } from "../audit/audit-events";
 import { recordAudit } from "../common/audit-text";
 import { AutomationSlot, type LeaseGrants, type SlotKind } from "./automation-slot.entity";
@@ -63,6 +64,13 @@ export function accountResource(provider: string, label: string): string {
   return `account:${accountKey(provider, label).replace("\u0000", "/")}`;
 }
 
+export interface PickLimit {
+  workflowId: string;
+  maxPerHost: number;
+  /** A continuation takes its leases before inserting its run. */
+  carrying?: boolean;
+}
+
 export interface SlotClaim {
   /** The claim's own id, for a holder that may come to hold another one (`releaseClaim`); the database makes one otherwise. */
   id?: string;
@@ -107,7 +115,26 @@ export class AutomationSlots {
     this.endedListeners.push(listener);
   }
 
-  async claim(claims: SlotClaim[]): Promise<boolean> {
+  /**
+   * Count leases, including leases from earlier versions of this workflow. A continued run
+   * may still be taking its sessions before its row exists. Its temporary association with
+   * the workflow shares the lease's holder, renewal and release. Count each lease only once.
+   */
+  async fullPickHosts(limit: PickLimit, hostId?: string, within?: EntityManager): Promise<Set<string>> {
+    const query = (within?.getRepository(AutomationSlot) ?? this.slots).createQueryBuilder("slot")
+      .leftJoin("workflow_runs", "run", 'run.id = slot.runId')
+      .leftJoin(AutomationSlot, "carried", "carried.holderId = slot.holderId AND carried.resource = :prefix || slot.holderId", {
+        prefix: `carried:${limit.workflowId}:`,
+      })
+      .where("slot.kind = 'lease' AND slot.expiresAt > :now", { now: new Date(this.now()) })
+      .andWhere('("run"."workflowId" = :workflowId OR carried.id IS NOT NULL)', { workflowId: limit.workflowId })
+      .select("slot.hostId", "hostId").groupBy("slot.hostId")
+      .having("COUNT(*) >= :maximum", { maximum: limit.maxPerHost });
+    if (hostId !== undefined) query.andWhere("slot.hostId = :hostId", { hostId });
+    return new Set((await query.getRawMany<{ hostId: string }>()).map((row) => row.hostId));
+  }
+
+  async claim(claims: SlotClaim[], limit?: PickLimit): Promise<boolean> {
     if (claims.length === 0) return true;
     const resources = claims.map((claim) => claim.resource);
     const lapsed = await this.slots.find({ where: { resource: In(resources), expiresAt: LessThan(new Date(this.now())) } });
@@ -117,6 +144,23 @@ export class AutomationSlots {
     }
     try {
       await this.dataSource.transaction(async (manager) => {
+        if (limit) {
+          const lease = claims[0]!;
+          // SQLite serializes writers. On PostgreSQL, different sessions on the same host
+          // must also take turns between counting and inserting, even across API processes.
+          if (manager.connection.options.type === "postgres") {
+            await manager.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`pick:${limit.workflowId}:${lease.hostId}`]);
+          }
+          if ((await this.fullPickHosts(limit, lease.hostId, manager)).has(lease.hostId)) {
+            throw new AppException("SESSION_HOST_LIMIT", "This workflow holds its limit of sessions on this host", 409);
+          }
+          if (limit.carrying) {
+            const { organizationId, hostId, holderId, expiresAt } = lease;
+            await manager.insert(AutomationSlot, {
+              resource: `carried:${limit.workflowId}:${holderId}`, organizationId, hostId, holderId, expiresAt, kind: "flow",
+            });
+          }
+        }
         for (const claim of claims) {
           await manager.insert(AutomationSlot, {
             ...(claim.id ? { id: claim.id } : {}),

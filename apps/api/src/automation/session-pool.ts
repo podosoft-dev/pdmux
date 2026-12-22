@@ -18,6 +18,8 @@ export interface PoolAsk {
   profile?: string | null;
   /** The asker holds the session's lease, so the lease the view shows is its own. */
   held?: boolean;
+  /** Exclude shells whose permission comes only from the organization default. */
+  chosenOnly?: boolean;
 }
 
 export type FreeHostSession = HostSession & { activity: MuxActivity; automation: HostSessionAutomation };
@@ -60,7 +62,7 @@ export function whyNotFree(view: Pick<HostView, "reportedAt" | "terminal">, sess
   // Its subagents still work: the CLI goes on by itself with what they bring back.
   if (backgroundLeft(activity, "agents") > 0) return "background";
   if (ask.profile && activity.profile !== ask.profile) return "other-program";
-  const offered = automation.enabledFrom === "session" || (clearsTypedLine(view) && leftAlone(session, activity, view.reportedAt));
+  const offered = automation.enabledFrom === "session" || (!ask.chosenOnly && clearsTypedLine(view) && leftAlone(session, activity, view.reportedAt));
   return offered ? null : "not-offered";
 }
 

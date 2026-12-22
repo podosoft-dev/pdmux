@@ -1788,3 +1788,23 @@ describe("[TC-PDAUTO-424] an agent.run's place on its host, on PostgreSQL", () =
     }
   });
 });
+
+it("[TC-PDAUTO-710] two PostgreSQL connections cannot claim different sessions past one workflow's host limit", async () => {
+  const db = await migrated();
+  const slots = new AutomationSlots(db, db.getRepository(AutomationSlot));
+  const hostId = randomUUID();
+  const workflowId = randomUUID();
+  const claims = Array.from({ length: 8 }, () => ({
+    organizationId: ORG, hostId, holderId: randomUUID(), kind: "lease" as const,
+    resource: `lease:${hostId}/tmux/${randomUUID()}`, runId: randomUUID(), expiresAt: new Date(Date.now() + 60_000),
+  }));
+  try {
+    const limit = { workflowId, maxPerHost: 2, carrying: true };
+    const results = await Promise.allSettled(claims.map((claim) => slots.claim([claim], limit)));
+    expect(results.filter((result) => result.status === "fulfilled" && result.value)).toHaveLength(2);
+    for (const result of results) if (result.status === "rejected") expect(result.reason).toMatchObject({ code: "SESSION_HOST_LIMIT" });
+    expect(await slots.fullPickHosts(limit)).toEqual(new Set([hostId]));
+  } finally {
+    for (const claim of claims) await slots.release(claim.holderId);
+  }
+});

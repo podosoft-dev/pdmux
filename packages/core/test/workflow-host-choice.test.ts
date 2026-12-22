@@ -178,3 +178,13 @@ describe('[TC-PDWEB-556] a trace of a judge that chooses among the hosts of a lo
 		expect(choicesOf(written)).toEqual({ field: 'choices', value: 'yes, no', kind: 'fixed' });
 	});
 });
+
+it('[TC-PDAUTO-708] validates the session pool and the per-host limit on the pick the look names', () => {
+	for (const config of [{}, { offered: 'available' }, { offered: 'chosen', maxPerHost: 1 }, { maxPerHost: 100 }]) {
+		expect(read([look(), judge(), pick(config)]).ok).toBe(true);
+	}
+	for (const config of [{ offered: 'all' }, { offered: true }, ...[0, -1, 1.5, 101, '1'].map((maxPerHost) => ({ maxPerHost }))]) {
+		expect(read([look(), judge(), pick(config)]).ok).toBe(false);
+	}
+	expect(read([look({ offered: 'chosen' }), judge(), pick()]).ok).toBe(false);
+});

@@ -27,7 +27,7 @@ export const FULL: Record<string, Record<string, unknown>> = {
   "trigger.schedule": { cron: "0 9 * * 1-5", timezone: "UTC" },
   "trigger.event": { event: "host.offline" },
   "cleanup.start": { when: "always", timeoutSec: 600 },
-  "session.pick": { want: "idle", program: "claude", order: "leastRecent", keepFree: 1, prefer: "build-agent-07.example.test" },
+  "session.pick": { want: "idle", program: "claude", order: "leastRecent", offered: "chosen", maxPerHost: 1, keepFree: 1, prefer: "build-agent-07.example.test" },
   "session.look": { pick: "pick", closePct: 5 },
   "agent.start": { program: "claude", cwd: "~/app" },
   "agent.prompt": { text: "Read the plan" },

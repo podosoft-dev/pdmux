@@ -62,3 +62,16 @@ describe("[TC-PDAUTO-505] the editor leaves a step without an order as it is", (
     for (const order of orderOf("issue.find").field.values!) expect(choiceWritten("order", order)).toBe(order);
   });
 });
+
+it("[TC-PDAUTO-712] sets and clears a chosen pool and per-host limit without rewriting older picks", () => {
+  const fields = nodeFields("session.pick");
+  const offered = fields.find((field) => field.name === "offered")!;
+  expect(choiceDefault(offered)).toBe("available");
+  expect(offered.field.values).toEqual(["available", "chosen"]);
+  expect(fields.find((field) => field.name === "maxPerHost")?.widget).toBe("number");
+  const chosen = configWith("session.pick", { want: "shell" }, "offered", choiceWritten("offered", "chosen"));
+  const limited = configWith("session.pick", chosen, "maxPerHost", 1);
+  expect(limited).toEqual({ want: "shell", offered: "chosen", maxPerHost: 1 });
+  const reset = configWith("session.pick", limited, "offered", choiceWritten("offered", "available"));
+  expect(configWith("session.pick", reset, "maxPerHost", undefined)).toEqual({ want: "shell" });
+});

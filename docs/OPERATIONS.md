@@ -83,6 +83,19 @@ the table above.
 Pin `PDMUX_VERSION` to an exact release. Back up PostgreSQL and the deployment `.env` before changing
 it; `BETTER_AUTH_SECRET` in that file is required to decrypt stored OAuth and SMTP credentials.
 
+**Upgrading from 0.27.x or earlier with shell workflows.** Starting in 0.28.0, automated input defaults
+to on. An existing `session.pick` with `want: "shell"` can now take an extra shell when the explicitly enabled
+ones are busy. A compatible agent can offer a shell with no viewer after more than ten minutes without activity.
+An existing workflow can therefore start several jobs on one host.
+
+Before upgrading, pause affected triggers and drain the runs. Review queued and paused runs too. They keep
+their saved definitions, so cancel and restart them if they must use the new limits. On a version that supports
+[session pool settings](WORKFLOWS.md#4-choosing-a-session), set `offered: "chosen"` on each affected pick,
+set `maxPerHost: 1` to limit the workflow to one session per host, then publish the definition before resuming.
+This preserves the organization's defaults for named input and note wakes. On 0.28.0 itself these fields
+are unavailable. Keep the affected workflows paused or switch off *Allow automated input in every session*
+in fleet settings before resuming. That also affects named input and note wakes that rely on the default.
+
 **If workflows run on this server, let them end first** ([WORKFLOWS.md](WORKFLOWS.md) §5.11). An upgrade ends the commands and
 AI questions whose answers the API is waiting for, and afterwards the agents update themselves, which ends the commands they run
 (§2-3).

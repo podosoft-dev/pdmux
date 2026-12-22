@@ -3006,12 +3006,26 @@ online and enabled, and takes a session that is **free on all five counts**, by 
 to be in the state asked for (`want: "shell"`, a shell with nothing running in it, or `want: "idle"`, an idle CLI of `program`),
 and it is **offered**. An idle CLI whose subagents still work is not free (§3.6.2).
 
-| The session | Offered |
+| The session | Offered by default |
 |---|---|
 | somebody switched automated input on for it (`enabledFrom: "session"`) | yes, and it is taken before the others |
 | an AI conversation that is on only by the organization's default | never: it is somebody's own |
 | a shell that is on only by the default | where its host's agent clears the line before a start, once nobody has it open and it was left alone for 10 minutes; otherwise never: half a command may stand at its prompt, and would run with the one a run types behind it |
 
+To keep a build host's other shells out of the pool and run one session per host, set the following on
+the `session.pick` step. A `session.look` that names this step uses the same settings.
+
+```json
+{ "want": "shell", "offered": "chosen", "maxPerHost": 1 }
+```
+
+- **`offered: "chosen"`** requires the session's own switch, even when a default shell has been empty for hours.
+  If the chosen session is busy, the pick tries another eligible host or waits. Omitting the field or choosing
+  `"available"` uses the table above. Neither setting changes named input, note wakes or MCP's own search.
+- **`maxPerHost`** is a whole number from 1 to 100. It counts live session leases across all runs of this workflow
+  on that host, including other picks in the same run. Releasing a lease or letting it expire frees a place.
+  All picks share the lowest limit set in the definition. Leave it out everywhere for no per-host ceiling.
+  Other workflows have separate limits. A look reserves nothing, so a pick checks the limit again while taking the lease.
 - **To offer a session**, switch *Allow automated input* off and on again in its pane's menu, or call
   `session_automation_set` with `enabled: true` over MCP. A tmux session's choice ends with the session. That is the
   only way into the pool for a conversation.
@@ -3095,6 +3109,7 @@ and `tags` is not listed, so an empty list without a session means that no host 
 | `offline`, `disabled` | it does not report, or somebody switched it off |
 | `program-missing` | it reports its AI CLIs, and `program` is not among them |
 | `no-session` | none of its sessions is free; `sessions` says why |
+| `host-limit` | this workflow already holds its maximum number of sessions on the host |
 | `keep-free` | no more are free than `keepFree` leaves to people |
 | `account-busy` | another run drives the account `program` uses there |
 | `behind` | it had a session, and another host came first; with `mostRemaining` its `usage` says what it had left |
@@ -3275,7 +3290,7 @@ of the sessions `session.pick` may take it tries first. A wrong answer, a slow o
 **`session.look`** reads what a later `session.pick` would find now, and goes on at once.
 
 - **Config.** `pick` (required): the id of that `session.pick`. Its own settings say which hosts count and in which order:
-  `hostIds`, `tags`, `want`, `program`, `keepFree` and `order` are read there, so there is no second copy to keep in step. Its `prefer`
+  `hostIds`, `tags`, `want`, `offered`, `program`, `keepFree`, `maxPerHost` and `order` are read there, so there is no second copy to keep in step. Its `prefer`
   is not read: that is what comes of the look. A `pick` that does not run after the look is refused (`LOOK_PICK_INVALID`).
   `unclearWhen`: which of the reasons below count, all three when it is left out, none when it is empty. `closePct`: 0 to 50, 10 when
   it is left out.

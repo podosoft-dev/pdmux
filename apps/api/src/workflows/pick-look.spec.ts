@@ -216,3 +216,20 @@ describe("[TC-PDAUTO-625] the account of a pick in a run read through a team sha
     }
   });
 });
+
+it("[TC-PDAUTO-709] chosen excludes a default shell even when the person switches it back during acquisition", async () => {
+  const NOW = 2_000_000_000;
+  const at = await fleet({ h1: ["w1", "w2"] });
+  at.views.h1 = { reportedAt: NOW, terminal: { startClearsLine: true } as HostView["terminal"] };
+  const shell = doing({ state: "shell", since: NOW - 11 * 60 });
+  const byDefault = { ...shell, automation: switched({ enabledFrom: "organization" }) };
+  at.sessions["h1/w1"] = byDefault;
+  at.sessions["h1/w2"] = shell;
+  const chosen = await at.workflow({ offered: "chosen" });
+  expect(await at.go(chosen)).toBe("h1/w2");
+  at.during.look = async () => { at.sessions["h1/w2"] = byDefault; };
+  const waiting = await at.pick(await at.start(chosen));
+  expect(waiting.status).toBe("waiting");
+  expect(skippedOf(waiting.output)).toEqual([["h1", "no-session", "w1 not-offered shell", "w2 not-offered shell"]]);
+  expect(await at.go(await at.workflow({}))).toBe("h1/w1");
+});
