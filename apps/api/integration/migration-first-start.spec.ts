@@ -41,7 +41,7 @@ function reason(outcome: PromiseSettledResult<unknown>): string[] {
 }
 
 describe("[TC-PDADMIN-061] first deploy on an empty database", () => {
-  it("runs the migrations once while the API and the worker check readiness at the same time", async () => {
+  it("[TC-PDADMIN-070] runs two migration commands once each while the API and worker check readiness", async () => {
     const base = createDataSourceOptions(process.env) as DataSourceOptions & { database?: string };
     const admin = new DataSource({ ...base, entities: [], migrations: [] } as DataSourceOptions);
     await admin.initialize();
@@ -56,8 +56,8 @@ describe("[TC-PDADMIN-061] first deploy on an empty database", () => {
         try {
           await Promise.all(checkers.map((source) => source.initialize()));
           let settled = false;
-          const migrating = migrateAll(database).then((failure) => {
-            if (failure) throw new Error(failure);
+          const migrating = Promise.all([migrateAll(database), migrateAll(database)]).then((failures) => {
+            expect(failures).toEqual([null, null]);
           }).finally(() => { settled = true; });
           const outcomes = await Promise.allSettled([migrating, ...checkers.map((source) => checkUntil(source, () => settled))]);
           expect({ round, failures: outcomes.flatMap(reason) }).toEqual({ round, failures: [] });
