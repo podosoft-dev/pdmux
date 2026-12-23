@@ -211,6 +211,27 @@ describe("[TC-PDFLOW-788] resetOnChange counts the tries again once the issue ch
 
 describe("[TC-PDFLOW-796] Jira: what the runs remember never goes into the query", () => {
   for (const cloud of [true, false]) {
+    it(`[TC-PDAUTO-726] ${cloud ? "Cloud" : "Data Center"}: report an early edit even when the next search is much later`, async () => {
+      const { h, id } = await queue({ held: "workflow", maxAttempts: 1, resetOnChange: true }, "jira", { cloud });
+      const issue = h.jira.add(1, h.clock.now - DAY);
+      const run = await h.start(id);
+      await h.answer(run, "fail");
+      const end = (await h.run(run)).finishedAt!.getTime();
+      h.clock.now += 15 * MIN;
+      const skipped = { key: issue.key, reason: "attempts" };
+      for (const after of [0, 30_000, 60_000]) {
+        issue.updated = end + after;
+        const output = await attempt(h, id);
+        expect(output.found).toBe(false);
+        expect(output.skipped).toEqual({
+          total: 1, reasons: { held: 0, attempts: 1, cooldown: 0, subject: 0, created: 0 },
+          keys: [after === 0 ? skipped : { ...skipped, changedWithinGrace: true }], leftOut: 0,
+        });
+      }
+      issue.updated = end + 60_001;
+      expect(await attempt(h, id)).toMatchObject({ found: true, attemptsReset: true });
+    });
+
     it(`[TC-PDFLOW-796] ${cloud ? "Cloud" : "Data Center"}: of the issues at their limit only the one changed since comes back`, async () => {
       const { h, id } = await queue({ held: "workflow", maxAttempts: 1, resetOnChange: true }, "jira", { cloud });
       const first = h.jira.add(1, h.clock.now - DAY);

@@ -2143,6 +2143,10 @@ GitHub, `updated` on Jira).
 - The change has to be later than the end of this workflow's last run about the issue, its
   clean-up included, by more than a minute: what the run wrote to the issue itself, and an
   automation that answered it at once, are not a change. While a clean-up still runs nothing counts.
+- If the tracker reports an update within that first minute (including exactly 60 seconds),
+  the issue's entry in `skipped.keys` includes `changedWithinGrace: true` alongside `reason: "attempts"`.
+  This can be a person or an automation. Waiting longer does not reset the count. To retry,
+  update the issue again after the minute ends.
 - The find that takes such an issue answers `attemptsReset: true`, and from that run on the attempts
   are counted again up to `maxAttempts`.
 - A **bot's** comment is a change too: the trackers do not say who. Keep `cooldownMinutes` at 10 or

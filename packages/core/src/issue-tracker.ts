@@ -278,7 +278,7 @@ export interface IssueSkipped {
 	total: number;
 	reasons: Record<IssueSkipReason, number>;
 	/** At most `ISSUE_SKIP_LIMITS.reportedKeys`, in the order they were met. */
-	keys: Array<{ key: string; reason: IssueSkipReason }>;
+	keys: Array<{ key: string; reason: IssueSkipReason; changedWithinGrace?: true }>;
 	/** Keys left out of the query itself, which are not counted above. 0 since every issue passed over is counted; a run from before that has its number. */
 	leftOut: number;
 	/** Set when `issue.find` stopped at its bound with every issue it looked at passed over: there may be more it did not look at. */

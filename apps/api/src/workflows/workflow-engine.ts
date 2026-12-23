@@ -5828,9 +5828,9 @@ export class WorkflowEngine {
     const search = client.candidates({ ...query, createdAfter: own === null ? enabled?.query ?? null : null }, {
       limit,
       passOver: (issue) => {
-        const { reason } = memory.judge(issue);
-        if (reason === null) return commented?.passOver(issue) ?? false;
-        report.add(issue.key, reason);
+        const verdict = memory.judge(issue);
+        if (verdict.reason === null) return commented?.passOver(issue) ?? false;
+        report.add(issue.key, verdict.reason, verdict.changedWithinGrace);
         return true;
       },
     });

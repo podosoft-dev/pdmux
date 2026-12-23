@@ -88,7 +88,7 @@ interface Remembered {
 }
 
 /** Passed over for a reason, or free to take; `reset`: taking it starts the count of tries again. */
-export type SkipVerdict = { reason: IssueSkipReason } | { reason: null; reset: boolean };
+export type SkipVerdict = { reason: IssueSkipReason; changedWithinGrace?: true } | { reason: null; reset: boolean };
 
 /**
  * What the organization's runs remember of the issues they were about, and what `rule` makes of it for `run`: `created` first
@@ -154,8 +154,11 @@ export class QueueMemory {
     if (this.tooOld(issue)) return { reason: "created" };
     const entry = this.byKey.get(issue.key);
     if (entry?.held) return { reason: "held" };
-    const reset = entry !== undefined && entry.attempts > 0 && this.changed(entry, issue.updatedAt);
-    if (entry && !reset && this.rule.maxAttempts !== null && entry.attempts >= this.rule.maxAttempts) return { reason: "attempts" };
+    const change = entry && entry.attempts > 0 ? this.change(entry, issue.updatedAt) : "none";
+    const reset = change === "later";
+    if (entry && !reset && this.rule.maxAttempts !== null && entry.attempts >= this.rule.maxAttempts) {
+      return change === "early" ? { reason: "attempts", changedWithinGrace: true } : { reason: "attempts" };
+    }
     // ⚠ AFTER EVERY RUN THAT ENDED, counted as a try or not: a run that does not count would otherwise be followed by another at once.
     if (entry && entry.lastEnd > 0 && this.context.now - entry.lastEnd < this.rule.cooldownMinutes * 60_000) return { reason: "cooldown" };
     // With a hold rule the run works on its own subject and no other (`takeSubject`), so another is not read either.
@@ -169,17 +172,19 @@ export class QueueMemory {
     return createdAfter === null || issue.createdAt === null || Date.parse(issue.createdAt) < createdAfter;
   }
 
-  /** Whether the issue changed after the last run about it ended, so that the count starts again. */
-  private changed(entry: Remembered, updatedAt: string | null): boolean {
-    if (!this.rule.resetOnChange || entry.lastWrite === 0 || entry.cleaning || updatedAt === null) return false;
-    return Date.parse(updatedAt) > entry.lastWrite + RESET_GRACE_MS;
+  /** Compare tracker time with the same write boundary for both reporting and resetting. */
+  private change(entry: Remembered, updatedAt: string | null): "none" | "early" | "later" {
+    if (!this.rule.resetOnChange || entry.lastWrite === 0 || entry.cleaning || updatedAt === null) return "none";
+    const elapsed = Date.parse(updatedAt) - entry.lastWrite;
+    if (!Number.isFinite(elapsed) || elapsed <= 0) return "none";
+    return elapsed <= RESET_GRACE_MS ? "early" : "later";
   }
 }
 
 /** What `issue.find` says it passed over, counted and with up to `reportedKeys` keys. */
 export class SkipReport {
   private readonly counts: Record<IssueSkipReason, number> = { held: 0, attempts: 0, cooldown: 0, subject: 0, created: 0 };
-  private readonly named: Array<{ key: string; reason: IssueSkipReason }> = [];
+  private readonly named: IssueSkipped["keys"] = [];
   private total = 0;
 
   private bound = false;
@@ -194,10 +199,10 @@ export class SkipReport {
     this.filtered = filtered;
   }
 
-  add(key: string, reason: IssueSkipReason): void {
+  add(key: string, reason: IssueSkipReason, changedWithinGrace?: true): void {
     this.total += 1;
     this.counts[reason] += 1;
-    if (this.named.length < ISSUE_SKIP_LIMITS.reportedKeys) this.named.push({ key, reason });
+    if (this.named.length < ISSUE_SKIP_LIMITS.reportedKeys) this.named.push(changedWithinGrace ? { key, reason, changedWithinGrace } : { key, reason });
   }
 
   /** The output's `skipped`, or nothing when nothing was passed over. */
