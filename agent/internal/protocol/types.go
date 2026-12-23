@@ -1041,6 +1041,15 @@ type AgentHello struct {
 type AgentCredentialAbility struct {
 	Env  bool `json:"env"`
 	File bool `json:"file"`
+	// Held is what the host holds before any list arrives on this connection. Empty holds
+	// nothing, nil cannot say.
+	Held *[]AgentCredentialHeld `json:"held,omitempty"`
+}
+
+// AgentCredentialHeld is one credential the host was given, and which value of it.
+type AgentCredentialHeld struct {
+	ID       string `json:"id"`
+	Revision string `json:"revision"`
 }
 
 // AgentCredentials is every credential the host is to have: what the agent keeps and
@@ -1057,18 +1066,18 @@ type CredentialKind string
 const (
 	// CredentialEnv is an environment variable, Name.
 	CredentialEnv CredentialKind = "env"
-	// CredentialFile is a file, Path.
+	// CredentialFile is a file: Path, or Name where there is none.
 	CredentialFile CredentialKind = "file"
 )
 
-// AgentCredential is one credential. Name is set for CredentialEnv alone, Path and
-// Replace for CredentialFile alone.
+// AgentCredential is one credential. Path and Replace are set for CredentialFile alone.
 type AgentCredential struct {
 	ID string `json:"id"`
 	// Revision names the value. Revisions have no order.
 	Revision string         `json:"revision"`
 	Kind     CredentialKind `json:"kind"`
-	Name     *string        `json:"name,omitempty"`
+	// Name is the variable's, or the file's in the agent's state folder where it has no Path.
+	Name *string `json:"name,omitempty"`
 	// Path is relative to the home of the agent's account.
 	Path *string `json:"path,omitempty"`
 	// Replace is whether a file there that is not pdmux's may be written over.

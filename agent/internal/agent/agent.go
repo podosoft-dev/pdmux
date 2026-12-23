@@ -23,6 +23,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,6 +39,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/cloudflared"
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
+	"github.com/podosoft-dev/pdmux/agent/internal/credential"
 	"github.com/podosoft-dev/pdmux/agent/internal/fs"
 	"github.com/podosoft-dev/pdmux/agent/internal/git"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
@@ -178,6 +181,12 @@ type Options struct {
 	// JobsDir is where detached jobs are kept (internal/jobs). "" is <state>/jobs under the
 	// same condition as TmuxServerFile, and this host takes no jobs otherwise.
 	JobsDir string
+	// CredentialsDir is where it is written down which credential files this agent wrote
+	// (internal/credential). "" is <state>/credentials under the same condition as
+	// TmuxServerFile, and this host takes no such files otherwise.
+	CredentialsDir string
+	// CredentialsWait replaces credential.FirstWait when it is not 0.
+	CredentialsWait time.Duration
 	// SpawnPTY replaces the real pty, so the terminal path needs no shell.
 	SpawnPTY func(spec term.Spec) (term.Process, error)
 	// Cloudflared replaces the managed connector in specs. nil builds the live manager.
@@ -274,6 +283,8 @@ type Agent struct {
 	execPathReady chan struct{}
 	// jobs are the commands that outlive this process; see jobs.go.
 	jobs *hostJobs
+	// credentials is what the server gave this host to sign in with (internal/credential).
+	credentials *credential.Keeper
 	// dispatch* run `dispatch` frames; see dispatch.go.
 	dispatchSlots chan struct{}
 	dispatchLocks sessionLocks
@@ -410,6 +421,11 @@ func New(options Options) *Agent {
 	if jobsPath == "" && options.LedgerStore == nil && options.LinkStore == nil && stateDir != "" {
 		jobsPath = filepath.Join(stateDir, jobsDir)
 	}
+	credentialsPath := options.CredentialsDir
+	if credentialsPath == "" && options.LedgerStore == nil && options.LinkStore == nil && stateDir != "" {
+		credentialsPath = filepath.Join(stateDir, credentialsDir)
+	}
+	credentialsHome, _ := os.UserHomeDir()
 	a := &Agent{
 		notes:            check.NoteStore{Dir: runNotes},
 		jobs:             newHostJobs(jobsPath),
@@ -558,9 +574,24 @@ func New(options Options) *Agent {
 	}
 	a.deps.Sessions = a.tmuxServerSessions(a.noticeSessions(sessions))
 
-	a.terminals = term.NewManager(term.Options{
-		Native: options.NativeSessions,
+	a.credentials = credential.New(credential.Options{
 		Logger: logger,
+		Wait:   options.CredentialsWait,
+		Dir:    credentialsPath,
+		Home:   credentialsHome,
+		Own:    fs.OwnPaths(),
+		// Of a random token of more than 100 bits, so nothing can be learned from it.
+		Identity: identityOf(options.URL, options.Token),
+		// The file viewer, the downloads and the git reader hand none of them out.
+		Protect: fs.ProtectDelivered,
+		Send: func(state protocol.AgentCredentialState) bool {
+			return a.client.Send(&protocol.CredentialStateFrame{State: state})
+		},
+	})
+	a.terminals = term.NewManager(term.Options{
+		Native:      options.NativeSessions,
+		Environment: a.credentials.Environment,
+		Logger:      logger,
 		Send: func(frame protocol.TerminalServerFrame) {
 			a.client.Send(&protocol.TerminalUpstream{Frame: frame})
 		},
@@ -593,6 +624,10 @@ func New(options Options) *Agent {
 		// is also what that connection then knows (programs.go).
 		BeforeHello: func(hello *protocol.AgentHello) {
 			hello.AIPrograms = a.programs.forHello()
+			// What the host holds changes as well. The connection by which an update tries out a
+			// new binary sends no hello, so the server gives that one nothing.
+			keeps := a.credentials.Ability()
+			hello.Credentials = &keeps
 			// The hello does not carry the hook state; the first beat does.
 			a.hooks.connected()
 		},
@@ -617,6 +652,7 @@ func New(options Options) *Agent {
 			// A question that left on this socket cannot be answered on the next one.
 			a.localWaits.dropAll()
 			a.accepted.Store(false)
+			a.credentials.Disconnected()
 		},
 		OnRefused: a.recordRefusal,
 		OnEnd:     options.OnSessionEnd,
@@ -641,7 +677,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// collector wait behind the expensive one — and the heartbeat is the frame
 	// that decides whether the dashboard thinks this host is alive.
 	var timers sync.WaitGroup
-	timers.Add(8)
+	timers.Add(9)
 	go func() { defer timers.Done(); a.tick(ctx, "heartbeat", a.heartbeatReset, a.heartbeatPass) }()
 	go func() { defer timers.Done(); a.tick(ctx, "git", a.gitReset, a.gitPass) }()
 	// A third loop rather than a job on one of the two above: this one must report
@@ -657,6 +693,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.lookHooks(ctx, a.findHooks, a.hooksStamp, a.hooksPoll, a.hooksInterval)
 	}()
 	go func() { defer timers.Done(); a.watchNotices(ctx) }()
+	go func() { defer timers.Done(); a.credentials.Run(ctx) }()
 	if a.jobs.store != nil {
 		timers.Add(1)
 		go func() { defer timers.Done(); a.watchJobs(ctx) }()
@@ -876,6 +913,9 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 		// Off this goroutine: the read loop must not wait out a command's timeout.
 		command := f.Exec
 		a.spawnPass("exec", func(ctx context.Context) { a.handleExec(ctx, command) })
+	case *protocol.CredentialsFrame:
+		// Here and in order: a command that comes after it runs with these.
+		a.credentials.Receive(f.Credentials)
 	case *protocol.JobStartFrame, *protocol.JobStopFrame, *protocol.JobCheckFrame:
 		a.onJobFrame(frame)
 	case *protocol.DispatchFrame:
@@ -907,6 +947,7 @@ func (a *Agent) welcome(frame *protocol.WelcomeFrame) {
 	go a.sendHeldResults()
 	// The jobs of this host the same way: what runs, and what ended meanwhile.
 	a.jobs.welcomed(frame.HostID)
+	a.credentials.Welcomed(frame.HostID)
 	// And only now is a self-update committed — for the same reason, one line
 	// later. An updater that replaced this binary has been waiting for exactly
 	// this event to clear its probation marker and report the outcome; a process
@@ -966,6 +1007,11 @@ func (a *Agent) recordConnected(frame *protocol.WelcomeFrame) {
 // server would NOT take this agent, which is the case nothing anywhere could
 // answer before. It is called from the client's retry loop, off this goroutine.
 func (a *Agent) recordRefusal(reason net.Reason) {
+	// ⚠ ONLY A HOST THAT IS NO MORE. A refused token says nothing about the host: it may
+	// have expired, and the host's credentials are still its own.
+	if reason == net.ReasonHostDeleted {
+		a.credentials.HostDeleted()
+	}
 	if err := a.links.Refused(a.serverURL, string(reason), time.Now()); err != nil {
 		a.logger.Warn("Cannot record this refusal", log.F("error", err), log.F("refusal", string(reason)))
 	}
@@ -1215,6 +1261,12 @@ func tempFor(options Options) *fs.Temp {
 		return nil
 	}
 	return fs.DefaultTemp()
+}
+
+// identityOf names this registration at its server without giving away its token.
+func identityOf(url, token string) string {
+	sum := sha256.Sum256([]byte(url + "\n" + token))
+	return hex.EncodeToString(sum[:8])
 }
 
 // protectOwnFiles tells the file readers which files are the agent's own: the config

@@ -31,6 +31,8 @@
 		"local-note-targets-empty-name": "local.noteTargets.name: Too small: expected string to have >=1 characters",
 		"local-note-sent-no-ids": "local.noteSent.ids: Too small: expected array to have >=1 items",
 		"hello-credentials-null": "hello.credentials: Invalid input: expected object, received null",
+		"hello-credentials-held-too-many": "hello.credentials.held: Too big: expected array to have <=32 items",
+		"hello-credentials-held-null": "hello.credentials.held: Invalid input: expected array, received null",
 		"credential-state-null-items": "state.items: Invalid input: expected array, received null"
 	}
 }

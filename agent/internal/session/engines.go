@@ -434,6 +434,7 @@ func (c *Client) attachID(ctx context.Context, r Request) (*Attachment, error) {
 	for _, list := range lists {
 		for _, info := range list.reply.Sessions {
 			if info.ID == r.ID {
+				r.Environment = nil // it runs
 				return c.attachWithNames(ctx, list.dir, r)
 			}
 		}
@@ -487,7 +488,7 @@ func (c *Client) attachName(ctx context.Context, r Request) (*Attachment, error)
 			if r.Action == "create" {
 				return nil, fmt.Errorf("SESSION_EXISTS")
 			}
-			r.ID, r.Action = info.ID, "attach"
+			r.ID, r.Action, r.Environment = info.ID, "attach", nil
 			return c.attachWithNames(ctx, list.dir, r)
 		}
 	}

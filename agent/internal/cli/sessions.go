@@ -373,10 +373,14 @@ func nativeShell(r session.SpawnRequest) (session.Process, error) {
 	if err != nil {
 		return nil, err
 	}
+	extra := []string{sys.EnvSessionID + "=" + r.ID}
+	for name, value := range r.Environment {
+		extra = append(extra, name+"="+value)
+	}
 	return term.Spawn(term.Spec{
 		File: resolved.File, Args: resolved.Args, Cols: r.Cols, Rows: r.Rows, Dir: r.Directory,
 		Env:      environment,
-		ExtraEnv: []string{sys.EnvSessionID + "=" + r.ID},
+		ExtraEnv: extra,
 	})
 }
 

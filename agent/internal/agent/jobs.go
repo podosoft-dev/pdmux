@@ -27,6 +27,9 @@ import (
 // jobsDir holds the jobs, in the state folder.
 const jobsDir = "jobs"
 
+// credentialsDir names the credential files this agent wrote, in the state folder.
+const credentialsDir = "credentials"
+
 // jobLookEvery is how often a job that runs is looked at, and so how soon its end is told and
 // how often its output goes out: as often as a command's. A variable only so that the specs
 // need not wait for it.
@@ -215,14 +218,18 @@ func (a *Agent) handleJobStart(ctx context.Context, job protocol.AgentJobStart) 
 	refusal := &jobs.Refusal{Code: jobs.CodeUnsupported, Message: "This host cannot run detached jobs"}
 	if a.jobs.store != nil {
 		loginPath := a.waitLoginPath(ctx)
+		lease := a.credentials.Lease(ctx)
+		defer lease.Release()
 		if ctx.Err() != nil {
 			return // and not started without the PATH it needs
 		}
+		binary := sys.ResolveBinaryIn(job.Command, loginPath, "")
 		spec := jobs.Spec{
 			ID:      job.JobID,
-			Command: sys.ResolveBinaryIn(job.Command, loginPath, ""),
+			Command: binary,
 			Args:    job.Args,
-			Env:     commandEnv(sys.ChildEnv(), loginPath, job.Context),
+			Env:     commandEnv(sys.ChildEnv(), loginPath, givenTo(binary, lease), job.Context),
+			Hide:    lease.Values(),
 			Stdin:   job.Stdin,
 			Timeout: time.Duration(job.TimeoutMs) * time.Millisecond,
 			Stream:  job.Stream != nil && *job.Stream,

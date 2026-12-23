@@ -40,6 +40,13 @@ The shell starts with that environment and then runs its own startup files (a lo
 with `-l` on macOS and Linux; PowerShell loads its profile on Windows), so a value the
 person sets there (`PATH`, `LANG`, `TERM`, `NO_COLOR` and the rest) still wins over what
 the engine passed.
+When the agent opens a session for the server, the shell also gets the host's credentials that are
+variables ([`AGENT_GO.md`](AGENT_GO.md), "Credentials of the host"). They travel in the request that
+starts or reopens the session, over the private socket, and the engine hands them to the shell and
+keeps nothing of them: they are not in `restore.json`, and a session that already runs is never given
+them. An engine older than agent 0.1.56 ignores them, so they are in none of its sessions. A program in
+the session that prints one shows it: what a terminal draws is not masked, in the browser, in the
+history or anywhere else.
 The IPC endpoint requires a random local secret. Unix directories are owner-only,
 sockets and metadata are private, and Windows uses a named-pipe ACL restricted to the
 current user and SYSTEM. Agents that share a root must therefore run as the same OS user,

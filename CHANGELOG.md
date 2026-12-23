@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The host agent becomes **0.1.56**. It can be given a host's credentials: variables for new
+  native sessions, commands and jobs, and files that only the agent's account can read.
+
 ## 0.30.0
 
 ### Upgrade notes

@@ -331,7 +331,7 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 			return nil, Info{}, fmt.Errorf("SESSION_LIMIT")
 		}
 		cols, rows := dimensions(request.Cols, request.Rows)
-		p, err := e.spawn(SpawnRequest{ID: id, Name: name, Cols: cols, Rows: rows, Directory: directory})
+		p, err := e.spawn(SpawnRequest{ID: id, Name: name, Cols: cols, Rows: rows, Directory: directory, Environment: request.Environment})
 		if err != nil {
 			return nil, Info{}, fmt.Errorf("SESSION_START_FAILED: %w", err)
 		}

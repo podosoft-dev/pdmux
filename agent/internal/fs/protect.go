@@ -36,7 +36,36 @@ var placeOf = handlePlace
 var (
 	protectMu sync.RWMutex
 	protected Protection
+	// delivered are the credential files the server gave this host (ProtectDelivered).
+	delivered []string
 )
+
+// ProtectDelivered sets which files, by absolute path, hold a credential the server gave this
+// host. They are refused like the agent's own: a person who may look at files need not be one
+// who may use the credential. A path whose file is not there yet counts from when it is.
+// Calling it again replaces them, and Protect leaves them.
+func ProtectDelivered(paths []string) {
+	next := absolutes(paths)
+	protectMu.Lock()
+	delivered = next
+	protectMu.Unlock()
+}
+
+func deliveredPaths() []string {
+	protectMu.RLock()
+	defer protectMu.RUnlock()
+	return delivered
+}
+
+// isDelivered compares files and not names: a link to one is the same file.
+func isDelivered(info os.FileInfo) bool {
+	for _, path := range deliveredPaths() {
+		if one, err := os.Stat(path); err == nil && os.SameFile(info, one) {
+			return true
+		}
+	}
+	return false
+}
 
 // Protect sets what the file viewer, the transfers, the link check and the git
 // content readers refuse to hand out.
@@ -110,9 +139,12 @@ func Dirs() []string {
 	return out
 }
 
-// Paths is Dirs plus the config file itself (which stays protected even where its
+// Paths is OwnPaths and the credential files.
+func Paths() []string { return append(OwnPaths(), deliveredPaths()...) }
+
+// OwnPaths is Dirs plus the config file itself (which stays protected even where its
 // folder is too broad to fence).
-func Paths() []string {
+func OwnPaths() []string {
 	out := Dirs()
 	if file := current().ConfigPath; file != "" {
 		out = append(out, file)
@@ -157,6 +189,11 @@ func holds(place string, dir os.FileInfo) bool {
 
 // Refused says whether an opened file is one the agent keeps to itself.
 func Refused(handle *os.File) bool {
+	if len(deliveredPaths()) > 0 {
+		if info, err := handle.Stat(); err != nil || isDelivered(info) {
+			return true
+		}
+	}
 	state := current()
 	if state.ConfigPath == "" && len(state.ConfigDirs) == 0 && len(state.StateDirs) == 0 {
 		return false

@@ -184,6 +184,28 @@
         "file": {
           "default": false,
           "type": "boolean"
+        },
+        "held": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "revision": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "type": "array"
         }
       },
       "type": "object"
@@ -287,6 +309,11 @@
                     "const": "file",
                     "type": "string"
                   },
+                  "name": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "path": {
                     "maxLength": 1024,
                     "minLength": 1,
@@ -311,7 +338,6 @@
                   "kind",
                   "id",
                   "revision",
-                  "path",
                   "replace"
                 ],
                 "type": "object"

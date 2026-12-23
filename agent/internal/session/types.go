@@ -36,6 +36,9 @@ type SpawnRequest struct {
 	ID, Name   string
 	Cols, Rows int
 	Directory  string
+	// Environment is set in the shell on top of what the engine gives every shell. ⚠ IT
+	// HOLDS SECRETS: for the spawn alone, never kept or written (Request.Environment).
+	Environment map[string]string
 }
 
 // Spawner starts a session's shell knowing which session it is for. A Factory
@@ -181,6 +184,10 @@ type Request struct {
 	Owners  bool `json:"owners,omitempty"`
 	Passive bool `json:"passive,omitempty"`
 	Hold    int  `json:"hold,omitempty"`
+	// Environment is the host's credentials for the shell of a session this request starts
+	// or reopens. A session that runs is not given it, and the engine keeps none of it: the
+	// restore record has no field for it. Older helpers ignore it.
+	Environment map[string]string `json:"environment,omitempty"`
 }
 
 // SendGuard is a compare-and-set for automated input: the facts the caller judged

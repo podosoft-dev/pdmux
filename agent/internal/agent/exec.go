@@ -77,6 +77,8 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 	 * genuinely missing binary comes back unchanged and still fails as COMMAND_NOT_FOUND.
 	 */
 	loginPath := a.waitLoginPath(ctx)
+	lease := a.credentials.Lease(ctx)
+	defer lease.Release()
 	binary := sys.ResolveBinaryIn(command.Command, loginPath, "")
 	options := sys.Options{
 		TimeoutMs: command.TimeoutMs,
@@ -85,7 +87,9 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 		KeepTail:  true,
 		// ⚠ NOT THE AGENT'S OWN ENVIRONMENT: what configures the agent, the host's credential
 		// among it, is no command's to read, as it is no terminal's and no git hook's.
-		Env: commandEnv(sys.ChildEnv(), loginPath, command.Context),
+		Env: commandEnv(sys.ChildEnv(), loginPath, givenTo(binary, lease), command.Context),
+		// Also a command that was given none can print one, from a file for instance.
+		Hide: lease.Values(),
 	}
 	if command.Stdin != nil {
 		// Written to the process's standard input, which is then closed. ⚠ NEVER

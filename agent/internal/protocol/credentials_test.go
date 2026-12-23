@@ -56,6 +56,21 @@ func TestCredentialFrames(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDHOST-106] holding nothing is said, and not being able to say is left out", func(t *testing.T) {
+		hello := AgentHello{ProtocolVersion: 1, AgentVersion: "0.1.60", Hostname: "build-1", OS: "linux", Arch: "amd64", Capabilities: []AgentCapability{}, Update: AgentUpdateAbility{RestartMode: "none"}}
+		for want, held := range map[string]*[]AgentCredentialHeld{
+			`"credentials":{"env":true,"file":true}`:                                     nil,
+			`"credentials":{"env":true,"file":true,"held":[]}`:                           {},
+			`"held":[{"id":"` + testCredential + `","revision":"` + testRevision + `"}]`: {{ID: testCredential, Revision: testRevision}},
+		} {
+			hello.Credentials = &AgentCredentialAbility{Env: true, File: true, Held: held}
+			raw, err := EncodeUpstream(&HelloFrame{Hello: hello})
+			if err != nil || !strings.Contains(string(raw), want) {
+				t.Errorf("%s (%v), want %s", raw, err, want)
+			}
+		}
+	})
+
 	t.Run("[TC-PDHOST-106] an answer without a code leaves it out", func(t *testing.T) {
 		raw, err := EncodeUpstream(&CredentialStateFrame{State: AgentCredentialState{SyncID: testSyncID, Items: []AgentCredentialItemState{{ID: testCredential, Revision: testRevision, State: "applied"}}}})
 		if err != nil {

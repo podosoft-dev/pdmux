@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/mask"
 )
 
 // DefaultMaxOutput caps what one command may hand back. A runaway producer must not
@@ -65,6 +67,19 @@ type Options struct {
 	// THROUGH THEM: one that blocks blocks it, and its error is not looked at.
 	WatchStdout io.Writer
 	WatchStderr io.Writer
+	// Hide are texts that neither the Result nor a watcher gets: *** stands where each was
+	// (internal/mask). They are hidden before a long stream is cut, so no part of one is left
+	// at the cut. A watcher waits for text that may be the start of one, for mask.Pause.
+	Hide []string
+}
+
+// hidden puts a writer before out that hides texts, and end tells it that nothing follows.
+func hidden(out io.Writer, texts []string, pause time.Duration) (through io.Writer, end func()) {
+	if out == nil || len(texts) == 0 {
+		return out, func() {}
+	}
+	writer := mask.NewWriter(out, texts, pause)
+	return writer, writer.End
 }
 
 // watchedOutput copies what it is given to a watcher, whose answer never reaches the command.
@@ -216,10 +231,20 @@ func Run(ctx context.Context, file string, args []string, options Options) Resul
 	cmd.Cancel = func() error { return cmd.Process.Kill() }
 
 	stdout, stderr := newOutputBuffer(limit, options.KeepTail), newOutputBuffer(limit, options.KeepTail)
-	cmd.Stdout = watched(stdout, options.WatchStdout)
-	cmd.Stderr = watched(stderr, options.WatchStderr)
+	var ends []func()
+	stream := func(out, watch io.Writer) io.Writer {
+		out, end := hidden(out, options.Hide, 0)
+		watch, endWatch := hidden(watch, options.Hide, mask.Pause)
+		ends = append(ends, end, endWatch)
+		return watched(out, watch)
+	}
+	cmd.Stdout = stream(stdout, options.WatchStdout)
+	cmd.Stderr = stream(stderr, options.WatchStderr)
 
 	err := cmd.Run()
+	for _, end := range ends {
+		end()
+	}
 	result := Result{Code: 0}
 	result.Stdout, result.StdoutCut = stdout.Text()
 	result.Stderr, result.StderrCut = stderr.Text()
