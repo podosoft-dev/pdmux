@@ -1036,6 +1036,83 @@
 				]
 			},
 			"type": "heartbeat"
+		},
+		"hello-credentials": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.60",
+				"arch": "amd64",
+				"capabilities": [],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"credentials": {
+					"env": true,
+					"file": false
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"nativeSessions": false,
+					"screenProtocol": 0
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
+		"hello-no-credentials": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.60",
+				"arch": "amd64",
+				"capabilities": [],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"nativeSessions": false,
+					"screenProtocol": 0
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
+		"credential-state": {
+			"state": {
+				"items": [
+					{
+						"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"state": "applied"
+					},
+					{
+						"code": "CREDENTIAL_FILE_EXISTS",
+						"id": "0f1b8b3e-6a5e-4f0a-9a1a-2c3d4e5f6a7b",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"state": "a-later-word"
+					}
+				],
+				"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+			},
+			"type": "credentialState"
 		}
 	},
 	"rejected": {}

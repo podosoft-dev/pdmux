@@ -909,6 +909,67 @@
 					]
 				}
 			}
+		},
+		{
+			"id": "hello-credentials",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "What an agent says it can keep; the kind it leaves out it cannot.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"credentials": {
+						"env": true
+					}
+				}
+			}
+		},
+		{
+			"id": "hello-no-credentials",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "An agent from before says nothing, which stays absent and is not filled in.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64"
+				}
+			}
+		},
+		{
+			"id": "credential-state",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "An open word for the state, a code only where there is one, and what a later agent adds is dropped.",
+			"frame": {
+				"type": "credentialState",
+				"state": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"state": "applied"
+						},
+						{
+							"id": "0f1b8b3e-6a5e-4f0a-9a1a-2c3d4e5f6a7b",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"state": "a-later-word",
+							"code": "CREDENTIAL_FILE_EXISTS",
+							"since": 1
+						}
+					]
+				}
+			}
 		}
 	]
 }

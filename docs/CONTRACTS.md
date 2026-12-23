@@ -1166,6 +1166,42 @@ the same environment, the same resolution of the executable. `timeoutMs` is 1 se
 
 ---
 
+## C6-10. Credential frames (`credentials` → `credentialState`)
+
+What a host has to sign in with, kept on the server and given to the host.
+
+```
+hello.credentials?: { env, file }          // which kinds this agent keeps; absent: none
+server -> agent   { type: 'credentials', credentials: { syncId, items: [
+                      { id, revision, kind: 'env',  name, value?, unreadable? } |
+                      { id, revision, kind: 'file', path, replace, value?, unreadable? } ] } }
+agent  -> server  { type: 'credentialState', state: { syncId, items: [
+                      { id, revision, state, code? } ] } }
+```
+
+⚠ **These are the frames and no more yet**: no agent says `hello.credentials` and the server sends
+no `credentials`.
+
+- ⚠ **The list is everything the host is to have.** What the agent keeps and does not find in it is
+  taken away, so an empty list takes away all. A host that was away needs nothing special: the next
+  list sets it right.
+- **One whose value the server cannot read stays in the list**, with `unreadable: true` and no
+  `value`. Left out, it would read as revoked.
+- The server sends it only to an agent with `hello.credentials`, after the `welcome`, and never on
+  the connection by which an update tries out a new binary. An older agent drops the frame without
+  an answer.
+- `credentialState` only answers a `credentials`: an older server does not know the frame. It names
+  the items of the list and those that were taken away for it. **It never carries a value.**
+- `state` and `code` are open strings. `revision` is a UUID and has no order: after a restored
+  database a number could name two values.
+- **Limits**: 16 items for a host (`HOST_CREDENTIALS_MAX`), 16,384 characters for a value
+  (`HOST_CREDENTIAL_VALUE_MAX`), 32 items in an answer.
+- ⚠ **A value is held to a length and to no pattern, and `name` and `path` are not judged here.** A
+  validator prints the text that did not match a pattern, and the agent logs why it dropped a frame.
+  A name or path the agent does not take is refused in its answer, and the other items still arrive.
+
+---
+
 ## C7. HTTP response conventions
 
 - Errors follow the **error envelope**:
