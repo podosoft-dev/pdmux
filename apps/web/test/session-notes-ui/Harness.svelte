@@ -4,6 +4,12 @@
    * answers; and what else says something about a session's notes: its row, its pane's menu, a personal notice and the
    * organization's settings that say what a session takes.
    */
+  import { Portal } from "bits-ui";
+  import { defaultLayout } from "@pdmux/core";
+  import InboxIcon from "@lucide/svelte/icons/inbox";
+  import { Button } from "../../src/lib/components/ui/button/index.js";
+  import LayoutPresetMenu from "../../src/lib/dashboard/components/layout-preset-menu.svelte";
+  import TerminalToolbar from "../../src/lib/dashboard/components/terminal-toolbar.svelte";
   import type { TerminalPaneActionContext } from "@pdmux/ui";
   import NotesPage from "../../src/routes/(shell)/terminals/notes/+page.svelte";
   import SessionNotesPanel from "../../src/lib/notes/components/session-notes-panel.svelte";
@@ -46,7 +52,9 @@
   // The two switches above a session's own: the server's, and the organization's pause.
   const gates = { enabled: !query.has("serverOff"), paused: query.has("paused") };
   const none = (): void => undefined;
-  const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: "$3", session: "checkout-api" }, index: 0, zoomed: false, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
+  const saved = async (): Promise<void> => undefined;
+  const sizeOffer = query.has("fit") ? { session: { cols: 180, rows: 48 }, own: { cols: 42, rows: 22 } } : null;
+  const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: "$3", session: "checkout-api" }, index: 0, zoomed: false, sizeOffer, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
 </script>
 
 <Tooltip.Provider>
@@ -56,8 +64,23 @@
     <main class="p-4" data-testid="part"><input aria-label="days" bind:value={typed} /><NotesKeptHint {typed} saved={30} /></main>
   {:else if part === "list"}
     <main class="bg-background text-foreground flex h-dvh min-w-0 *:w-60" data-testid="part"><ShellSessionList {rows} connection="online" canManage={false} power={{} as never} t={(_key, fallback) => fallback ?? ""} onUpdateAgent={none} onToggleCollapse={none} onMove={none} /></main>
+  {:else if part === "toolbar"}
+    <main class="bg-background text-foreground min-w-0" data-testid="part">
+      <TerminalToolbar layout={defaultLayout()} page={0} pages={2} listOpen relayStatus="reconnecting" feedError="offline" onMode={none} onPage={none} onToggleSidebar={none} onToggleDock={none} onToggleFiles={none} onAdd={none}>
+        {#snippet layoutMenu()}
+          <LayoutPresetMenu presets={[]} active="default" onSwitch={saved} onCreate={saved} onRename={saved} onDelete={saved} />
+        {/snippet}
+        {#snippet trailing()}
+          <!-- Reserve the approvals inbox's full footprint when workflows are enabled. -->
+          <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label="Inbox"><InboxIcon /></Button>
+        {/snippet}
+      </TerminalToolbar>
+    </main>
   {:else if part === "head"}
     <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><PhoneTerminalHead current={listed[0] ?? null} sessions={listed} view="terminal" onView={none} onPick={none} onAdd={none} /></main>
+    {#if query.has("actions")}
+      <Portal to="#pdmux-phone-pane-actions"><TerminalPaneActions {actions} {gates} host={shell.feed.hosts[0]} slim compact onRenameSession={none} onEditPresentation={none} /></Portal>
+    {/if}
   {:else if part === "pane"}
     <main class="bg-background text-foreground flex min-w-0 justify-end p-4" data-testid="part"><TerminalPaneActions {actions} {gates} host={shell.feed.hosts[0]} slim compact={innerWidth < 900} onRenameSession={none} onEditPresentation={none} /></main>
   {:else if part === "fleet"}

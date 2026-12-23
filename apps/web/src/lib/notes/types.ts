@@ -88,3 +88,23 @@ export interface ExchangePage {
   next: string | null;
   retentionDays: number;
 }
+
+export type HistorySession = Extract<NoteEnd, { kind: "session"; hidden: false }>;
+
+export interface HistoryFilters {
+  q?: string;
+  read?: "read" | "unread";
+  fromHost?: string;
+  toHost?: string;
+  fromSession?: string;
+  toSession?: string;
+}
+
+export interface HistoryPage {
+  notes: Note[];
+  next: string | null;
+  retentionDays: number;
+  /** Choices span the whole visible history. Only the first page carries them. */
+  fromSessions: HistorySession[];
+  toSessions: HistorySession[];
+}

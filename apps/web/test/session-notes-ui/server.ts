@@ -222,6 +222,35 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
       const { slice, next } = cut(rows, (note) => note.id, url.searchParams.get("cursor"), PAGE.notes);
       return route.fulfill({ json: { notes: slice.map((note) => ({ ...answered(note), direction: key(note.from) === asked ? "sent" : "received" })), next, retentionDays: server.retentionDays, endedAt, asOf: server.now } });
     }
+    if (path === "/notes/history") {
+      const params = url.searchParams;
+      const words = params.get("q")?.toLowerCase();
+      const all = newest();
+      const ends = (side: "from" | "to") => {
+        const sessions = new Map<string, End>();
+        for (const row of all) {
+          const end = row[side];
+          if ("hostId" in end && !sessions.has(end.key)) sessions.set(end.key, end);
+        }
+        return [...sessions.values()];
+      };
+      const matches = (end: End, side: "from" | "to") => {
+        const host = params.get(side + "Host");
+        const session = params.get(side + "Session");
+        return (!host && !session) || ("hostId" in end && (!host || end.hostId === host) && (!session || end.key === session));
+      };
+      const rows = all.filter((note) => {
+        if (!matches(note.from, "from") || !matches(note.to, "to")) return false;
+        if (params.get("read") === "read" && !note.readAt) return false;
+        if (params.get("read") === "unread" && (note.readAt || !note.deliverable)) return false;
+        return !words || [note.text, answered(note).text, ...[note.from, note.to].map((end) => "name" in end ? end.name : "")].some((text) => text.toLowerCase().includes(words));
+      });
+      const cursor = params.get("cursor");
+      const { slice, next } = cut(rows, (note) => note.id, cursor, PAGE.notes);
+      const json = { notes: slice.map(answered), next, retentionDays: server.retentionDays, fromSessions: cursor ? [] : ends("from"), toSessions: cursor ? [] : ends("to") };
+      if (server.hold) await server.hold;
+      return route.fulfill({ json });
+    }
     if (path === "/notes/exchanges") {
       const words = (url.searchParams.get("q") ?? "").toLowerCase();
       const pairs = new Map<string, FixtureNote[]>();

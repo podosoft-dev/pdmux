@@ -10,7 +10,7 @@ export const DASHBOARD_PATH = "/";
 export const TERMINALS_PATH = "/terminals";
 /**
  * Every exchange of notes between sessions (`docs/SESSION-NOTES.md` §2). A page of the terminals: its
- * entry is under their session list, and the list and the Terminals place stay as they are on it.
+ * entries are in their toolbar and under their session list. The list and the Terminals place stay as they are on it.
  */
 export const NOTES_PATH = "/terminals/notes";
 

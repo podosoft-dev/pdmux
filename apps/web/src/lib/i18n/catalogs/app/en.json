@@ -5867,6 +5867,27 @@
     "unknown": "A person typed into the session. How is not known: the host's agent is too old to say."
   },
   "notes": {
+    "history": {
+      "recent": "Recent",
+      "byPair": "Pairs",
+      "filters": "Filters",
+      "reset": "Reset",
+      "read": "Read",
+      "unread": "Unread",
+      "empty": "No notes match these filters.",
+      "open": "Open {session} on {host} in Terminals",
+      "gone": "This session is no longer available.",
+      "sender": "From",
+      "recipient": "To"
+    },
+    "ends": {
+      "fromHost": "Sending host",
+      "fromSession": "Sending session",
+      "toHost": "Receiving host",
+      "toSession": "Receiving session",
+      "all": "All",
+      "unavailable": "Unavailable"
+    },
     "menu": "Notes",
     "menuCount": "Notes ({n})",
     "rowMark": "{n} unread notes",

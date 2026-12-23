@@ -13,9 +13,10 @@ import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { registerNoteOperations } from "./notes-local";
 import { notesHttpPlugin } from "./notes.http";
+import { SessionNote } from "./session-note.entity";
 import { notesHarness, ref, type NotesHarness } from "./testing/notes-harness";
 
-/** The two reads of exchanged notes as the web asks for them: who is let in, what comes back, and what is left behind. */
+/** The reads of exchanged notes as the web asks for them: who is let in, what comes back, and what is left behind. */
 
 const open: NotesHarness[] = [];
 afterEach(async () => {
@@ -254,5 +255,94 @@ describe("[TC-PDCOORD-127] each way to mark a note read says who did", () => {
     expect(await readBy((id) => ask("/notes/ack", who(ORG), "POST", { ...W3, ids: [id] }))).toBe("person");
     expect(await readBy(() => ask("/notes/ack", who(ORG), "POST", { ...W3, all: true }))).toBe("person");
     expect(await readBy((id) => tools.notesAck(W3, [id]))).toBe("person");
+  });
+});
+
+describe("Session note history", () => {
+  it("[TC-PDCOORD-216] reads individual notes in stable order across tied timestamps, independently of pairs", async () => {
+    const { h, ask } = await app();
+    await h.db.getRepository(SessionNote).insert(Array.from({ length: 53 }, (_, index) => ({
+      organizationId: ORG, ...A3, senderKind: "person" as const, senderKey: "person:pat", senderName: "Pat",
+      kind: "text" as const, text: `n${index}`, createdAt: new Date(h.clock.now + 1), expiresAt: new Date(h.clock.now + 60_000),
+    })));
+    const first = await ask("/notes/history");
+    expect(first.status).toBe(200);
+    expect(first.json.notes).toHaveLength(50);
+    expect(first.json.fromSessions).toMatchObject([{ name: "deploy" }]);
+    const next = await ask(`/notes/history?cursor=${first.json.next}`);
+    expect(next.json).toMatchObject({ next: null, retentionDays: 30, fromSessions: [], toSessions: [] });
+    const seen = [...first.json.notes as { id: string }[], ...next.json.notes as { id: string }[]];
+    const expected = await h.db.getRepository(SessionNote).find({ order: { createdAt: "DESC", id: "DESC" } });
+    expect(seen.map((row) => row.id)).toEqual(expected.map((row) => row.id));
+    expect((await ask("/notes/exchanges")).json.exchanges).toHaveLength(2);
+    expect(refusal(await ask("/notes/history?cursor=bad"))).toEqual([400, "INVALID_CURSOR"]);
+  });
+
+  it("[TC-PDCOORD-217] combines both ends, localized literal search and read state without restricting the choices", async () => {
+    const { h, ask } = await app();
+    const [old] = await h.noteRows();
+    await h.notes.ack(ORG, A3, [old!.id]);
+    await h.db.getRepository(SessionNote).update(old!.id, { textKo: "translated 10%_" });
+    await h.notes.send(ORG, B5, await h.notes.sessionSender(ORG, A3), "translated 1000");
+    const result = (await ask("/notes/history?read=read")).json;
+    expect(result.notes).toHaveLength(1);
+    const { from, to } = (result.notes as { from: { key: string }; to: { key: string } }[])[0]!;
+    const pick = `fromHost=${HOST_B}&toHost=${HOST_A}&fromSession=${from.key}&toSession=${to.key}&read=read&q=10%25_&locale=ko`;
+    const found = (await ask(`/notes/history?${pick}`)).json;
+    expect(found.notes).toMatchObject([{ text: "translated 10%_" }]);
+    expect(found.fromSessions).toHaveLength(2);
+    expect(found.toSessions).toHaveLength(2);
+    for (const wrong of [pick.replace(HOST_A, HOST_B), pick.replace(HOST_B, HOST_A), pick.replace(from.key, to.key), pick.replace(to.key, from.key), pick.replace("read=read", "read=unread"), pick.replace("ko", "en")]) {
+      expect((await ask(`/notes/history?${wrong}`)).json.notes).toEqual([]);
+    }
+    for (const bad of ["read=all", "fromHost=bad", "toHost=bad", "fromSession=bad", "toSession=bad", "q=%00"]) {
+      expect((await ask(`/notes/history?${bad}`)).status).toBe(400);
+    }
+  });
+
+  it("[TC-PDCOORD-217] keeps ended sessions separate from later sessions with the same tmux ids", async () => {
+    const { h, ask } = await app();
+    h.clock.now += 1234;
+    for (const host of [HOST_A, HOST_B]) await h.notes.noteHeartbeat(host, [tmux("$9")]);
+    h.clock.now += 1000;
+    await h.notes.send(ORG, A3, await h.notes.sessionSender(ORG, B5), "a later session");
+    const all = (await ask("/notes/history")).json;
+    for (const side of ["from", "to"]) {
+      const choices = all[side + "Sessions"] as { ended: boolean; key: string }[];
+      expect(choices.map(({ ended }) => ended)).toEqual([false, true]);
+      for (const { ended, key } of choices) {
+        const filtered = await ask(`/notes/history?${side}Session=${key}`);
+        expect(filtered.json.notes).toMatchObject([{ text: ended ? SECRET : "a later session" }]);
+      }
+    }
+  });
+
+  it("[TC-PDCOORD-218] does not reveal another scope's hosts by filtering or return expired text, and marks nothing", async () => {
+    const { h, ask, audited } = await app();
+    const url = "/notes/history";
+    expect(refusal(await ask(url, who(ORG, "read")))).toEqual([403, "API_KEY_FORBIDDEN"]);
+    for (const as of [who(null), who(OTHER_ORG)]) {
+      expect((await ask(url, as)).json).toMatchObject({ notes: [], fromSessions: [], toSessions: [] });
+    }
+    const all = (await ask(url, who(ORG, "write"))).json;
+    const sender = (all.fromSessions as { key: string }[])[0]!;
+    const receiver = (all.toSessions as { key: string }[])[0]!;
+    expect((await ask(url + "?read=unread")).json.notes).toHaveLength(1);
+    expect((await h.noteRows())[0]?.readAt).toBeNull();
+    expect(audited).toEqual([]);
+    await h.db.getRepository(Host).update(HOST_B, { organizationId: OTHER_ORG });
+    const hidden = await ask(url);
+    expect(hidden.json).toMatchObject({ fromSessions: [], notes: [{ from: { kind: "session", hidden: true } }] });
+    for (const secret of [sender.key, HOST_B, "deploy (build-02)", "build-02"]) expect(hidden.raw).not.toContain(secret);
+    for (const query of [`fromHost=${HOST_B}`, `fromSession=${sender.key}`, "q=build-02"]) expect((await ask(url + "?" + query)).json.notes).toEqual([]);
+    await h.db.getRepository(Host).update(HOST_B, { organizationId: ORG });
+    await h.db.getRepository(Host).update(HOST_A, { organizationId: OTHER_ORG });
+    expect((await ask(url)).json.toSessions).toEqual([]);
+    for (const query of [`toHost=${HOST_A}`, `toSession=${receiver.key}`, "q=billing"]) expect((await ask(url + "?" + query)).json.notes).toEqual([]);
+    h.clock.now += 24 * 60 * 60 * 1000;
+    expect((await ask(url)).json.notes).toHaveLength(1);
+    expect((await ask(url + "?read=unread")).json.notes).toEqual([]);
+    h.clock.now += 29 * 24 * 60 * 60 * 1000;
+    expect((await ask(url)).json).toMatchObject({ notes: [], fromSessions: [], toSessions: [] });
   });
 });

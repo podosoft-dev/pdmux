@@ -11,6 +11,7 @@
   import CircleSlashIcon from "@lucide/svelte/icons/circle-slash";
   import ClockIcon from "@lucide/svelte/icons/clock";
   import UserCheckIcon from "@lucide/svelte/icons/user-check";
+  import type { Snippet } from "svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { endIcon } from "../note-icons";
   import type { NoteTimes } from "../note-times";
@@ -24,6 +25,7 @@
     own,
     now,
     times,
+    parties,
   }: {
     note: Note;
     /** The second voice. */
@@ -32,6 +34,8 @@
     own: boolean;
     now: number;
     times: NoteTimes;
+    /** The chronological list names both ends instead of one voice. */
+    parties?: Snippet;
   } = $props();
 
   const i18n = getI18n();
@@ -65,20 +69,27 @@
   data-pdmux-note-way={own ? (second ? "sent" : "received") : undefined}
   data-pdmux-note-fate={fate.kind}
 >
-  <div class="flex items-start gap-2 text-xs leading-4">
-    <span class="text-muted-foreground inline-flex min-h-4 shrink-0 items-center gap-1">
-      {#if own}
-        {#if second}<ArrowUpRightIcon class="size-3.5" aria-hidden="true" />{copy.sent}{:else}<ArrowDownLeftIcon class="size-3.5" aria-hidden="true" />{copy.received}{/if}
-      {:else}
-        <KindIcon class="size-3.5" aria-hidden="true" />
-      {/if}
-    </span>
-    <NoteParty end={other} chipIcon={own} band={second} />
-    <time class="text-muted-foreground shrink-0 tabular-nums" datetime={note.createdAt} title={times.full(note.createdAt)}>{times.clock(note.createdAt)}</time>
-  </div>
+  {#if parties}
+    {@render parties()}
+  {:else}
+    <div class="flex items-start gap-2 text-xs leading-4">
+      <span class="text-muted-foreground inline-flex min-h-4 shrink-0 items-center gap-1">
+        {#if own}
+          {#if second}<ArrowUpRightIcon class="size-3.5" aria-hidden="true" />{copy.sent}{:else}<ArrowDownLeftIcon class="size-3.5" aria-hidden="true" />{copy.received}{/if}
+        {:else}
+          <KindIcon class="size-3.5" aria-hidden="true" />
+        {/if}
+      </span>
+      <NoteParty end={other} chipIcon={own} band={second} />
+      <time class="text-muted-foreground shrink-0 tabular-nums" datetime={note.createdAt} title={times.full(note.createdAt)}>{times.clock(note.createdAt)}</time>
+    </div>
+  {/if}
   <!-- Plain text, as written: never markup, never a link. -->
   <p class="text-ui leading-5 wrap-anywhere whitespace-pre-wrap" data-pdmux-note-text>{note.text}</p>
   <p class={["flex items-center gap-1 text-xs leading-4 tabular-nums", fate.kind === "waiting" ? "font-medium" : "text-muted-foreground"]} data-pdmux-note-read>
     <FateIcon class="size-3 shrink-0" aria-hidden="true" /><span class="min-w-0">{fateWords(fate)}</span>
+    {#if parties}
+      <time class="text-muted-foreground ms-auto shrink-0 ps-2" datetime={note.createdAt} title={times.full(note.createdAt)}>{times.clock(note.createdAt)}</time>
+    {/if}
   </p>
 </li>

@@ -14,7 +14,7 @@ import { resolveScopeId } from "../fleet/session-scope";
 import { noticeLocale } from "../notifications/notice-copy";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
-import { NoteAcceptingDto, NoteAckDto, NoteExchangeDto, NoteExchangesDto, NoteSendDto, NoteSessionDto } from "./dto/note.dto";
+import { NoteAcceptingDto, NoteAckDto, NoteExchangeDto, NoteExchangesDto, NoteHistoryDto, NoteSendDto, NoteSessionDto } from "./dto/note.dto";
 import type { NoteSender } from "./session-notes.service";
 
 /** A person sends as themselves; the rate limit counts by their account. */
@@ -84,6 +84,12 @@ export const notesHttpPlugin: AppPlugin = (context) => {
         ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
         ...(input.locale !== undefined ? { locale: noticeLocale(input.locale) } : {}),
       });
+    })
+    .get("/notes/history", async ({ request, query }) => {
+      const session = await sessionFor(pdmux, request);
+      assertReadsNotes(session);
+      const { locale, ...input } = dto(NoteHistoryDto, query);
+      return pdmux.notes.history(resolveScopeId(session), { ...input, ...(locale !== undefined ? { locale: noticeLocale(locale) } : {}) });
     })
     .post("/notes/read", async ({ request, body }) => {
       const session = await sessionFor(pdmux, request);

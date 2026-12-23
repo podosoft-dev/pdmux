@@ -5867,6 +5867,27 @@
     "unknown": "사람이 세션에 입력했습니다. 어떻게 입력했는지는 알 수 없습니다. 호스트의 에이전트 버전이 낮아 알려 주지 않습니다."
   },
   "notes": {
+    "history": {
+      "recent": "시간순",
+      "byPair": "대화별",
+      "filters": "필터",
+      "reset": "초기화",
+      "read": "읽음",
+      "unread": "안 읽음",
+      "empty": "조건에 맞는 쪽지가 없습니다.",
+      "open": "터미널에서 {host}의 {session} 열기",
+      "gone": "이 세션을 더 이상 열 수 없습니다.",
+      "sender": "보낸 곳",
+      "recipient": "받은 곳"
+    },
+    "ends": {
+      "fromHost": "보낸 호스트",
+      "fromSession": "보낸 세션",
+      "toHost": "받은 호스트",
+      "toSession": "받은 세션",
+      "all": "전체",
+      "unavailable": "찾을 수 없음"
+    },
     "menu": "쪽지",
     "menuCount": "쪽지 ({n})",
     "rowMark": "읽지 않은 쪽지 {n}개",

@@ -10,7 +10,7 @@ import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
 import { anotherSession, creationTime } from "../automation/same-session";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLocale } from "../notifications/notice-copy";
-import { endedSince, readExchange, readExchanges, type ExchangePage, type ExchangesPage } from "./note-exchange";
+import { endedSince, readExchange, readExchanges, readHistory, type ExchangePage, type ExchangesPage, type HistoryOptions, type HistoryPage } from "./note-exchange";
 import { deliverableAt, endDelivery, keptSince } from "./note-lifetime";
 import { readSent, receiverOf, replyTo, type ReceiverHost, type SentNote } from "./note-sent";
 import { sessionOfSenderKey, sessionSenderKey, type NoteSessionRef } from "./note-session";
@@ -477,6 +477,11 @@ export class SessionNotesService {
   /** The organization's exchanges for people, one entry for each pair of ends, the latest first. */
   async exchanges(organizationId: string, options: { q?: string; cursor?: string; locale?: NoticeLocale } = {}): Promise<ExchangesPage> {
     return readExchanges(this.notes, { organizationId, now: this.now(), retentionDays: await this.retentionDays(organizationId), locale: options.locale }, options);
+  }
+
+  /** Individual notes, newest first. Reading the history does not acknowledge a delivery. */
+  async history(organizationId: string, options: HistoryOptions = {}): Promise<HistoryPage> {
+    return readHistory(this.notes, { organizationId, now: this.now(), retentionDays: await this.retentionDays(organizationId), locale: options.locale }, options);
   }
 
   /**

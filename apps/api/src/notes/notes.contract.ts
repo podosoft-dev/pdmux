@@ -8,6 +8,7 @@ export const NOTES_HTTP_ROUTES = [
   "PUT /notes/accepting",
   "GET /notes/session",
   "GET /notes/exchanges",
+  "GET /notes/history",
 ] as const;
 
 export const NOTES_DOCUMENTED_HTTP_ROUTES: readonly string[] = NOTES_HTTP_ROUTES;

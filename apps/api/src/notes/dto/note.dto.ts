@@ -1,5 +1,5 @@
 import { NOTE_LIMITS } from "@pdmux/core";
-import { ArrayMaxSize, ArrayMinSize, Equals, IsArray, IsBoolean, IsISO8601, IsOptional, IsString, IsUUID, MaxLength, ValidateIf } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, Equals, IsArray, IsBoolean, IsIn, IsISO8601, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf } from "class-validator";
 
 import { LOCALE_MAX_LENGTH } from "../../auth/account-locale";
 import { ClaimSessionDto } from "../../claims/dto/claim.dto";
@@ -84,4 +84,27 @@ export class NoteExchangesDto {
   @IsString()
   @MaxLength(LOCALE_MAX_LENGTH)
   locale?: string;
+}
+
+/** A session in the history is identified by its exchange key, not by a reusable tmux id. */
+export class NoteHistoryDto extends NoteExchangesDto {
+  @IsOptional()
+  @IsUUID()
+  fromHost?: string;
+
+  @IsOptional()
+  @IsUUID()
+  toHost?: string;
+
+  @IsOptional()
+  @Matches(/^[0-9a-f]{32}$/)
+  fromSession?: string;
+
+  @IsOptional()
+  @Matches(/^[0-9a-f]{32}$/)
+  toSession?: string;
+
+  @IsOptional()
+  @IsIn(["read", "unread"])
+  read?: "read" | "unread";
 }

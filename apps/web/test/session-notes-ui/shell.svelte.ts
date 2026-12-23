@@ -56,6 +56,7 @@ const shell = {
   listFloating: false,
   notes,
   notePanel: new NotePanel(),
+  revealPane(index: number): void { document.documentElement.dataset.revealed = String(index); },
   toggleList(): void {
     layout.sidebarOpen = !layout.sidebarOpen;
   },

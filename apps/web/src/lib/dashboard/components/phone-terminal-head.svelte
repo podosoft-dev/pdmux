@@ -27,6 +27,7 @@
   import SessionRowMenu from "./session-row-menu.svelte";
   import NeverConnectedFold from "./never-connected-fold.svelte";
   import { standing } from "#lib/hosts/host-filters.js";
+  import NoteHistoryLink from "./note-history-link.svelte";
   import PhoneHeadLabel from "./phone-head-label.svelte";
   import { joinIsolated, sessionRun, type TerminalTag } from "@pdmux/core";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
@@ -76,6 +77,7 @@
   let open = $state(false);
   const shell = useShellState();
   const rowActions = new SessionRowActions(shell, () => i18n.t, () => true);
+  const detailed = $derived(tags.length > 0 || Boolean(current?.run) || Boolean(notice));
   const phase = $derived<SessionPhase>(sessionPhase(current?.activity));
   /** The run as drawn: cleaned of what reorders or hides text; its sentence is what the button's name says (the head is too narrow to show it). */
   const heldRun = $derived(current?.run ? sessionRun({ run: current.run }) : null);
@@ -97,7 +99,7 @@
     <Button
       variant="ghost"
       size="icon"
-      class={["size-11 shrink-0", view === id ? "bg-state-selected text-foreground" : "text-muted-foreground"]}
+      class={["size-11 shrink-0", where === "head" && (id === "files" ? (detailed ? "@max-[248px]/phonebar:hidden" : "@max-[220px]/phonebar:hidden") : "@max-[204px]/phonebar:hidden"), view === id ? "bg-state-selected text-foreground" : "text-muted-foreground"]}
       aria-label={label}
       aria-pressed={view === id}
       data-testid={`phone-toggle-${id}${where === "sheet" ? "-sheet" : ""}`}
@@ -111,15 +113,16 @@
   {/each}
 {/snippet}
 
-<!-- `group/phonehead`: while the pane's buttons include "fit to this screen" (`data-pdmux-size-take`),
-     the session's kind icon gives its 24px to the line, so the name keeps its floor and "+N" at 320px. -->
-<header class="group/phonehead bg-background border-line-soft flex h-11 shrink-0 items-center gap-1 border-b ps-1 pe-1" data-pdmux-region="phone-head" data-testid="phone-terminal-head">
+<!-- Measure what the pane leaves the session and the shortcuts. The pane can also offer a
+     resize or VM controls. On the shortest lines Git and Files stay available in the sheet. -->
+<header class="bg-background border-line-soft flex h-11 shrink-0 items-center border-b px-1" data-pdmux-region="phone-head" data-testid="phone-terminal-head">
+  <div class="@container/phonebar flex min-w-0 flex-1 items-center">
   <!-- The name first and whole (2026-12 review, a). The host sits beside it on a line that wraps
        away (and is clipped) once both do not fit, so it goes before the name loses a letter; the
        state is an icon here, its word in the button's name. -->
   <Button
     variant="ghost"
-    class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
+    class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal @max-[360px]/phonebar:px-1"
     aria-label={current
       ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", heldRun ? fmt(heldRun.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: joinIsolated([heldRun.label], "") }) : "", heldRun?.tags.length ? fmt(i18n.t.pdmux.pane.runTags, { tags: joinIsolated(heldRun.tags, ", ") }) : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", notice ?? (phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : ""), copy.phone.sessions].filter(Boolean).join(" — ")
       : [pane ? fmt(copy.phone.current, { session: pane.name, host: pane.host }) : "", notice ?? "", copy.phone.sessions].filter(Boolean).join(" — ")}
@@ -127,8 +130,8 @@
     data-testid="phone-session-button"
     onclick={() => (open = true)}
   >
-    {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0 group-has-[[data-pdmux-size-take]]/phonehead:hidden" aria-hidden="true" data-testid="phone-session-kind" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0 group-has-[[data-pdmux-size-take]]/phonehead:hidden" aria-hidden="true" data-testid="phone-session-kind" />{/if}
-    {#if tags.length > 0 || current?.run || notice}
+    {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0 @max-[376px]/phonebar:hidden" aria-hidden="true" data-testid="phone-session-kind" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0 @max-[376px]/phonebar:hidden" aria-hidden="true" data-testid="phone-session-kind" />{/if}
+    {#if detailed}
       <!-- With tags or a notice the fit function shares the line: the name keeps its floor, the chips are
            whole or "+N", the notice steps down to a word or its icon. With tags the host is left to the
            accessible name and the session sheet. -->
@@ -138,13 +141,15 @@
         <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || pane?.name || copy.phone.noSession}</span>
         {#if current || pane}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current?.hostName ?? pane?.host}</span>{/if}
       </span>
-      <ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 @max-[248px]/phonebar:hidden" aria-hidden="true" />
     {/if}
     {#if !notice && current && phase !== "idle"}
       <SessionPhaseMark {phase} iconOnly class="ms-auto" />
     {/if}
   </Button>
+  <NoteHistoryLink phone />
   {@render toggles("head")}
+  </div>
   <!-- The shown pane's own buttons (output, keys, its menu) land here: `terminals/+page.svelte`. -->
   <span class="flex shrink-0 items-center" id="pdmux-phone-pane-actions" data-testid="phone-pane-actions"></span>
 </header>

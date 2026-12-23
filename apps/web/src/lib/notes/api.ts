@@ -3,7 +3,7 @@ import { untrack } from "svelte";
 import { api } from "#lib/api.js";
 import { getI18n } from "#lib/i18n/index.js";
 import type { NudgeDispatch } from "./note-nudge";
-import type { ExchangePage, NoteCount, NotePage, NoteSessionRef } from "./types";
+import type { ExchangePage, HistoryFilters, HistoryPage, NoteCount, NotePage, NoteSessionRef } from "./types";
 
 /** `?a=1&b=2` of the values that are there, or nothing. */
 function query(values: Record<string, string | undefined>): string {
@@ -26,6 +26,7 @@ export const notesApi = {
   session: (ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string): Promise<NotePage> => api.get<NotePage>(`/notes/session${query({ ...ref, cursor, locale: locale() })}`),
   /** Every pair of ends that exchanged notes, narrowed to the words `q` when there are any. */
   exchanges: (q?: string, cursor?: string): Promise<ExchangePage> => api.get<ExchangePage>(`/notes/exchanges${query({ q, cursor, locale: locale() })}`),
+  history: (filters: HistoryFilters, cursor?: string): Promise<HistoryPage> => api.get<HistoryPage>(`/notes/history${query({ ...filters, cursor, locale: locale() })}`),
   send: (ref: NoteSessionRef, text: string): Promise<unknown> => api.post("/notes", { ...ref, text }),
   /** Every unread note of the session, the ones the list did not show included. */
   ackAll: (ref: NoteSessionRef): Promise<{ marked: number }> => api.post<{ marked: number }>("/notes/ack", { ...ref, all: true }),

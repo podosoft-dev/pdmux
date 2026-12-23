@@ -260,6 +260,115 @@ export async function readExchanges(notes: Repository<SessionNote>, reading: Rea
   };
 }
 
+type VisibleSessionEnd = Extract<ExchangeEnd, { kind: "session"; hidden: false }>;
+
+export interface HistoryPage {
+  notes: ExchangeNote[];
+  next: string | null;
+  retentionDays: number;
+  /** Choices across the whole visible history, independent of the filters. Empty on subsequent pages. */
+  fromSessions: VisibleSessionEnd[];
+  toSessions: VisibleSessionEnd[];
+}
+
+export interface HistoryOptions {
+  q?: string;
+  cursor?: string;
+  locale?: NoticeLocale;
+  fromHost?: string;
+  toHost?: string;
+  fromSession?: string;
+  toSession?: string;
+  read?: "read" | "unread";
+}
+
+interface Choice {
+  end: VisibleSessionEnd;
+  /** The sender can outlive its host. Its original key must stay on the server. */
+  senderKey: string | null;
+}
+
+/**
+ * Only the newest name of each visible session, including the ones on older pages. Rank in the
+ * database so only one narrow row per session crosses the wire, without any note text. Resolve a
+ * selected key against this same set: guessing a hidden host or session cannot reveal a match.
+ */
+async function choices(notes: Repository<SessionNote>, reading: Reading, side: "from" | "to"): Promise<Choice[]> {
+  const sender = side === "from";
+  const ranked = `SELECT note."id" AS "id",
+    ROW_NUMBER() OVER (PARTITION BY ${sender ? FROM_KEY : TO_KEY} ORDER BY note."createdAt" DESC, note."id" DESC) AS "place"
+    ${VISIBLE_FROM} AND ${sender ? `note."senderKind" = 'session' AND NOT (${FROM_HIDDEN})` : `NOT (${TO_HIDDEN})`}`;
+  const rows = await notes.createQueryBuilder("entry")
+    .select(["entry.id", "entry.organizationId", "entry.hostId", "entry.backend", "entry.sessionKey", "entry.sessionName", "entry.sessionEndedAt",
+      "entry.senderKind", "entry.senderKey", "entry.senderName", "entry.senderSessionName", "entry.senderEndedAt"])
+    .where(`entry.id IN (SELECT "id" FROM (${ranked}) AS ranked WHERE "place" = 1)`, parametersOf(reading))
+    .orderBy("entry.createdAt", "DESC").addOrderBy("entry.id", "DESC").getMany();
+  const hosts = await hostsOf(notes, reading, rows);
+  return rows.flatMap((row) => {
+    const end = sender ? senderOf(row, hosts) : recipientOf(row, hosts);
+    return end.kind === "session" && !end.hidden ? [{ end, senderKey: row.senderKey }] : [];
+  });
+}
+
+/** Individual notes in the same scope and language as the grouped view. */
+export async function readHistory(notes: Repository<SessionNote>, reading: Reading, options: HistoryOptions): Promise<HistoryPage> {
+  const from = after(options.cursor);
+  const first = options.cursor === undefined;
+  const senders = first || options.fromSession ? await choices(notes, reading, "from") : [];
+  const receivers = first || options.toSession ? await choices(notes, reading, "to") : [];
+  const filters: string[] = [];
+  const params = { ...parametersOf(reading), ...from.parameters };
+  const typed = options.q?.trim();
+  if (typed) {
+    filters.push(matches(reading.locale));
+    params.pattern = containing(typed);
+  }
+  if (options.read === "read") filters.push('note."readAt" IS NOT NULL');
+  if (options.read === "unread") filters.push(`note."readAt" IS NULL AND ${DELIVERABLE_SQL}`);
+  if (options.fromHost) {
+    filters.push(`NOT (${FROM_HIDDEN}) AND "fromHost"."id" = :fromHost`);
+    params.fromHost = options.fromHost.toLowerCase();
+  }
+  if (options.toHost) {
+    filters.push(`NOT (${TO_HIDDEN}) AND "toHost"."id" = :toHost`);
+    params.toHost = options.toHost.toLowerCase();
+  }
+  if (options.fromSession) {
+    const chosen = senders.find(({ end }) => end.key === options.fromSession);
+    if (!chosen) filters.push("1 = 0");
+    else {
+      filters.push(`NOT (${FROM_HIDDEN}) AND note."senderKey" = :senderKey`);
+      params.senderKey = chosen.senderKey;
+      filters.push(chosen.end.endedAt ? 'note."senderEndedAt" = :senderEnd' : 'note."senderEndedAt" IS NULL');
+      if (chosen.end.endedAt) params.senderEnd = new Date(chosen.end.endedAt);
+    }
+  }
+  if (options.toSession) {
+    const chosen = receivers.find(({ end }) => end.key === options.toSession);
+    if (!chosen) filters.push("1 = 0");
+    else {
+      filters.push(`NOT (${TO_HIDDEN}) AND note."hostId" = :hostId AND note."backend" = :backend AND note."sessionKey" = :sessionKey`);
+      params.hostId = chosen.end.hostId;
+      params.backend = chosen.end.backend;
+      params.sessionKey = chosen.end.sessionKey;
+      filters.push(chosen.end.endedAt ? 'note."sessionEndedAt" = :receiverEnd' : 'note."sessionEndedAt" IS NULL');
+      if (chosen.end.endedAt) params.receiverEnd = new Date(chosen.end.endedAt);
+    }
+  }
+  const rows = await query<{ id: string }>(notes,
+    `SELECT "id" FROM (SELECT note."id" AS "id", note."createdAt" AS "createdAt" ${VISIBLE_FROM}
+       ${filters.map((filter) => "AND " + filter).join(" ")}) AS found
+     WHERE 1 = 1${from.sql} ORDER BY "createdAt" DESC, "id" DESC LIMIT ${EXCHANGE_PAGE + 1}`, params);
+  const page = await load(notes, reading, rows.slice(0, EXCHANGE_PAGE).map((row) => row.id));
+  return {
+    notes: page.map(({ note }) => note),
+    next: nextOf(rows.length > EXCHANGE_PAGE, page),
+    retentionDays: reading.retentionDays,
+    fromSessions: first ? senders.map(({ end }) => end) : [],
+    toSessions: first ? receivers.map(({ end }) => end) : [],
+  };
+}
+
 interface Loaded {
   row: SessionNote;
   note: ExchangeNote;
@@ -275,10 +384,7 @@ async function load(notes: Repository<SessionNote>, reading: Reading, ids: reado
   if (ids.length === 0) return [];
   const found = new Map((await notes.find({ where: { id: In([...ids]) } })).map((row) => [row.id, row]));
   const rows = ids.flatMap((id) => found.get(id) ?? []);
-  const hostIds = [...new Set(rows.flatMap((row) => [row.hostId, sessionOfSenderKey(row.senderKey)?.hostId ?? row.hostId]))];
-  const known = await notes.manager.getRepository(Host).find({ where: { id: In(hostIds) }, select: { id: true, label: true, organizationId: true } });
-  // A host of another organization is known here only as one the reader cannot see.
-  const hosts: Hosts = new Map(known.map((host) => [host.id, host.organizationId === reading.organizationId ? host.label : null]));
+  const hosts = await hostsOf(notes, reading, rows);
   return rows.map((row) => ({ row, note: noteOf(row, hosts, reading) }));
 }
 
@@ -290,7 +396,7 @@ function noteOf(row: SessionNote, hosts: Hosts, reading: Reading): ExchangeNote 
   return {
     id: row.id,
     from: senderOf(row, hosts),
-    to: sessionEnd(hosts, row, endKey(row, sessionSenderKey(row), row.sessionEndedAt), row.sessionName ?? row.sessionKey, row.sessionEndedAt),
+    to: recipientOf(row, hosts),
     kind: row.kind,
     text: textFor(row, reading.locale),
     createdAt: row.createdAt.toISOString(),
@@ -298,6 +404,21 @@ function noteOf(row: SessionNote, hosts: Hosts, reading: Reading): ExchangeNote 
     readBy: row.readBy,
     deliverable: isDeliverable(row, reading.now),
   };
+}
+
+async function hostsOf(notes: Repository<SessionNote>, reading: Reading, rows: readonly SessionNote[]): Promise<Hosts> {
+  const hostIds = [...new Set(rows.flatMap((row) => [row.hostId, sessionOfSenderKey(row.senderKey)?.hostId ?? row.hostId]))];
+  const hosts = new Map<string, string | null>();
+  // History choices can span more hosts than fit in one SQLite parameter list.
+  for (let start = 0; start < hostIds.length; start += 500) {
+    const known = await notes.manager.getRepository(Host).find({ where: { id: In(hostIds.slice(start, start + 500)) }, select: { id: true, label: true, organizationId: true } });
+    for (const host of known) hosts.set(host.id, host.organizationId === reading.organizationId ? host.label : null);
+  }
+  return hosts;
+}
+
+function recipientOf(row: SessionNote, hosts: Hosts): ExchangeEnd {
+  return sessionEnd(hosts, row, endKey(row, sessionSenderKey(row), row.sessionEndedAt), row.sessionName ?? row.sessionKey, row.sessionEndedAt);
 }
 
 function senderOf(row: SessionNote, hosts: Hosts): ExchangeEnd {

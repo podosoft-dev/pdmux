@@ -21,6 +21,7 @@
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { Snippet } from "svelte";
+  import NoteHistoryLink from "./note-history-link.svelte";
   import type { RelayStatus } from "../terminal-relay";
 
   let {
@@ -92,36 +93,27 @@
    * its icon and its accessible name.
    */
   let row = $state<HTMLElement | null>(null);
-  let spacer = $state<HTMLElement | null>(null);
   $effect(() => {
     const element = row;
-    const gap = spacer;
     void [relayStatus, feedError, compact];
-    if (!element || !gap || compact) return;
+    if (!element || compact) return;
     const read = (): void => {
       const words = [...element.querySelectorAll<HTMLElement>("[data-pdmux-toolbar-fold]")];
       for (const word of words) word.removeAttribute("data-folded");
       const order = [...words].sort((a, b) => foldRank(a) - foldRank(b));
-      const widths = new Map(order.map((word) => [word, word.getBoundingClientRect().width]));
-      const columnGap = Number.parseFloat(getComputedStyle(element).columnGap) || 0;
-      // What the row lacks with every word whole: the spacer is what it has over.
-      let short = element.scrollWidth - element.clientWidth - gap.getBoundingClientRect().width;
+      // Measure the whole row after each fold. An icon's minimum width and its own gap can
+      // make the space reclaimed different from the width of the word.
+      const short = (): boolean => element.scrollWidth > element.clientWidth;
       const folded: HTMLElement[] = [];
       for (const word of order) {
-        if (short <= 0.5) break;
-        const width = widths.get(word) ?? 0;
-        if (width === 0) continue;
+        if (!short()) break;
+        if (!word.getClientRects().length) continue;
         word.setAttribute("data-folded", "");
         folded.push(word);
-        short -= width + columnGap;
       }
-      // A word folded early may fit again in what a longer one left (the layout's name beside the
-      // status's icon).
       for (const word of folded.slice(0, -1)) {
-        const width = (widths.get(word) ?? 0) + columnGap;
-        if (width > -short + 0.5) continue;
         word.removeAttribute("data-folded");
-        short += width;
+        if (short()) word.setAttribute("data-folded", "");
       }
     };
     read();
@@ -165,7 +157,7 @@
   <div
     class={compact
       ? "flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 text-xs"
-      : "@container/toolbar border-line-soft flex h-10 min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden border-b px-2 text-xs pointer-coarse:h-12"}
+      : "@container/toolbar border-line-soft flex h-10 min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden border-b px-2 text-xs pointer-coarse:h-12 pointer-coarse:max-[750px]:gap-0 pointer-coarse:max-[750px]:px-0"}
     data-testid="terminal-toolbar"
     bind:this={row}
   >
@@ -334,12 +326,13 @@
       {#if layoutMenu}{@render layoutMenu()}{/if}
     {/if}
 
-    <span class="min-w-0 flex-1" bind:this={spacer}></span>
+    <span class="min-w-0 flex-1"></span>
 
     {#if feedError}{@render status(i18n.t.dash.feedError, "feed-error", TriangleAlertIcon)}{/if}
     {#if relayStatus === "reconnecting"}{@render status(i18n.t.dash.terminal.reconnecting, "relay-status", UnplugIcon)}{/if}
 
     {#if !compact}
+      <NoteHistoryLink />
       <Tooltip.Root>
         <Tooltip.Trigger>
           {#snippet child({ props })}
@@ -354,7 +347,7 @@
               onclick={onToggleDock}
             >
               <GitBranchIcon class="size-4" />
-              <span class="hidden @min-[34rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.dash.dockShort}</span>
+              <span class="hidden @min-[43rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.dash.dockShort}</span>
             </Button>
           {/snippet}
         </Tooltip.Trigger>
@@ -374,7 +367,7 @@
               onclick={onToggleFiles}
             >
               <FolderTreeIcon class="size-4" />
-              <span class="hidden @min-[34rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.dash.files.short}</span>
+              <span class="hidden @min-[43rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.dash.files.short}</span>
             </Button>
           {/snippet}
         </Tooltip.Trigger>
@@ -383,7 +376,7 @@
       {#if trailing}
         <!-- A rule and a gap set the account tools apart from the panel toggles, and the
              trailing margin keeps the profile off the window edge. -->
-        <div class="ms-1 me-1 flex shrink-0 items-center gap-0.5 border-s ps-1" data-testid="toolbar-account">
+        <div class="ms-1 me-1 flex shrink-0 items-center gap-0.5 border-s ps-1 pointer-coarse:@max-[580px]/toolbar:ms-0 pointer-coarse:@max-[580px]/toolbar:ps-0" data-testid="toolbar-account">
           {@render trailing()}
         </div>
       {/if}

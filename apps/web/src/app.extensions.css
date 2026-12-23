@@ -94,16 +94,14 @@
  * and a finger gets 44px controls there. Words go first, then the four split buttons fold into
  * one menu; the row never wraps and never cuts a control off.
  *
- * The widths are the row's content box (`@container/toolbar`, 16px of padding outside it),
- * measured 2026-12-13 in Chromium with every control the row can carry, the approvals inbox
- * included. Icons only, the row needs 495px on a fine pointer and 631px on a coarse one; the Git
- * and Files words add 57px and the layout's name 71px.
+ * Use the toolbar's content box. Reserve room for the notes shortcut, both folded status icons
+ * and the approvals inbox. On the narrowest tablets the toolbar also gives up its outside padding.
  */
 [data-pdmux-toolbar-modes="menu"] {
   display: none;
 }
 
-@container toolbar (max-width: 487px) {
+@container toolbar (max-width: 583px) {
   [data-pdmux-toolbar-modes="inline"] {
     display: none;
   }
@@ -114,19 +112,19 @@
 }
 
 @media (pointer: coarse) {
-  @container toolbar (max-width: 751px) {
+  @container toolbar (max-width: 815px) {
     [data-pdmux-toolbar-word="layout"] {
       display: none;
     }
   }
 
-  @container toolbar (max-width: 703px) {
+  @container toolbar (max-width: 783px) {
     [data-pdmux-toolbar-word] {
       display: none;
     }
   }
 
-  @container toolbar (max-width: 623px) {
+  @container toolbar (max-width: 695px) {
     [data-pdmux-toolbar-modes="inline"] {
       display: none;
     }

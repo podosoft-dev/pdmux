@@ -1,0 +1,61 @@
+import { expect, test, type Locator } from "@playwright/test";
+import en from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
+import ko from "../../src/lib/i18n/catalogs/app/ko.json" with { type: "json" };
+
+async function checkRow(row: Locator, width: number, touch: boolean): Promise<void> {
+  const broken = (): Promise<string[]> => row.evaluate((element, min) => {
+    const box = element.getBoundingClientRect();
+    let right = box.left;
+    const errors: string[] = [];
+    for (const button of element.querySelectorAll<HTMLElement>("button, a")) {
+      const rect = button.getBoundingClientRect();
+      if (rect.width === 0) continue;
+      if (rect.left < right - 0.5 || rect.right > box.right + 0.5 || rect.width < min || rect.height < min) {
+        errors.push(button.dataset.testid ?? button.outerHTML.slice(0, 80));
+      }
+      right = rect.right;
+    }
+    if (element.scrollWidth > element.clientWidth) errors.push(`overflow by ${element.scrollWidth - element.clientWidth}`);
+    return errors;
+  }, touch ? 44 : 32);
+  await expect.poll(broken, { message: `controls at ${width}px` }).toEqual([]);
+}
+
+for (const [lang, copy] of [["en", en.notes], ["ko", ko.notes]] as const) {
+  for (const device of ["desktop", "tablet", "phone"] as const) {
+    test.describe(`${device} ${lang}`, () => {
+      test.use({ hasTouch: device !== "desktop" });
+      test("[TC-PDCOORD-215] the terminal header opens history directly and the list still links to conversations", async ({ page }) => {
+        const phone = device === "phone";
+        const row = page.getByTestId(phone ? "phone-terminal-head" : "terminal-toolbar");
+        const link = row.getByRole("link", { name: copy.all });
+        await page.goto(phone ? `/?part=head&lang=${lang}&actions&fit` : `/?part=toolbar&lang=${lang}`);
+        await expect(link).toHaveAttribute("href", "/terminals/notes?view=history");
+        await expect(link).toHaveAttribute("title", copy.all);
+        for (const width of phone ? [320, 390, 480] : [544, 576, 640, 690, 730, 820, 1280]) {
+          await page.setViewportSize({ width, height: 800 });
+          await expect(link).toBeVisible();
+          await checkRow(row, width, device !== "desktop");
+          if (phone) {
+            await expect(row.getByTestId("phone-toggle-files")).toBeVisible();
+            await expect(row.getByTestId("phone-size-take")).toBeVisible();
+            expect((await row.getByTestId("phone-session-name").boundingBox())!.width).toBeGreaterThanOrEqual(63.5);
+          }
+          if (process.env.SHOTS) await row.screenshot({ path: `${process.env.SHOTS}/${device}-${lang}-${width}.png` });
+        }
+        if (phone) {
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.goto(`/?part=head&lang=${lang}&actions`);
+          await checkRow(row, 390, true);
+          if (process.env.SHOTS) await row.screenshot({ path: `${process.env.SHOTS}/phone-${lang}-390-default.png` });
+        }
+        await expect(link.getByText(copy.title)).toBeVisible();
+        await link.click();
+        await expect(page).toHaveURL(/\/terminals\/notes\?view=history$/);
+        await page.goto(`/?part=${phone ? "head" : "list"}&lang=${lang}`);
+        if (phone) await page.getByTestId("phone-session-button").click();
+        await expect(page.getByTestId("all-notes-link")).toHaveAttribute("href", "/terminals/notes");
+      });
+    });
+  }
+}

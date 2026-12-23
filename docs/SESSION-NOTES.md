@@ -103,10 +103,16 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
   some are unread, and a form to leave a note, fixed under the thread. When the session ends while its
   panel is open, the panel keeps that session's notes and says it ended; nothing can be left there any
   more, and the next session with its tmux id does not take its place.
+- **Recent notes** (`/terminals/notes?view=history`) opens from the Notes button above the terminals
+  on desktop and phone. Every card shows who sent it, who received it, the text, time and read
+  status. Choose Filters to narrow either side by host and session. Combine these with a search
+  by name or text and a read status. Unread covers notes still waiting for a session. All includes
+  notes that expired or can no longer be delivered. The terminal button beside an online session
+  checks that the same session is still running before opening it. Choose Pairs to read a conversation.
 - **Exchanged notes** (`/terminals/notes`) lists every pair of ends that exchanged notes, the last
   to write first, and shows the thread of the one that is open. It is a page of the terminals: the
   row under the session list opens it, and so does the last row of the phone's session sheet. The
-  row has no count, and the page has no place of its own in the menu. A search finds a pair by a
+  row has no count. Choose Recent to switch to individual notes. A search finds a pair by a
   name or by what any of its notes says; when the row's last note is not the one found, the row says
   so. *Leave a note* beside a running session opens that session's panel.
 - **What became of a note** is one line under it. *Read* with its time is the session's own reading,
@@ -405,13 +411,14 @@ last two, it exits 3. Ctrl-C ends it without a word.
 | `GET /notes` | each session of the organization with live notes or with notes off: `unread` and `muted` |
 | `POST /notes/read` | a session's newest 20 notes in the order they came (`hostId`, `backend`, `sessionId` or `tmuxId`), how many older ones there are (`more`), whether it takes new ones; marks nothing read |
 | `GET /notes/session` | a session's exchange, newest first, 50 a page (`hostId`, `backend`, `sessionId` or `tmuxId`; `endedAt` for a session that ended, as an end of a note gives it; `at` for the one that ran then, also when it ended since; `cursor`); marks nothing read |
+| `GET /notes/history` | individual notes, newest first, 50 per page. Combine `fromHost` and `toHost` (host IDs), `fromSession` and `toSession` (end keys), `q`, `locale`, `read` (`read` or `unread`) and `cursor`. The first page includes `fromSessions` and `toSessions` across the visible retention period. Marks nothing read |
 | `GET /notes/exchanges` | the organization's exchanges, the latest first, 30 a page (`q` to search, `cursor`); marks nothing read |
 | `POST /notes` | leaves a note from the signed-in person (`text`); answers the note |
 | `POST /notes/ack` | marks notes read: `ids` (at most 20), or `all: true` for every unread note of the session |
 | `PUT /notes/accepting` | turns the session's notes on or off (`accepting`) |
 | `POST /notes/nudge` | asks the session to read its notes (§9): `hostId`, `backend`, `sessionId` or `tmuxId`; answers `{ dispatch }`, what came of it |
 
-The two `GET` routes of exchanges answer `next`, the `cursor` of the next older page or null at the
+The three `GET` routes for reading notes and exchanges answer `next`, the `cursor` of the next older page or null at the
 end, and `retentionDays`, the organization's setting. An API key needs the write tier for them
 (`API_KEY_FORBIDDEN`), and a cursor they did not give is refused (`INVALID_CURSOR`).
 
