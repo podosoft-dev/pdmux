@@ -99,7 +99,11 @@ type Options struct {
 	TypedKeys func(tmuxID, data string, at time.Time)
 	// NativeTyped hears the same for a native session, by its id. The engine
 	// stamps the key itself; this only tells the agent. nil hears nothing.
-	NativeTyped     func(sessionID string, at time.Time)
+	NativeTyped func(sessionID string, at time.Time)
+	// Environment is what the shell of a new native session is given on top of its own: the
+	// host's credentials. ⚠ NATIVE SESSIONS ALONE: a tmux server that is started with them
+	// keeps them for every later session, and one that runs takes them only as arguments.
+	Environment     func() map[string]string
 	FlushInterval   time.Duration
 	MaxPendingBytes int
 	MaxTerminals    int
@@ -127,6 +131,7 @@ type Manager struct {
 	tmuxSessions func() (map[string]string, bool)
 	typed        func(tmuxID string, at time.Time)
 	nativeTyped  func(sessionID string, at time.Time)
+	environment  func() map[string]string
 	typedKeys    func(tmuxID, data string, at time.Time)
 
 	// windowMu orders the per-session viewer count with the save and restore it
@@ -243,6 +248,7 @@ func NewManager(options Options) *Manager {
 		tmux:            options.Tmux,
 		tmuxSessions:    options.TmuxSessions,
 		typed:           options.Typed,
+		environment:     options.Environment,
 		nativeTyped:     options.NativeTyped,
 		typedKeys:       options.TypedKeys,
 		viewers:         make(map[string]int),

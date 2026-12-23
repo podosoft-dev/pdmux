@@ -1,8 +1,11 @@
 package agent
 
 import (
+	"path/filepath"
 	"strconv"
+	"strings"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/credential"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
@@ -25,9 +28,14 @@ const (
 // command it ran afterwards would say it belongs to a run that ended long ago.
 //
 // ⚠ ONLY THESE FIVE. The frame carries values for fixed names and no names of
-// its own, so it cannot set the loader's or the shell's variables.
-func commandEnv(inherited []string, loginPath string, run *protocol.ExecContext) []string {
+// its own, so it cannot set the loader's or the shell's variables. given is the
+// host's credentials, whose names have been looked at (credential.NameAllowed).
+func commandEnv(inherited []string, loginPath string, given []string, run *protocol.ExecContext) []string {
 	env := sys.EnvWithout(inherited, envRunID, envWorkflowID, envNodeID, envAttempt, envAttemptCause)
+	for _, entry := range given {
+		name, _, _ := strings.Cut(entry, "=")
+		env = append(sys.EnvWithout(env, name), entry)
+	}
 	if loginPath != "" {
 		// ⚠ ONLY PATH IS REPLACED. A CLI whose shebang is `#!/usr/bin/env node` finds its
 		// interpreter through the child's PATH, and the service's is the distro's. No shell
@@ -47,4 +55,16 @@ func commandEnv(inherited []string, loginPath string, run *protocol.ExecContext)
 		env = append(env, envAttemptCause+"="+*run.Cause)
 	}
 	return env
+}
+
+// givenTo is what of the host's credentials a command gets: all, or nothing for tmux.
+//
+// ⚠ A TMUX SERVER THAT THIS COMMAND WOULD START KEEPS ITS ENVIRONMENT for every session
+// there will be, also after the credential was taken away. The server asks for tmux through
+// the same frame as for any command. A script that calls tmux is not known here.
+func givenTo(command string, lease *credential.Lease) []string {
+	if name := filepath.Base(command); name == "tmux" {
+		return nil
+	}
+	return lease.Env()
 }

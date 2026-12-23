@@ -857,6 +857,35 @@
 			}
 		},
 		{
+			"id": "credentials-file-by-name",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A file by its name alone, and one with neither name nor path, which is the agent's to refuse.",
+			"frame": {
+				"type": "credentials",
+				"credentials": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"kind": "file",
+							"replace": false,
+							"value": "not-a-secret",
+							"name": "example-token"
+						},
+						{
+							"id": "0f1b8b3e-6a5e-4f0a-9a1a-2c3d4e5f6a7b",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"kind": "file",
+							"replace": false,
+							"value": "not-a-secret"
+						}
+					]
+				}
+			}
+		},
+		{
 			"id": "credentials-none",
 			"direction": "downstream",
 			"expect": "accept",

@@ -1412,8 +1412,14 @@ export const HOST_CREDENTIALS_MAX = 16;
 export const agentCredentialAbilitySchema = z.object({
 	/** Gives a value to new sessions and commands as an environment variable. */
 	env: z.boolean().default(false),
-	/** Writes a value to a file of its own in the home. */
+	/** Writes a value to a file of its own. */
 	file: z.boolean().default(false),
+	/**
+	 * What the host holds of the credentials it was given, before any list arrives on this connection.
+	 * ⚠ EMPTY IS NOT ABSENT: empty holds nothing, absent cannot say. A server that does not know a
+	 * `revision` here may be one restored from a backup, and has no list to send that it can trust.
+	 */
+	held: z.array(z.object({ id: z.guid(), revision: z.guid() })).max(2 * HOST_CREDENTIALS_MAX).optional(),
 });
 export type AgentCredentialAbility = z.infer<typeof agentCredentialAbilitySchema>;
 
@@ -1451,8 +1457,13 @@ export const agentCredentialsSchema = z.object({
 		z.object({
 			kind: z.literal('file'),
 			...credentialItemFields,
-			/** Relative to the home of the agent's account. */
-			path: z.string().min(1).max(1024),
+			/**
+			 * Relative to the home of the agent's account. Without one the file is `name`, in the agent's
+			 * state folder. An item with neither is refused in the answer, like a path that is not taken.
+			 */
+			path: z.string().min(1).max(1024).optional(),
+			/** A plain file name. Not looked at where there is a `path`. */
+			name: z.string().min(1).max(64).optional(),
 			/** Whether a file that is there already, and is not pdmux's, may be written over. */
 			replace: z.boolean(),
 		}),

@@ -67,6 +67,9 @@ func (m *Manager) openNative(id string, target protocol.TerminalTarget, restore 
 		request.ID = *target.SessionID
 		request.Action = "attach"
 	}
+	if m.environment != nil && !request.Passive {
+		request.Environment = m.environment()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	attachment, err := m.nativeClient.Attach(ctx, request)

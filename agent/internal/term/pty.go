@@ -54,6 +54,9 @@ func Spawn(spec Spec) (Process, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The child has it; this process, which can live for months, need not keep what may
+	// hold the host's credentials.
+	cmd.Env = nil
 
 	p := &ptyProcess{
 		cmd:    cmd,

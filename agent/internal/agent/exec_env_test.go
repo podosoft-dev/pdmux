@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"strconv"
@@ -20,13 +21,18 @@ func envRunner(t *testing.T, mutate func(*Options)) func(run *protocol.ExecConte
 	h := start(t, mutate)
 	h.welcome(nil)
 	waitUntil(t, "the welcome to be adopted", func() bool { return h.agent.HostID() == testHostID })
+	return runsEnv(t, h)
+}
+
+func runsEnv(t *testing.T, h *harness) func(run *protocol.ExecContext) map[string][]string {
 	count := 0
 	return func(run *protocol.ExecContext) map[string][]string {
 		t.Helper()
 		count++
 		command := protocol.NewAgentExec()
 		command.CommandID = fmt.Sprintf("00000000-0000-4000-8000-%012d", count)
-		command.Command = "env"
+		// Encoded, because the agent hides the values of credentials in what a command prints.
+		command.Command, command.Args = "sh", []string{"-c", "env | base64"}
 		command.TimeoutMs = 10_000
 		command.Context = run
 		h.session.send(&protocol.ExecFrame{Exec: command})
@@ -35,8 +41,12 @@ func envRunner(t *testing.T, mutate func(*Options)) func(run *protocol.ExecConte
 		if got.ExitCode != 0 || got.Code != nil {
 			t.Fatalf("env did not run: %+v", got)
 		}
+		text, err := base64.StdEncoding.DecodeString(got.Stdout)
+		if err != nil {
+			t.Fatal(err)
+		}
 		seen := map[string][]string{}
-		for _, line := range strings.Split(got.Stdout, "\n") {
+		for _, line := range strings.Split(string(text), "\n") {
 			if name, value, ok := strings.Cut(line, "="); ok {
 				seen[name] = append(seen[name], value)
 			}
@@ -159,7 +169,7 @@ func TestExecContext(t *testing.T) {
 		if command.Context == nil || *command.Context != *first {
 			t.Fatalf("context = %+v", command.Context)
 		}
-		env := commandEnv([]string{"HOME=/home/x"}, "", command.Context)
+		env := commandEnv([]string{"HOME=/home/x"}, "", nil, command.Context)
 		want := []string{"HOME=/home/x", "PDMUX_RUN_ID=" + first.RunID, "PDMUX_WORKFLOW_ID=" + first.WorkflowID, "PDMUX_NODE_ID=lock"}
 		if strings.Join(env, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("env = %q, want %q", env, want)

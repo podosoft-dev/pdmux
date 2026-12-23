@@ -74,6 +74,8 @@ agent/
     ├── git/                read-only snapshots · commits · diffs · the detail ledger
     ├── fs/                 home-confined access · durable staged transfers · expiry cleanup
     ├── term/               PTY ownership · target resolution · output coalescing and caps
+    ├── credential/         what the server gave this host to sign in with
+    ├── mask/               hiding known values in a stream of text
     ├── jobs/               commands that outlive the agent: the supervisor, its log, ending a process tree
     ├── session/            detached native engine · VT state · viewports · authenticated local IPC
     ├── update/             remote update: verify→commit, the probation marker, self-refusal
@@ -278,6 +280,86 @@ workflow's `host.exec` and `agent.judge`, MCP's `run_command`) and every job (th
 shell's `PATH` and the run it is for ([`CONTRACTS.md`](CONTRACTS.md) C6-2). A tmux server started by an older agent keeps what it was given
 until it is restarted.
 
+A new native session, a command and a job also get the host's credentials (below).
+
+### Credentials of the host
+
+What the server gives a host to sign in with (`internal/credential`, frames in
+[`CONTRACTS.md`](CONTRACTS.md) C6-10). Each frame is the whole list, and the agent makes the host
+match it: what it has and does not find in the list is taken away. Of lists that come close together
+only the newest counts, and only it is answered. An item without a readable value changes nothing.
+
+**A variable** (`kind: 'env'`) is in the agent's memory and nowhere else: not in its config, its state
+directory, `restore.json`, a log or an argument. An agent that starts again is given the list again.
+
+| Gets the variables | Does not |
+|---|---|
+| a native session when its shell starts, also one that is reopened after a reboot | a session that is open already: a shell cannot be given a variable from outside |
+| every command the server asks for (`exec`) | a tmux session and a plain shell pane |
+| every job (`jobStart`) | the command `tmux` itself |
+
+- ⚠ **tmux is left out on purpose.** A server that is started with a variable keeps it for every later
+  session, also after it was taken away, and one that runs takes it only as an argument, which every
+  account on the host can read. A script that starts a tmux server itself gives it what the script has.
+- **Taking one away** reaches what starts afterwards. What runs keeps it until it ends.
+- A session that `pdmux-agent session new` starts gets none: that command does not ask the agent.
+- The names that are refused, and the codes, are in the contract. They are looked at here whatever the
+  server did.
+- **After the agent starts**, the commands wait for the first list, up to 5 seconds from the first
+  `welcome` and once in the life of the process. So a server that sends none costs one short wait. A
+  native session does not wait: it is opened on the loop that reads the list, so the server sends the
+  list first.
+- A person who can run commands on the host can read all of them; so can every program of the account.
+
+**A file** (`kind: 'file'`) is written below the account's home folder, `0600`, in folders that are made
+`0700` where they are missing. One that comes with a name and no path is
+`<state directory>/credentials/<name>`; nothing tells a command where that is, so whoever sets it up
+has to know the state directory. The new text is written beside the target and takes its place, so a
+reader sees the old text or the new. The agent notes in
+`<state directory>/credentials/.hosts/<host id>.json` which files it wrote, with their size and time and never
+the value or a hash of it, and it does so **before** it writes: what an agent that was killed half way
+left beside a target is removed when the next one is welcomed.
+
+- **No step of a path is a symbolic link**, and none leads into the agent's config or state folder.
+- **A file that is there is not touched** unless the server says `replace`. The same goes for one the
+  agent wrote and somebody changed.
+- **Taking one away** removes it only if its size and time are those the agent gave it. What somebody
+  changed stays, and each answer says so until it is gone. Folders stay.
+- **A list of files that cannot be read** is moved aside (`.damaged`). What it named is then a person's
+  file like any other: not removed, not replaced without `replace`, and no longer kept from the viewer.
+  As long as the `.damaged` file is there, the agent does not say what the host holds (`held`). A person
+  who has looked after the files removes it.
+- **What was taken away is noted too**, the last 16, and named in every answer: nothing confirms one.
+- The list carries a short digest of the server's address and the token, by which an agent that starts
+  knows its own list before the server says which host it is. The token cannot be found from it.
+- **The file viewer, the downloads, the transfers and the git reader refuse the files**, by the file and
+  not by the name, so a link to one is refused as well. A terminal and a command read them.
+- **When the host is deleted** on the server while the agent is connected (close code 4004), the
+  variables and the files go. A refused token takes nothing: it may only have expired. So a host that
+  was off when it was deleted keeps its files.
+- Two agents that share a state directory have a list each, by host id, and neither touches the
+  other's files, unless its server says `replace`. The names in the state directory are shared.
+- **Windows takes no files yet** (`hello.credentials.file` is false): a mode means nothing there.
+
+**In the output of a command** a value that is printed as it is becomes `***` (`internal/mask`): in the
+result, in the output of a command that still runs and in a job's log on the disk, before a long output
+is cut. A value that comes in pieces is found, one that overlaps or contains another is hidden whole,
+and no other byte changes. White space around a value is not part of what is looked for.
+
+- ⚠ **A terminal is not masked.** What a person's session or pane shows goes to the browser as it is, and
+  so does what the agent reads from its screen. Hiding it there would change what the program drew.
+- ⚠ **It is a net and no lock.** A value in another form is not found: encoded, one line of a longer one,
+  with a colour in it. A program that wants to send it out can.
+- A command hides what the host had when it began, also after a value was replaced or taken away, and a
+  job does so without its agent. A file that is delivered while a command runs is not hidden in that
+  command's output.
+- The end of the output that may be the start of a value waits for what follows. In a live output and in
+  a job's log it is given on after half a second without a new byte, if it is a small part of the value
+  (up to 7 bytes, or a quarter of a longer one, and never more than half). A longer one waits for the
+  next output or for the end of the command, because a program that writes in blocks can stop in the
+  middle of a value. The result and the end of a job always have all of it.
+- The agent's own log hides the values too.
+
 ### Shared session geometry
 
 A tmux session attached through pdmux follows the size-owner rules of native sessions
@@ -391,8 +473,8 @@ arrived in halves waits for its other half.
 The copy gives way to the command in every case. The command writes into memory and never waits
 for the socket; a frame that could not be sent is put back and goes with the next one; the result is
 the same bytes with and without it, and once it is sent no output frame follows. Like the result,
-the copy is what the command printed, with nothing taken out: a command that prints a secret
-shows it in both.
+the copy is what the command printed, with nothing taken out but the host's credentials (above): a
+command that prints another secret shows it in both.
 
 ### A command result that finds no connection
 
@@ -423,8 +505,8 @@ back tells the server, after its first `welcome`, what still runs and what ended
 `stdout.<offset>` and `stderr.<offset>`. The file viewer refuses the whole state directory.
 **Arguments, input and environment are in none of them**: they go to the supervisor through a pipe, the
 supervisor's own argument is the folder, and the agent logs the job's id and the command's name. What
-the command prints is written down as it is, so a command that prints a secret leaves it there until the
-job is forgotten. Deleting a folder of a job that runs does not end the job.
+the command prints is written down with the host's credentials taken out (above) and otherwise as it is,
+so a command that prints another secret leaves it there until the job is forgotten. Deleting a folder of a job that runs does not end the job.
 
 **Whose a job is.** The host's, by the id its server welcomed the agent with, and not the server's
 address: a host whose server moved to another address goes on with its jobs and tells them there. An

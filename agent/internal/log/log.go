@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -172,7 +173,23 @@ func (l *Logger) AddSecret(secret string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.secrets = append(l.secrets, secret)
+	// The longest first: one that contains another is then hidden whole, and not all but
+	// the other's part of it.
+	at := slices.IndexFunc(l.secrets, func(other string) bool { return len(other) < len(secret) })
+	if at < 0 {
+		at = len(l.secrets)
+	}
+	l.secrets = slices.Insert(l.secrets, at, secret)
+}
+
+// RemoveSecret takes back one AddSecret of the same value: a credential this host no longer
+// has, and nothing that runs was given.
+func (l *Logger) RemoveSecret(secret string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if at := slices.Index(l.secrets, secret); at >= 0 {
+		l.secrets = slices.Delete(l.secrets, at, at+1)
+	}
 }
 
 // SetLevel changes the minimum severity. The server can retune it on a live

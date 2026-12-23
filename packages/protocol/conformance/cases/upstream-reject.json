@@ -477,6 +477,181 @@
 			}
 		},
 		{
+			"id": "hello-credentials-held-too-many",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "One more than an answer can name.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"credentials": {
+						"env": true,
+						"file": true,
+						"held": [
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							},
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+							}
+						]
+					}
+				}
+			}
+		},
+		{
+			"id": "hello-credentials-held-null",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A nil Go slice is not an empty list, and not an absent one.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"credentials": {
+						"env": true,
+						"file": true,
+						"held": null
+					}
+				}
+			}
+		},
+		{
 			"id": "credential-state-null-items",
 			"direction": "upstream",
 			"expect": "reject",

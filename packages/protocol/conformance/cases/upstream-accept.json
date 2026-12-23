@@ -930,6 +930,54 @@
 			}
 		},
 		{
+			"id": "hello-credentials-held",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "What the host holds already. A later field of an entry is dropped.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"credentials": {
+						"env": true,
+						"file": true,
+						"held": [
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+								"since": 1
+							}
+						]
+					}
+				}
+			}
+		},
+		{
+			"id": "hello-credentials-held-none",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "Holding nothing is said with an empty list, which stays one and is not left out.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"credentials": {
+						"env": true,
+						"file": true,
+						"held": []
+					}
+				}
+			}
+		},
+		{
 			"id": "hello-no-credentials",
 			"direction": "upstream",
 			"expect": "accept",

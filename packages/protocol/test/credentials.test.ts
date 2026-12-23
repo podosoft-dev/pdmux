@@ -70,6 +70,25 @@ describe('[TC-PDHOST-106] what the credential frames carry', () => {
 		expect(agentCredentialsSchema.parse({ syncId, items }).items).toEqual(items);
 	});
 
+	it('[TC-PDHOST-106] says what the host holds, nothing of it, or that it cannot say', () => {
+		const say = (held: unknown) => agentHelloSchema.safeParse({ ...hello, credentials: { env: true, file: true, held } });
+		const one = { id, revision };
+		expect(say([one]).data?.credentials?.held).toEqual([one]);
+		expect(say([]).data?.credentials?.held).toEqual([]);
+		expect(agentHelloSchema.parse({ ...hello, credentials: { file: true } }).credentials).not.toHaveProperty('held');
+		expect(say(null).success).toBe(false);
+		expect(say(Array(2 * HOST_CREDENTIALS_MAX).fill(one)).success).toBe(true);
+		expect(say(Array(2 * HOST_CREDENTIALS_MAX + 1).fill(one)).success).toBe(false);
+		// Nothing but which value it is.
+		expect(say([{ ...one, value: 'v' }]).data?.credentials?.held).toEqual([one]);
+	});
+
+	it('[TC-PDHOST-106] takes a file by its name, and one with neither name nor path beside the others', () => {
+		const { path: _path, ...bare } = file;
+		const items = [{ ...bare, name: 'example-token' }, bare, { ...bare, name: '../not-plain' }, { ...file, name: 'both' }, env];
+		expect(agentCredentialsSchema.parse({ syncId, items }).items).toEqual(items);
+	});
+
 	it('[TC-PDHOST-106] answers with open words, for the host\'s own and for as many taken away', () => {
 		const item = { id, revision, state: 'a-later-word', code: 'A_LATER_CODE' };
 		const answer = { syncId, items: Array.from({ length: 2 * HOST_CREDENTIALS_MAX }, () => item) };

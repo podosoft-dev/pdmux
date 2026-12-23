@@ -1068,6 +1068,75 @@
 			},
 			"type": "hello"
 		},
+		"hello-credentials-held": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.60",
+				"arch": "amd64",
+				"capabilities": [],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"credentials": {
+					"env": true,
+					"file": true,
+					"held": [
+						{
+							"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+						}
+					]
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"nativeSessions": false,
+					"screenProtocol": 0
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
+		"hello-credentials-held-none": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.60",
+				"arch": "amd64",
+				"capabilities": [],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"credentials": {
+					"env": true,
+					"file": true,
+					"held": []
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"nativeSessions": false,
+					"screenProtocol": 0
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
 		"hello-no-credentials": {
 			"hello": {
 				"address": "",

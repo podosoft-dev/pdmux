@@ -95,6 +95,9 @@ type Spec struct {
 	Timeout time.Duration
 	// Stream is kept for the agent, which asks for it again after a restart (Status).
 	Stream bool
+	// Hide are texts the log is not to have (internal/mask). ⚠ LIKE Env THEY GO TO THE
+	// SUPERVISOR THROUGH ITS PIPE and are in no file and no argument.
+	Hide []string
 }
 
 // Refusal is why a job was not started.

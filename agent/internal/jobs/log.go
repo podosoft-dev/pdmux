@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/mask"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
@@ -84,8 +85,26 @@ func (w *logWriter) close() {
 	}
 }
 
-// printed is how much of a stream has come.
-func printed(stream io.Writer) int64 { return stream.(*logWriter).at }
+// logStream is where one stream of a job goes: through what hides its secrets, to its files.
+type logStream struct {
+	*mask.Writer
+	log *logWriter
+}
+
+func newLogStream(root *os.Root, stream string, hide []string) *logStream {
+	log := &logWriter{root: root, stream: stream}
+	return &logStream{mask.NewWriter(log, hide, mask.Pause), log}
+}
+
+// printed ends a stream and is how much of it was to be written: what it was after the
+// hiding, as the files have it.
+func printed(stream io.Writer) int64 {
+	if one, ok := stream.(*logStream); ok {
+		one.End()
+		stream = one.log
+	}
+	return stream.(*logWriter).at
+}
 
 func segmentName(stream string, start int64) string {
 	return stream + "." + strconv.FormatInt(start, 10)

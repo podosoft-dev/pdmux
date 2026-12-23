@@ -68,7 +68,7 @@ func holdCommand(root *os.Root, spec Spec) (cmd *exec.Cmd, begin func() error, e
 	if spec.Stdin != nil {
 		cmd.Stdin = strings.NewReader(*spec.Stdin)
 	}
-	cmd.Stdout, cmd.Stderr = &logWriter{root: root, stream: Stdout}, &logWriter{root: root, stream: Stderr}
+	cmd.Stdout, cmd.Stderr = newLogStream(root, Stdout, spec.Hide), newLogStream(root, Stderr, spec.Hide)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// A program the command left behind can hold its output open for good. As exec's.
 	cmd.WaitDelay = time.Second

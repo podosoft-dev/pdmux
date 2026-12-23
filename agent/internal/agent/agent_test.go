@@ -265,7 +265,9 @@ func start(t *testing.T, mutate func(*Options)) *harness {
 		// machine that is a live agent's — every spec here would rewrite the link
 		// breadcrumb of the host somebody is watching.
 		LinkStore: state.NewLinkStore(t.TempDir()),
-		SpawnPTY:  func(term.Spec) (term.Process, error) { return pty, nil },
+		// The stand-in server sends no credentials unless a spec does.
+		CredentialsWait: time.Millisecond,
+		SpawnPTY:        func(term.Spec) (term.Process, error) { return pty, nil },
 	}
 	if mutate != nil {
 		mutate(&options)
