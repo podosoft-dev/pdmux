@@ -249,7 +249,8 @@ describe("[TC-PDFLOW-770] a trace works a pattern out only when it is asked to",
     try {
       const e = await engineRun({ patterns });
       const { id } = await e.service.create(ORG, OWNER, keyed("matches", "^KAN-"));
-      const slow = { definition: keyed("matches", "(a+)+$"), inputs: { key: `${"a".repeat(40)}!` }, evaluatePatterns: true };
+      // Seconds, not milliseconds (12 s at 1,000 characters, which is the longest input). `(a+)+$` takes about 250 ms on a fast machine, which is the deadline itself.
+      const slow = { definition: keyed("matches", "a*a*a*b"), inputs: { key: `${"a".repeat(900)}!` }, evaluatePatterns: true };
       expect((await e.service.trace(ORG, id, slow, READER)).end.code).toBe("PATTERN_TIMEOUT");
       // Spent: the trace's next pattern is refused without being run.
       expect((await e.service.trace(ORG, id, { inputs: { key: "KAN-1" }, evaluatePatterns: true }, READER)).end.code).toBe("PATTERN_TIMEOUT");

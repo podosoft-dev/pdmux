@@ -83,8 +83,9 @@ const slow = {
   "a*a*b": { pattern: "a*a*b", text: "a".repeat(8 * 1024) + "!" },
   // The outer dot-stars are dropped before matching (see simplifyMatchPattern); the middle ones are the slow part.
   ".*.*x": { pattern: ".*x.*.*.*y", text: "x".repeat(4 * 1024) + "!" },
-  // 0.8 s at 64 KiB (measured), which is still over the deadline.
-  "(a+)+$": { pattern: "(a+)+$", text: "a".repeat(64 * 1024 - 1) + "!" },
+  // Not `(a+)+$`: the engine gives that one up after a fixed number of steps and answers "no match", which takes about
+  // 250 ms on a fast machine, so it is not over the deadline everywhere.
+  "a*a*a*b": { pattern: "a*a*a*b", text: "a".repeat(8 * 1024) + "!" },
 };
 
 describe("the pattern evaluator", () => {
@@ -466,9 +467,9 @@ describe("a match that is stopped is stopped", () => {
 
   it("[TC-PDFLOW-452] in the three idle seconds after five real timeouts neither this process nor its children use a third of a core", async () => {
     const patterns = evaluator();
-    const [a, x, g] = [slow["a*a*b"], slow[".*.*x"], slow["(a+)+$"]];
-    // Five different texts: a text that already timed out is answered from memory, with no child. The one that ends by itself
-    // (0.8 s) is first, so the last ones would still be running if they were not stopped.
+    const [a, x, g] = [slow["a*a*b"], slow[".*.*x"], slow["a*a*a*b"]];
+    // Five different texts: a text that already timed out is answered from memory, with no child. None ends
+    // by itself within seconds, so every one of them would still be running if it were not stopped.
     const five = [g, x, a, { ...x, text: `x${x.text}` }, { ...a, text: `a${a.text}` }];
     for (const { pattern, text } of five) expect(await patterns.matches("w", text, pattern)).toMatchObject({ code: "PATTERN_TIMEOUT" });
     expect(patterns.stats().ended, "children stopped").toBe(5);
@@ -1035,7 +1036,9 @@ describe("a child is stopped, whatever it does about signals, and a request that
       await stubborn.exited;
       expect(gone(stubborn.pid)).toBe(true);
     } finally {
-      if (!gone(stubborn.pid)) process.kill(stubborn.pid, "SIGKILL");
+      // ⚠ ASKED OF THE CHILD, NOT OF /proc, which macOS does not have: there every child is `gone`, and this one took a core for good.
+      if (stubborn.exitCode === null && stubborn.signalCode === null) stubborn.kill("SIGKILL");
+      await stubborn.exited;
     }
   }, 20_000);
 
