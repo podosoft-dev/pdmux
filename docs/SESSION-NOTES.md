@@ -95,7 +95,9 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
   count beside a note icon, in the muted colour. While nothing goes on in the session (§9) the count
   has the normal text colour, because the notes then wait until somebody types. A note is
   information, not a request for a person: it is in neither the needs-you group nor its count.
-- **The session's menu** has *Notes* (with the count). It opens the session's notes in the edit panel
+- **Notes** appears in the session list menu and in the upper-right menu of each terminal pane,
+  including on phones and in detached windows. The count is the number still unread by that session.
+  Once the pane has a stable session ID, choose *Notes* to open the session's notes in the edit panel
   as one thread: what it received and what it sent, oldest first, opened at the newest. The two voices
   differ by a tint, and each note says which way it went, who the other end is and on which host, when
   it was left, and what became of it. The panel also has the switch that turns the session's notes off,

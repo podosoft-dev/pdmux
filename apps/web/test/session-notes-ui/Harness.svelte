@@ -54,7 +54,7 @@
   const none = (): void => undefined;
   const saved = async (): Promise<void> => undefined;
   const sizeOffer = query.has("fit") ? { session: { cols: 180, rows: 48 }, own: { cols: 42, rows: 22 } } : null;
-  const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: "$3", session: "checkout-api" }, index: 0, zoomed: false, sizeOffer, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
+  const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: query.has("unnamed") ? undefined : query.has("other") ? "$5" : "$3", session: query.has("other") ? "fix-42-coupon" : "checkout-api" }, index: 0, zoomed: false, sizeOffer, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
 </script>
 
 <Tooltip.Provider>
@@ -79,10 +79,10 @@
   {:else if part === "head"}
     <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><PhoneTerminalHead current={listed[0] ?? null} sessions={listed} view="terminal" onView={none} onPick={none} onAdd={none} /></main>
     {#if query.has("actions")}
-      <Portal to="#pdmux-phone-pane-actions"><TerminalPaneActions {actions} {gates} host={shell.feed.hosts[0]} slim compact onRenameSession={none} onEditPresentation={none} /></Portal>
+      <Portal to="#pdmux-phone-pane-actions"><TerminalPaneActions noteSource={shell} standalone={query.has("standalone")} {actions} {gates} host={shell.feed.hosts[0]} slim compact onRenameSession={none} onEditPresentation={none} /></Portal>
     {/if}
   {:else if part === "pane"}
-    <main class="bg-background text-foreground flex min-w-0 justify-end p-4" data-testid="part"><TerminalPaneActions {actions} {gates} host={shell.feed.hosts[0]} slim compact={innerWidth < 900} onRenameSession={none} onEditPresentation={none} /></main>
+    <main class="bg-background text-foreground flex min-w-0 justify-end p-4" data-testid="part"><TerminalPaneActions noteSource={shell} standalone={query.has("standalone")} {actions} {gates} host={shell.feed.hosts[0]} slim={!query.has("standalone")} compact={innerWidth < 900} onRenameSession={none} onEditPresentation={none} /></main>
   {:else if part === "fleet"}
     <main class="bg-background text-foreground flex h-dvh min-w-0 flex-col gap-4 overflow-y-auto p-6" data-testid="part"><FleetSettingsForm data={{ fleet, fleetOk: true, canManage: !query.has("member") }} hosts={[]} serverFeatures={false} inputEnabled={gates.enabled} /></main>
   {:else if part === "notices"}
@@ -91,6 +91,6 @@
   {:else}
     <main class="bg-background h-dvh" data-testid="part"></main>
   {/if}
-  <SessionNotesPanel />
+  <SessionNotesPanel shell={query.has("standalone") ? shell : undefined} />
 </Tooltip.Provider>
 <Toaster />

@@ -25,6 +25,7 @@
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
+  import type { NoteSource } from "../note-panel.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -38,8 +39,8 @@
   import type { Note, SessionNote } from "../types";
   import NoteThreadBox from "./note-thread.svelte";
 
-  const shell = useShellState();
-  const panel = shell.notePanel;
+  let { shell = useShellState() }: { shell?: NoteSource } = $props();
+  const panel = $derived(shell.notePanel);
   const i18n = getI18n();
   const copy = $derived(i18n.t.notes);
   const FORM = "session-notes-form";

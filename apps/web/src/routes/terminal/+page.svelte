@@ -15,6 +15,9 @@
   import { replaceState } from "$app/navigation";
   import type { InputGates } from "#lib/dashboard/session-automation.js";
   import type { TerminalPaneActionContext } from "@pdmux/ui";
+  import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
+  import { NotePanel, type NoteSource } from "#lib/notes/note-panel.svelte.js";
+  import { NoteCounts } from "#lib/notes/notes-counts.svelte.js";
   import TerminalPaneActions from "#lib/dashboard/components/terminal-pane-actions.svelte";
   import TerminalPaneWarning from "#lib/dashboard/components/terminal-pane-warning.svelte";
   import SessionTerminateDialog from "#lib/dashboard/components/session-terminate-dialog.svelte";
@@ -158,7 +161,27 @@
       now = Date.now();
     }
   }
-  const events = new FleetEvents(readHost, readHost, { connection });
+  // Reuse the window's existing event stream for note changes and reconnects.
+  const noteListeners = new Set<() => void>();
+  const noteSource: NoteSource = {
+    notePanel: new NotePanel(),
+    notes: new NoteCounts(),
+    feed: {
+      get hosts() { return host ? [host] : []; },
+      get now() { return now; },
+      onNotesChanged(listener) {
+        noteListeners.add(listener);
+        return () => { noteListeners.delete(listener); };
+      },
+    },
+  };
+  const events = new FleetEvents(readHost, readHost, {
+    connection,
+    notes: () => {
+      void noteSource.notes.refresh();
+      for (const listener of noteListeners) listener();
+    },
+  });
   connection.onRecover(() => void readHost());
 
   /**
@@ -173,6 +196,7 @@
   let poll: ReturnType<typeof setInterval> | null = null;
   onMount(() => {
     events.start();
+    void noteSource.notes.refresh();
     void readHost();
     poll = setInterval(() => void readHost(), 5_000);
   });
@@ -188,7 +212,7 @@
 
 {#snippet paneWarning()}<TerminalPaneWarning />{/snippet}
 
-{#snippet paneActions(actions: TerminalPaneActionContext)}<TerminalPaneActions {actions} standalone host={host ?? undefined} {canManage} gates={data.gates} {now} onRenameSession={(slot) => { renaming = slot; renameOpen = true; }} onEditPresentation={() => presentationOpen = true} />{/snippet}
+{#snippet paneActions(actions: TerminalPaneActionContext)}<TerminalPaneActions {actions} {noteSource} standalone host={host ?? undefined} {canManage} gates={data.gates} {now} onRenameSession={(slot) => { renaming = slot; renameOpen = true; }} onEditPresentation={() => presentationOpen = true} />{/snippet}
 {#snippet paneVeil(_actions: TerminalPaneActionContext)}<VmPaneVeil host={host ?? undefined} {canManage} {now} />{/snippet}
 <SessionTerminateDialog bind:open={terminateOpen} slot={terminating} />
 <SessionRenameDialog bind:open={renameOpen} slot={renaming} onRenamed={(renamed) => { renamedHere(renamed); return readHost(); }} />
@@ -246,3 +270,5 @@
     />
   {/if}
 </div>
+
+<SessionNotesPanel shell={noteSource} />

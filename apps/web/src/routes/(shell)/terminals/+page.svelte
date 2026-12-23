@@ -548,6 +548,7 @@
 {#snippet paneActionButtons(actions: TerminalPaneActionContext)}
   <TerminalPaneActions
     {actions}
+    noteSource={shell}
     compact={stacked.current}
     slim
     host={hostById.get(actions.slot.hostId)}

@@ -18,6 +18,9 @@
   import FocusIcon from "@lucide/svelte/icons/focus";
   import SquareIcon from "@lucide/svelte/icons/square";
   import PencilIcon from "@lucide/svelte/icons/pencil";
+  import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
+  import { noteRef } from "#lib/notes/notes-model.js";
+  import type { NoteSource } from "#lib/notes/note-panel.svelte.js";
   import TagsIcon from "@lucide/svelte/icons/tags";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import BellRingIcon from "@lucide/svelte/icons/bell-ring";
@@ -43,6 +46,7 @@
 
   let {
     actions,
+    noteSource,
     compact = false,
     slim = false,
     host,
@@ -54,6 +58,7 @@
     onRenameSession,
   }: {
     actions: TerminalPaneActionContext;
+    noteSource: Pick<NoteSource, "notes" | "notePanel">;
     compact?: boolean;
     /**
      * The desktop slab's head: output, zoom and the menu only. Change target and scroll mode
@@ -83,6 +88,14 @@
   // Only a session pdmux can name — a native UUID or a tmux id — can be allowed.
   const nameable = $derived(Boolean(actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell");
   const reported = $derived(reportedSession(host, actions.slot));
+  const target = $derived(nameable ? noteRef(actions.slot) : null);
+  const noteCount = $derived(noteSource.notes.unread(actions.slot));
+
+  function openNotes(): void {
+    if (!target) return;
+    noteSource.notePanel.show({ ref: target, name: reported?.name ?? actions.slot.session ?? "", host: host?.label ?? null });
+  }
+
   const automation = $derived(reported?.automation);
   /** The switch's own value while the request runs; the next host read replaces it. */
   let pending = $state<boolean | null>(null);
@@ -316,7 +329,7 @@
         <FullscreenIcon class="size-4" />
       </Button>
     {/if}
-    {#if compact || !standalone || sizeInMenu || actions.addPicture || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
+    {#if target || compact || !standalone || sizeInMenu || actions.addPicture || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
@@ -369,6 +382,11 @@
         {/if}
         {#if (slim && (!standalone || actions.canScrollback)) || actions.addPicture}
           <DropdownMenu.Separator />
+        {/if}
+        {#if target}
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={openNotes} data-testid="pane-menu-notes" data-pdmux-notes-unread={noteCount}>
+            <StickyNoteIcon class="mr-2 size-4" aria-hidden="true" />{noteCount > 0 ? fmt(i18n.t.notes.menuCount, { n: noteCount }) : i18n.t.notes.menu}
+          </DropdownMenu.Item>
         {/if}
         {#if onRenameSession && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}
           <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => onRenameSession?.(actions.slot)} data-pdmux-rename-session>

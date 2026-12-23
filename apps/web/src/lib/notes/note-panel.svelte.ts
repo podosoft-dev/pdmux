@@ -1,3 +1,5 @@
+import type { HostView } from "#lib/dashboard/types.js";
+import type { NoteCounts } from "./notes-counts.svelte";
 import type { SessionNudge } from "./session-nudge.svelte";
 import type { NoteSessionRef } from "./types";
 
@@ -27,4 +29,15 @@ export class NotePanel {
     this.target = target;
     this.open = true;
   }
+}
+
+/** A dashboard shares one panel across all panes. A detached window owns its own. */
+export interface NoteSource {
+  notes: NoteCounts;
+  notePanel: NotePanel;
+  feed: {
+    readonly hosts: readonly HostView[];
+    readonly now: number;
+    onNotesChanged(listener: () => void): () => void;
+  };
 }
