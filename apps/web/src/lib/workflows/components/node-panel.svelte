@@ -94,6 +94,7 @@
   import ExecOutcomesField from "./exec-outcomes-field.svelte";
   import IssueAgeField from "./issue-age-field.svelte";
   import IssueMemoryField from "./issue-memory-field.svelte";
+  import IssueProjectsField from "./issue-projects-field.svelte";
   import IssueStageField from "./issue-stage-field.svelte";
   import IssueTriesField from "./issue-tries-field.svelte";
   import OutcomeLabelsField from "./outcome-labels-field.svelte";
@@ -125,6 +126,7 @@
     enabledAt,
     withheld,
     workflow,
+    workflowId,
     onEditBlock,
   }: {
     editor: GraphEditor;
@@ -152,6 +154,8 @@
     enabledAt?: string | null;
     /** The workflow whose draft this is: a judge can then be run by itself. Left out where the panel edits a step of a run. */
     workflow?: OpenWorkflow;
+    /** The workflow whose runs may be read for what a step could not do last time; left out inside a block and in a run. */
+    workflowId?: string;
     /**
      * Fields the API leaves out for this reader (a team's: the owner's places and people, `share-access.ts`): not shown,
      * since an empty one would say the step has none, and no problem is shown either, as none is the reader's to fix.
@@ -268,7 +272,7 @@
   }
 
   /** Widgets of several controls: their label names the group, and the description is the group's. */
-  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "runEnds", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached", "issueMemory", "issueStage"]);
+  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "runEnds", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached", "issueMemory", "issueStage", "issueProjects"]);
 
   function update(next: WorkflowNode): void {
     if (!node || !editable) return;
@@ -1060,6 +1064,8 @@
         <p class="text-muted-foreground text-xs">{copy.sheet.saveOff}</p>
       {/if}
     </div>
+  {:else if spec.widget === "issueProjects"}
+    <IssueProjectsField {id} nodeId={current.id} config={current.config} issues={problems} kind={connectionKind(current.config.connection)} {editable} {workflowId} onChange={(config) => update({ ...current, config })} />
   {:else if spec.widget === "facts"}
     <!-- Short lines from earlier steps that the card lists under the message; each label's other languages are set below, with the answers'. -->
     {@const rows = factEditRows(value)}

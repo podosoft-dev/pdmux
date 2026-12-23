@@ -46,6 +46,7 @@ const FIXED_VOCABULARY: Record<string, number> = {
   "lib/workflows/components/approvers-field.svelte": 1, // a fixed prompt
   "lib/workflows/components/check-rules-field.svelte": 3, // rule kinds
   "lib/workflows/components/concurrency-settings.svelte": 1, // lock group modes
+  "lib/workflows/components/issue-project-row.svelte": 1, // how a change goes in
   "lib/workflows/components/node-panel.svelte": 7, // values of fixed lists, step type, error mode
   "lib/workflows/components/schedule-editor.svelte": 5, // times
   "lib/workflows/components/workflow-settings.svelte": 3, // input type, step type, cancel mode

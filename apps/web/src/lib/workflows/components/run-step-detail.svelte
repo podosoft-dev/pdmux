@@ -22,6 +22,7 @@
   import { lastAttempt, NO_OFFER, rowStart, type StepAct, type StepOffer } from "../run-rows";
   import { noticeHoldSentence } from "../notice-hold";
   import { heldBackWords, shownHeldBackKey, temporaryWords, wouldSendCut, wouldSendOf, wouldSendRows, type FilesRun } from "../dry-run-view";
+  import { repositoryFacts } from "../issue-project-result";
   import { issueResult, issueStepSentence, savedOf, savedSentence } from "../queue-text";
   import { engineOutputKey } from "../engine-output-keys";
   import { stopLines } from "../stop-view";
@@ -41,6 +42,7 @@
   import AgentRunResult from "./agent-run-result.svelte";
   import ApprovalFacts from "./approval-facts.svelte";
   import ExecAttempts from "./exec-attempts.svelte";
+  import IssueProjectsResult from "./issue-projects-result.svelte";
   import JudgeAttempts from "./judge-attempts.svelte";
   import PickHosts from "./pick-hosts.svelte";
   import PickPrefer from "./pick-prefer.svelte";
@@ -151,7 +153,7 @@
     // A step with its session's buttons names the host there; a pick names the one it took.
     if (host && !session && !taken.some((fact) => fact.key === "host")) shown.push({ key: "host", label: words.host, value: host });
     const chosenBy: StepFact[] = chooser === null ? [] : [{ key: "chooser", label: copy.runView.prefer.by, value: chooser }];
-    return [...shown, ...taken, ...chosenBy];
+    return [...shown, ...taken, ...chosenBy, ...(step?.nodeType === "issue.find" ? repositoryFacts(step.output, copy) : [])];
   });
 
   /** What a notify step sent, kept whole in the output: shown folded, as plain text, below the rows. */
@@ -320,6 +322,7 @@
           {/each}
         </div>
       {/if}
+      {#if step.nodeType === "issue.find"}<IssueProjectsResult output={step.output} />{/if}
       {#if passedOver}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-skipped">{passedOver}</p>{/if}
       {#if savedWords}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-saved">{savedWords}</p>{/if}
       {#if wouldSend}

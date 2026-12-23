@@ -10,6 +10,7 @@
  */
 import { isOutcomeListIssue } from "./exec-outcomes";
 import { ANSWER_FIELDS, choosesHost, unclearCounted } from "./host-choice-form";
+import { isProjectListIssue, lookedAtSummary } from "./issue-project-form";
 import { asksSeveral, choicesForOneAnswer } from "./judge-votes";
 import {
   AI_PROGRAM_IDS,
@@ -65,7 +66,7 @@ import { issueField, type NodeWords } from "./graph";
 import { assigneeSummary } from "./queue-text";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "runEnds" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions" | "resume" | "detached" | "issueMemory" | "issueStage";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "runEnds" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions" | "resume" | "detached" | "issueMemory" | "issueStage" | "issueProjects";
 
 export interface FieldSpec {
   name: string;
@@ -113,6 +114,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   switch (field.kind) {
     case "stageRule":
       return "issueStage";
+    case "issueProjects":
+      return "issueProjects";
     case "stateValues":
     case "stateFilter":
       return "issueMemory";
@@ -199,6 +202,8 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
   if (type === "host.exec" && name === "execTimeoutMs") return config.detached === true;
   if (type === "host.exec" && name === "timeLimitMinutes") return config.detached !== true;
   // `skip` chooses an issue to take, and a find that only looks takes none; "lately" is asked only of such a look.
+  // A list of repositories stands in place of the one.
+  if (type === "issue.find" && name === "project") return config.projects !== undefined;
   if (type === "issue.find" && (name === "skip" || name === "reopen")) return findOnlyLooks(config);
   if (type === "issue.find" && (name === "recentMinutes" || name === "count")) return !findOnlyLooks(config);
   // Asking what is new reads no comment, and the definition is refused with both.
@@ -210,7 +215,7 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
 }
 
 /** Fields drawn before another one of the spec's: a choice that says what the fields after it are about. */
-const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "issue.find": { order: "state", reopen: "peek", count: "recentMinutes" }, "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" }, "agent.run": { resume: "session" }, "host.exec": { detached: "execTimeoutMs" } };
+const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "issue.find": { projects: "project", order: "state", reopen: "peek", count: "recentMinutes" }, "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" }, "agent.run": { resume: "session" }, "host.exec": { detached: "execTimeoutMs" } };
 
 function inOrder(type: string, names: readonly string[]): string[] {
   const order = [...names];
@@ -222,7 +227,7 @@ function inOrder(type: string, names: readonly string[]): string[] {
 }
 
 /** The fields that take others away while they are set (`inapplicable`), and which. */
-export const TAKES_AWAY: Readonly<Record<string, readonly string[]>> = { resume: RESUME_PLACES, detached: ["execTimeoutMs"], choicesFrom: ANSWER_FIELDS };
+export const TAKES_AWAY: Readonly<Record<string, readonly string[]>> = { resume: RESUME_PLACES, detached: ["execTimeoutMs"], choicesFrom: ANSWER_FIELDS, projects: ["project"] };
 
 /**
  * Whether a field that another one has taken away is written all the same, by a definition made elsewhere: shown, it can
@@ -726,7 +731,7 @@ function badKeyOf(issue: Pick<WorkflowIssue, "code" | "path">, keys: unknown): s
 export function fieldMessages(issues: readonly Pick<WorkflowIssue, "code" | "path">[], node: Pick<WorkflowNode, "type" | "config">, name: string, copy: Copy): string[] {
   const field = WORKFLOW_NODE_TYPES[node.type]?.fields[name];
   // A check's rules carry their problems on the rule they name (`ruleIssues`); under the list, only the list's own.
-  const own = issues.filter((issue) => issueField(issue) === name && (node.type !== "session.check" || name !== "rules" || isRuleListIssue(issue)) && (node.type !== "host.exec" || name !== "outcomes" || isOutcomeListIssue(issue)));
+  const own = issues.filter((issue) => issueField(issue) === name && (node.type !== "session.check" || name !== "rules" || isRuleListIssue(issue)) && (node.type !== "host.exec" || name !== "outcomes" || isOutcomeListIssue(issue)) && (name !== "projects" || isProjectListIssue(issue)));
   const keys = node.type === "agent.answer" && name === "keys" ? node.config.keys : undefined;
   const messages: string[] = [];
   const say = (message: string): void => {
@@ -904,7 +909,7 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     case "http.request":
       return [text(config.method), `${text(config.connection)}${text(config.path)}`].filter(Boolean).join(" ");
     case "issue.find":
-      return [config.count === true ? copy.fields.count : findOnlyLooks(config) ? copy.sheet.findLooks : "", text(config.connection), text(config.project), labelList(config.labels)].filter(Boolean).join(" · ");
+      return [config.count === true ? copy.fields.count : findOnlyLooks(config) ? copy.sheet.findLooks : "", text(config.connection), lookedAtSummary(config, copy), labelList(config.labels)].filter(Boolean).join(" · ");
     case "subject.set":
       return Object.keys(record(config.values)).join(", ");
     case "issue.move":

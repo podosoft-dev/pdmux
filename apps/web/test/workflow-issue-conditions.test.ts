@@ -10,7 +10,7 @@ const base = { connection: "tracker", project: "acme/app" };
 
 describe("[TC-PDAUTO-442] the editor offers the labels to leave out and the members beside labels and author", () => {
   it("[TC-PDAUTO-442] in that order, the labels typed as a comma list, the members as a switch", () => {
-    expect(names(base, "github").slice(1, 6)).toEqual(["project", "labels", "withoutLabels", "author", "fromMembers"]);
+    expect(names(base, "github").slice(1, 7)).toEqual(["projects", "project", "labels", "withoutLabels", "author", "fromMembers"]);
     const fields = nodeFields("issue.find", base, "github");
     expect(fields.find((field) => field.name === "withoutLabels")?.widget).toBe("tags");
     expect(fields.find((field) => field.name === "fromMembers")?.widget).toBe("switch");

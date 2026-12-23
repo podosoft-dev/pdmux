@@ -584,6 +584,7 @@
         enabledAt={detail.enabledAt}
         withheld={team ? WITHHELD_FROM_TEAM : undefined}
         workflow={access.nodeRun && !block ? { id: detail.id, onChanged: (listener) => shell.feed.onWorkflowsChanged(listener) } : undefined}
+        workflowId={block ? undefined : detail.id}
         placement={phone.current ? "bottom" : "side"}
         onDeleteNode={(id) => remove([id], [])}
         onCancel={cancelPanel}

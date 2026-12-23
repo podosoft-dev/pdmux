@@ -12,6 +12,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { connectionsApi, type StageValues } from "../connections";
   import type { WorkflowEditor } from "../editor-state.svelte";
+  import { lookedAt } from "../issue-project-form";
   import { issueText } from "../node-form";
   import IssueChoice from "./issue-choice.svelte";
   import IssueMapping from "./issue-mapping.svelte";
@@ -29,7 +30,7 @@
   let owner = $state<string>();
   let number = $state<string>();
   const tracker = $derived(chosen === undefined ? trackers.find((row) => row.name === find?.connection) ?? trackers[0] : trackers.find((row) => row.id === chosen));
-  const scope = $derived(project ?? (tracker?.name === find?.connection && typeof find?.project === "string" ? find.project : ""));
+  const scope = $derived(project ?? (tracker?.name === find?.connection ? (lookedAt(find)[0] ?? "") : ""));
   const board = $derived(stages.find((row) => row.github?.project)?.github?.project);
   const org = $derived(owner ?? board?.owner ?? "");
   const projectNumber = $derived(number ?? String(board?.number ?? ""));

@@ -8,7 +8,7 @@ export function findOnlyLooks(config: Record<string, unknown>): boolean {
 
 /** What is wrong with one setting; `code` where the plain `FIELD_INVALID` would not say what to do about it. */
 export interface IssueFindProblem extends IssueSkipProblem {
-	code?: 'ISSUE_LABELS_CONTRADICT' | 'ISSUE_LABEL_NOT_TEMPLATE';
+	code?: 'ISSUE_LABELS_CONTRADICT' | 'ISSUE_LABEL_NOT_TEMPLATE' | 'ISSUE_PROJECT_TWICE';
 }
 
 /** The first label both lists name, compared without case as GitHub compares them. */
@@ -21,6 +21,9 @@ function askedAndLeftOut(labels: unknown, withoutLabels: unknown): string | unde
 /** ⚠ `stored`: a definition saved before its jql was looked at still loads, and its query goes to the tracker as it always did. */
 export function issueFindProblems(config: Record<string, unknown>, stored = false): IssueFindProblem[] {
 	const problems: IssueFindProblem[] = [];
+	if (config.project !== undefined && config.projects !== undefined) {
+		problems.push({ field: 'projects', code: 'ISSUE_PROJECT_TWICE', message: 'project names one place to look and projects a list: leave one of them out' });
+	}
 	if (!stored && typeof config.jql === 'string' && config.jql.includes('{{')) {
 		problems.push({ field: 'jql', message: 'jql is not a template: write the query itself. For issues made after the workflow was switched on, use skip.createdBefore' });
 	}

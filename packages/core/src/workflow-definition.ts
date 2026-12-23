@@ -35,6 +35,7 @@ import {
 	ISSUE_STATUS_TEMPLATE_PATTERN,
 } from './issue-tracker.js';
 import { issueFindProblems } from './issue-find.js';
+import { ISSUE_PROJECT_LIMITS, issueProjectsProblems } from './issue-projects.js';
 import { ISSUE_SKIP_CHECKED_KEYS, issueSkipProblems } from './issue-skip.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleLooksAtRun, ruleReadsRecord } from './session-check.js';
 import { ISSUE_STATE_LIMITS, issueStateNames, parseWorkflowIssues, stateFilterProblems, stateValueEntries, stateValuesProblems, type WorkflowIssueRules } from './issue-state.js';
@@ -234,6 +235,8 @@ export type WorkflowFieldKind =
 	/** `issue.find`: up to `maxLength` names of `issues.state`, each with `{ is }` or `{ isNot }` (`stateFilterProblems`). */
 	| 'stateFilter'
 	| 'stageRule'
+	/** `issue.find`: 1 to `maxLength` rows `{ project, base, check?, land?, enabled? }`, each project once (`issueProjectsProblems`). */
+	| 'issueProjects'
 	/** `approval`: up to `maxLength` facts `{ label, labels?, value }`, `value` a template (`approval-facts.ts`). */
 	| 'facts'
 	/** `approval`: up to `maxLength` members by user id, each once; membership is the server's check (`approval-facts.ts`). */
@@ -793,6 +796,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			connection: { kind: 'string', required: true, maxLength: 48, pattern: CONNECTION_NAME_PATTERN },
 			/** GitHub: `owner/repo`, required. Jira: a project key, optional. */
 			project: { kind: 'string', maxLength: 141, pattern: ISSUE_PROJECT_PATTERN },
+			/** In place of `project`: several, gone round one after another, each with what later steps need to work in it. */
+			projects: { kind: 'issueProjects', maxLength: ISSUE_PROJECT_LIMITS.projects },
 			/** An issue must carry every one. */
 			labels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
 			/** An issue that carries any one of them is left out. */
@@ -1727,6 +1732,9 @@ function parseField(
 			return;
 		case 'stateFilter':
 		case 'stageRule':
+			return;
+		case 'issueProjects':
+			for (const problem of issueProjectsProblems(value)) issues.add(`${fieldPath}${problem.at}`, problem.code, problem.message, { ...at, ...(problem.over ? { over: problem.over } : {}) });
 			return;
 		case 'skip': {
 			if (!isRecord(value)) {

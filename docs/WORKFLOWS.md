@@ -351,7 +351,7 @@ lets you collapse each call separately. A server without block support cannot lo
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
 | `subject.set` | remembers a map of `values` for the run’s issue. An empty value clears the name (§3.4). |
 | `issue.move` | moves an issue between named stages and optionally changes its assignee or leaves a comment (§3.4). | `key`, `from`, `to`, `moved`, `assignee`, `comment`. Follow `moved` or `elsewhere`. |
-| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`, and none of `withoutLabels`; with `fromMembers`, only one a member of the GitHub organization opened (§3.4); with `lastCommentBy` or `quietMinutes`, only one whose last comment is somebody else's, or that old (§3.4); with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, `lastComment` and `connectionAccount` when it asked about the last comment (§3.4), and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10) |
+| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`, and none of `withoutLabels`; with `projects` in place of `project`, it goes round a list of repositories (§3.4); with `fromMembers`, only one a member of the GitHub organization opened (§3.4); with `lastCommentBy` or `quietMinutes`, only one whose last comment is somebody else's, or that old (§3.4); with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, `lastComment` and `connectionAccount` when it asked about the last comment (§3.4), and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10); with `projects`, also `repository`, `lastProject`, `projectErrors` and `projectsNotLooked` (§3.4) |
 | `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `hostId` or a `session`, the issue and its files written to that host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `authorId`, `assignee`, `assigneeId`, `connectionAccount`, `commentCount`, `comments` (`id`, `author`, `authorId`, `byApp`, `byConnection`, `createdAt`, `body`, `bodyTruncated`), `lastComment` (§3.4), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 | `claim.set` | says what the run's session works on: `repo`, `issue`, `branch`, `paths`, `stage` (§3.11); branch `overlap` or `clear`, and the claim is set either way | `claimId`, the claim's fields, `created`, `changed`, `adopted`, `overlaps` (at most 10), `overlapCount` |
@@ -1031,6 +1031,69 @@ may push after the answer; continued from the push step, the push is prompted on
 grant, which a host that asks for the grant refuses. An answer typed in a terminal on the host itself is not seen and hands nothing over. A fleet
 administrator can turn on *Allow bypass* and change the start's mode (§3.8). Its dry run reads the issue and writes nothing to the tracker or the host (§5.6). The
 project and repository are placeholders to change.
+
+#### Working through several repositories (`projects`)
+
+One `issue.find` can go round a list of repositories (or Jira projects). Write `projects` in place of
+`project`; both together are refused (`ISSUE_PROJECT_TWICE`). A node with `project` alone sends and
+returns what it always did.
+
+```json
+{
+  "connection": "tracker", "labels": ["ready"], "skip": { "held": "any", "maxAttempts": 3 },
+  "projects": [
+    { "project": "acme/app", "base": "main", "check": "make test" },
+    { "project": "acme/site", "base": "main" },
+    { "project": "acme/old", "base": "master", "enabled": false }
+  ]
+}
+```
+
+| Part of a row | Rule |
+|---|---|
+| `project` | required: `owner/repo`, or a Jira project key. Each once, whatever its letter case (`ISSUE_PROJECT_DUPLICATE`) |
+| `base` | required: the branch the work starts from, at most 200 characters |
+| `check` | the command that has to pass before a change goes in, at most 1,000 characters |
+| `land` | `base` (straight to the base branch) or `pr` (a pull request a person merges). Left out, it is `base` for a row with a `check` and `pr` for one without |
+| `enabled` | `false` leaves the row out of the round. Default `true` |
+
+- **Limits.** 1 to 50 rows (`ISSUE_PROJECTS_EMPTY`, `ISSUE_PROJECTS_TOO_MANY`). Nothing in a row is a
+  template. `land: base` without a `check`, or with one of only spaces, is refused however the workflow is
+  saved (`ISSUE_PROJECT_CHECK_REQUIRED`).
+- **What pdmux does with a row.** It hands it on. ⚠ `check` and `land` run and enforce nothing by
+  themselves: the steps after the find do. The output has
+  `repository: { project, base, check, land }`, with `land` worked out and `check` empty when there is none.
+  Read `{{ nodes.find.output.repository.base }}`, choose the way with a `condition` on
+  `{{ nodes.find.output.repository.land }}`, and run the check with a `host.exec` whose `command` is `bash` and whose
+  `args` are `["-lc", "{{ nodes.find.output.repository.check }}"]`.
+- **In the editor**, "Several repositories" in the step's panel draws the list. It writes `land` only when you choose a
+  pull request for a row that has a check, and shows on a row why the last run could not read it.
+- **The other settings hold for every row alike**: `labels`, `withoutLabels`, `fromMembers`, `skip` and
+  the rest. With `reopen`, replies in every repository come before new work in any. Looking for replies ends after half of the step's
+  time, so that new issues are always looked for; a reply it did not come to has its turn as the round goes on.
+- **The round.** Each run starts at the row after the last one looked at and goes on until one has an
+  issue, so a busy repository does not keep the others waiting. The place is read from the
+  workflow's own earlier runs (`lastProject` in the step's output); with none kept, the round starts
+  at the top. A dry run starts at the same place and does not move it.
+- **A repository that cannot be read** (404, 403, 5xx, a repository that moved) does not stop the rest. The output names
+  it in `projectErrors: [{ project, code, status }]`, whether or not an issue was found.
+  A 401 is about the connection, not about one repository: the step fails at once.
+- **Rate limits.** The find does not wait, as it does for one project (below): it tries the next repository,
+  and a second limited one ends the search. The search also ends about one request's time before the step's
+  time is up. `projectsNotLooked` then says how many were left.
+- **When `none` would not be true.** If no repository could be read, the step fails with
+  `ISSUE_PROJECTS_FAILED`. With `recentMinutes`, one that could not be read is enough:
+  `ISSUE_RECENT_UNKNOWN`. Both follow the node's `retry` when an answer may change, and carry
+  `projectErrors`. If every row is switched off, nothing is asked and the branch is `none`.
+- **Once an issue is taken, the find stays with it.** An error after that fails the step; it does not go
+  on to another repository. The retry looks for the same issue again.
+- **A run started about an issue** looks only in that issue's repository and uses that row. It fails with
+  `ISSUE_PROJECT_NOT_LISTED` or `ISSUE_PROJECT_OFF` when the row is missing or switched off.
+- **`count`** adds all the rows up. `countMore` is `true` when one could not be read.
+
+A run keeps the list of the version it started with: switching a repository off does not reach a
+run that is already waiting. The editor has no control for the list yet. It keeps the list when you change
+other settings; edit the list itself in an exported definition or through the MCP tools.
 
 ### 3.5 Asking an AI to decide: `agent.judge`
 

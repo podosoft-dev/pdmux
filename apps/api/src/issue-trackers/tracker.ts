@@ -167,6 +167,8 @@ export class TrackerFailure extends Error {
     readonly status: number | null = null,
     /** A transition was acknowledged before a later write failed. */
     readonly appliedStage?: string,
+    /** What the failed step's output says beside the code: which repositories a find could not read. */
+    readonly detail?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -224,6 +226,10 @@ export function refusal(json: unknown): string {
 export interface TrackerClock {
   sleep(ms: number): Promise<void>;
   now(): number;
+  /** Whether a call the tracker limits may wait now; without it, it may. A find that has another repository to look at does not. */
+  mayWait?(): boolean;
+  /** When the look that is under way has to be over (epoch ms), if that is before the step's time is up: no call is sent after it. */
+  until?(): number;
 }
 
 export const systemClock: TrackerClock = { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now: () => Date.now() };
@@ -276,9 +282,14 @@ export function trackerRequester(
   deadlineAt: number | null = null,
 ): (call: TrackerCall) => Promise<TrackerAnswer> {
   let waited = 0;
+  const endsAt = (): number | null => {
+    const until = clock.until?.();
+    return until === undefined ? deadlineAt : Math.min(until, deadlineAt ?? until);
+  };
 
   async function sendOnce(call: TrackerCall, url: URL, body: string | undefined): Promise<EgressResponse> {
-    if (deadlineAt !== null && clock.now() >= deadlineAt) {
+    const ends = endsAt();
+    if (ends !== null && clock.now() >= ends) {
       throw new TrackerFailure("ISSUE_STEP_TIME_UP", "The step's time ran out before this call was sent", "policy");
     }
     try {
@@ -314,9 +325,10 @@ export function trackerRequester(
     for (let attempt = 0; ; attempt++) {
       const limit = rateLimitWait(response.status, response.headers, clock.now());
       if (!limit.limited) break;
+      const ends = endsAt();
       const asked = limit.waitMs === null ? "without saying when to come back" : `asking for ${Math.ceil(limit.waitMs / 1000)} s`;
-      if (attempt > 0 || limit.waitMs === null || waited + limit.waitMs > ISSUE_RATE_LIMIT_WAIT_MAX_MS ||
-        (deadlineAt !== null && clock.now() + limit.waitMs >= deadlineAt)) {
+      if (attempt > 0 || limit.waitMs === null || clock.mayWait?.() === false || waited + limit.waitMs > ISSUE_RATE_LIMIT_WAIT_MAX_MS ||
+        (ends !== null && clock.now() + limit.waitMs >= ends)) {
         throw new TrackerFailure("ISSUE_TRACKER_RATE_LIMITED", `The tracker is limiting this connection (${response.status}), ${asked}; the step waited at most ${ISSUE_RATE_LIMIT_WAIT_MAX_MS / 1000} s`, "policy", response.status);
       }
       waited += limit.waitMs;

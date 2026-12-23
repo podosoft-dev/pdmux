@@ -50,7 +50,8 @@ export interface Sent {
   body: Json;
 }
 
-type Answer = { status: number; json?: unknown };
+/** `headers`: what an answer carries beside its type, as a tracker that limits its caller sends. */
+export type Answer = { status: number; json?: unknown; headers?: Record<string, string> };
 const REPO = "/repos/acme/app";
 
 /** GitHub's list: 30 to a page as asked, sorted by creation, `since` by the last change, pull requests among the issues. */
@@ -61,6 +62,8 @@ export class FakeGithub {
   readonly sent: Sent[] = [];
   /** Whether the connection may write: without it GitHub answers 200 and changes nobody's assignment. */
   mayWrite = true;
+  /** How long a request is on its way before it is answered; none is at once. */
+  onItsWay: ((sent: Sent) => Promise<void>) | null = null;
   constructor(readonly now: () => number) {}
 
   add(number: number, created: number, extra: Partial<FakeIssue> = {}): FakeIssue {
@@ -257,7 +260,7 @@ function tracker(kind: "github" | "jira", cloud: boolean): ResolvedConnection {
   };
 }
 
-export async function issueHarness(options: { cloud?: boolean } = {}): Promise<IssueHarness> {
+async function sqliteCopy(): Promise<DataSource> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-issue-flow-"));
   const database = join(root, "test.sqlite");
   await copyFile((await schemaFile()).file, database);
@@ -270,7 +273,12 @@ export async function issueHarness(options: { cloud?: boolean } = {}): Promise<I
   });
   await db.initialize();
   open.push({ db, root });
+  return db;
+}
 
+/** `db` is a database of the caller's own (a PostgreSQL one, with the tables in it); without it a new SQLite file. */
+export async function issueHarness(options: { cloud?: boolean; db?: DataSource } = {}): Promise<IssueHarness> {
+  const db = options.db ?? await sqliteCopy();
   const clock = { now: Date.parse("2026-12-09T00:00:00Z") };
   const now = (): number => clock.now;
   const github = new FakeGithub(now);
@@ -280,8 +288,9 @@ export async function issueHarness(options: { cloud?: boolean } = {}): Promise<I
     const sent: Sent = { method: request.method, path: request.url.pathname, query: request.url.searchParams, body: request.body ? (JSON.parse(String(request.body)) as Json) : {} };
     const to = request.url.hostname === "api.github.com" ? github : jira;
     to.sent.push(sent);
-    const { status, json } = to.answer(sent);
-    return { status, headers: { "content-type": "application/json" }, body: Buffer.from(json === undefined ? "" : JSON.stringify(json)), truncated: false, address: "203.0.113.1" };
+    if (to === github) await github.onItsWay?.(sent);
+    const { status, json, headers } = to.answer(sent);
+    return { status, headers: { "content-type": "application/json", ...headers }, body: Buffer.from(json === undefined ? "" : JSON.stringify(json)), truncated: false, address: "203.0.113.1" };
   };
 
   const repos = {

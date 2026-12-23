@@ -190,6 +190,7 @@ import { IssueMoves } from "./issue-moves";
 import { WorkflowIssueMove } from "./issue-move.entity";
 import { StageSearch } from "./issue-stage-search";
 import { acknowledgeReplies, findReopened } from "./issue-reopen";
+import { ProjectWalk } from "./issue-projects";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -537,6 +538,9 @@ export interface WorkflowPorts {
   notifier: WorkflowNotifier | null;
   events: WorkflowEvents | null;
 }
+
+/** Makes an issue the run's subject (`takeSubject`), for one attempt of one step. */
+type TakeIssue = (issue: { key: string; url: string | null }, held: IssueSkipHeld, reset?: boolean, seenRevision?: number | null) => Promise<true | "held" | "subject" | "stale">;
 
 /** An `issue.get` ready to save. `planned`: what a dry run that keeps its files would have saved to had it been a run. */
 interface PreparedSave {
@@ -5587,7 +5591,8 @@ export class WorkflowEngine {
     const timeoutMs = requestLimitMs(node);
     const budgetMs = issueLimitMs(node);
     const requestId = randomUUID();
-    const client = outward.tracker(connection, timeoutMs, this.now() + budgetMs, { ...systemClock, now: () => this.now() });
+    const walk = node.type === "issue.find" ? ProjectWalk.of(node.config, this.now() + budgetMs, timeoutMs, () => this.now()) : null;
+    const client = outward.tracker(connection, timeoutMs, walk?.deadlineAt ?? this.now() + budgetMs, { ...systemClock, now: () => this.now(), ...(walk ? { mayWait: walk.mayWait, until: walk.until } : {}) });
     if (!client) return fail("CONNECTION_NOT_TRACKER", `The connection ${name} is not a GitHub or Jira connection`);
     const stages = definition.issues?.stages ?? [];
     const moves = new IssueMoves(this.repos.runs.manager, () => this.now(), run, stages, client);
@@ -5612,31 +5617,44 @@ export class WorkflowEngine {
       const limit = ISSUE_SKIP_LIMITS.candidates[connection.kind === "jira" ? "jira" : "github"];
       const commented = CommentedIssues.of(node.config, client, () => this.now(), StateFilter.of(node.config, (key) => this.remembered(run, key)));
       const asked = commented ? { commented, limit } : null;
+      const take: TakeIssue = (issue, held, reset, revision) => {
+        const taken = (): ReturnType<TakeIssue> => this.takeSubject(run, requestId, issue, held, reset, revision);
+        return walk ? walk.take(taken) : taken();
+      };
       operation = async () => {
+        if (walk && !(await walk.begin(this.repos.runs.manager, run, node.id))) return walk.nowhere();
         await commented?.ready();
         const peek = findOnlyLooks(node.config);
         const search = new StageSearch(moves, text(node.config.assignee), peek, limit);
-        if (node.config.count === true) return search.count(query, commented, connection.kind === "jira" ? 500 : 90);
+        if (node.config.count === true) {
+          const count = (asking: IssueQuery) => search.count(asking, commented, connection.kind === "jira" ? 500 : 90);
+          return walk ? walk.count(query, count, commented) : count(query);
+        }
         const check = stages.length || node.config.assignee || (!peek && await this.repos.runs.manager.existsBy(WorkflowIssueRecord, {
           organizationId: run.organizationId, claimRunId: Not(IsNull()),
         }));
         const source = check ? search.wrap() : client;
-        if (peek) return search.show(await peekAt(source, query, node.config.recentMinutes, this.now(), asked));
-        if (rule && isRecord(node.config.reopen)) {
+        const reopen = isRecord(node.config.reopen) ? node.config.reopen : null;
+        const replied = async (asking: IssueQuery): Promise<Record<string, unknown> | null> => {
+          if (peek || !rule || !reopen) return null;
           const reopened = await findReopened({
-            manager: this.repos.runs.manager, run, client, query, stages: definition.issues?.stages ?? [],
-            reopen: node.config.reopen, assignee: node.config.assignee, now: this.now(), commented,
+            manager: this.repos.runs.manager, run, client, query: asking, stages: definition.issues?.stages ?? [],
+            reopen, assignee: node.config.assignee, now: this.now(), commented,
             queue: () => this.skipMemory(run, { ...rule, resetOnChange: false }, run.subjectKey, null),
-            take: async (issue, reset, revision) => (await this.takeSubject(run, requestId, issue, rule.held, reset, revision)) === true,
+            take: async (issue, reset, revision) => (await take(issue, rule.held, reset, revision)) === true,
           });
-          if (reopened) return search.show(reopened);
-        }
-        if (!rule) {
-          const { issue, output } = await findFirst(source, query, asked);
-          if (issue && await this.takeSubject(run, requestId, issue, "off") !== true) return { found: false };
+          return reopened && search.show(reopened);
+        };
+        const next = async (asking: IssueQuery): Promise<Record<string, unknown>> => {
+          if (peek) return search.show(await peekAt(source, asking, node.config.recentMinutes, this.now(), asked));
+          if (rule) return search.show(await this.findPassingOver(run, take, source, asking, rule, limit, commented));
+          const { issue, output } = await findFirst(source, asking, asked);
+          if (issue && await take(issue, "off") !== true) return { found: false };
           return search.show(output);
-        }
-        return search.show(await this.findPassingOver(run, requestId, source, query, rule, limit, commented));
+        };
+        // ⚠ REPLIES IN EVERY REPOSITORY COME BEFORE NEW WORK IN ANY.
+        if (walk) return walk.find(query, !peek && rule && reopen ? [replied, next] : [next], commented);
+        return (await replied(query)) ?? next(query);
       };
     } else if (node.type === "issue.move") {
       const issue = await this.fields(run, node, ["issue", "comment", "to"]);
@@ -5836,7 +5854,7 @@ export class WorkflowEngine {
    * It looks at no more than `limit` candidates and says what it passed over (`SkipReport`). `commented` reads comments, so it
    * is asked last.
    */
-  private async findPassingOver(run: WorkflowRun, requestId: string, client: IssueTrackerClient, query: IssueQuery, rule: SkipRule, limit: number, commented: CommentedIssues | null): Promise<Record<string, unknown>> {
+  private async findPassingOver(run: WorkflowRun, take: TakeIssue, client: IssueTrackerClient, query: IssueQuery, rule: SkipRule, limit: number, commented: CommentedIssues | null): Promise<Record<string, unknown>> {
     const own = (await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } }))?.subjectKey ?? null;
     const enabled = rule.createdAfterEnabled ? enabledWindow(await this.repos.workflows.findOne({ where: { id: run.workflowId } }), this.now()) : null;
     const since = enabled ? { enabledAt: enabled.after === null ? null : new Date(enabled.after).toISOString() } : {};
@@ -5856,7 +5874,7 @@ export class WorkflowEngine {
     for await (const issue of search.issues) {
       const verdict = memory.judge(issue);
       const reset = verdict.reason === null && verdict.reset;
-      const taken = await this.takeSubject(run, requestId, issue, rule.held, reset);
+      const taken = await take(issue, rule.held, reset);
       if (taken === "stale") return { found: false };
       if (taken !== true) {
         report.add(issue.key, taken);
@@ -5991,7 +6009,7 @@ export class WorkflowEngine {
     } else if (outcome.error instanceof NotSent) {
       result = { notSent: outcome.error.wouldSend };
     } else if (outcome.error instanceof TrackerFailure) {
-      result = { code: outcome.error.code, message: cutText(outcome.error.message, 512), retry: outcome.error.retry, status: outcome.error.status };
+      result = { code: outcome.error.code, message: cutText(outcome.error.message, 512), retry: outcome.error.retry, status: outcome.error.status, ...(outcome.error.detail ? { detail: outcome.error.detail } : {}) };
     } else {
       result = { code: "ISSUE_TRACKER_FAILED", message: cutText(outcome.error instanceof Error ? outcome.error.message : String(outcome.error), 512), retry: "policy", status: null };
     }
@@ -6050,7 +6068,7 @@ export class WorkflowEngine {
       return { kind: "wait", wakeKind: "http", wakeKey: step.dispatchId, deadlineAt: this.waitsUntil(step, issueLimitMs(node)) };
     }
     if (typeof result.code === "string") {
-      return fail(result.code, String(result.message ?? result.code), result.retry === "policy" ? "policy" : "never", { ...request, code: result.code, status: result.status ?? null });
+      return fail(result.code, String(result.message ?? result.code), result.retry === "policy" ? "policy" : "never", { ...request, code: result.code, status: result.status ?? null, ...(isRecord(result.detail) ? result.detail : {}) });
     }
     if (result.notSent !== undefined) {
       // What a change answers, empty: the tracker was never asked.
