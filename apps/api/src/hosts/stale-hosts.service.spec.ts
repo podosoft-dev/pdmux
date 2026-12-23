@@ -57,7 +57,7 @@ describe("StaleHostsService", () => {
   });
 
   function sweeper(): StaleHostsService {
-    return new StaleHostsService(hosts.asRepository(), settings);
+    return new StaleHostsService(hosts.asRepository(), settings, async () => []);
   }
 
   async function addHost(id: string, organizationId: string, lastSeenAt: Date | null): Promise<void> {

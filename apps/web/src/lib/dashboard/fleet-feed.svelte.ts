@@ -71,6 +71,7 @@ export class FleetFeed {
   private readonly noticeListeners = new Set<() => void>();
   private readonly claimListeners = new Set<() => void>();
   private readonly noteListeners = new Set<() => void>();
+  private readonly credentialListeners = new Set<() => void>();
   /** Whether the stream stays open while the page is hidden; the notice presenter sets it. */
   keepStreamWhileHidden: () => boolean = () => false;
   private readonly layoutListeners = new Set<(notice: LayoutNotice | null) => void>();
@@ -91,6 +92,9 @@ export class FleetFeed {
       },
       notes: () => {
         for (const listener of this.noteListeners) listener();
+      },
+      credentials: () => {
+        for (const listener of this.credentialListeners) listener();
       },
       keepWhileHidden: () => this.keepStreamWhileHidden(),
       layouts: (notice) => {
@@ -145,6 +149,14 @@ export class FleetFeed {
     this.noteListeners.add(listener);
     return () => {
       this.noteListeners.delete(listener);
+    };
+  }
+
+  /** Hear `credentials.changed` (and `ready`/`resync`) on the same stream. Returns the way to stop listening. */
+  onCredentialsChanged(listener: () => void): () => void {
+    this.credentialListeners.add(listener);
+    return () => {
+      this.credentialListeners.delete(listener);
     };
   }
 

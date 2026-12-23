@@ -4,6 +4,7 @@ import { normalizeAccountLabels } from "@pdmux/core";
 import type { AgentHello, Heartbeat, MuxSession, UpdateStatus } from "@pdmux/protocol";
 import { AgentReleaseService } from "../agents/agent-release.service";
 import { AppException } from "../common/app-exception";
+import { type CredentialGranter, type HostCredentialGate, NOBODY } from "../fleet/credential-grant";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { CreateHostDto } from "./dto/create-host.dto";
 import { UpdateHostDto } from "./dto/update-host.dto";
@@ -61,6 +62,28 @@ export interface HostListChange {
 }
 export type HostListChangeListener = (change: HostListChange) => void;
 export type HostRemovingListener = (hostId: string, organizationId: string) => Promise<void> | void;
+/** What a removing listener leaves to be done once it is known whether the row went. */
+export interface HostLeaving {
+  /** Names of credentials that may still be on the machine. */
+  credentialsLeft?: string[];
+  /** The row is gone. */
+  gone?: () => void;
+  /** The row could not be deleted: the host stays. */
+  stays?: () => void;
+}
+export type HostLeavingListener = (hostId: string, organizationId: string) => Promise<HostLeaving | void> | HostLeaving | void;
+export interface RemovedHost {
+  id: string;
+  label: string;
+  /** Present only when there are any. */
+  credentialsLeft?: string[];
+}
+/** Who is asking, where credentials are concerned, and what to tell about the tags. */
+export interface HostWrite {
+  granter?: CredentialGranter;
+  /** Called after a write that changed the tags. */
+  tagsChanged?: (tags: { before: string[]; after: string[] }) => void;
+}
 export type HostViewExtension = (organizationId: string, views: HostView[]) => Promise<HostView[]>;
 export type HostMovingListener = (hostId: string, organizationId: string) => Promise<void> | void;
 
@@ -87,6 +110,7 @@ export type EnrollmentIssuer = (
   organizationId: string,
   hostId: string,
   createdByUserId: string | null,
+  granter: CredentialGranter,
 ) => Promise<IssuedEnrollment>;
 
 /**
@@ -114,6 +138,10 @@ export interface DesktopLinkPolicy {
   shared(ids: readonly string[]): Promise<ReadonlySet<string>>;
 }
 
+function sameTags(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((tag, index) => tag === b[index]);
+}
+
 export class HostsService {
   private readonly logger = new ProductLogger(HostsService.name);
   private connectedProbe: ConnectedProbe = () => false;
@@ -130,10 +158,11 @@ export class HostsService {
   private enabledChangeListener: HostEnabledChangeListener = () => {};
   private removedListener: HostRemovedListener = () => {};
   private listChangeListener: HostListChangeListener = () => {};
-  private removingListener: HostRemovingListener = () => {};
+  private readonly removingListeners: HostLeavingListener[] = [];
   private nativeConnectionGuard: (scope: string, id: string) => Promise<void> = async () => undefined;
   private movingListener: HostMovingListener = () => {};
   private linkPolicy: DesktopLinkPolicy | null = null;
+  private credentialGate: HostCredentialGate | null = null;
   private readonly removingGuards: HostRemovingListener[] = [];
   private readonly movingGuards: HostMovingListener[] = [];
   private readonly viewExtensions: HostViewExtension[] = [];
@@ -166,6 +195,8 @@ export class HostsService {
   }
 
   setNativeConnectionGuard(guard: (scope: string, id: string) => Promise<void>): void { this.nativeConnectionGuard = guard; }
+  /** Called once at startup, on a server that keeps host credentials. */
+  setCredentialGate(gate: HostCredentialGate): void { this.credentialGate = gate; }
   setDesktopLinkPolicy(policy: DesktopLinkPolicy): void { this.linkPolicy = policy; }
 
   /**
@@ -220,9 +251,12 @@ export class HostsService {
     }
   }
 
-  /** External provider cleanup runs before the irreversible database cascade. */
-  setRemovingListener(listener: HostRemovingListener): void {
-    this.removingListener = listener;
+  /**
+   * What has to be taken away before the irreversible database cascade, in the order of registration.
+   * One that throws keeps the host, so what may fail for reasons outside pdmux (a tunnel) comes first.
+   */
+  addRemovingListener(listener: HostLeavingListener): void {
+    this.removingListeners.push(listener);
   }
 
   /** Provider-owned resources are scope-bound and cannot silently follow a row. */
@@ -231,9 +265,9 @@ export class HostsService {
   }
 
   /**
-   * A check that may refuse a removal, run BEFORE the removing listener.
+   * A check that may refuse a removal, run BEFORE the removing listeners.
    *
-   * ⚠ ORDER IS THE POINT. The removing listener deletes external resources (a tunnel, DNS) that
+   * ⚠ ORDER IS THE POINT. A removing listener deletes external resources (a tunnel, DNS) that
    * cannot be put back; a refusal that came after it would leave a host standing without them.
    * So anything that may say no says it first. Several modules may register one.
    */
@@ -382,23 +416,54 @@ export class HostsService {
     return host ? this.noteFacts(host) : null;
   }
 
-  async create(organizationId: string, dto: CreateHostDto): Promise<Host> {
+  /** A write that touches a host's tags or scope. ⚠ NOT RE-ENTRANT: nothing inside may start another for the same scope. */
+  private writing<T>(organizationIds: readonly string[], work: () => Promise<T>): Promise<T> {
+    return this.credentialGate ? this.credentialGate.writing(organizationIds, work) : work();
+  }
+
+  /**
+   * Whoever holds an enrollment code or an agent token of a host is that host, so for one that receives credentials
+   * only somebody who may grant them can have one made.
+   */
+  async assertMayHandOut(organizationId: string, hostId: string, granter: CredentialGranter): Promise<void> {
+    if (!this.credentialGate || granter.mayGrant(organizationId)) return;
+    if (await this.credentialGate.receives(organizationId, hostId)) {
+      throw new AppException("HOST_HOLDS_CREDENTIALS", "This host receives credentials: a signed-in fleet administrator has to do this", 403);
+    }
+  }
+
+  /** Whether this host is assigned a credential, or a new one with these tags would be. */
+  async wouldReceiveCredentials(organizationId: string, { hostId, tags = [] }: { hostId?: string; tags?: readonly string[] }): Promise<boolean> {
+    if (!this.credentialGate) return false;
+    return (await this.credentialGate.carrying(organizationId, tags)).length > 0
+      || (hostId !== undefined && await this.credentialGate.receives(organizationId, hostId));
+  }
+
+  async create(organizationId: string, dto: CreateHostDto, { granter = NOBODY }: HostWrite = {}): Promise<Host> {
     assertStorable({ label: dto.label, address: dto.address, description: dto.description, tags: dto.tags });
+    const saved = await this.writing([organizationId], () => this.insertHost(organizationId, dto, granter));
+    this.announce("host.created", saved.id, organizationId);
+    return saved;
+  }
+
+  private async insertHost(organizationId: string, dto: CreateHostDto, granter: CredentialGranter): Promise<Host> {
     await this.assertLabelFree(organizationId, dto.label, null);
+    const tags = dto.tags ?? [];
+    if (tags.length > 0) await this.credentialGate?.judgeTags(organizationId, null, tags, tags, granter);
     const sortOrder = dto.sortOrder ?? (await this.nextSortOrder(organizationId));
     const host = this.hosts.create({
       organizationId,
       label: dto.label,
       address: dto.address ?? null,
       description: dto.description ?? null,
-      tags: dto.tags ?? [],
+      tags,
       sortOrder,
       enabled: dto.enabled ?? true,
       capabilities: [],
       connectorCapabilities: { cloudflared: false },
     });
     const saved = await this.hosts.save(host);
-    this.announce("host.created", saved.id, organizationId);
+    if (tags.length > 0) await this.credentialGate?.settled(organizationId);
     return saved;
   }
 
@@ -414,9 +479,10 @@ export class HostsService {
     organizationId: string,
     dto: CreateHostDto,
     createdByUserId: string | null,
+    write: HostWrite = {},
   ): Promise<CreatedHost> {
-    const host = await this.create(organizationId, dto);
-    return { ...host, enrollment: await this.issueEnrollment(organizationId, host.id, createdByUserId) };
+    const host = await this.create(organizationId, dto, write);
+    return { ...host, enrollment: await this.issueEnrollment(organizationId, host.id, createdByUserId, write.granter ?? NOBODY) };
   }
 
   /**
@@ -432,6 +498,7 @@ export class HostsService {
     organizationId: string,
     hostId: string,
     createdByUserId: string | null,
+    granter: CredentialGranter,
   ): Promise<IssuedEnrollment | null> {
     const issuer = this.enrollmentIssuer;
     if (!issuer) {
@@ -439,36 +506,48 @@ export class HostsService {
       return null;
     }
     try {
-      return await issuer(organizationId, hostId, createdByUserId);
+      return await issuer(organizationId, hostId, createdByUserId, granter);
     } catch (error) {
       this.logger.warn(`Register host ${hostId} without an enrollment code: ${String(error)}`);
       return null;
     }
   }
 
-  async update(organizationId: string, id: string, dto: UpdateHostDto): Promise<Host> {
+  async update(organizationId: string, id: string, dto: UpdateHostDto, { granter = NOBODY, tagsChanged }: HostWrite = {}): Promise<Host> {
     assertStorable({
       label: dto.label, address: dto.address, description: dto.description, tags: dto.tags,
       accountLabels: dto.accountLabels && typeof dto.accountLabels === "object" ? Object.values(dto.accountLabels) : undefined,
     });
+    const { saved, before } = await this.writing([organizationId], () => this.writeHost(organizationId, id, dto, granter));
+    this.noteFacts(saved);
+    if (!sameTags(before, saved.tags)) tagsChanged?.({ before, after: saved.tags });
+    // `PATCH /hosts/:id {enabled:false}` is the toggle most operators actually use,
+    // so it has to enforce the flag exactly like the dedicated endpoint below.
+    if (dto.enabled !== undefined) await this.notifyEnabledChanged(saved.id, saved.enabled);
+    this.announce("host.edited", saved.id, organizationId);
+    return saved;
+  }
+
+  private async writeHost(organizationId: string, id: string, dto: UpdateHostDto, granter: CredentialGranter): Promise<{ saved: Host; before: string[] }> {
     const host = await this.get(organizationId, id);
+    const before = host.tags ?? [];
     if (dto.label !== undefined && dto.label !== host.label) {
       await this.assertLabelFree(organizationId, dto.label, host.id);
       host.label = dto.label;
     }
     if (dto.address !== undefined) host.address = dto.address ?? null;
     if (dto.description !== undefined) host.description = dto.description ?? null;
+    if (dto.tags !== undefined && !sameTags(before, dto.tags)) {
+      const added = dto.tags.filter((tag) => !before.includes(tag));
+      if (added.length > 0) await this.credentialGate?.judgeTags(organizationId, host.id, added, dto.tags, granter);
+    }
     if (dto.tags !== undefined) host.tags = dto.tags;
     if (dto.sortOrder !== undefined) host.sortOrder = dto.sortOrder;
     if (dto.enabled !== undefined) host.enabled = dto.enabled;
     if (dto.accountLabels !== undefined) host.accountLabels = normalizeAccountLabels(dto.accountLabels);
     const saved = await this.hosts.save(host);
-    this.noteFacts(saved);
-    // `PATCH /hosts/:id {enabled:false}` is the toggle most operators actually use,
-    // so it has to enforce the flag exactly like the dedicated endpoint below.
-    if (dto.enabled !== undefined) await this.notifyEnabledChanged(saved.id, saved.enabled);
-    this.announce("host.edited", saved.id, organizationId);
-    return saved;
+    if (!sameTags(before, saved.tags)) await this.credentialGate?.settled(organizationId);
+    return { saved, before };
   }
 
   /**
@@ -485,21 +564,32 @@ export class HostsService {
    * and the registry evicts before it closes — a socket that refuses to die is
    * still off the card and can no longer be written to.
    */
-  async remove(organizationId: string, id: string): Promise<{ id: string; label: string }> {
+  async remove(organizationId: string, id: string): Promise<RemovedHost> {
     const host = await this.get(organizationId, id);
     for (const guard of this.removingGuards) await guard(host.id, organizationId);
-    await this.removingListener(host.id, organizationId);
-    await this.hosts.delete({ id: host.id });
+    const leaving: HostLeaving[] = [];
+    try {
+      for (const listener of this.removingListeners) leaving.push((await listener(host.id, organizationId)) ?? {});
+      await this.hosts.delete({ id: host.id });
+    } catch (error) {
+      for (const { stays } of leaving) stays?.();
+      throw error;
+    }
     this.aiFacts.forget(host.id);
     await this.notifyRemoved(host.id);
+    for (const { gone } of leaving) gone?.();
     this.announce("host.removed", host.id, organizationId);
-    return { id: host.id, label: host.label };
+    const credentialsLeft = leaving.flatMap((one) => one.credentialsLeft ?? []);
+    return { id: host.id, label: host.label, ...(credentialsLeft.length > 0 ? { credentialsLeft } : {}) };
   }
 
   async setEnabled(organizationId: string, id: string, enabled: boolean): Promise<Host> {
-    const host = await this.get(organizationId, id);
-    host.enabled = enabled;
-    const saved = await this.hosts.save(host);
+    // The whole row is saved, tags included, so it takes its turn with the writes that change them.
+    const saved = await this.writing([organizationId], async () => {
+      const host = await this.get(organizationId, id);
+      host.enabled = enabled;
+      return this.hosts.save(host);
+    });
     await this.notifyEnabledChanged(saved.id, saved.enabled);
     this.announce("host.edited", saved.id, organizationId);
     return saved;
@@ -658,7 +748,7 @@ export class HostsService {
    * where it is used rather than captured on the socket, so the next heartbeat lands in the
    * new scope's settings.
    */
-  async move(organizationId: string, id: string, targetEmail: string): Promise<Host> {
+  async move(organizationId: string, id: string, targetEmail: string, { granter = NOBODY }: HostWrite = {}): Promise<Host> {
     const host = await this.get(organizationId, id);
     for (const guard of this.movingGuards) await guard(host.id, organizationId);
     await this.movingListener(host.id, organizationId);
@@ -666,6 +756,21 @@ export class HostsService {
     if (target === organizationId) {
       throw new AppException("HOST_ALREADY_IN_SCOPE", "This host is already in that account", 409);
     }
+    await this.writing([organizationId, target], () => this.moveTo(organizationId, target, host.id, granter));
+    // Both scopes' lists changed: the host left one and joined the other.
+    this.announce("host.moved", host.id, organizationId);
+    this.announce("host.moved", host.id, target);
+    return this.get(target, host.id);
+  }
+
+  private async moveTo(organizationId: string, target: string, id: string, granter: CredentialGranter): Promise<void> {
+    const host = await this.get(organizationId, id);
+    // What it holds is the scope's it leaves, which could no longer withdraw it.
+    if (await this.credentialGate?.receives(organizationId, host.id, true)) {
+      throw new AppException("HOST_HOLDS_CREDENTIALS", "This host has credentials of this account; withdraw them before moving it", 409);
+    }
+    // Its tags mean something else in the other scope, and may carry a credential there.
+    if (host.tags.length > 0) await this.credentialGate?.judgeTags(target, null, host.tags, host.tags, granter);
     // ⚠ BEFORE THE WRITE. The unique index would reject the update anyway, but a
     // constraint violation surfaces as a 500 and says nothing a person can act on;
     // this answers with the same 409 that creating a duplicate label does.
@@ -676,10 +781,7 @@ export class HostsService {
       { id: host.id, organizationId },
       { organizationId: target, sortOrder: await this.nextSortOrder(target) },
     );
-    // Both scopes' lists changed: the host left one and joined the other.
-    this.announce("host.moved", host.id, organizationId);
-    this.announce("host.moved", host.id, target);
-    return this.get(target, host.id);
+    if (host.tags.length > 0) await this.credentialGate?.settled(target);
   }
 
   /**

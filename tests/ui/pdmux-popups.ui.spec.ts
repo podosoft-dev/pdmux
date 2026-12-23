@@ -213,7 +213,7 @@ test.describe("popups", () => {
       await expect(page.getByTestId("settings-ok")).toHaveCount(0);
     }
     // Language and theme change the screen at once, so General has no draft either.
-    for (const tab of ["general", "access", "aiPrograms", "httpConnections"]) {
+    for (const tab of ["general", "access", "aiPrograms", "httpConnections", "hostCredentials"]) {
       await page.getByTestId(`settings-tab-${tab}`).click();
       await expect(footer).toHaveAttribute("data-pdmux-settings-footer", "immediate");
       await expect(footer.getByTestId("settings-save")).toHaveCount(0);

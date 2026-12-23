@@ -1,4 +1,4 @@
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { IsNull, LessThan, type Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
@@ -33,6 +33,10 @@ export interface VmProviderView {
   lastTestedAt: string | null;
   lastErrorCode: string | null;
   machineCount: number;
+  /** Whether an administrator confirmed where its machines come from and report to (`settingsKey`). */
+  confirmed: boolean;
+  /** What to send back as `confirms` to confirm the settings as they are shown here. */
+  settingsKey: string;
 }
 
 export interface VmProviderInput {
@@ -147,6 +151,30 @@ function inputOf(row: VmProvider): VmProviderInput {
 }
 
 /**
+ * One word for the settings that decide which machine a new host becomes and to whom it gives its enrollment code: the
+ * platform's address, its token and CA, the template, and the address the machine is told. The secret counts as it is
+ * stored, so writing it again is a change.
+ */
+export function settingsKey({ kind, config, secret }: Pick<VmProvider, "kind" | "config" | "secret">): string {
+  const { template } = config.defaults;
+  return createHash("sha256")
+    .update(JSON.stringify([kind, config.baseUrl, config.tokenId, config.caCertificate ?? null, template ? [template.node, template.vmid] : null, config.enrollUrl ?? null, secret]))
+    .digest("hex");
+}
+
+/**
+ * A machine that receives host credentials is made only through settings that a signed-in fleet administrator confirmed:
+ * an API key may write them, and may not hand credentials to a machine (`fleet/credential-grant.ts`).
+ */
+export function isConfirmed(row: VmProvider): boolean {
+  return row.confirmedSettings === settingsKey(row);
+}
+
+export function unconfirmed(row: VmProvider): AppException {
+  return new AppException("VM_PROVIDER_UNCONFIRMED", "This machine would receive credentials: a signed-in fleet administrator has to open the VM provider and save it first", 409, { provider: row.name });
+}
+
+/**
  * Fleet-scoped VM provider connections.
  *
  * A connection is saved only after its credentials reached the provider, so a typo in a token
@@ -168,7 +196,8 @@ export class VmProvidersService {
     return this.view(await this.row(organizationId, id));
   }
 
-  async create(organizationId: string, input: VmProviderInput): Promise<VmProviderView> {
+  /** `confirmed`: whoever may hand out credentials typed these settings. */
+  async create(organizationId: string, input: VmProviderInput, confirmed = false): Promise<VmProviderView> {
     assertStorable({ ...input });
     const name = input.name || (await this.freeName(organizationId, nameFromAddress(input.baseUrl)));
     if (await this.providers.findOne({ where: { organizationId, name } })) {
@@ -176,12 +205,12 @@ export class VmProvidersService {
     }
     const config = configOf(input);
     await this.driverFactory(input.kind, config, input.tokenSecret).test();
+    const written = { kind: input.kind, config, secret: encryptSecret(input.tokenSecret) };
     const row = await this.providers.save(this.providers.create({
       organizationId,
-      kind: input.kind,
       name,
-      config,
-      secret: encryptSecret(input.tokenSecret),
+      ...written,
+      confirmedSettings: confirmed ? settingsKey(written) : null,
       lastTestedAt: new Date(),
       lastErrorCode: null,
       reconcileLeaseUntil: null,
@@ -189,10 +218,18 @@ export class VmProvidersService {
     return this.view(row);
   }
 
-  /** A blank `tokenSecret` keeps the stored one: the screen never had it to send back. */
-  async update(organizationId: string, id: string, patch: Partial<VmProviderInput>): Promise<VmProviderView> {
+  /**
+   * A blank `tokenSecret` keeps the stored one: the screen never had it to send back.
+   *
+   * `confirms` is the `settingsKey` of the view that somebody who may hand out credentials had before them. It confirms
+   * what is stored then, so it is refused when that is no longer what they saw: the patch does not name all of it.
+   */
+  async update(organizationId: string, id: string, patch: Partial<VmProviderInput>, confirms: string | null = null): Promise<VmProviderView> {
     assertStorable({ ...patch });
     const row = await this.row(organizationId, id);
+    if (confirms !== null && confirms !== settingsKey(row)) {
+      throw new AppException("VM_PROVIDER_CHANGED", "The provider was changed meanwhile; open it again", 409);
+    }
     const merged: VmProviderInput = { ...inputOf(row), ...patch, kind: row.kind };
     if (merged.name !== row.name && await this.providers.findOne({ where: { organizationId, name: merged.name } })) {
       throw new AppException("VM_PROVIDER_NAME_TAKEN", "A provider with this name already exists", 409);
@@ -205,6 +242,7 @@ export class VmProvidersService {
     row.name = merged.name;
     row.config = config;
     if (patch.tokenSecret) row.secret = encryptSecret(patch.tokenSecret);
+    if (confirms !== null) row.confirmedSettings = settingsKey(row);
     if (reachChanged) {
       row.lastTestedAt = new Date();
       row.lastErrorCode = null;
@@ -290,6 +328,8 @@ export class VmProvidersService {
       lastTestedAt: row.lastTestedAt ? row.lastTestedAt.toISOString() : null,
       lastErrorCode: row.lastErrorCode,
       machineCount: await this.machines.count({ where: { providerId: row.id } }),
+      confirmed: isConfirmed(row),
+      settingsKey: settingsKey(row),
     };
   }
 }

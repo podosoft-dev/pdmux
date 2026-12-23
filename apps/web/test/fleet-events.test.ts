@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FleetEvents } from "../src/lib/dashboard/fleet-events";
+import { FleetFeed } from "../src/lib/dashboard/fleet-feed.svelte";
 
 class TestDocument extends EventTarget {
   visibilityState = "visible";
@@ -217,6 +218,25 @@ describe("[TC-PDWEB-147] the stream re-reads the work claims", () => {
     source.send('{"type":"resync"}');
     expect(claims).toHaveBeenCalledTimes(3);
     events.stop();
+  });
+});
+
+describe("[TC-PDWEB-586] the stream re-reads the host credentials", () => {
+  it("[TC-PDWEB-586] calls the credentials listener on credentials.changed and after a reconnect, and on nothing else", (): void => {
+    vi.stubGlobal("document", new TestDocument());
+    vi.stubGlobal("EventSource", TestSource);
+    const feed = new FleetFeed();
+    const heard = vi.fn();
+    const stop = feed.onCredentialsChanged(heard);
+    vi.spyOn(feed, "refresh").mockResolvedValue();
+    feed.start();
+    const source = TestSource.instances.at(-1)!;
+    for (const type of ["ready", "credentials.changed", "hosts.changed", "notes.changed", "resync"]) source.send(JSON.stringify({ type }));
+    expect(heard).toHaveBeenCalledTimes(3);
+    stop();
+    source.send('{"type":"credentials.changed"}');
+    expect(heard).toHaveBeenCalledTimes(3);
+    feed.stop();
   });
 });
 

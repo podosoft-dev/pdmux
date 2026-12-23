@@ -3,6 +3,7 @@ import { canonical, chooseChange, chooseLayoutChange, mapHostIds, omitHostRefere
 import type { QueryDeepPartialEntity, Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import type { AuthSession } from "../auth/auth.service";
+import { granterOf } from "../fleet/credential-grant";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRecord } from "./desktop-record.entity";
@@ -169,7 +170,7 @@ export class DesktopService {
         await this.remember(session, record, binding.hostId); return;
       }
       if (!binding?.hostId) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
-      await this.pdmux.hosts.update(scope, binding.hostId, select(value, hostKeys));
+      await this.pdmux.hosts.update(scope, binding.hostId, select(value, hostKeys), { granter: granterOf(session) });
       await this.mirrorChildren(scope, binding.hostId, value);
     } else if (record.kind === "layout") {
       const name = record.key.slice("layout:".length);

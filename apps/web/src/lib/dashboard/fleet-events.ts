@@ -37,6 +37,12 @@ export interface FleetEventsOptions {
    */
   notes?: () => void;
   /**
+   * `credentials.changed`: a host credential stands differently on a host of this organization.
+   * The notice names neither, so the listener reads `GET /host-credentials`. Also called on
+   * `ready` and `resync`.
+   */
+  credentials?: () => void;
+  /**
    * True while a hidden page must keep listening: a person who wants notifications gets them
    * exactly when the page is not in front of them. Otherwise the stream closes while hidden.
    */
@@ -160,6 +166,7 @@ export class FleetEvents {
       if (data.type === "notifications.changed" || data.type === "ready" || data.type === "resync") this.options.notifications?.();
       if (data.type === "claims.changed" || data.type === "ready" || data.type === "resync") this.options.claims?.();
       if (data.type === "notes.changed" || data.type === "ready" || data.type === "resync") this.options.notes?.();
+      if (data.type === "credentials.changed" || data.type === "ready" || data.type === "resync") this.options.credentials?.();
       if (data.type === "layout.changed") this.options.layouts?.(layoutNotice(data));
       else if (data.type === "ready" || data.type === "resync") this.options.layouts?.(null);
     };

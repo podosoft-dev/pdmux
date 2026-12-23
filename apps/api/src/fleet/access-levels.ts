@@ -35,6 +35,10 @@ export const ROUTE_LEVELS: Readonly<Record<string, RouteNeed>> = {
   "PUT /prefs/hosts/:hostId": { need: "view", note: "The caller's own preference for a host they can see." },
   // The host's set-up stays with its scope.
   "PATCH /hosts/:hostId": home,
+  "GET /hosts/:hostId/credentials": { need: "home", note: "A signed-in fleet administrator only; a share never covers credentials." },
+  "POST /hosts/:hostId/sign-ins": { need: "home", note: "A signed-in fleet administrator only, like credentials." },
+  "GET /hosts/:hostId/sign-ins/:id": { need: "home", note: "Who started it only." },
+  "DELETE /hosts/:hostId/sign-ins/:id": { need: "home", note: "Who started it only." },
   "DELETE /hosts/:hostId": home,
   "PUT /hosts/:hostId/enabled": home,
   "POST /hosts/:hostId/move": home,

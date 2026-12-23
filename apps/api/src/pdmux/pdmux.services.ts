@@ -44,6 +44,7 @@ import type { AuthService } from "../auth/auth.service";
 import { AUTH, SETTINGS } from "../auth/auth.module";
 import { EVENTS, JOBS, OBJECT_STORAGE } from "@podosoft/podokit-runtime";
 import { guardedAudit, recordAudit } from "../common/audit-text";
+import type { AuditEntry } from "../audit/audit-events";
 import { automationEnabled, automationEnabledSince } from "../automation/automation-enabled";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
@@ -56,7 +57,7 @@ import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { DISPATCH_JOB, DISPATCH_SWEEP_JOB, SessionDispatchService } from "../automation/session-dispatch.service";
 import type { AppEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
-import { DATABASE, type ServiceKey, type ServiceRegistry } from "../core/services";
+import { DATABASE, SHUTDOWN, type ServiceKey, type ServiceRegistry } from "../core/services";
 import {
   ApplicationDatabase,
   applicationDataSourceOptions,
@@ -76,6 +77,12 @@ import { HostGitRoot } from "../hosts/host-git-root.entity";
 import { AiProgram } from "../ai-programs/ai-program.entity";
 import { AiProgramsService } from "../ai-programs/ai-programs.service";
 import { HttpConnection } from "../http-connections/http-connection.entity";
+import { credentialsLeftOn } from "../host-credentials/held-credentials";
+import { DeviceSignIns } from "../host-credentials/device-sign-ins";
+import { HostCredentialDeliveries } from "../host-credentials/host-credential-delivery";
+import { HostCredentialLogins } from "../host-credentials/host-credential-logins";
+import { HostTurns } from "../host-credentials/host-turns";
+import { HostCredentialsService } from "../host-credentials/host-credentials.service";
 import { HttpConnectionsService } from "../http-connections/http-connections.service";
 import { HostGitRootsService } from "../hosts/host-git-roots.service";
 import { HostService } from "../hosts/host-service.entity";
@@ -141,6 +148,12 @@ export interface PdmuxServices {
   hostServices: HostServicesService;
   hostGitRoots: HostGitRootsService;
   aiPrograms: AiProgramsService;
+  /** Values kept encrypted for the hosts they are assigned to. */
+  hostCredentials: HostCredentialsService;
+  /** Null in the desktop app, which keeps no credentials. */
+  hostCredentialDeliveries: HostCredentialDeliveries | null;
+  /** Null on a desktop, like the deliveries. */
+  deviceSignIns: DeviceSignIns | null;
   httpConnections: HttpConnectionsService;
   /**
    * The notices pdmux sends. On the desktop there is no notifier, so they reach only the
@@ -228,6 +241,9 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const hostGitRoots = new HostGitRootsService(dataSource.getRepository(HostGitRoot), hosts);
   const aiPrograms = new AiProgramsService(dataSource.getRepository(AiProgram));
   const httpConnections = new HttpConnectionsService(dataSource.getRepository(HttpConnection));
+  const hostCredentials = new HostCredentialsService(dataSource, hosts);
+  // The desktop app keeps none, so nothing there waits for it.
+  if (!isDesktopRuntime()) hosts.setCredentialGate(hostCredentials);
   const cloudflare = new CloudflareService(
     dataSource.getRepository(IntegrationConnection),
     dataSource.getRepository(HostConnector),
@@ -290,6 +306,26 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentFiles,
   );
   agentIngest.setJobs(agentJobs);
+  const hostTurns = new HostTurns();
+  const credentialNews = {
+    audit: (entry: AuditEntry): void => void recordAudit(entry).catch(() => undefined),
+    changed: (hostId: string): void => { events.publish({ type: "host.credentials-changed", hostId }); },
+  };
+  const hostCredentialDeliveries = isDesktopRuntime() ? null : new HostCredentialDeliveries({
+    dataSource, credentials: hostCredentials, registry: agentRegistry, ...credentialNews,
+    logins: new HostCredentialLogins({ dataSource, credentials: hostCredentials, registry: agentRegistry, exec: agentExec, turns: hostTurns, ...credentialNews }),
+  });
+  const deviceSignIns = isDesktopRuntime() ? null : new DeviceSignIns({ hosts, jobs: agentJobs, turns: hostTurns, audit: credentialNews.audit });
+  if (deviceSignIns) {
+    agentJobs.keptBy(deviceSignIns);
+    // ⚠ BEFORE ANY CONNECTION'S OWN: a host whose socket is closed cannot be told to stop anything.
+    services.resolve(SHUTDOWN).onShutdown(() => deviceSignIns.close());
+  }
+  if (hostCredentialDeliveries) {
+    hostCredentials.setDelivery(hostCredentialDeliveries);
+    agentIngest.setCredentials(hostCredentialDeliveries);
+    agentEnrollments.onRedeemed((hostId) => hostCredentialDeliveries.registeredAgain(hostId));
+  }
   const configPush = new AgentConfigPushService(
     fleetSettings,
     hostServices,
@@ -402,7 +438,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hosts,
     events,
   );
-  const staleHosts = new StaleHostsService(dataSource.getRepository(Host), fleetSettings);
+  const staleHosts = new StaleHostsService(dataSource.getRepository(Host), fleetSettings, (hostId) => credentialsLeftOn(dataSource.manager, hostId));
   const metricsRetention = new MetricsRetentionService(
     dataSource.getRepository(Host),
     fleetSettings,
@@ -500,6 +536,15 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hosts.setConnectedProbe((hostId) => agentRegistry.isConnected(hostId));
 	hosts.setTerminalProbe((hostId) => agentRegistry.terminalAbility(hostId));
     cloudflare.connect();
+    if (hostCredentialDeliveries) {
+      background.stops.push(hostCredentialDeliveries.start());
+      // ⚠ AFTER THE TUNNEL'S: that one can fail, and the host then stays, with its credentials.
+      hosts.addRemovingListener((hostId, organizationId) => hostCredentialDeliveries.leave(hostId, organizationId));
+    }
+    if (deviceSignIns) {
+      background.stops.push(agentRegistry.onHostConnect((hostId) => deviceSignIns.connected(hostId)));
+      hosts.addRemovingListener((hostId) => deviceSignIns.leave(hostId));
+    }
     agentEnrollments.connect();
     disconnect.connect();
     configPush.connect();
@@ -539,6 +584,9 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hostServices,
     hostGitRoots,
     aiPrograms,
+    hostCredentials,
+    hostCredentialDeliveries,
+    deviceSignIns,
     httpConnections,
     notices,
     personalFeed,

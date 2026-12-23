@@ -198,7 +198,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
         await route.fulfill({ json: fleet.vm });
       }
     });
-    await page.route("**/api/vm/providers", (route) => route.fulfill({ json: [{ id: "00000000-0000-4000-8000-0000000000p1", kind: "proxmox", name: "lab", baseUrl: "https://pve.example.test:8006", tokenId: "pdmux@pve!t", caFingerprint: null, defaults: {}, sleepRequiresTag: null, backupBeforeSleep: null, lastTestedAt: null, lastErrorCode: null, machineCount: 1 }] }));
+    await page.route("**/api/vm/providers", (route) => route.fulfill({ json: [{ id: "00000000-0000-4000-8000-0000000000p1", kind: "proxmox", name: "lab", baseUrl: "https://pve.example.test:8006", tokenId: "pdmux@pve!t", caFingerprint: null, defaults: {}, sleepRequiresTag: null, backupBeforeSleep: null, lastTestedAt: null, lastErrorCode: null, machineCount: 1, confirmed: true, settingsKey: "a".repeat(64) }] }));
     await page.route("**/api/vm/providers/*/catalog", (route) => route.fulfill({ json: { nodes: [{ name: "node-1", online: true }], templates: [], storages: [], bridges: [], pools: [] } }));
 
     await ready(page, `/hosts/${hostId}`);

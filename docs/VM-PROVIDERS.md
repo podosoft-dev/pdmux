@@ -45,6 +45,11 @@ Proxmox VE defaults:
 | Back up before sleep to storage | see §3 |
 | Address new machines reach pdmux at | see §4. Empty uses this server's own address (`BETTER_AUTH_URL`) |
 
+**Confirming.** A machine whose tags carry a [host credential](OPERATIONS.md) is made only when a
+signed-in administrator saved the provider with its present API address, token, CA certificate,
+template and *Address new machines reach pdmux at*. One that an API key wrote, or that is older than
+this rule, says so on its row; open it, check what the form shows, and save.
+
 ### Token privileges
 
 Give the token its own user and keep it out of everything else. Two roles, on two pools, keep
@@ -203,6 +208,8 @@ the machine's name.
 | `VM_BACKUP_FAILED` | the backup before sleep failed, so the machine was not put to sleep |
 | `VM_ENROLL_TIMEOUT` | a new machine did not register within 15 minutes — check the template's first-boot unit, then **Retry registration** |
 | `VM_ID_RANGE_FULL` | no id in the provider's range is free of machines and backups |
+| `VM_PROVIDER_UNCONFIRMED` | the machine would receive host credentials and no administrator confirmed the provider for that (§1); a machine that got this far offers **Retry registration** |
+| `VM_PROVIDER_CHANGED` | the provider was changed between opening and saving it |
 | `VM_DELETE_NAME_MISMATCH` | the name typed is not the machine's |
 | `VM_NOT_CREATED_BY_PDMUX` | a linked machine can be unlinked, not deleted |
 | `VM_PROVIDER_AUTH_FAILED` / `_FORBIDDEN` / `_TLS_FAILED` / `_UNAVAILABLE` / `_TIMEOUT` | the provider refused the token, lacks a privilege, has a certificate the stored CA does not sign, or did not answer |

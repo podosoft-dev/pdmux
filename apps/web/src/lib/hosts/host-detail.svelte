@@ -76,7 +76,9 @@
   import { desktopLink, hostAddress, hostState, serviceUrl } from "#lib/dashboard/map.js";
   import { isTeamEntry, mayManage, sharingOf } from "#lib/team-shares/list-origin.js";
   import { agentUpdateMessage, causeMessage } from "#lib/dashboard/wording.js";
-  import { hostErrorMessage } from "./host-error-words";
+  import { hostErrorMessage, moveErrorMessage } from "./host-error-words";
+  import { sayLeftBehind } from "#lib/host-credentials/left-behind.js";
+  import HostDeleteNote from "#lib/host-credentials/host-delete-note.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import type {
     AgentTokenView,
@@ -744,7 +746,7 @@
        * is the one path that does both, and calling the API here instead left exactly
        * that pane behind — caught by TC-PDUI-166, which was written for it.
        */
-      await shell.removeHost(host.id);
+      sayLeftBehind(await shell.removeHost(host.id), i18n.t);
       // The page is named after a row that no longer exists.
       await goto("/hosts");
     } catch (cause) {
@@ -760,9 +762,7 @@
       // It is not ours any more, so there is nothing left to render here.
       await goto("/hosts");
     } catch (cause) {
-      moveError = errorCode(cause) === "HOST_EXTERNAL_ACCESS_ACTIVE"
-        ? i18n.t.dash.hosts.moveExternalAccess
-        : causeMessage(cause, i18n.t);
+      moveError = moveErrorMessage(cause, i18n.t);
     } finally {
       moving = false;
     }
@@ -1561,6 +1561,8 @@
   onConfirm={() => setDirect(false)}
 />
 
+{#snippet credentialsLeft()}<HostDeleteNote hostId={host.id} />{/snippet}
+
 <ConfirmDialog
   bind:open={removeOpen}
   title={i18n.t.dash.hosts.deleteTitle}
@@ -1568,6 +1570,7 @@
   label={host.label}
   confirmLabel={i18n.t.dash.hosts.delete}
   testId="host-delete"
+  details={credentialsLeft}
   onConfirm={removeHost}
 />
 

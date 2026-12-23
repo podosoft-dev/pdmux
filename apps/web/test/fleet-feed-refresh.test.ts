@@ -103,7 +103,7 @@ describe("[TC-PDWEB-040] a refresh after a change reads after that change", () =
     vi.mocked(hostsApi.list).mockReturnValueOnce(stale.promise).mockResolvedValue([host("a")]);
     vi.mocked(hostsApi.remove).mockImplementation(async () => {
       setTimeout(() => stale.answer([host("a"), host("b")]), 10);
-      return undefined as never;
+      return { id: "b", label: "b" };
     });
     vi.mocked(prefsApi.putLayout).mockResolvedValue(undefined);
     const poll = shell.feed.refresh();

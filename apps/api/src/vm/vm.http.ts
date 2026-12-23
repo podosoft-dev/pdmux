@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import type { AppPlugin } from "../core/services";
+import { granterOf } from "../fleet/credential-grant";
 import { assertCanManageFleet, assertCanOperateHostPower, assertMayReadFleetSetup, resolveScopeId } from "../fleet/session-scope";
 import { dto } from "../common/dto";
 import { audit, hostAccess, sessionFor, sharedVia } from "../pdmux/pdmux.http";
@@ -67,10 +68,13 @@ function providerPatch(input: UpdateVmProviderDto): Partial<VmProviderInput> {
   return patch;
 }
 
+/** Whether what this session writes counts as confirmed by somebody who may hand out credentials. */
+const mayGrant = (session: Awaited<ReturnType<typeof sessionFor>>): boolean => granterOf(session).mayGrant(resolveScopeId(session));
+
 /** Who asked, as every pane shows it while the change runs. */
 function actorOf(session: Awaited<ReturnType<typeof sessionFor>>): VmActor {
   const user = session.user as { id: string; name?: unknown; email?: unknown };
-  return { id: user.id, name: [user.name, user.email].find((value): value is string => typeof value === "string" && value.length > 0) ?? user.id };
+  return { id: user.id, name: [user.name, user.email].find((value): value is string => typeof value === "string" && value.length > 0) ?? user.id, granter: granterOf(session) };
 }
 
 /**
@@ -99,18 +103,20 @@ export const vmHttpPlugin: AppPlugin = (context) => {
       assertCanManageFleet(session);
       const input = providerInput(dto(VmProviderDto, body));
       const created = await audit(pdmux, request, session, "vm.provider.create",
-        () => vm.providers.create(resolveScopeId(session), input),
-        (result) => ({ type: "vm-provider", id: result.id, label: result.name, metadata: { kind: result.kind, baseUrl: result.baseUrl } }));
+        () => vm.providers.create(resolveScopeId(session), input, mayGrant(session)),
+        (result) => ({ type: "vm-provider", id: result.id, label: result.name, metadata: { kind: result.kind, baseUrl: result.baseUrl, enrollUrl: result.enrollUrl, confirmed: result.confirmed } }));
       set.status = 201;
       return created;
     })
     .patch("/vm/providers/:providerId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       assertCanManageFleet(session);
-      const patch = providerPatch(dto(UpdateVmProviderDto, body));
+      const input = dto(UpdateVmProviderDto, body);
+      const patch = providerPatch(input);
+      const confirms = mayGrant(session) ? input.confirms ?? null : null;
       return audit(pdmux, request, session, "vm.provider.update",
-        () => vm.providers.update(resolveScopeId(session), params.providerId, patch),
-        (result) => ({ type: "vm-provider", id: result.id, label: result.name, metadata: { fields: Object.keys(patch).filter((key) => key !== "tokenSecret") } }));
+        () => vm.providers.update(resolveScopeId(session), params.providerId, patch, confirms),
+        (result) => ({ type: "vm-provider", id: result.id, label: result.name, metadata: { fields: Object.keys(patch).filter((key) => key !== "tokenSecret"), confirmed: result.confirmed } }));
     })
     .delete("/vm/providers/:providerId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
@@ -174,7 +180,7 @@ export const vmHttpPlugin: AppPlugin = (context) => {
           tags: input.tags ?? [],
           idempotencyKey: input.idempotencyKey,
         }, actorOf(session)),
-        (result) => ({ type: "host", id: result.hostId, label: result.label, metadata: { provider: result.vm.provider.name, location: result.vm.location, externalId: result.vm.externalId } }));
+        (result) => ({ type: "host", id: result.hostId, label: result.label, metadata: { provider: result.vm.provider.name, location: result.vm.location, externalId: result.vm.externalId, ...(input.tags?.length ? { tags: input.tags } : {}) } }));
       set.status = 202;
       return created;
     })

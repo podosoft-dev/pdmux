@@ -90,7 +90,7 @@ export const hosts: HostView[] = old
 
 /** The shell these pages read, with no server behind it. */
 const shell = {
-  feed: { now: NOW, hosts, error: null, refresh: async (): Promise<void> => undefined },
+  feed: { now: NOW, hosts, error: null, refresh: async (): Promise<void> => undefined, onCredentialsChanged: () => () => undefined },
   layout: { sidebarOpen: true, mode: "single", slots: [] },
   listFloating: false,
   notes: { of: () => undefined },

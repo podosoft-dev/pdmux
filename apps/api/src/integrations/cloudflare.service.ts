@@ -81,7 +81,7 @@ export class CloudflareService {
     this.hostServices.setRemovingListener((hostId, serviceId, organizationId) =>
       this.removeForService(organizationId, hostId, serviceId),
     );
-    this.hosts.setRemovingListener((hostId, organizationId) =>
+    this.hosts.addRemovingListener((hostId, organizationId) =>
       this.removeForHost(organizationId, hostId),
     );
     this.hosts.setMovingListener((hostId, organizationId) =>

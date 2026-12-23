@@ -388,10 +388,12 @@ export class ShellState {
    * The feed is refreshed BEFORE the layout is pruned, because "which hosts exist" is
    * the input to that decision.
    */
-  async removeHost(hostId: string): Promise<void> {
-    await hostsApi.remove(hostId);
+  /** Answers the names of the credentials that may still be on the machine. */
+  async removeHost(hostId: string): Promise<string[]> {
+    const { credentialsLeft } = await hostsApi.remove(hostId);
     await this.feed.refresh();
     this.pruneLayout();
+    return credentialsLeft ?? [];
   }
 
   /**

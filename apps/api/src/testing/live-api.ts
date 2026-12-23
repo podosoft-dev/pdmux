@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_KEY_HEADER, AGENT_WS_PATH, TERMINAL_WS_PATH } from "@pdmux/protocol";
+import { AGENT_KEY_HEADER, AGENT_WS_PATH, TERMINAL_WS_PATH, type AgentCredentialAbility, type AgentCredentials, type AgentCredentialState } from "@pdmux/protocol";
 
 /**
  * A real API for a test: the server build in a process of its own, on SQLite, with real accounts,
@@ -31,12 +31,16 @@ export interface LiveApi {
   /** Signs a person in; the first call for an address makes the account. */
   signIn(email: string): Promise<{ id: string; who: Who }>;
   /** Connects something that answers as a host's agent; `seen` is what reached it, terminals only. */
-  connectAgent(token: string): Promise<{ seen: string[]; close(): void }>;
+  connectAgent(token: string, credentials?: CredentialsAgent, options?: { verify?: boolean }): Promise<{ seen: string[]; close(): void }>;
   /** `who` may hold any header of the upgrade, such as `origin`; none is added. */
   openTerminal(who: Who, hostId: string): Promise<LiveTerminal>;
+  /** Everything the server has written, to its output and its error output. */
+  logs(): string;
   /** Makes the server ask now whether its open terminals' people may still use them. */
   sweep(): void;
   stop(): Promise<void>;
+  /** Asks the server to stop as an orchestrator does, and waits until it has. `stop` is still to be called. */
+  end(): Promise<void>;
 }
 
 export interface LiveTerminal {
@@ -46,6 +50,15 @@ export interface LiveTerminal {
   closed: { code: number; reason: string } | null;
   send(frame: Record<string, unknown>): void;
   close(): void;
+}
+
+/** The part of an agent that keeps credentials; without it the hello says that there is none. */
+export interface CredentialsAgent {
+  ability: AgentCredentialAbility;
+  /** The answer to a list, null for none. */
+  take(list: AgentCredentials): AgentCredentialState | null;
+  /** Runs commands and jobs: every other frame it is sent, and what answers it. */
+  runs?(frame: Record<string, unknown>, answer: (frame: Record<string, unknown>) => void): void;
 }
 
 type HeaderSocket = new (url: string, options: { headers: Record<string, string> }) => WebSocket;
@@ -137,21 +150,28 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
       if (response.status !== 200) throw new Error(`sign-in ${email}: ${response.status} ${JSON.stringify(body)}`);
       return { id: String(asRecord(body.user).id), who: { cookie: response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ") } };
     };
-    const connectAgent: LiveApi["connectAgent"] = async (token) => {
+    const connectAgent: LiveApi["connectAgent"] = async (token, credentials, options) => {
       const seen: string[] = [];
-      const socket = new HeaderWebSocket(`ws://127.0.0.1:${ready.port}${AGENT_WS_PATH}`, { headers: { [AGENT_KEY_HEADER]: token } });
+      const socket = new HeaderWebSocket(`ws://127.0.0.1:${ready.port}${AGENT_WS_PATH}${options?.verify ? "?mode=verify" : ""}`, { headers: { [AGENT_KEY_HEADER]: token } });
       let greeted = false;
       socket.addEventListener("message", (event) => {
         const frame = asRecord(String(event.data));
         if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong", ts: frame.ts }));
         else greeted = true;
+        if (frame.type === "credentials") {
+          const state = credentials?.take(frame.credentials as AgentCredentials) ?? null;
+          if (state) socket.send(JSON.stringify({ type: "credentialState", state }));
+        }
+        credentials?.runs?.(frame, (answer) => socket.send(JSON.stringify(answer)));
         if (frame.type !== "terminal") return;
         const inner = asRecord(frame.frame);
         seen.push(`${String(inner.type)}${typeof inner.data === "string" ? ` ${inner.data}` : ""}`);
       });
       socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "hello", hello: {
-        protocolVersion: 1, agentVersion: "9.9.9", hostname: "live", os: "linux", arch: "amd64", capabilities: [],
+        protocolVersion: 1, agentVersion: "9.9.9", hostname: "live", os: "linux", arch: "amd64", capabilities: credentials?.runs ? ["exec"] : [],
+        ...(credentials?.runs ? { commands: { execOutput: true, jobs: true } } : {}),
         terminal: { nativeSessions: true, screenProtocol: 1 },
+        ...(credentials ? { credentials: credentials.ability } : {}),
       } })));
       if (!(await until(() => greeted))) throw new Error("The server did not greet the agent");
       return { seen, close: () => socket.close() };
@@ -170,7 +190,8 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
       return terminal;
     };
     const sweep = (): void => { server?.kill("SIGUSR2"); };
-    return { port: ready.port, databaseFile: join(dir, "live.sqlite"), routes: ready.routes, ask, signIn, connectAgent, openTerminal, sweep, stop };
+    const end = async (): Promise<void> => { server?.kill("SIGTERM"); await server?.exited; };
+    return { end, logs: () => `${ready.output()}\n${errors.text()}`, port: ready.port, databaseFile: join(dir, "live.sqlite"), routes: ready.routes, ask, signIn, connectAgent, openTerminal, sweep, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -194,8 +215,8 @@ function errorOutput(stderr: ReadableStream<Uint8Array>): { text(): string; all:
   return { text: () => text, all };
 }
 
-/** The server's one line of JSON. What it prints afterwards is read and dropped, so its pipe never closes or fills. */
-async function readyLine(stdout: ReadableStream<Uint8Array>): Promise<Pick<LiveApi, "port" | "routes"> | null> {
+/** The server's one line of JSON. What it prints afterwards is read on, so its pipe never closes or fills. */
+async function readyLine(stdout: ReadableStream<Uint8Array>): Promise<(Pick<LiveApi, "port" | "routes"> & { output(): string }) | null> {
   const reader = stdout.getReader();
   const decoder = new TextDecoder();
   let text = "";
@@ -205,7 +226,9 @@ async function readyLine(stdout: ReadableStream<Uint8Array>): Promise<Pick<LiveA
     text += decoder.decode(value, { stream: true });
     const line = text.split("\n").slice(0, -1).find((entry) => entry.startsWith('{"port":'));
     if (!line) continue;
-    void (async () => { while (!(await reader.read()).done); })().catch(() => undefined);
-    return JSON.parse(line) as Pick<LiveApi, "port" | "routes">;
+    void (async () => {
+      for (let next = await reader.read(); !next.done; next = await reader.read()) text += decoder.decode(next.value, { stream: true });
+    })().catch(() => undefined);
+    return { ...(JSON.parse(line) as Pick<LiveApi, "port" | "routes">), output: () => text };
   }
 }

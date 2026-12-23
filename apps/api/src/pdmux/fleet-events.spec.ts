@@ -278,6 +278,28 @@ describe("[TC-PDCOORD-077] note changes reach their organization only", () => {
   });
 });
 
+describe("[TC-PDWEB-586] a credential's state on a host reaches the host's organization only", () => {
+  it("[TC-PDWEB-586] sends credentials.changed once for a burst, for a host of the scope and for no other event of it", async (): Promise<void> => {
+    const state = fixture();
+    const abort = new AbortController();
+    const response = await fleetEventResponse(new Request("http://localhost/fleet/events", { signal: abort.signal }), state.dependencies);
+    const reader = response.body!.getReader();
+    const decode = new TextDecoder();
+    const said = async (): Promise<string> => decode.decode((await reader.read()).value);
+    try {
+      await reader.read();
+      state.publish({ type: "host.credentials-changed", hostId: "foreign" });
+      const next = said();
+      expect(await Promise.race([next.then(() => "leak"), Bun.sleep(350).then(() => "quiet")])).toBe("quiet");
+      for (let index = 0; index < 500; index += 1) state.publish({ type: "host.credentials-changed", hostId: "owned", name: "must-not-leak" });
+      expect([await next, await said()]).toEqual(['data: {"type":"hosts.changed"}\n\n', 'data: {"type":"credentials.changed"}\n\n']);
+      state.publish({ type: "host.heartbeat", hostId: "owned" });
+      expect(await said()).toBe('data: {"type":"hosts.changed"}\n\n');
+      expect(await Promise.race([said(), Bun.sleep(350).then(() => "quiet")])).toBe("quiet");
+    } finally { abort.abort(); await reader.cancel(); }
+  });
+});
+
 describe("[TC-PDWEB-124] layout changes reach their own user only", () => {
   it("sends the layout's name, revision and writer to the owner, and nothing to anyone else", async (): Promise<void> => {
     const state = fixture();

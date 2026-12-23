@@ -525,7 +525,9 @@ other word, on `retry` too: the attempt before may have been stopped half way th
 
 A command does not inherit the variables that configure the agent itself (the list is in
 [`AGENT_GO.md`](AGENT_GO.md), "What a terminal inherits"). Everything else of the agent's
-environment passes through, with `PATH` replaced by the login shell's.
+environment passes through, with `PATH` replaced by the login shell's, and with the host's
+credentials of kind `env` (C6-10) on top. `tmux` itself is given none: a server it starts would keep
+them for every later session.
 
 ⚠ **The executable is RESOLVED, not merely looked up on `PATH`.** A service manager's
 environment is not a person's: launchd passes neither homebrew prefix and systemd omits
@@ -1183,34 +1185,86 @@ the same environment, the same resolution of the executable. `timeoutMs` is 1 se
 What a host has to sign in with, kept on the server and given to the host.
 
 ```
-hello.credentials?: { env, file }          // which kinds this agent keeps; absent: none
+hello.credentials?: { env, file,           // which kinds this agent keeps; absent: none
+                      held?: [ { id, revision } ] }
 server -> agent   { type: 'credentials', credentials: { syncId, items: [
                       { id, revision, kind: 'env',  name, value?, unreadable? } |
-                      { id, revision, kind: 'file', path, replace, value?, unreadable? } ] } }
+                      { id, revision, kind: 'file', path?, name?, replace, value?, unreadable? } ] } }
 agent  -> server  { type: 'credentialState', state: { syncId, items: [
                       { id, revision, state, code? } ] } }
 ```
 
-⚠ **These are the frames and no more yet**: no agent says `hello.credentials` and the server sends
-no `credentials`.
+The server's half (when a list is sent, and what an answer does) is in C8-2. The agent takes the list
+from 0.1.56 on; what it does with it is in [`AGENT_GO.md`](AGENT_GO.md), "Credentials of the host".
 
 - ⚠ **The list is everything the host is to have.** What the agent keeps and does not find in it is
   taken away, so an empty list takes away all. A host that was away needs nothing special: the next
   list sets it right.
-- **One whose value the server cannot read stays in the list**, with `unreadable: true` and no
-  `value`. Left out, it would read as revoked.
+- **One the server has no value to send for stays in the list**, with `unreadable: true` and no
+  `value`: it cannot be decrypted, or it clashes with another and the host is to keep what it has.
+  Left out, it would read as revoked.
 - The server sends it only to an agent with `hello.credentials`, after the `welcome`, and never on
   the connection by which an update tries out a new binary. An older agent drops the frame without
   an answer.
-- `credentialState` only answers a `credentials`: an older server does not know the frame. It names
-  the items of the list and those that were taken away for it. **It never carries a value.**
+- **`held` is what the host holds before any list arrives**, in the `hello` of every connection of a
+  running agent (an update's trial connection sends no `hello`): the files the agent wrote and has not
+  taken away, whatever became of them since, and the variables this process was given. At most 32. **An
+  empty array holds nothing; without the field the agent cannot say**: its list of files was damaged,
+  or was written under another token and no `welcome` has said yet that it is the same host. A server
+  that does not know a `revision` in it was restored from a backup, and its list is not to be trusted.
+- **A file has a `path` below the home folder or, without one, a `name`** in
+  `<state directory>/credentials/`. With both, `path` counts. An item with neither is refused alone.
+- `credentialState` only answers a `credentials`: an older server does not know the frame. **It never
+  carries a value.**
+- **What the server reads in an answer.** `applied`: the host has this `revision`. `removed`: it was
+  taken away. Any other `state` is a failure, and `code` says why. An item of the list that the answer
+  does not name counts as failed. `state` is kept only when it is lower-case words joined by `-`, and
+  `code` when it is upper-case words joined by `_`; else they read `failed` and `CREDENTIAL_FAILED`.
+- **Each list is answered at most once, and only the newest.** A list that is followed by another
+  before it was applied gets no answer, and one whose connection ended is not answered on the next.
+- **An answer names every item of its list**, and of what is not in the list:
+
+  | Not in the list | Named | Not named means |
+  |---|---|---|
+  | `env` | `removed`, in one answer at most, and not by an agent that started again since | **it is gone**: a variable is in the agent's memory alone |
+  | `file` that was taken away, or was not found when it was to be | `removed`, in **every** answer from then on, also after a reconnect or a restart, until the item is in a list again or 16 others were taken away after it | **nothing**: the agent has no record of it, so it cannot say whether the file is there |
+  | `file` that could not be taken away | `failed` with a `code`, in every answer until it is gone | the same |
+
+  An answer that reached the socket may still be lost, and nothing confirms one, so the server ignores
+  a `removed` for an item it no longer waits for. The one way to lose the record of a file is to lose
+  the agent's list of files: a damaged one (then `held` is absent), or a state directory that somebody
+  removed (then `held` is empty, as on a new host).
+- A file that was changed on the host and whose `revision` did not change is answered with `applied`
+  and left alone: a program may have signed in again and written its own token there.
+- **Close code 4004** (the host was deleted) takes everything away without a list. A refused
+  connection and the other close codes take nothing.
 - `state` and `code` are open strings. `revision` is a UUID and has no order: after a restored
   database a number could name two values.
+- **What a command or a job prints comes back without the values**: in `execOutput`, `execResult` and
+  `jobState` each stands as `***`. The frames of a terminal are not changed.
 - **Limits**: 16 items for a host (`HOST_CREDENTIALS_MAX`), 16,384 characters for a value
   (`HOST_CREDENTIAL_VALUE_MAX`), 32 items in an answer.
 - ⚠ **A value is held to a length and to no pattern, and `name` and `path` are not judged here.** A
   validator prints the text that did not match a pattern, and the agent logs why it dropped a frame.
   A name or path the agent does not take is refused in its answer, and the other items still arrive.
+
+| `state` | Meaning |
+|---|---|
+| `applied` | the host has this `revision` |
+| `failed` | it does not; `code` says why. What the host had of the item before stays |
+| `removed` | the host does not have it: it is no longer in the list, or it came without a value (`CREDENTIAL_UNREADABLE`) and there is nothing on the host to keep |
+
+| `code` | The item |
+|---|---|
+| `CREDENTIAL_NAME_REFUSED` | has a name that decides which program runs or how: `PATH`, `HOME`, `SHELL`, `BASH_ENV`, `NODE_OPTIONS`, `LD_*`, `DYLD_*`, `PDMUX_*`, `GIT_*`, or one that is not `[A-Z][A-Z0-9_]*` of up to 64 characters; or, for a file, a name that is not letters, digits, `.`, `_` and `-` with no `.` or `-` at the start |
+| `CREDENTIAL_PATH_REFUSED` | has a path that is not a file below the home folder: absolute, with `..`, through a symbolic link, or in a folder of the agent's own |
+| `CREDENTIAL_FILE_EXISTS` | would replace a file the agent did not write, and `replace` is false |
+| `CREDENTIAL_FILE_CHANGED` | was written, and the file was changed since. A new `revision` replaces it with `replace` only; one that is taken away is left where it is, and named in each answer until it is gone |
+| `CREDENTIAL_WRITE_FAILED` | could not be written or removed: a full disk, a folder that may not be written |
+| `CREDENTIAL_KIND_UNSUPPORTED` | is of a kind `hello.credentials` did not offer |
+| `CREDENTIAL_CONFLICT` | has the name or the path of another in the list. One that is in force stays; where none is, none is taken |
+| `CREDENTIAL_UNREADABLE` | came without a value. What the host has of it stays in force; `removed` instead of `failed` says that it has nothing |
+| `CREDENTIAL_INVALID` | has neither `path` nor `name`, or a value with a NUL or with fewer than 8 characters between its white space |
 
 ---
 
@@ -1223,3 +1277,212 @@ no `credentials`.
   produces "I refreshed and got the old screen", and that is an incident we actually had.
 - A list endpoint has to be able to paint **one screen in one request** (the host list = latest
   heartbeat + service status, joined).
+
+---
+
+## C8. Host credentials
+
+Values a scope keeps encrypted and assigns to its hosts by tag or one by one: an environment variable
+(`env`), a file (`file`), or what a sign-in command reads (`login`). The shapes, the limits, the
+validator (`hostCredentialProblems`) and the function that works out which host gets what
+(`planHostCredentials`) are in `@pdmux/core`, `host-credentials.ts`.
+
+| Route | Body | Answers |
+|---|---|---|
+| `GET /host-credentials` | | `HostCredentialList`: `credentials` with how each stands on its hosts, and `withdrawing`, deleted ones with their `kind` that a host has not confirmed removing |
+| `POST /host-credentials` | `name`, `kind`, `target`, `value`, `targets`, `replaceExisting?` | 201, `HostCredentialView` |
+| `PUT /host-credentials/:id` | `targets`, `value?`, `replaceExisting?` | `HostCredentialView`. Without `value` the stored one and its `revision` stay; with one, `revision` changes. `name`, `kind` and `target` may be sent back but not changed (`CREDENTIAL_FIXED`): that is a new credential |
+| `DELETE /host-credentials/:id` | | `{ id, name }`; a host it was sent to stays in `withdrawing` until it confirms the removal |
+| `POST /host-credentials/:id/apply` | `hostId?` | `HostCredentialApplied`: `id`, `name`, `kind` and `hosts`. Sends it once more to that host, or to every host it stands on, and asks once more for a removal. The answer comes before the hosts' |
+| `GET /hosts/:hostId/credentials` | | `HostCredentialsOnHost`: `credentials` with the name, kind and state of each, and `leftBehind`, the names of what would stay on the machine if the host were deleted now |
+| `POST /host-credentials/preview` | `targets`, and `id` of a stored one or `kind` and `target` of a new one | `HostCredentialPreview`: the hosts it would reach, `deliver`, `overridden` or `conflict` on each, and `full` where a save is refused. Changes nothing |
+
+- **⚠ A value is never answered**, nor its length, nor a part of it: not by these routes, not in an
+  error, the audit log or a log line. A client cannot show it, only replace it.
+- **Who.** A person who may change the fleet, signed in. A member is refused with
+  `FLEET_ADMIN_REQUIRED` and an API key of any tier with `CREDENTIAL_PERSON_REQUIRED`, both 403 and
+  both for reading too. MCP has no tool for them. The desktop app answers 404
+  `CREDENTIALS_UNAVAILABLE`. The names and states on one host (`GET /hosts/:hostId/credentials`) are no
+  exception, and a share of the host does not open them.
+- **`target`** is a variable's name (`[A-Z][A-Z0-9_]{0,63}`), a path below the home folder (empty:
+  `<state directory>/credentials/<name>` of the agent), or `codex-api-key`, `codex-access-token` or
+  `gh-token`. Variables that steer programs (`PATH`, `HOME`, `SHELL`, `BASH_ENV`, `NODE_OPTIONS`,
+  `LD_*`, `DYLD_*`, `PDMUX_*`, `GIT_*`) and the agent's own folders are refused.
+- **`targets`** is a list of `{ "tag": "…" }` and `{ "hostId": "…" }`. Tags are compared exactly, and
+  a tag covers hosts that get it later. A computer that the desktop app shares receives none.
+- **Limits:** 32 credentials in a scope, 16 on a host (one being withdrawn counts until the host
+  confirms it), 16 targets on a credential, a value of 8 characters to 16 KiB.
+- **Overlap.** Two credentials with the same variable, file or sign-in program on one host: one
+  assigned to that very host wins and the other is `overridden`; otherwise neither is newly applied
+  and both are `conflict`.
+- **State on a host** (`hosts[].state`) is an open list: `waiting`, `conflict`, `overridden` and
+  `withdrawing` are the server's; others follow a delivery. `applied` says what the host last
+  confirmed: `none`, `current` or `old`. `sessions`, only for a variable and only when there are any,
+  counts the host's open built-in sessions: `old` were opened before the present value arrived and
+  `current` since. A session keeps the variables it was started with. `old` is at most: it includes
+  sessions opened between the making of the credential and its first arrival.
+
+### C8-1. Handing a host its credentials takes a signed-in administrator
+
+A tag that carries a credential, and a code or a token of a host that receives one, would hand the
+values to whoever asked. So only a signed-in person who may change the fleet does these, in their own
+scope or in the organization they have open. An API key of any tier and MCP are refused with 403:
+
+- `TAG_GRANTS_CREDENTIALS` (`details.tags`): adding such a tag to a host. `POST /hosts`,
+  `PATCH /hosts/:id`, `POST /vm/machines`, `POST /desktop/sync`, and the tools `host_create`,
+  `host_update` and `vm_create`. The host is left as it was; a sync stops at that record.
+- `HOST_HOLDS_CREDENTIALS`: `POST /hosts/:id/enrollments`, `POST /hosts/:id/tokens`,
+  `POST /hosts/:id/tokens/:tokenId/rotate`, `POST /hosts/:id/vm/enroll`, and the tool
+  `host_install_command`.
+- `POST /hosts/:id/move` answers 409 `HOST_HOLDS_CREDENTIALS` to everybody while the host is assigned
+  a credential or has not confirmed removing one, and `TAG_GRANTS_CREDENTIALS` when one of its tags
+  carries a credential in the scope it would join and that scope is not the caller's own.
+
+- `VM_PROVIDER_UNCONFIRMED` (409), to that person too: a machine that would receive a credential, on a
+  VM provider whose settings nobody of theirs confirmed. An API key may write a provider, and its
+  settings decide what the new host is and to whom it gives its code: the platform's address, token and
+  CA, the template, and `enrollUrl`. Saving the provider as such a person confirms them, with
+  `confirms` in `PATCH /vm/providers/:id` set to the `settingsKey` of the view they had before them;
+  409 `VM_PROVIDER_CHANGED` when that is no longer what is stored. Any later change by a key, also of
+  the token's secret, ends it (`confirmed` in the view). A provider from before this rule is not
+  confirmed. It is judged for `POST /vm/machines` and `POST /hosts/:id/vm/enroll`, and again before the
+  code is made, so a machine under way then ends with this code and can be enrolled again. Machines
+  that receive no credential are made as before, by a key as well.
+
+Removing a tag, and everything about hosts and tags without a credential, needs what it needed before.
+A code or token made before the credential was assigned keeps working. The audit entries `host.update`
+and `mcp.tool.host_update` have `tags: { before, after }` when the tags changed.
+
+### C8-2. Delivery and withdrawal
+
+- **When.** A host is sent its whole list (C6-10) after each connection, and again whenever a value,
+  an assignment or a tag changes what it should have. Four lists are prepared at a time; no connection
+  waits for one.
+- **Which answer counts.** The one to the last list of the present connection. An answer to an earlier
+  one changes nothing.
+- **A delivery that fails**, or has no answer in a minute, is tried again after 1, 5 and 30 minutes.
+  Then only a new connection, a change or `apply` tries it. The host keeps one row for each credential
+  however often it fails.
+- **Withdrawing** is the same list without the credential: after a deletion, or when no assignment
+  covers the host any more. The row stays `withdrawing`, with a `code` where the host said why not,
+  until the host confirms. A variable that the answer does not name is gone: it was in the agent's
+  memory alone. **A file is gone only when the answer names it as `removed`**; one it does not name stays
+  with `CREDENTIAL_NO_ANSWER`. A file that the host refused to write (`CREDENTIAL_FILE_EXISTS`,
+  `CREDENTIAL_PATH_REFUSED`) and never had leaves nothing to withdraw.
+- **Deleting a host** first has it give up everything, for up to 10 seconds. What it did not confirm is
+  in `credentialsLeft` of the answer (a person's only, not an API key's) and in the audit entry
+  `host-credential.left`. A host that connects again meanwhile is sent nothing, unless it could not be
+  deleted. A host deleted for being away too long has it in `host.prune`.
+- The event `host.credentials-changed` says that a state on a host changed. It carries no more than the
+  host's id. `/fleet/events` tells the browsers of the host's organization `credentials.changed`, without
+  the id, and they read `GET /host-credentials` again.
+
+| `code` the server gives | |
+|---|---|
+| `AGENT_UPDATE_REQUIRED` | the agent knows of no credentials |
+| `CREDENTIAL_KIND_UNSUPPORTED` | the agent does not keep this kind |
+| `CREDENTIAL_HELD_UNKNOWN` | the host has a value that this server never gave it, so it is sent nothing (below) |
+| `CREDENTIAL_UNREADABLE` | the value cannot be decrypted |
+| `CREDENTIAL_NO_ANSWER` | the host did not say what became of it |
+| `CREDENTIAL_FAILED` | the host gave no reason |
+| `CREDENTIAL_LOGIN_FAILED` | the CLI did not accept the value |
+| `CREDENTIAL_LOGOUT_FAILED` | the CLI did not sign out; also of a new sign-in that waits for that |
+| `COMMAND_NOT_FOUND` | the host does not have the CLI |
+
+**`login` credentials** are in no list. The server runs a command on the host with `exec`, and nobody
+chooses it: the credential's `target` names a line of this table.
+
+| `target` | Signs in | Signs out |
+|---|---|---|
+| `codex-api-key` | `codex login --with-api-key` | `codex logout` |
+| `codex-access-token` | `codex login --with-access-token` | `codex logout` |
+| `gh-token` | `gh auth login --hostname github.com --with-token` | `gh auth logout --hostname github.com --no-revoke` |
+
+- The value goes to standard input only, to an agent of 0.1.47 or later. What the command prints is
+  neither stored nor logged: a state has one of the codes above.
+- One command at a time on a host, sign-outs first, a minute each. It runs when the credential is new
+  there, its value changed, it is applied again by a person, a person accepts what the host has (below)
+  or its last try failed; not at every connection. When the host spends a new enrollment code it may be another machine: the sign-in is
+  `waiting` again and is made at the next connection. Tries and states are as above; a busy host (`EXEC_BUSY`) stays `waiting`
+  and is asked again for as long as it takes.
+- **Withdrawing runs the sign-out**, and only where the sign-in may have happened. It ends the CLI's
+  present sign-in, whoever made it. Until it is done, no other sign-in of that CLI is made there.
+- `gh` signs out without revoking the token, which other hosts may have. A `gh` that does not know
+  `--no-revoke` is asked without it.
+- `gh` refuses to sign in or out while `GH_TOKEN` or `GITHUB_TOKEN` has a value, and a command has the
+  host's variables. So its commands, the sign-in with a device code included, run behind a line of `sh`
+  that unsets both for that command alone. `codex` needs none of this.
+
+**A host that has what this server never gave it** is sent nothing and signed in to nothing, because the
+database is probably an older copy (`docs/OPERATIONS.md` §4-0):
+
+- Before the first list of a connection, `held` (C6-10) is compared with what the server gave this very
+  host: the present value, the one it last confirmed, and each one sent since, whose answer may have been
+  lost. So a value that was replaced, or a credential deleted, while the host was away stops nothing.
+- A file that is to be on the host and is not in `held` is not there: it no longer says `applied`, on any
+  host. A variable that is missing says nothing, for each start of the agent forgets it.
+- What waits there says `CREDENTIAL_HELD_UNKNOWN`. One that the server has no record of is listed in
+  `withdrawing` as `unknown-` and the start of its id, with `kind` null. Workflows open no session there
+  (`CREDENTIALS_FAILED`). One of the host's own scope is named; of another scope's it says no more than
+  of one there is no record of.
+- **What a host alone names is kept only as it named it last**: each `held` replaces what the one before
+  named, it does not count towards a host's limit, and the audit log gets one entry for all of it.
+- **`apply` accepts it**, of any credential of that host: from then on what the host has is replaced and
+  taken away like the server's own. Its `login` credentials that say `applied` are `waiting` and signed in
+  again, for `held` names no sign-in. Time, a change and a new connection do not accept it, unless the host
+  no longer names what stopped it and this server never gave it that.
+- `held` absent stops nothing: the agent cannot say, for a reason of its own (C6-10). The server cannot
+  tell which one. A host that has nothing any more is not noticed: a variable is gone once the agent
+  starts again.
+
+### C8-3. Signing in with a device code
+
+A CLI on a host can be signed in to a person's account: the CLI prints a code, and the person types it
+in on the program's own page. Nothing of it is kept here, so it is no credential: it has no value, no
+assignment and no withdrawal, and signing out is done on the host.
+
+| Method | Path | |
+|---|---|---|
+| POST | `/hosts/:hostId/sign-ins` | `{ program: "codex" \| "gh" }`; 201 with the sign-in |
+| GET | `/hosts/:hostId/sign-ins/:id` | how it stands |
+| DELETE | `/hosts/:hostId/sign-ins/:id` | gives it up |
+
+Each answers `{ id, hostId, program, state, userCode, url, expiresAt, code }`. `state` is `preparing`,
+`waiting` (there is a `userCode`), `signed-in`, `expired` or `failed`; `code` says why it ended, else
+null. `url` is null unless the CLI printed an https address on the program's own site
+(`auth.openai.com`, `github.com`).
+
+- **A signed-in fleet administrator only**, in the host's own scope, and the sign-in is there **only for
+  who started it**: whoever types the code in signs the host in to their account.
+- The code is in the server's memory until the sign-in is over. It is in no table, log, event or audit
+  entry. The host keeps what a job prints in a file (C6-9), so the CLI runs behind a small shell script
+  that prints its output encoded with random numbers of that sign-in, which reach it by standard input.
+- One at a time on a host, together with the commands of `login` credentials. A second start by the
+  same person replaces the first.
+- It is over after 15 minutes. Its command is stopped then, when it is given up, when the host is
+  deleted and when the server stops; a host that does not confirm is asked again every 10 seconds and
+  at its next connection. The outcome can be read for 5 minutes.
+
+| Code | Status | |
+|---|---|---|
+| `SIGN_IN_NOT_FOUND` | 404 | also for somebody else's |
+| `SIGN_IN_BUSY` | 409 | another person's sign-in, or a `login` credential's command, is under way there |
+| `HOST_OFFLINE`, `HOST_DISABLED` | 409 | |
+| `AGENT_UPDATE_REQUIRED` | 409 | the agent cannot run jobs or show what they print |
+| `CREDENTIAL_HOST_DESKTOP` | 409 | a computer that a desktop app shares |
+| `SIGN_IN_EXPIRED`, `SIGN_IN_CANCELLED`, `SIGN_IN_FAILED`, `COMMAND_NOT_FOUND` | | not errors of a request: the `code` of a sign-in that is over. An agent's own code, such as `JOB_LIMIT`, can stand there too |
+
+### C8-4. Codes and audit
+
+| Code | Status | |
+|---|---|---|
+| `CREDENTIAL_INVALID` | 400 | `details.problems`: `{ field, code }` for each problem, without the input |
+| `CREDENTIAL_NAME_TAKEN` | 409 | |
+| `CREDENTIAL_LIMIT` | 409 | the scope's limit, or a host's: then `details.hosts` names them. Also when a tag would take a host past it |
+| `CREDENTIAL_NOT_FOUND`, `HOST_NOT_FOUND` | 404 | also for another scope's |
+| `CREDENTIAL_UNREADABLE` | | not an error of a request: a credential's `code` when its value cannot be decrypted; a new value clears it |
+
+Audit actions: `host-credential.create`, `.update`, `.replace` (a new value) and `.delete`, with the
+name, kind, target, assignments, hosts and revision; `.apply` with the hosts; `.state` for each change
+of a state on a host, without an actor; and `.left` (above). `host.sign-in.start` and `host.sign-in.end` have the program and
+the outcome, never the code.

@@ -128,6 +128,8 @@ export interface OpenerDeps {
   /** Whether automated input may go into a session nobody decided for. */
   inputByDefault(organizationId: string): Promise<boolean>;
   coresOf(hostId: string): number | null;
+  /** Of these hosts, those whose credentials are not all there, and why (`HostCredentialDeliveries.notReady`). Absent: none has any. */
+  credentialsNotReady?(organizationId: string, hostIds: readonly string[]): Promise<ReadonlyMap<string, "CREDENTIALS_PENDING" | "CREDENTIALS_FAILED">>;
   audit(entry: AuditEntry): void;
   wake(stepId: string): Promise<void>;
   now(): number;
@@ -148,11 +150,17 @@ export class SessionOpener {
   async hosts(organizationId: string, reach: readonly HostInReach[], step: Pick<WorkflowStep, "output"> | null, account: (hostId: string) => string | null, refuse?: (hostId: string, reason: HostSkipReason) => void): Promise<HostInReach[]> {
     const allowed = await this.deps.inputByDefault(organizationId);
     const found: HostInReach[] = [];
+    // Asked once, and only when some host is good for a new session otherwise.
+    let notReady: ReadonlyMap<string, HostSkipReason> | null = null;
     for (const host of reach) {
       const why = whyNotOpen(host, { failed: stateOf(step?.output ?? null).openFailed ?? [], now: this.deps.now(), coresOf: (id) => this.deps.coresOf(id) });
       const resource = why === null ? account(host.view.id) : null;
       // ⚠ ASKED BEFORE, NOT AFTER: a session opened where another run drives the account would only be ended again.
-      const reason = why ?? (!allowed ? "open-off" : resource !== null && !(await this.deps.slots.anyFree([resource])) ? "account-busy" : null);
+      let reason: HostSkipReason | null = why ?? (!allowed ? "open-off" : resource !== null && !(await this.deps.slots.anyFree([resource])) ? "account-busy" : null);
+      if (reason === null && this.deps.credentialsNotReady) {
+        notReady ??= await this.deps.credentialsNotReady(organizationId, reach.map(({ view }) => view.id));
+        reason = notReady.get(host.view.id) ?? null;
+      }
       if (reason === null) found.push(host);
       else refuse?.(host.view.id, reason);
     }

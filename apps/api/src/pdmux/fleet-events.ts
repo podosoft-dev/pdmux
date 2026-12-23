@@ -140,6 +140,9 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   const noticeScopes = new Set<string>();
   const claimScopes = new Set<string>();
   const noteScopes = new Set<string>();
+  /** The hosts on which a credential's state changed: said besides `hosts.changed`, which every heartbeat is too. */
+  const credentialHosts = new Set<string>();
+  let credentialsOverflowed = false;
   /** The latest notice per layout name, for this stream's own user only. */
   const layouts = new Map<string, LayoutNotice>();
   let layoutsOverflowed = false;
@@ -194,6 +197,10 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     }
     if (!("hostId" in event)) return;
     if (typeof event.type !== "string" || !event.type.startsWith("host.") || typeof event.hostId !== "string") return;
+    if (event.type === "host.credentials-changed") {
+      if (credentialHosts.size < PENDING_LIMIT) credentialHosts.add(event.hostId);
+      else credentialsOverflowed ||= !credentialHosts.has(event.hostId);
+    }
     // Scoped or not: a shared host is listed in its owner's scope, never in this person's.
     if (reached?.has(event.hostId)) sharedPending.add(event.hostId);
     const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
@@ -241,6 +248,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     noticeScopes.clear();
     claimScopes.clear();
     noteScopes.clear();
+    credentialHosts.clear();
     layouts.clear();
     request.signal.removeEventListener("abort", closeStream);
   };
@@ -266,6 +274,8 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         const changedNotices = new Set(noticeScopes);
         const changedClaims = new Set(claimScopes);
         const changedNotes = new Set(noteScopes);
+        const changedCredentials = new Set(credentialHosts);
+        const credentialsOverflow = credentialsOverflowed;
         const changedLayouts = [...layouts.values()];
         const layoutOverflow = layoutsOverflowed;
         const changedShared = [...sharedPending];
@@ -278,6 +288,8 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         noticeScopes.clear();
         claimScopes.clear();
         noteScopes.clear();
+        credentialHosts.clear();
+        credentialsOverflowed = false;
         pendingScopes.clear();
         workflowScopes.clear();
         overflowed = false;
@@ -314,6 +326,8 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
             if (changedNotices.has(scope)) send("notifications.changed");
             if (changedClaims.has(scope)) send("claims.changed");
             if (changedNotes.has(scope)) send("notes.changed");
+            // Only of the scope's own hosts: a person whom a host is shared with has no credentials of it to read.
+            if (credentialsOverflow || (changedCredentials.size > 0 && (await dependencies.hosts.listIds(scope)).some((id) => changedCredentials.has(id)))) send("credentials.changed");
             // Without a name the screen reads every layout again.
             if (layoutOverflow) send("layout.changed");
             else for (const notice of changedLayouts) send("layout.changed", { ...notice });

@@ -153,6 +153,10 @@ export class UpdateVmProviderDto {
 
   @IsOptional() @ValidateIf((_o, value) => value !== null) @IsString() @Matches(ENROLL_URL) @MaxLength(255) @Transform(blankToNull)
   enrollUrl?: string | null;
+
+  /** The view's `settingsKey`: a signed-in administrator confirms the settings with this save. Of an API key it is not read. */
+  @IsOptional() @IsString() @Matches(/^[0-9a-f]{64}$/)
+  confirms?: string;
 }
 
 export class LinkHostVmDto {

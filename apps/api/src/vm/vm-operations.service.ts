@@ -2,6 +2,7 @@ import { IsNull, type Repository } from "typeorm";
 import type { AuditEntry } from "../audit/audit-events";
 import { recordAudit } from "../common/audit-text";
 import { AppException } from "../common/app-exception";
+import type { CredentialGranter } from "../fleet/credential-grant";
 import { ProductLogger } from "../logging/product-logger";
 import type { HostEvents } from "../pdmux/host-events";
 import type { HostVm, HostVmOperation } from "./host-vm.entity";
@@ -14,6 +15,8 @@ import type { VmProvidersService } from "./vm-providers.service";
 export interface VmActor {
   id: string;
   name: string;
+  /** Whether they may give a machine the credentials its tags carry; absent: they may not. */
+  granter?: CredentialGranter;
 }
 
 /**

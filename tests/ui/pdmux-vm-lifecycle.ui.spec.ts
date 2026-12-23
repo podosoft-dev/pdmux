@@ -26,6 +26,8 @@ const PROVIDER = {
   lastTestedAt: null,
   lastErrorCode: null,
   machineCount: 0,
+  confirmed: true,
+  settingsKey: "a".repeat(64),
 };
 
 test.describe.serial("pdmux VM create and delete", () => {

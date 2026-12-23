@@ -34,7 +34,7 @@ export interface HostVmView {
 export type VmAvailability = Record<VmAction | "delete" | "enroll", boolean>;
 
 /** The errors after which a created machine may be given a fresh enrollment code and restarted. */
-export const ENROLL_RETRY_ERRORS: ReadonlySet<string> = new Set(["VM_ENROLL_TIMEOUT", "VM_ENROLL_FAILED"]);
+export const ENROLL_RETRY_ERRORS: ReadonlySet<string> = new Set(["VM_ENROLL_TIMEOUT", "VM_ENROLL_FAILED", "VM_PROVIDER_UNCONFIRMED"]);
 
 const NOTHING: VmAvailability = {
   start: false,
