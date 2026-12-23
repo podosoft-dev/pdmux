@@ -572,8 +572,8 @@ func New(options Options) *Agent {
 	})
 	hello := BuildHello(options.Hostname, version, options.URL, ability())
 	if options.NativeSessions != nil {
-		rename := true
-		hello.Terminal = protocol.AgentTerminalAbility{NativeSessions: true, ScreenProtocol: 1, RenameSessions: &rename}
+		rename, untyped := true, true
+		hello.Terminal = protocol.AgentTerminalAbility{NativeSessions: true, ScreenProtocol: 1, RenameSessions: &rename, EndUntyped: &untyped}
 	}
 	// Said either way, so a server can tell "turned off on this host" from an
 	// agent that predates dispatch.

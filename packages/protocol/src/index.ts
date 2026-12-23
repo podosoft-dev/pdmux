@@ -1202,7 +1202,14 @@ export type TerminalTarget = z.infer<typeof terminalTargetSchema>;
 /** Browser -> server -> agent. */
 export const terminalClientFrameSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('viewport'), termId: z.string().min(1).max(64), x: z.number().int().nonnegative().max(1000), y: z.number().int().nonnegative().max(500), follow: z.boolean().default(false), history: z.number().int().min(-5000).max(5000).default(0) }),
-	z.object({ type: z.literal('session-control'), termId: z.string().min(1).max(64), action: z.enum(['history', 'terminate', 'rename']), sessionId: z.guid(), name: z.string().regex(SESSION_NAME_PATTERN).optional() }),
+	z.object({
+		type: z.literal('session-control'), termId: z.string().min(1).max(64), action: z.enum(['history', 'terminate', 'rename']), sessionId: z.guid(), name: z.string().regex(SESSION_NAME_PATTERN).optional(),
+		/**
+		 * With `terminate`: only while nobody has typed in the session, else it goes on and the error is
+		 * `SESSION_TYPED`. ⚠ An agent without `hello.terminal.endUntyped` ignores this and ends the session.
+		 */
+		untyped: z.literal(true).optional(),
+	}),
 	z.object({ type: z.literal('open'), termId: z.string().min(1).max(64), target: terminalTargetSchema }),
 	z.object({ type: z.literal('input'), termId: z.string().min(1).max(64), data: z.string(), source: z.literal('wheel').optional() }),
 	/**
@@ -1370,6 +1377,8 @@ export const agentTerminalAbilitySchema = z.object({
 	 * after whatever stands at the prompt: half a command there and the CLI's run as one.
 	 */
 	startClearsLine: z.boolean().optional(),
+	/** Takes `untyped` on a `terminate`. Absent on an agent that would end the session all the same. */
+	endUntyped: z.boolean().optional(),
 });
 export type AgentTerminalAbility = z.infer<typeof agentTerminalAbilitySchema>;
 

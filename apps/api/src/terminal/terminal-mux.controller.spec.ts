@@ -97,6 +97,49 @@ describe("[TC-PDTERM-136] native history and termination use the selected engine
   });
 });
 
+describe("ending a native session only while nobody typed in it", () => {
+  /** A host whose agent says `ability`, and answers every end with `error`. */
+  async function host(ability: { endUntyped?: boolean }, error = "") {
+    const registry = new AgentRegistryService();
+    const controls: unknown[] = [];
+    await ready(registry, {
+      send: (data: string): void => {
+        const frame = JSON.parse(data) as AgentDownstream;
+        if (frame.type !== "terminal" || frame.frame.type !== "session-control") return;
+        const { termId, ...control } = frame.frame;
+        controls.push(control);
+        registry.emitTerminalFrame(HOST, { type: "session-result", termId, lines: [], screenOnly: false, error });
+      }, close: (): void => {},
+    });
+    registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1, ...ability });
+    return { controls, controller: new TerminalMuxController({} as AgentExecService, registry, { get: async () => ({ enabled: true }) } as unknown as HostsService) };
+  }
+  const dto = { session: "same", backend: "native" as const, sessionId: NATIVE_ID };
+  const plain = { type: "session-control", action: "terminate", sessionId: NATIVE_ID };
+
+  it("[TC-PDAUTO-803] an agent that knows how is asked to look, and one that does not is asked as before", async () => {
+    const knows = await host({ endUntyped: true });
+    expect(await knows.controller.terminate(SESSION, HOST, dto, { untyped: true })).toEqual({ ok: true });
+    expect(knows.controls).toEqual([{ ...plain, untyped: true }]);
+    for (const ability of [{}, { endUntyped: false }]) {
+      const older = await host(ability);
+      expect(await older.controller.terminate(SESSION, HOST, dto, { untyped: true })).toEqual({ ok: true });
+      expect(older.controls).toEqual([plain]);
+    }
+  });
+
+  it("[TC-PDAUTO-804] the agent's refusal reaches the caller by its code", async () => {
+    const { controller } = await host({ endUntyped: true }, "SESSION_TYPED");
+    await expect(controller.terminate(SESSION, HOST, dto, { untyped: true })).rejects.toMatchObject({ code: "SESSION_TYPED", statusCode: 409 });
+  });
+
+  it("[TC-PDAUTO-805] a person's own end asks nothing, also of an agent that could look", async () => {
+    const { controller, controls } = await host({ endUntyped: true });
+    expect(await controller.terminate(SESSION, HOST, dto)).toEqual({ ok: true });
+    expect(controls).toEqual([plain]);
+  });
+});
+
 function ok(stdout = ""): ExecResult {
   return { commandId: "c", exitCode: 0, stdout, stderr: "", truncated: false, timedOut: false, code: null, message: "" };
 }

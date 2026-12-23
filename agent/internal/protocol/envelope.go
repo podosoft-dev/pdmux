@@ -823,6 +823,9 @@ type TerminalSessionControl struct {
 	TermID    string             `json:"termId"`
 	Action    string             `json:"action"`
 	SessionID string             `json:"sessionId"`
+	// Untyped, with the action terminate, ends the session only while nobody has typed
+	// in it; otherwise the result's error is SESSION_TYPED.
+	Untyped *bool `json:"untyped,omitempty"`
 }
 
 func (f *TerminalSessionControl) stampTerminalClient() TerminalClientType {

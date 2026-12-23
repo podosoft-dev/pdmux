@@ -3297,7 +3297,9 @@ empty native shell on one of them and takes it.
   It always stays once a person typed or answered a question in it, had pdmux send something to it since the run took it (from a page or through
   MCP), has it open, or switched automated input off for it, and when something else holds it, a run of another workflow sent something
   to it, or the run's owner may no longer end it. It is that person's or that run's from then on, and does not count for the workflow any
-  more. One that a person typed in or had pdmux send something to stays also when the failed run is tried again and succeeds. A lease of the workflow's own that a restart of the server left behind is waited out. **When the host does not say whether somebody typed or has it open, nothing is ended.** What cannot be settled, because
+  more. One that a person typed in or had pdmux send something to stays also when the failed run is tried again and succeeds. A lease of the workflow's own that a restart of the server left behind is waited out. **When the host does not say whether somebody typed or has it open, nothing is ended.** Typing is looked at once more by the host as it
+  ends the session: what a person typed after that report keeps it too, as `kept: typed`. An agent from before this, and a session
+  whose engine is older than its agent (it was opened before the agent was updated), end it by the report alone. What cannot be settled, because
   the host is away or does not answer, is tried again every minute, until 30 days after the last report that had the session. `sessionEnd` in the pick's output says what
   became of it (`ended`, `ended-late`, `gone`, or `kept: ` and why), and the audit log has `workflow.session.ended`.
 - **How long one is left** (`closeLeftAfterHours`, a whole number of 0 to 168; 24 when left out; only with `open`, otherwise

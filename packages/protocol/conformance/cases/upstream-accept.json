@@ -970,6 +970,27 @@
 					]
 				}
 			}
+		},
+		{
+			"id": "hello-end-untyped",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "The server asks for an end that looks at the typing only where this is said.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"terminal": {
+						"nativeSessions": true,
+						"screenProtocol": 1,
+						"endUntyped": true
+					}
+				}
+			}
 		}
 	]
 }

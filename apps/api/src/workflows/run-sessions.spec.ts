@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import type { AuthSession } from "../auth/auth.service";
+import { AppException } from "../common/app-exception";
 import { runSessions, type RunSessionsDeps } from "./run-sessions";
 
 /** The doors a run's own sessions go through: those of a signed-in person, as the run's owner. */
@@ -27,7 +28,27 @@ describe("the sessions of a run, as its owner", () => {
     await sessions.end(OWNER, "h1", "s1");
     await sessions.end({ ...OWNER, scopeId: "personal:u1" }, "h1", "s1");
     const who = (activeOrganizationId: string | null) => ({ user: { id: "u1", name: "Robin" }, session: { activeOrganizationId } });
-    expect(calls).toEqual([["open", OWNER, "h1", "flow-1"], ["end", who("org-1"), "h1", { backend: "native", sessionId: "s1" }], ["end", who(null), "h1", { backend: "native", sessionId: "s1" }]]);
+    expect(calls).toEqual([["open", OWNER, "h1", "flow-1"], ["end", who("org-1"), "h1", { backend: "native", sessionId: "s1" }, { untyped: true }], ["end", who(null), "h1", { backend: "native", sessionId: "s1" }, { untyped: true }]]);
+  });
+
+  it("[TC-PDAUTO-803] an engine too old to look ends the session as before, and no other refusal does", async () => {
+    const refusing = (code: string) => {
+      const asked: unknown[] = [];
+      const mux = { terminate: async (_: AuthSession, _host: string, _dto: unknown, how?: { untyped?: boolean }) => {
+        asked.push(how?.untyped ?? false);
+        if (how?.untyped) throw new AppException(code, "refused", 409);
+        return { ok: true as const };
+      } };
+      return { asked, end: () => runSessions({ mux } as unknown as RunSessionsDeps).end(OWNER, "h1", "s1") };
+    };
+    const old = refusing("SESSION_ENGINE_UPDATE_REQUIRED");
+    await old.end();
+    expect(old.asked).toEqual([true, false]);
+    for (const code of ["SESSION_TYPED", "SESSION_TIMEOUT", "HOST_OFFLINE"]) {
+      const other = refusing(code);
+      await expect(other.end()).rejects.toMatchObject({ code });
+      expect(other.asked).toEqual([true]);
+    }
   });
 
   it("[TC-PDAUTO-767] a report counts only as the second one asked for, and none is none", async () => {

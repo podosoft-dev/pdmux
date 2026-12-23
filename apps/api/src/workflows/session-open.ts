@@ -26,6 +26,7 @@ import type { WorkflowRun, WorkflowStep } from "./workflow.entity";
 /** What a run may do to the sessions of a host itself: open one, and end one it opened. Both as its owner, with the owner's rights. */
 export interface RunSessions {
   open(owner: SessionOwner, hostId: string, name: string): Promise<{ sessionId: string }>;
+  /** Refused with `SESSION_TYPED` when somebody typed in it, where the host's agent looks at that as it ends it. */
   end(owner: SessionOwner, hostId: string, sessionId: string): Promise<void>;
   /** Asks the host for a report and waits a few seconds for it; false when none came. */
   report(hostId: string): Promise<boolean>;

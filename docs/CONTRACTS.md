@@ -310,6 +310,18 @@ Its `error` is `SESSION_NOT_FOUND` when every engine of the host said so (ending
 is then done, with no error), and `SESSION_CONNECTION_LOST` when an engine that may run the
 session gave no answer: it was not ended, renamed or read, and asking again is right. An `open`
 of a session answers the same two.
+
+`untyped: true` on a `terminate` ends the session **only while nobody has typed in it**. The engine
+looks and ends under one lock, so nothing typed after the server's last report is lost with the
+session. The `error` is then `SESSION_TYPED`, and the session goes on. Typing is what moves
+`humanInputAt`: a person's keys and pastes through a viewer, and the keys an MCP client sends through a
+terminal. A `dispatch` is none, nor are wheel, mouse and focus reports or a terminal's own answers.
+
+- ⚠ **The server sends it only to an agent with `hello.terminal.endUntyped`.** An older agent ignores
+  the field and would end the session, so there the server goes by its last report alone, as before.
+- An engine can be older than its agent. The agent asks it with a request of another name, which such
+  an engine refuses, and answers `SESSION_ENGINE_UPDATE_REQUIRED` with nothing ended.
+- An end a person asks for never carries it: it ends the session, whatever was typed.
 `clipboard(termId, text)` is text a program copied with OSC 52: 1 to 262,144 characters, sent
 once and only to the viewer a person has just used (see [Native sessions](NATIVE-SESSIONS.md)).
 The server does not pass it to a view-only pane, and nothing on the way may log or store it.

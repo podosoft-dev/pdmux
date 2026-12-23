@@ -244,6 +244,8 @@ func serveConnection(connection net.Conn, metadata endpoint, engine *Engine, shu
 		reply.Lines, reply.ScreenOnly, err = engine.History(r.ID)
 	case "terminate":
 		err = engine.Terminate(r.ID)
+	case "end-untyped":
+		err = engine.EndUntyped(r.ID)
 	case "rename":
 		var info Info
 		info, err = engine.Rename(r.ID, r.Name)

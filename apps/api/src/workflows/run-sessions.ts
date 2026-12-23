@@ -1,4 +1,5 @@
 import type { AuthSession } from "../auth/auth.service";
+import { AppException } from "../common/app-exception";
 import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { TerminalMuxController } from "../terminal/terminal-mux.controller";
 import type { RunSessions, SessionOwner } from "./session-open";
@@ -30,8 +31,17 @@ export function runSessions({ terminals, mux, hosts, ask, waitMs = 8_000, everyM
   };
   return {
     open: (owner, hostId, name) => terminals.createSession(owner, hostId, name),
+    // ⚠ NOT AS A PERSON'S OWN END: what somebody typed since the last report keeps the session.
     end: async (owner, hostId, sessionId) => {
-      await mux.terminate(signedIn(owner), hostId, { backend: "native", sessionId } as Parameters<TerminalMuxController["terminate"]>[2]);
+      const target = { backend: "native", sessionId } as Parameters<TerminalMuxController["terminate"]>[2];
+      try {
+        await mux.terminate(signedIn(owner), hostId, target, { untyped: true });
+      } catch (error: unknown) {
+        // ⚠ An engine from before its agent was updated cannot look, and lives for as long as its sessions do: refusing would keep
+        // their places in the workflow for good. They end by the report alone, as they do on an agent from before.
+        if (!(error instanceof AppException) || error.code !== "SESSION_ENGINE_UPDATE_REQUIRED") throw error;
+        await mux.terminate(signedIn(owner), hostId, target);
+      }
     },
     // ⚠ TWICE: an agent already at a report when it is asked makes no other, so the first to come may be from before the call.
     report: async (hostId) => (await reported(hostId)) && (await reported(hostId)),

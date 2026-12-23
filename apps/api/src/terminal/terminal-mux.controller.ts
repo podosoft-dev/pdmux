@@ -102,9 +102,13 @@ export class TerminalMuxController {
     return { name: result.name, sessionId: dto.sessionId };
   }
 
-  async terminate(session: AuthSession, hostId: string, dto: MuxSessionDto): Promise<{ ok: true }> {
+  /**
+   * `untyped`: a native session only while nobody typed in it (`SESSION_TYPED`), which its host sees at the moment it ends it.
+   * An agent that does not know this ends it as before, so the caller has looked at a new report first.
+   */
+  async terminate(session: AuthSession, hostId: string, dto: MuxSessionDto, { untyped = false }: { untyped?: boolean } = {}): Promise<{ ok: true }> {
     if (dto.backend === "tmux") await this.run(session, hostId, ["kill-session", "-t", this.tmuxId(dto.tmuxId)], "operate");
-    else await this.nativeAction(session, hostId, dto, "terminate");
+    else await this.nativeAction(session, hostId, dto, "terminate", undefined, untyped);
     this.registry?.sendToHost(hostId, { type: "collect", what: "heartbeat" });
     return { ok: true };
   }
@@ -115,7 +119,7 @@ export class TerminalMuxController {
   }
 
   private async nativeAction(
-    session: AuthSession, hostId: string, dto: Pick<MuxHistoryDto, "backend" | "sessionId">, action: "history" | "terminate" | "rename", name?: string,
+    session: AuthSession, hostId: string, dto: Pick<MuxHistoryDto, "backend" | "sessionId">, action: "history" | "terminate" | "rename", name?: string, untyped = false,
   ): Promise<{ lines: string[]; screenOnly: boolean; name?: string }> {
     if (!this.hosts || !this.registry || !dto.sessionId || dto.backend !== "native") {
       throw new AppException("NATIVE_SESSIONS_UNSUPPORTED", "Native sessions are unavailable", 409);
@@ -147,7 +151,7 @@ export class TerminalMuxController {
         if (frame.error) reject(new AppException(frame.error, "The session operation failed", 409));
         else resolve({ lines: frame.lines, screenOnly: frame.screenOnly, ...(frame.name ? { name: frame.name } : {}) });
       });
-      if (!registry.sendToHost(hostId, { type: "terminal", frame: { type: "session-control", termId, action, sessionId, ...(name ? { name } : {}) } })) {
+      if (!registry.sendToHost(hostId, { type: "terminal", frame: { type: "session-control", termId, action, sessionId, ...(name ? { name } : {}), ...(untyped && ability.endUntyped ? { untyped } : {}) } })) {
         clearTimeout(timer);
         off();
         reject(new AppException("HOST_OFFLINE", "The host is offline", 409));
