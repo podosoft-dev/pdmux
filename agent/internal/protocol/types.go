@@ -1103,8 +1103,10 @@ type AgentTerminalAbility struct {
 	Dispatch *bool `json:"dispatch,omitempty"`
 	// StartClearsLine says a `start` empties the shell's line before it types.
 	StartClearsLine *bool `json:"startClearsLine,omitempty"`
-	NativeSessions  bool  `json:"nativeSessions"`
-	ScreenProtocol  int   `json:"screenProtocol"`
+	// EndUntyped says this agent takes TerminalSessionControl.Untyped.
+	EndUntyped     *bool `json:"endUntyped,omitempty"`
+	NativeSessions bool  `json:"nativeSessions"`
+	ScreenProtocol int   `json:"screenProtocol"`
 }
 
 // UpdateStatus is progress AND outcome of a remote update, in one type.

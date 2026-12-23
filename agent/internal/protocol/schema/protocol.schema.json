@@ -1556,6 +1556,9 @@
         "dispatch": {
           "type": "boolean"
         },
+        "endUntyped": {
+          "type": "boolean"
+        },
         "nativeSessions": {
           "default": false,
           "type": "boolean"
@@ -5661,6 +5664,10 @@
             "type": {
               "const": "session-control",
               "type": "string"
+            },
+            "untyped": {
+              "const": true,
+              "type": "boolean"
             }
           },
           "required": [

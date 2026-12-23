@@ -23,7 +23,8 @@ import type { WorkflowRun, WorkflowRunStatus, WorkflowStep } from "./workflow.en
  * ended from here.
  *
  * ⚠ IN DOUBT IT STAYS. A session a person typed in, has open or was handed is theirs, and where the host does not say whether
- * one did, nothing is ended. What is asked is a report from after the session was held, so nothing else is typed in between.
+ * one did, nothing is ended. What is asked is a report from after the session was held, so nothing else types in between, and the host
+ * looks once more as it ends the session (`SESSION_TYPED`): a person needs no hold to type.
  *
  * ⚠ A SESSION THAT IS LEFT BECAUSE A PROGRAM IS IN IT (`in-use`) IS STILL THE WORKFLOW'S. Its row stays and takes one of the workflow's
  * places on the host (`fullPickHosts`), and it is looked at again until it is gone, an empty shell, or a person's. So is one that was
@@ -234,6 +235,8 @@ export class SessionCloser {
           this.audit(run, row, step, name, session.sessionId, null, verdict.late);
         } catch (error: unknown) {
           const code = codeOf(error);
+          // Typed in since the report this went by: it is that person's, as if the report had said so.
+          if (code === "SESSION_TYPED") return await this.done(row, about, keep("typed"));
           if (this.refused.get(row.id) !== code) this.audit(run, row, step, name, session.sessionId, code, verdict.late);
           this.refused.set(row.id, code);
           // The owner may not end it, or not see the host any more: asking again changes nothing.

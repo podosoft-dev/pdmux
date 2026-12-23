@@ -41,6 +41,7 @@
 		"credentials-value-too-long": "credentials.items.0.value: Too big: expected string to have <=16384 characters",
 		"credentials-too-many": "credentials.items: Too big: expected array to have <=16 items",
 		"credentials-unknown-kind": "credentials.items.0.kind: Invalid discriminator value. Expected 'env' | 'file'",
-		"credentials-file-without-replace": "credentials.items.0.replace: Invalid input: expected boolean, received undefined"
+		"credentials-file-without-replace": "credentials.items.0.replace: Invalid input: expected boolean, received undefined",
+		"terminal-terminate-untyped-false": "frame.untyped: Invalid input: expected true"
 	}
 }

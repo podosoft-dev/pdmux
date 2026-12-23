@@ -168,10 +168,16 @@ func (m *Manager) nativeControl(frame *protocol.TerminalSessionControl) {
 	if frame.Name != nil {
 		name = *frame.Name
 	}
-	reply, err := m.nativeClient.Request(ctx, session.Request{Action: frame.Action, ID: frame.SessionID, Name: name})
+	action := frame.Action
+	if action == "terminate" && frame.Untyped != nil && *frame.Untyped {
+		// ⚠ A NAME OF ITS OWN, NOT A FIELD: an engine outlives agent updates, and an older
+		// one would pass over a field it does not know and end the session.
+		action = "end-untyped"
+	}
+	reply, err := m.nativeClient.Request(ctx, session.Request{Action: action, ID: frame.SessionID, Name: name})
 	if err != nil {
 		result.Error = truncate(err.Error(), 512)
-		if frame.Action == "rename" && result.Error == "INVALID_SESSION_ACTION" {
+		if (action == "rename" || action == "end-untyped") && result.Error == "INVALID_SESSION_ACTION" {
 			result.Error = "SESSION_ENGINE_UPDATE_REQUIRED"
 		}
 		// A session that already ended is what terminating it asked for; the

@@ -868,6 +868,22 @@
 					"items": []
 				}
 			}
+		},
+		{
+			"id": "terminal-terminate-untyped",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "An end that is refused once somebody typed in the session. An agent that lost the field would end it.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "session-control",
+					"termId": "control-1",
+					"action": "terminate",
+					"sessionId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"untyped": true
+				}
+			}
 		}
 	]
 }

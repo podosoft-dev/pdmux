@@ -777,6 +777,28 @@ func (e *Engine) Terminate(id string) error {
 	return nil
 }
 
+// EndUntyped is Terminate for a session nobody has typed in; any other goes on and the
+// answer is SESSION_TYPED. What counts is Activity.InputSeq: a person's input through a
+// viewer moves it, automated input (Send) and what a terminal says by itself (Typing) do not.
+//
+// ⚠ ONE LOCK FOR THE LOOK AND THE END. View.Apply counts under the same lock, so whatever
+// was typed before the end was decided is seen. A caller that compares a list with a
+// Terminate after it loses what is typed in between.
+func (e *Engine) EndUntyped(id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions[id]
+	if s == nil {
+		return fmt.Errorf("SESSION_NOT_FOUND")
+	}
+	if s.inputSeq != 0 {
+		return fmt.Errorf("SESSION_TYPED")
+	}
+	s.terminated = true
+	s.process.Kill()
+	return nil
+}
+
 // activity reads the session's Activity. Callers hold e.mu.
 func (s *running) activity() *Activity {
 	cursor := s.vt.CursorPosition()

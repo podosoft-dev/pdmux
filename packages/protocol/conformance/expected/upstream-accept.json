@@ -1113,6 +1113,34 @@
 				"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
 			},
 			"type": "credentialState"
+		},
+		"hello-end-untyped": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.60",
+				"arch": "amd64",
+				"capabilities": [],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"endUntyped": true,
+					"nativeSessions": true,
+					"screenProtocol": 1
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
 		}
 	},
 	"rejected": {}

@@ -433,6 +433,10 @@ put automated input into it ([`AUTOMATION.md`](AUTOMATION.md)), are additive. A 
 engine that predates them refuses automated input with `SESSION_ENGINE_UPDATE_REQUIRED` and is
 read through `history` instead; sessions started after an agent update run in the new engine.
 
+So is `end-untyped`, by which a workflow ends a session it opened only while nobody has typed in
+it. An engine that predates it ends nothing for it (`SESSION_ENGINE_UPDATE_REQUIRED`), and the server then asks with the plain
+`terminate`, which works on every engine and is also what a person's own End sends.
+
 Size owners are additive: `take` on a resize, `passive` on a target and the `size` frame
 are optional, and an older server or browser ignores them. An engine keeps running its
 sessions after an agent update, so a session in an engine that predates size owners keeps
