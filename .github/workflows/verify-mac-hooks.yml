@@ -1,0 +1,34 @@
+name: Verify macOS agent hooks
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Build the agent
+        working-directory: agent
+        run: go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/pdmux-agent" ./cmd/pdmux-agent
+      - name: Check the desktop command and the system service on a disposable runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash tools/check-mac-hooks.sh
+      - name: Check service user and hook logic
+        if: success() || failure()
+        working-directory: agent
+        run: |
+          go test -count=1 -p 1 ./internal/cli -run 'Test(ServiceUser|PlanInstall|HookAccount|HooksAuto)'

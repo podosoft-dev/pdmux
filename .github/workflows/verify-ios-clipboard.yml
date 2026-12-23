@@ -1,0 +1,9 @@
+name: Verify iOS clipboard
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: ./.github/workflows/ios.yml
+    with:
+      clipboard: true

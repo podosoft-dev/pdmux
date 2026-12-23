@@ -1,0 +1,39 @@
+name: Verify mobile gestures
+on:
+  workflow_dispatch:
+    inputs:
+      surface:
+        description: Surface under test
+        type: choice
+        options: [terminal, safari]
+        default: terminal
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      SURFACE: ${{ inputs.surface }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.surface == 'safari'
+        with:
+          bun-version: 1.4.4
+      - name: Prepare the simulator fixture
+        run: python3 tools/mobile-check/ios.py
+      - name: Run the simulator
+        run: |
+          set -euo pipefail
+          if [[ "$SURFACE" == safari ]]; then source tools/mobile-check/safari.sh; fi
+          bash tools/mobile-check/ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-demo-gestures
+          path: ${{ runner.temp }}/screens/
+          retention-days: 1
+          if-no-files-found: warn

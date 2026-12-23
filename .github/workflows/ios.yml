@@ -7,12 +7,17 @@ on:
       - apps/ios/**
       - .github/workflows/ios.yml
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      clipboard:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,6 +31,54 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+
+      # Exercise the system clipboard only in a disposable simulator. This extra
+      # test must never overwrite a developer's clipboard during a local build.
+      - name: Add a simulator-only clipboard probe to the disposable test target
+        if: inputs.clipboard
+        run: |
+          cat >> apps/ios/PDMuxTests/TerminalAnswersTests.swift <<'SWIFT'
+
+          #if targetEnvironment(simulator)
+          extension TerminalAnswersTests {
+              @Test("[TC-PDTERM-305] simulator clipboard supplies both paste actions")
+              func simulatorClipboard() async throws {
+                  let board = UIPasteboard.general
+                  defer { board.items = [] }
+                  let first = "\u{bd99}\u{c5ec}\u{b123}\u{ae30} one"
+                  let second = "\u{b458}\u{c9f8} paste"
+                  let values = try await inputs(.native, readyAs: "native") {
+                      try receive("screen", ["data": "\u{1b}[?2004l", "sequence": 0])
+                      await settle()
+                      let row = UIHostingController(rootView: TerminalKeys(surface: session.surface))
+                      let (window, key) = try await pasteKey(in: row, width: 296)
+                      defer { window.isHidden = true }
+                      let target = try #require(key.target)
+                      board.string = first
+                      #expect(target.canPaste?(board.itemProviders) == true)
+                      var sent = false
+                      let answered = session.surface.answered
+                      session.surface.answered = { bytes in
+                          answered?(bytes)
+                          sent = true
+                      }
+                      target.paste?(itemProviders: board.itemProviders)
+                      try await until(session, "key row clipboard input") { sent }
+                      board.string = second
+                      session.surface.paste(nil)
+                      await settle()
+                      board.image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+                          context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+                      }
+                      #expect(board.hasImages)
+                      #expect(target.canPaste?(board.itemProviders) == false)
+                      session.surface.paste(nil)
+                  }
+                  #expect(values == [first, second])
+              }
+          }
+          #endif
+          SWIFT
 
       - name: Start an SSH server for the direct connection
         run: |
@@ -72,3 +125,11 @@ jobs:
           sudo tail -40 "$SSH_DIR/log" || true
           grep -nE 'error:|✘|Expectation failed|recorded an issue' "$RUNNER_LOG" | head -80 || true
           tail -60 "$RUNNER_LOG" || true
+
+      - name: Confirm the paste cases ran
+        if: inputs.clipboard
+        run: |
+          grep -E '✔ Test .*simulator clipboard supplies both paste actions.* passed' "$RUNNER_LOG"
+          for id in 305 306; do
+            grep -E "✔ Test .*TC-PDTERM-$id.* passed" "$RUNNER_LOG"
+          done
