@@ -1388,6 +1388,87 @@ export const agentCommandAbilitySchema = z.object({
 });
 export type AgentCommandAbility = z.infer<typeof agentCommandAbilitySchema>;
 
+/** The most characters of one credential's value. Whoever stores it holds it to as many bytes. */
+export const HOST_CREDENTIAL_VALUE_MAX = 16_384;
+/** The most credentials one host has. */
+export const HOST_CREDENTIALS_MAX = 16;
+
+/**
+ * Which kinds of `credentials` items this agent can keep.
+ *
+ * ⚠ THE SERVER READS THIS BEFORE IT SENDS ANY. An agent built before it drops the frame without
+ * an answer, and a secret must not travel to where nobody looks after it. An object of its own, as
+ * `commands` is: a new member of `capabilities` would fail the whole `hello` at an older server.
+ */
+export const agentCredentialAbilitySchema = z.object({
+	/** Gives a value to new sessions and commands as an environment variable. */
+	env: z.boolean().default(false),
+	/** Writes a value to a file of its own in the home. */
+	file: z.boolean().default(false),
+});
+export type AgentCredentialAbility = z.infer<typeof agentCredentialAbilitySchema>;
+
+const credentialItemFields = {
+	id: z.guid(),
+	/** Which value this is. Another value has another one; they have no order. */
+	revision: z.guid(),
+	/**
+	 * ⚠ NEVER LOGGED, IN AN ARGUMENT, OR SENT BACK. And no pattern here: a validator that refuses a
+	 * text for its pattern prints that text, and the agent logs why it refused a frame.
+	 */
+	value: z.string().max(HOST_CREDENTIAL_VALUE_MAX).optional(),
+	/**
+	 * The server has this credential and cannot read its value, so there is no `value`. The host keeps
+	 * what it has: an item that was left out instead would be taken away.
+	 */
+	unreadable: z.boolean().optional(),
+};
+
+/**
+ * Every credential the host is to have.
+ *
+ * ⚠ THE WHOLE LIST, NEVER A CHANGE TO IT. What the agent keeps and does not find here it takes away,
+ * so a host that was away while something was revoked comes right with the next frame, and an empty
+ * list takes away everything.
+ *
+ * `name` and `path` are held to a length only. The agent refuses the ones it does not take one by one
+ * in its `credentialState`; a pattern here would drop the frame, and the others with it, unanswered.
+ */
+export const agentCredentialsSchema = z.object({
+	/** Names this delivery; the answer carries it. */
+	syncId: z.guid(),
+	items: z.array(z.discriminatedUnion('kind', [
+		z.object({ kind: z.literal('env'), ...credentialItemFields, name: z.string().min(1).max(64) }),
+		z.object({
+			kind: z.literal('file'),
+			...credentialItemFields,
+			/** Relative to the home of the agent's account. */
+			path: z.string().min(1).max(1024),
+			/** Whether a file that is there already, and is not pdmux's, may be written over. */
+			replace: z.boolean(),
+		}),
+	])).max(HOST_CREDENTIALS_MAX),
+});
+export type AgentCredentials = z.infer<typeof agentCredentialsSchema>;
+
+/**
+ * What became of each credential: those of the `credentials` it answers, and those the agent took away
+ * for it. Hence room for twice as many. ⚠ NEVER A VALUE, nor anything made from one.
+ */
+export const agentCredentialStateSchema = z.object({
+	/** The `credentials.syncId` this answers. */
+	syncId: z.guid(),
+	items: z.array(z.object({
+		id: z.guid(),
+		revision: z.guid(),
+		/** ⚠ AN OPEN STRING, like `code`: a word a later agent adds must not cost the other items. */
+		state: z.string().min(1).max(32),
+		/** Why, where it did not work (`CREDENTIAL_FILE_EXISTS`, …). */
+		code: z.string().max(64).optional(),
+	})).max(2 * HOST_CREDENTIALS_MAX),
+});
+export type AgentCredentialState = z.infer<typeof agentCredentialStateSchema>;
+
 export const agentHelloSchema = z.object({
 	protocolVersion: z.number().int().positive(),
 	/**
@@ -1427,6 +1508,8 @@ export const agentHelloSchema = z.object({
 	terminal: agentTerminalAbilitySchema.prefault({}),
 	/** Absent from every agent built before live output and jobs: the default says it has neither. */
 	commands: agentCommandAbilitySchema.prefault({}),
+	/** Absent from every agent built before host credentials: it can keep none. */
+	credentials: agentCredentialAbilitySchema.optional(),
 	/**
 	 * This host's current boot identity (Linux `boot_id`, macOS
 	 * `kern.bootsessionuuid`). Absent from older agents and from platforms without
@@ -2506,6 +2589,8 @@ export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('execResult'), result: execResultSchema }),
 	z.object({ type: z.literal('execOutput'), output: execOutputSchema }),
 	z.object({ type: z.literal('jobState'), job: agentJobStateSchema }),
+	/** Answers a `credentials`, and is never sent before one: an older server does not know the frame. */
+	z.object({ type: z.literal('credentialState'), state: agentCredentialStateSchema }),
 	z.object({ type: z.literal('dispatchResult'), result: dispatchResultSchema }),
 	z.object({ type: z.literal('sessionCheckResult'), result: sessionCheckResultSchema }),
 	/**
@@ -2690,6 +2775,8 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 	/** End the job and everything it started. Answered when that is gone, not when it was asked. */
 	z.object({ type: z.literal('jobStop'), jobId: z.guid() }),
 	z.object({ type: z.literal('jobCheck'), jobIds: z.array(z.guid()).min(1).max(JOB_CHECK_MAX) }),
+	/** Only to an agent with `hello.credentials`, and never on a connection that only tries out an update. */
+	z.object({ type: z.literal('credentials'), credentials: agentCredentialsSchema }),
 	z.object({ type: z.literal('dispatch'), dispatch: agentDispatchSchema }),
 	z.object({ type: z.literal('sessionCheck'), check: sessionCheckSchema }),
 	z.object({ type: z.literal('terminal'), frame: terminalClientFrameSchema }),

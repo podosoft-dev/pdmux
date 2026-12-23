@@ -1029,9 +1029,71 @@ type AgentHello struct {
 	Update     AgentUpdateAbility    `json:"update"`
 	Connectors AgentConnectorAbility `json:"connectors"`
 	Commands   AgentCommandAbility   `json:"commands"`
+	// Credentials says which kinds of AgentCredentials items this agent keeps; nil
+	// where it keeps none, as in every agent before them.
+	Credentials *AgentCredentialAbility `json:"credentials,omitempty"`
 	// AIPrograms is the last look at the installed AI CLIs; omitted until the
 	// first look has finished, and a heartbeat then carries it.
 	AIPrograms *AiPrograms `json:"aiPrograms,omitempty"`
+}
+
+// AgentCredentialAbility is which kinds of credentials an agent keeps.
+type AgentCredentialAbility struct {
+	Env  bool `json:"env"`
+	File bool `json:"file"`
+}
+
+// AgentCredentials is every credential the host is to have: what the agent keeps and
+// does not find here, it takes away.
+type AgentCredentials struct {
+	// SyncID names this delivery; the AgentCredentialState that answers carries it.
+	SyncID string            `json:"syncId"`
+	Items  []AgentCredential `json:"items"`
+}
+
+// CredentialKind is what a credential is given as.
+type CredentialKind string
+
+const (
+	// CredentialEnv is an environment variable, Name.
+	CredentialEnv CredentialKind = "env"
+	// CredentialFile is a file, Path.
+	CredentialFile CredentialKind = "file"
+)
+
+// AgentCredential is one credential. Name is set for CredentialEnv alone, Path and
+// Replace for CredentialFile alone.
+type AgentCredential struct {
+	ID string `json:"id"`
+	// Revision names the value. Revisions have no order.
+	Revision string         `json:"revision"`
+	Kind     CredentialKind `json:"kind"`
+	Name     *string        `json:"name,omitempty"`
+	// Path is relative to the home of the agent's account.
+	Path *string `json:"path,omitempty"`
+	// Replace is whether a file there that is not pdmux's may be written over.
+	Replace *bool `json:"replace,omitempty"`
+	// Value is never logged, never an argument and never sent back.
+	Value *string `json:"value,omitempty"`
+	// Unreadable says that the server could not read the value: what the host has of
+	// this credential stays.
+	Unreadable *bool `json:"unreadable,omitempty"`
+}
+
+// AgentCredentialState is what became of each credential of an AgentCredentials, and
+// of those taken away for it. It never carries a value.
+type AgentCredentialState struct {
+	SyncID string                     `json:"syncId"`
+	Items  []AgentCredentialItemState `json:"items"`
+}
+
+// AgentCredentialItemState is what became of one credential. State and Code are open
+// words.
+type AgentCredentialItemState struct {
+	ID       string  `json:"id"`
+	Revision string  `json:"revision"`
+	State    string  `json:"state"`
+	Code     *string `json:"code,omitempty"`
 }
 
 type AgentTerminalAbility struct {

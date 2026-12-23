@@ -45,6 +45,7 @@ const (
 	UpstreamExecResult         UpstreamType = "execResult"
 	UpstreamExecOutput         UpstreamType = "execOutput"
 	UpstreamJobState           UpstreamType = "jobState"
+	UpstreamCredentialState    UpstreamType = "credentialState"
 	UpstreamDispatchResult     UpstreamType = "dispatchResult"
 	UpstreamSessionCheckResult UpstreamType = "sessionCheckResult"
 	UpstreamFsDir              UpstreamType = "fsDir"
@@ -75,6 +76,7 @@ const (
 	DownstreamJobStart     DownstreamType = "jobStart"
 	DownstreamJobStop      DownstreamType = "jobStop"
 	DownstreamJobCheck     DownstreamType = "jobCheck"
+	DownstreamCredentials  DownstreamType = "credentials"
 	DownstreamDispatch     DownstreamType = "dispatch"
 	DownstreamSessionCheck DownstreamType = "sessionCheck"
 	DownstreamFsList       DownstreamType = "fsList"
@@ -241,6 +243,13 @@ type JobStateFrame struct {
 	Job  AgentJobState `json:"job"`
 }
 
+// CredentialStateFrame says what became of each credential of a CredentialsFrame. It
+// is never sent before one: an older server does not know it.
+type CredentialStateFrame struct {
+	Type  UpstreamType         `json:"type"`
+	State AgentCredentialState `json:"state"`
+}
+
 // DispatchResultFrame carries the outcome of one dispatch back to the server.
 type DispatchResultFrame struct {
 	Type   UpstreamType   `json:"type"`
@@ -356,6 +365,11 @@ func (f *ExecOutputFrame) stampUpstream() UpstreamType {
 	return UpstreamExecOutput
 }
 
+func (f *CredentialStateFrame) stampUpstream() UpstreamType {
+	f.Type = UpstreamCredentialState
+	return UpstreamCredentialState
+}
+
 func (f *JobStateFrame) stampUpstream() UpstreamType {
 	f.Type = UpstreamJobState
 	return UpstreamJobState
@@ -434,6 +448,12 @@ type JobStopFrame struct {
 type JobCheckFrame struct {
 	Type   DownstreamType `json:"type"`
 	JobIDs []string       `json:"jobIds"`
+}
+
+// CredentialsFrame carries every credential this host is to have.
+type CredentialsFrame struct {
+	Type        DownstreamType   `json:"type"`
+	Credentials AgentCredentials `json:"credentials"`
 }
 
 // DispatchFrame asks the agent to put work into a session or read its screen.
@@ -598,6 +618,11 @@ func (f *ConfigFrame) stampDownstream() DownstreamType {
 func (f *UpdateFrame) stampDownstream() DownstreamType {
 	f.Type = DownstreamUpdate
 	return DownstreamUpdate
+}
+
+func (f *CredentialsFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamCredentials
+	return DownstreamCredentials
 }
 
 func (f *JobStartFrame) stampDownstream() DownstreamType {
@@ -1025,6 +1050,8 @@ func decodeUpstream(raw []byte) (UpstreamFrame, error) {
 		frame = new(ExecOutputFrame)
 	case UpstreamJobState:
 		frame = new(JobStateFrame)
+	case UpstreamCredentialState:
+		frame = new(CredentialStateFrame)
 	case UpstreamDispatchResult:
 		frame = new(DispatchResultFrame)
 	case UpstreamSessionCheckResult:
@@ -1066,6 +1093,8 @@ func decodeDownstream(raw []byte) (DownstreamFrame, error) {
 		frame = new(JobStopFrame)
 	case DownstreamJobCheck:
 		frame = new(JobCheckFrame)
+	case DownstreamCredentials:
+		frame = new(CredentialsFrame)
 	case DownstreamDispatch:
 		frame = new(DispatchFrame)
 	case DownstreamSessionCheck:

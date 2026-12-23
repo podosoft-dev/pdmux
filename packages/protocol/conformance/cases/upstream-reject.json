@@ -458,6 +458,36 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "hello-credentials-null",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A nil Go pointer that is not omitted would cost the whole hello.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"credentials": null
+				}
+			}
+		},
+		{
+			"id": "credential-state-null-items",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A nil Go slice marshals to null: nothing to say is an empty list.",
+			"frame": {
+				"type": "credentialState",
+				"state": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": null
+				}
+			}
 		}
 	]
 }

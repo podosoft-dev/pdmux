@@ -685,6 +685,43 @@
 				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 			},
 			"type": "localResult"
+		},
+		"credentials-all-kinds": {
+			"credentials": {
+				"items": [
+					{
+						"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"kind": "env",
+						"name": "EXAMPLE_TOKEN",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"value": "not-a-secret"
+					},
+					{
+						"id": "0f1b8b3e-6a5e-4f0a-9a1a-2c3d4e5f6a7b",
+						"kind": "file",
+						"path": ".config/example/token",
+						"replace": false,
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"value": "line 1\nline 2 🔑\n"
+					},
+					{
+						"id": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+						"kind": "env",
+						"name": "lower case is the agent's to refuse",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"unreadable": true
+					}
+				],
+				"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+			},
+			"type": "credentials"
+		},
+		"credentials-none": {
+			"credentials": {
+				"items": [],
+				"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+			},
+			"type": "credentials"
 		}
 	},
 	"rejected": {}

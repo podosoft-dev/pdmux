@@ -29,6 +29,8 @@
 		"job-state-unknown-word": "job.state: Invalid option: expected one of \"running\"|\"exited\"|\"stopped\"|\"lost\"|\"unknown\"",
 		"job-state-without-id": "job.jobId: Invalid input: expected string, received undefined",
 		"local-note-targets-empty-name": "local.noteTargets.name: Too small: expected string to have >=1 characters",
-		"local-note-sent-no-ids": "local.noteSent.ids: Too small: expected array to have >=1 items"
+		"local-note-sent-no-ids": "local.noteSent.ids: Too small: expected array to have >=1 items",
+		"hello-credentials-null": "hello.credentials: Invalid input: expected object, received null",
+		"credential-state-null-items": "state.items: Invalid input: expected array, received null"
 	}
 }
