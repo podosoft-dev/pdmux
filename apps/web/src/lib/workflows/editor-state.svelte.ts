@@ -21,6 +21,7 @@ export class WorkflowEditor {
   connections = $state.raw<readonly HttpConnectionRow[] | null>(null);
   /** What a judge that now chooses a host was asked before, by its id: put back when a person changes over again, until a save. */
   readonly answersAside = new Map<string, AnswersAside>();
+  validationPaused = $state(false);
   readonly issues: WorkflowIssue[];
   readonly index: IssueIndex;
   readonly dirty: boolean;
@@ -38,6 +39,7 @@ export class WorkflowEditor {
     const parsed = $derived(parseWorkflow(this.draft, { expanded: this.#started !== null }));
     this.expanded = $derived(parsed.ok ? parsed.definition : this.draft);
     this.issues = $derived.by(() => {
+      if (this.validationPaused) return [];
       // The same check the server makes on save, so a start it would refuse is shown first.
       const starts = this.programs ? agentStartIssues(this.expanded, this.programs) : [];
       return [...(parsed.ok ? [] : parsed.issues), ...starts];

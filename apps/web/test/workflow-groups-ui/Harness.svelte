@@ -14,6 +14,7 @@
   import RunGroupWait from "../../src/lib/workflows/components/run-group-wait.svelte";
   import ListColumn from "../../src/lib/workflows/components/workflow-list-column.svelte";
   import TracePanel from "../../src/lib/workflows/components/trace-panel.svelte";
+  import EditorPage from "../../src/routes/(shell)/workflows/[id]/+page.svelte";
   import ListPage from "../../src/routes/(shell)/workflows/+page.svelte";
   import RunPage from "../../src/routes/(shell)/workflows/runs/[runId]/+page.svelte";
   import ImportDialog from "../../src/lib/workflows/components/import-dialog.svelte";
@@ -92,7 +93,11 @@
   let asked = $state(0);
   addEventListener("another-node", () => (asked += 1));
 </script>
-{#if query.get("part") === "run-page"}
+{#if query.get("part") === "editor-page"}
+  {#await fetch("/api/test/editor-page").then((answer) => answer.json()) then data}
+    <main class="bg-background text-foreground h-dvh min-w-0"><EditorPage {data} params={{ id: data.workflow.id }} form={null} /></main>
+  {/await}
+{:else if query.get("part") === "run-page"}
   <!-- The whole page as the route draws it; the test answers its requests, and gives what its load would. -->
   {#await fetch("/api/test/run-page").then((answer) => answer.json()) then data}
     <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><RunPage {data} params={{ runId: data.run.id }} form={null} /></main>
