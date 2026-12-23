@@ -4746,6 +4746,11 @@ answers held in the API process.
 - **The views of a workflow's page are addresses.** The editor is `/workflows/:id`; `?tab=runs`, `?tab=issues` and
   `?tab=settings` name the others, and the browser's Back button returns through them. A press on a tab loads nothing
   again and keeps the unsaved draft.
+- **After a web upgrade**, the editor checks the web build when the connection returns and before saving.
+  If the build changed, the tab hides its outdated diagnostics and disables Save. Choose **Keep draft and reload**
+  to transfer the editor draft through this tab's session storage. The same account can resume it on the same
+  workflow revision. If someone saved another revision, the editor opens that revision and offers the earlier
+  draft as a JSON download. A normal browser refresh does not transfer a draft.
 - **The issues view never says where an issue *is*.** pdmux does not watch the tracker between runs, so a stage always
   stands with when it was seen, and one nobody has seen is "not known". The search, the stage filter and the pages are the
   server's; nothing is filtered or sorted on the page that happens to be here. The record of moves marks only a move that

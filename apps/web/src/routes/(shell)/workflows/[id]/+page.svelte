@@ -13,7 +13,7 @@
    * Four stacked rows once started the canvas at 137px (217px on a phone).
    */
   import { beforeNavigate, goto, invalidate, pushState } from "$app/navigation";
-  import { page } from "$app/state";
+  import { page, updated } from "$app/state";
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { CLEANUP_ENTRY_TYPE, crowdedCards, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH, WORKFLOW_LAYOUT_AUTO } from "@pdmux/core";
@@ -70,7 +70,8 @@
   import type { TraceView, WorkflowDetail } from "#lib/workflows/types.js";
   import TracePanel from "#lib/workflows/components/trace-panel.svelte";
   import { traceMarks } from "#lib/workflows/trace-view.js";
-  import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
+  import { keepDraft, takeDraft } from "#lib/workflows/upgrade-draft.js";
+  import { downloadJson, exportFileName, workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -85,6 +86,10 @@
     const loaded = data.workflow;
     untrack(() => {
       if (loaded.id !== detail.id || (loaded.currentVersion !== detail.currentVersion && !editor.dirty)) {
+        if (loaded.id !== detail.id) {
+          earlier = null;
+          storageFailed = false;
+        }
         detail = loaded;
         editor.commit(loaded.definition);
         chooseBlock(null);
@@ -101,6 +106,39 @@
   const access = $derived(editorAccess(detail, { userId: data.user.id, canManage: data.canManage }));
   const team = $derived(teamLevel(detail) !== null);
   const editable = $derived(access.edit);
+  let storageFailed = $state(false);
+  let earlier = $state.raw<WorkflowDefinition | null>(null);
+
+  // SvelteKit also checks on focus and versioned page responses. A reconnect can happen in a focused tab.
+  $effect(() => {
+    if (!shell.feed.stale) void updated.check();
+  });
+  $effect(() => {
+    editor.validationPaused = updated.current;
+  });
+
+  onMount(() => {
+    const transfer = takeDraft(data.user.id, detail.id);
+    if (!transfer || !editable) return;
+    if (transfer.version === detail.currentVersion) editor.draft = transfer.draft;
+    else earlier = transfer.draft;
+  });
+
+  function reloadEditor(): void {
+    if (editor.dirty && !keepDraft({ user: data.user.id, workflow: detail.id, version: detail.currentVersion, draft: editor.draft })) {
+      storageFailed = true;
+      return;
+    }
+    leaving = true;
+    location.reload();
+  }
+
+  function downloadEarlier(): void {
+    if (!earlier) return;
+    downloadJson(earlier, exportFileName(earlier.name));
+    earlier = null;
+  }
+
   /** A team's reader is given the definition without the owner's places and people: what that leaves "missing" is no problem of theirs. */
   const issues = $derived(team ? [] : editor.issues);
   let blockId = $state<string | null>(null);
@@ -316,6 +354,7 @@
   }
 
   async function removeLeftAndSave(): Promise<void> {
+    if (updated.current) return;
     change(withoutApprovers(editor.draft, leftApproverIds));
     leftApproverIds = [];
     saving = true;
@@ -328,7 +367,10 @@
 
   async function store(): Promise<void> {
     try {
-      const saved = await workflowsApi.save(detail.id, editor.draft);
+      const id = detail.id;
+      const draft = editor.draft;
+      if (await updated.check() || updated.current || !editable || detail.id !== id || editor.draft !== draft) return;
+      const saved = await workflowsApi.save(id, draft);
       detail = saved;
       editor.commit(saved.definition);
       if (panelNode) opened = editor.draft;
@@ -364,7 +406,7 @@
   }
 
   beforeNavigate((navigation) => {
-    if (leaving || !editor.dirty) return;
+    if (leaving || (!editor.dirty && !earlier)) return;
     if (navigation.willUnload) {
       navigation.cancel();
       return;
@@ -383,7 +425,7 @@
     leaving = false;
     return true;
   }
-  const canSave = $derived(!saving && editor.dirty && editor.issues.length === 0);
+  const canSave = $derived(editable && !updated.current && !saving && editor.dirty && editor.issues.length === 0);
   /** Moves when this page changed a workflow, so the list beside it reads again. */
   let listKey = $state(0);
 </script>
@@ -480,6 +522,18 @@
       {/if}
     </div>
   </header>
+
+  {#if updated.current || earlier}
+    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted px-3 py-2 text-sm" role="alert" data-testid="workflow-upgrade">
+      {#if earlier}
+        <span class="min-w-0 flex-1 basis-64">{copy.editor.draftConflict}</span>
+        <Button variant="outline" class="pointer-coarse:min-h-11" onclick={downloadEarlier} data-testid="workflow-download-draft">{copy.editor.downloadDraft}</Button>
+      {:else}
+        <span class="min-w-0 flex-1 basis-64">{storageFailed ? copy.editor.draftStorageFailed : copy.editor.outdated}</span>
+        <Button variant="outline" class="pointer-coarse:min-h-11" disabled={saving} onclick={reloadEditor} data-testid="workflow-reload">{editor.dirty ? copy.editor.reloadDraft : copy.editor.reloadPage}</Button>
+      {/if}
+    </div>
+  {/if}
 
   <WorkflowPaused workflow={detail} place="page" onEnable={editable ? () => setEnabled(true) : undefined} />
 

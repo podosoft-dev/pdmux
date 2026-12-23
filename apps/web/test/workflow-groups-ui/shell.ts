@@ -1,7 +1,9 @@
+import { connection } from "./upgrade.svelte";
 /** The shell the run page reads, with no server behind it: no hosts, the list column folded unless the address opens it, and a change only when the test announces one. */
 const listeners = new Set<() => void>();
 const shell = {
   feed: {
+    get stale() { return connection.stale; },
     hosts: [],
     now: Date.parse("2026-12-16T03:21:07Z"),
     onWorkflowsChanged(listener: () => void): () => void {
