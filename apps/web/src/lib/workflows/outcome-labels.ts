@@ -5,6 +5,12 @@
  */
 import { workflowLanguage } from "@pdmux/core";
 
+/** An outcome's name in the language a workflow is made in: its `labels`, left out for English, where the name already reads as itself. */
+export function labelsIn(locale: string, word: string): { labels?: Record<string, string> } {
+  const language = workflowLanguage(locale);
+  return language === "" || language === "en" ? {} : { labels: { [language]: word } };
+}
+
 type Row = Record<string, unknown>;
 
 function record(value: unknown): Row {

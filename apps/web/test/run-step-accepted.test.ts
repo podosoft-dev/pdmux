@@ -56,8 +56,8 @@ describe("[TC-PDWEB-184] the run page says in words what a start accepted for it
       expect(accepted(body).every((sentence) => sentence.includes(setting) && !/\{\w+\}/.test(sentence))).toBe(true);
       expect(body).not.toContain("folderTrustAccepted");
       expect(body).not.toContain("bypassWarningAccepted");
-      // The other output stays as it was.
-      expect(body).toContain(">program<");
+      // Other output keeps its key alongside the localized name.
+      expect(body).toContain(`title="program">${copy.runView.outputNames.program}<`);
     }
     expect(accepted(drawn("ko", { folderTrustAccepted: true }))[0]).toMatch(HANGUL);
   });
@@ -115,7 +115,7 @@ describe("[TC-PDWEB-309] the run page names the folder a start trusted for its o
       expect(accepted(body)).toEqual([fmt(copy.runView.acceptedFolderTrustIn, { setting, folder }), fmt(copy.runView.acceptedBypassWarning, { setting })]);
       expect(accepted(body)[0]?.endsWith(folder)).toBe(true);
       expect(body).not.toContain("trustedFolder");
-      expect(body).toContain(">program<");
+      expect(body).toContain(`title="program">${copy.runView.outputNames.program}<`);
       // A record from before the folder was kept, or one with none.
       for (const trustedFolder of [undefined, "", 7]) {
         expect(accepted(drawn(locale, { folderTrustAccepted: true, trustedFolder }))).toEqual([fmt(copy.runView.acceptedFolderTrust, { setting })]);

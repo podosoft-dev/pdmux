@@ -6,8 +6,9 @@
  * after choosing one is a graph with no red on it. The words (name, prompt, approval
  * question) come from the catalogue, since they are what the person will read and edit.
  */
-import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_TRACKER_DEFAULT_BASE_URL, githubWebOrigin, ISSUE_AUTHOR_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, workflowLanguage, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_TRACKER_DEFAULT_BASE_URL, githubWebOrigin, ISSUE_AUTHOR_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
+import { labelsIn } from "./outcome-labels";
 import { autoLayout } from "./graph";
 import { storedScheduleConfig } from "./time";
 
@@ -17,12 +18,6 @@ export type WorkflowTemplateId = (typeof WORKFLOW_TEMPLATE_IDS)[number];
 type Copy = Messages["workflows"]["templates"];
 
 const origin = { x: 0, y: 0 };
-
-/** An outcome's name in the language a template is made in: its `labels`, left out for English, where the name already reads as itself. */
-function labelsIn(locale: string, word: string): { labels?: Record<string, string> } {
-  const language = workflowLanguage(locale);
-  return language === "" || language === "en" ? {} : { labels: { [language]: word } };
-}
 
 function node(id: string, type: string, config: Record<string, unknown> = {}, extra: Partial<WorkflowNode> = {}): WorkflowNode {
   return { id, type, config, position: origin, ...extra };

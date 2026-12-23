@@ -21,10 +21,11 @@
   import { asksSeveral } from "../judge-votes";
   import { judgeCostText } from "../outcome-period";
   import { formatElapsed, isRunActive, stepElapsedMs } from "../run-model";
+  import { outputName } from "../step-output";
   import { formatFlowDateTime } from "../time";
   import { failureWords } from "../error-words";
   import type { WorkflowRunDetail, WorkflowRunView, WorkflowStepView } from "../types";
-  import { workflowError } from "../wording";
+  import { runStatusLabel, workflowError } from "../wording";
   import { judgeHostView } from "../judge-host";
   import JudgeAttempts from "./judge-attempts.svelte";
   import JudgeHost from "./judge-host.svelte";
@@ -87,12 +88,19 @@
     return found ? nodeTitle(found, copy) : nodeId;
   }
   function rowLabel(row: NodeRunRow): string {
-    if (row.nodeId !== null) return `${titleOf(row.nodeId)} · ${row.path.slice(3).join(".") || "output"}`;
+    if (row.nodeId !== null) {
+      const [field, ...tail] = row.path.slice(3);
+      const name = field ? [outputName(field, copy), ...tail].join(".") : copy.runView.output;
+      return `${titleOf(row.nodeId)} · ${name}`;
+    }
+    if (row.key === "subject.key") return copy.trace.subjectLabel;
+    if (row.key === "subject.url") return copy.trace.subjectUrlLabel;
+    if (row.path[0] === "trigger") return [outputName("trigger", copy), ...row.path.slice(1)].join(".");
     if (row.path[0] === "inputs") return definition.inputs.find((input) => input.key === row.path[1])?.label || row.key;
     return row.key;
   }
   function runLabel(run: WorkflowRunView): string {
-    return `${formatFlowDateTime(run.createdAt, i18n.locale)} · v${run.version} · ${(copy.stepStatus as Record<string, string>)[run.status] ?? run.status}`;
+    return `${formatFlowDateTime(run.createdAt, i18n.locale)} · v${run.version} · ${runStatusLabel(run.status, copy)}`;
   }
   const chosenLabel = $derived.by(() => {
     const run = runs?.find((one) => one.id === pastId);
@@ -218,7 +226,7 @@
       {#if rows.length === 0}<p class="text-muted-foreground text-xs">{words.noValues}</p>{/if}
       {#each rows as row (row.key)}
         <div class="grid min-w-0 gap-1" data-testid="workflow-node-run-value" data-key={row.key}>
-          <Label for={`node-run-${row.key}`} class="min-w-0 text-xs font-normal"><span class="min-w-0 wrap-anywhere">{rowLabel(row)}</span></Label>
+          <Label for={`node-run-${row.key}`} class="min-w-0 text-xs font-normal"><span class="min-w-0 wrap-anywhere" title={row.key}>{rowLabel(row)}</span></Label>
           <!-- Two lines, then it scrolls inside: an issue's body must not push the button out of reach. -->
           <Textarea id={`node-run-${row.key}`} class="max-h-32 min-h-16 text-xs" rows={2} spellcheck={false} value={typed[row.key] ?? row.from} placeholder={row.hidden ? words.hiddenValue : words.emptyValue}
             oninput={(event) => (typed = { ...typed, [row.key]: event.currentTarget.value })} data-testid="workflow-node-run-input" />

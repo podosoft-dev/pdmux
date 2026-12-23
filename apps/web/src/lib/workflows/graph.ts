@@ -82,13 +82,14 @@ export function newEdgeId(definition: Pick<WorkflowDefinition, "edges">): string
  * nothing else. A required text stays absent so the node shows "required" until a
  * person fills it in — a placeholder value would save and then do the wrong thing.
  */
-/** The words a new node starts with in the editor's language: an approval's two answers, a judge's, and a task's reminder. */
+/** The words a new node starts with in the editor's language: an approval's two answers, a judge's, and a task's reminder and outcomes. */
 export interface NodeWords {
   approve: string;
   reject: string;
   yes: string;
   no: string;
   taskNudge?: string;
+  taskOutcomes?: Record<"done" | "blocked", { labels?: Record<string, string> }>;
 }
 
 export function defaultConfig(type: string, words?: NodeWords): Record<string, unknown> {
@@ -112,7 +113,7 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
       return {
         questions: { ...QUESTIONS_NEW },
         result: "line",
-        outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }],
+        outcomes: [{ name: "done", pattern: "^DONE\\b", ...words?.taskOutcomes?.done }, { name: "blocked", pattern: "^BLOCKED\\b", ...words?.taskOutcomes?.blocked }],
         ...(words?.taskNudge ? { nudge: words.taskNudge } : {}),
       };
     case "agent.wait":

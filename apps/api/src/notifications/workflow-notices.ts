@@ -127,9 +127,9 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   issueNotGivenBack(run: WorkflowRun, code: string, moveId: string): Promise<void> {
     return this.withName(run, (name) => this.notices.emit({
       event: "workflow.issue.not-given-back",
-      ...noticeText(({ workflow }) => {
+      ...noticeText(({ workflow }, locale) => {
         const words = workflow.run.notGivenBack;
-        const values = { workflow: name };
+        const values = { workflow: name[locale] };
         return {
           title: fill(words.title, values),
           message: withCode(fill(words.message, values), code, workflow.run.code),
@@ -160,8 +160,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     const label = await this.failedStep(run, step.nodeId).catch(() => step.nodeId);
     return this.withName(run, (name) => this.notices.emit({
       event: "workflow.step.failed",
-      ...noticeText(({ workflow }) => {
-        const values = { workflow: name, step: label, type: step.nodeType, ...(code ? { code } : {}) };
+      ...noticeText(({ workflow }, locale) => {
+        const values = { workflow: name[locale], step: label, type: step.nodeType, ...(code ? { code } : {}) };
         return {
           title: fill(workflow.step.failed.title, values),
           message: withCode(fill(workflow.step.failed.message, values), code, workflow.run.code),
@@ -213,7 +213,7 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
           // The engine's start approval stores English words of its own; say them in this language.
           const title = output?.start === true ? approval.start.title : (approvalWords(output, locale).title ?? approval.defaultTitle);
           const answers = options.map((option) => optionLabel(output, option, copy, locale)).join(" / ");
-          const values = { workflow: name, title, options: answers, ...(reminder ? { n: reminder.n, of: reminder.of, waited: durationText(reminder.waitedMs, copy) } : {}) };
+          const values = { workflow: name[locale], title, options: answers, ...(reminder ? { n: reminder.n, of: reminder.of, waited: durationText(reminder.waitedMs, copy) } : {}) };
           const words = reminder ? approval.reminder : approval.requested;
           const message = fill(answers ? words.message : words.messageOpen, values);
           const pageOnly = onPage.map((option) => optionLabel(output, option, copy, locale)).join(" / ");
@@ -242,9 +242,9 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   question(run: WorkflowRun, step: WorkflowStep, held: { id: string; kind: string }): void {
     void this.withName(run, (name) => this.notices.emit({
       event: "workflow.approval.requested",
-      ...noticeText((copy) => {
+      ...noticeText((copy, locale) => {
         const words = copy.workflow.approval.question;
-        return { title: fill(words.title, { workflow: name }), message: fill(words.message, { workflow: name }) };
+        return { title: fill(words.title, { workflow: name[locale] }), message: fill(words.message, { workflow: name[locale] }) };
       }),
       path: `/workflows/runs/${run.id}`,
       link: "run",
@@ -261,9 +261,9 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   groupWaiting(run: WorkflowRun, group: string, waitedMs: number): void {
     void this.withName(run, (name) => this.notices.emit({
       event: "workflow.run.needs-attention",
-      ...noticeText((copy) => {
+      ...noticeText((copy, locale) => {
         const words = copy.workflow.run.groupWaiting;
-        const values = { workflow: name, group, waited: durationText(waitedMs, copy) };
+        const values = { workflow: name[locale], group, waited: durationText(waitedMs, copy) };
         return { title: fill(words.title, values), message: fill(words.message, values) };
       }),
       path: `/workflows/runs/${run.id}`,
@@ -278,7 +278,7 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
       return this.notices.emit({
         event: "workflow.approval.decided",
         ...noticeText((copy, locale) => {
-          const values = { workflow: name, person: by.name, option: chosen ? optionLabel(step.output, chosen, copy, locale) : option };
+          const values = { workflow: name[locale], person: by.name, option: chosen ? optionLabel(step.output, chosen, copy, locale) : option };
           return { title: fill(copy.workflow.approval.decided.title, values), message: fill(copy.workflow.approval.decided.message, values) };
         }),
         path: `/workflows/runs/${run.id}`,
@@ -359,26 +359,26 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     if (!event) return;
     await this.withName(run, (name) => this.notices.emit({
       event,
-      ...noticeText(({ workflow }) => {
+      ...noticeText(({ workflow }, locale) => {
         const words = workflow.run[RUN_COPY[event]];
-        const message = withCode(fill(words.message, { workflow: name }), code, workflow.run.code);
-        return { title: fill(words.title, { workflow: name }), message: paused ? `${message} ${workflow.run.paused}` : message };
+        const message = withCode(fill(words.message, { workflow: name[locale] }), code, workflow.run.code);
+        return { title: fill(words.title, { workflow: name[locale] }), message: paused ? `${message} ${workflow.run.paused}` : message };
       }),
       path: `/workflows/runs/${run.id}`,
       link: "run",
       dedupeKey: `${event}:${run.id}`,
       subject: {
         organizationId: run.organizationId,
-        workflow: { id: run.workflowId, name, runId: run.id, ...(code ? { code } : {}) },
+        workflow: { id: run.workflowId, name: name.en, runId: run.id, ...(code ? { code } : {}) },
         depth: eventDepthOf(run),
       },
     }));
   }
 
-  private async withName(run: WorkflowRun, send: (name: string) => Promise<void>): Promise<void> {
+  private async withName(run: WorkflowRun, send: (name: Record<NoticeLocale, string>) => Promise<void>): Promise<void> {
     try {
       const workflow = await this.deps.workflows.findOne({ where: { id: run.workflowId }, select: { id: true, name: true } });
-      await send(workflow?.name ?? "A workflow");
+      await send(noticeLabels((copy) => workflow?.name ?? copy.workflow.defaultName));
     } catch {
       // A notice never fails the transition that caused it; PdmuxNotices logs send failures.
     }

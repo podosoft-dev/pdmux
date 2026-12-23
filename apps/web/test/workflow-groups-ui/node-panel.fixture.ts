@@ -42,7 +42,7 @@ export const FULL: Record<string, Record<string, unknown>> = {
   repeat: { max: 3 },
   handoff: { message: "Three passes did not settle it." },
   notify: { title: "Host is down", message: "Again", key: "host", minIntervalMinutes: 60 },
-  condition: { left: "{{ inputs.target }}", op: "equals", right: "web" },
+  condition: { left: "{{ inputs.target }}", op: "eq", right: "web" },
   delay: { ms: 1_000 },
   "http.request": { connection: "deploy", method: "POST", path: "/deploys" },
   "issue.find": { connection: "github", project: "acme/app", withoutLabels: ["hold"], fromMembers: true, lastCommentBy: "others", quietMinutes: 10, skip: { held: "any", maxAttempts: 3, cooldownMinutes: 60, resetOnChange: true, createdBefore: "enabled" } },

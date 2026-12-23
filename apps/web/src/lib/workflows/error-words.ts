@@ -93,10 +93,11 @@ function unansweredKindKey(code: string, message: string | null): string | null 
 
 /**
  * The codes whose sentence names something only the message records: who cancelled (`Cancelled by <name>`, written
- * by the engine), and the value a condition could not read as a number (`… and "<value>" is not one`, written by
+ * by the engine), the setting a command was refused for, and the value a condition could not read as a number (`… and "<value>" is not one`, written by
  * `compareCondition` of `@pdmux/core`, after the step's name on a run).
  */
 const NAMED_IN_MESSAGE: Readonly<Record<string, { pattern: RegExp; placeholder: string }>> = {
+  EXEC_INVALID: { pattern: /The command does not fit what a host takes \(([^()]+)\), so it was not sent$/u, placeholder: "{setting}" },
   CANCELLED: { pattern: /^Cancelled by ([\s\S]*)$/u, placeholder: "{name}" },
   NOT_A_NUMBER: { pattern: /compare numbers, and "([\s\S]*)" is not one$/u, placeholder: "{value}" },
 };
@@ -113,6 +114,7 @@ function namedWords(code: string, message: string | null, known: Readonly<Record
 }
 
 /** The sentence a step's row carries beside its name: the catalogue's for an engine code, else its message. */
-export function stepSaid(step: { message: string | null; code: string | null }, sentences: Readonly<Record<string, string>>): string | null {
-  return (step.code ? sentences[step.code] : undefined) ?? step.message ?? null;
+export function stepSaid(step: { message: string | null; code: string | null }, sentences: Readonly<Record<string, string>>, known: Readonly<Record<string, string>> = {}): string | null {
+  if (step.message === null && (!step.code || (!Object.hasOwn(sentences, step.code) && !Object.hasOwn(known, step.code)))) return null;
+  return failureWords(step, "", sentences, known).text;
 }

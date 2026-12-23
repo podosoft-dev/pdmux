@@ -13,11 +13,11 @@
    * screen draws a run with this same component.
    */
   import { onMount, untrack, type Snippet } from "svelte";
-  import { Background, Panel, SvelteFlow, SvelteFlowProvider, type Connection } from "@xyflow/svelte";
+  import { Background, Panel, SvelteFlow, SvelteFlowProvider, type AriaLabelConfig, type Connection } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { mode } from "mode-watcher";
   import type { WorkflowBlock, WorkflowDefinition, WorkflowEdge as DefinitionEdge } from "@pdmux/core";
-  import { getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
   import { provideCanvasActions } from "../canvas-context";
   import { toFlowEdges, toFlowNodes, type NodeRunMark, type WorkflowFlowEdge, type WorkflowFlowNode } from "../canvas-model";
   import type { IssueIndex, Point } from "../graph";
@@ -77,6 +77,14 @@
   } = $props();
 
   const i18n = getI18n();
+  const words = $derived(i18n.t.workflows.editor.canvasWords);
+  const ariaLabelConfig = $derived<Partial<AriaLabelConfig>>({
+    "node.a11yDescription.default": words.selectNode,
+    "node.a11yDescription.keyboardDisabled": [words.selectNode, editable && !arranged && words.move, editable && words.remove].filter(Boolean).join(" "),
+    "node.a11yDescription.ariaLiveMessage": ({ x, y }) => fmt(words.moved, { x, y }),
+    "edge.a11yDescription.default": editable ? `${words.selectEdge} ${words.remove}` : words.selectEdge,
+    "handle.ariaLabel": words.handle,
+  });
   const nodeTypes = { workflow: WorkflowNode, repeat: RepeatFrame };
   const edgeTypes = { workflow: WorkflowEdge };
 
@@ -155,6 +163,7 @@
     <SvelteFlow
       bind:nodes
       bind:edges
+      {ariaLabelConfig}
       {nodeTypes}
       {edgeTypes}
       fitView

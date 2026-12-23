@@ -11,6 +11,7 @@
  */
 import { CLEANUP_ENTRY_TYPE, cleanupNodeIds, edgeConditions, execOutcomeBranches, execOutcomeWarnings, HANDOFF_TYPE, isAgainEdge, isTriggerType, REPEAT_TYPE, repeatPasses, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import type { Edge, Node } from "@xyflow/svelte";
+import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { IssueIndex } from "./graph";
 import { NODE_HEIGHT, NODE_WIDTH } from "./graph";
@@ -156,6 +157,7 @@ export function toFlowNodes(
     return {
       id: node.id,
       type: "workflow",
+      domAttributes: { "aria-roledescription": copy.editor.canvasWords.nodeRole },
       // A card in a frame sits relative to the frame's corner, and stays inside it.
       position: parent ? { x: node.position.x - parent.x, y: node.position.y - parent.y } : { ...node.position },
       ...(parent ? { parentId: node.group, extent: "parent" as const, expandParent: true } : {}),
@@ -203,6 +205,7 @@ function frameNode(
   return {
     id: node.id,
     type: "repeat",
+    domAttributes: { "aria-roledescription": copy.editor.canvasWords.nodeRole },
     position: { x: frame.x, y: frame.y },
     width: frame.width,
     height: frame.height,
@@ -291,6 +294,8 @@ export function toFlowEdges(
       type: "workflow",
       source: edge.from,
       target: edge.to,
+      ariaLabel: fmt(copy.editor.edgeMenu, { from: edge.from, to: edge.to }),
+      domAttributes: { "aria-roledescription": copy.editor.canvasWords.edgeRole },
       ...(before.get(edge.id)?.selected ? { selected: true } : {}),
       data: {
         when: edge.when,

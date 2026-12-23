@@ -70,7 +70,7 @@ describe("[TC-PDWEB-290] a long text is folded on whole characters", () => {
 
   it("folds the text of a visit that the trace itself cut, and says how many characters there are", () => {
     const result = traced("😀".repeat(TRACE_LIMITS.fieldChars / 2 + 1));
-    const message = visitInputs(result.visits.find((visit) => visit.nodeId === "tell")!).find((input) => input.field === "message")!;
+    const message = visitInputs(result.visits.find((visit) => visit.nodeId === "tell")!, english.workflows).find((input) => input.field === "message")!;
     expect(message.truncated).toBe(true);
     expect(message.cut).toBe(true);
     expect(Array.from(message.value)).toHaveLength(TRACE_LIMITS.fieldChars);

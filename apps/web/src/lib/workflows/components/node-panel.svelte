@@ -37,6 +37,7 @@
   import { changeTrigger, defaultConfig, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
   import { askAboutAnswers, askAboutHosts, choosesHost, hangingLines, hostSources, lookChoices, looksWithoutProgram, pickChoices, withHostSource, type StepChoice, type StepRefusal } from "../host-choice-form";
   import { nodeIcon } from "../node-icons";
+  import { valueLabel as choiceLabel } from "../value-label";
   import {
     answerKeyNames,
     answerKeysOf,
@@ -243,7 +244,7 @@
   }
 
   function valueLabel(name: string, value: string): string {
-    return ((copy.values as Record<string, Record<string, string> | undefined>)[name] ?? {})[value] ?? value;
+    return choiceLabel(name, value, copy);
   }
 
   /**
@@ -526,7 +527,7 @@
     const lines = apply === undefined;
     const aside = editor.answersAside.get(current.id) ?? null;
     if (look === null) {
-      editor.apply(askAboutAnswers(editor.draft, current.id, aside, defaultConfig(current.type, newNodeWords(copy)), lines));
+      editor.apply(askAboutAnswers(editor.draft, current.id, aside, defaultConfig(current.type, newNodeWords(copy, i18n.locale)), lines));
       editor.answersAside.delete(current.id);
       return;
     }
@@ -745,11 +746,11 @@
       <Input class="tap-target" {id} value={chosen} placeholder={copy.sheet.effortDefault} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value.trim() || undefined)} data-testid="workflow-field-effort" />
     {:else}
       <Select.Root type="single" value={chosen || UNSET} disabled={!editable || (!supported && !chosen)} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-        <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-effort">{chosen || copy.sheet.effortDefault}</Select.Trigger>
+        <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-effort">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.effortDefault}</Select.Trigger>
         <Select.Content>
           <Select.Item value={UNSET}>{copy.sheet.effortDefault}</Select.Item>
-          {#each levels as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
-          {#if chosen && !levels.includes(chosen)}<Select.Item value={chosen}>{chosen}</Select.Item>{/if}
+          {#each levels as level (level)}<Select.Item value={level}>{valueLabel(spec.name, level)}</Select.Item>{/each}
+          {#if chosen && !levels.includes(chosen)}<Select.Item value={chosen}>{valueLabel(spec.name, chosen)}</Select.Item>{/if}
         </Select.Content>
       </Select.Root>
     {/if}

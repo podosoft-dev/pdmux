@@ -25,11 +25,11 @@
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
-  import { workflowError } from "../wording";
+  import { runStatusLabel, workflowError } from "../wording";
   import type { TraceView, WorkflowRunView } from "../types";
   import { pauseAtEnd } from "../self-pause";
   import { formatFlowDateTime } from "../time";
-  import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, refusedInputs, unfilledFirst, traceRequestFrom, unfilledNotes, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
+  import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, refusedInputs, traceFieldLabel, unfilledFirst, traceRequestFrom, unfilledNotes, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
   import StepStatus from "./step-status.svelte";
   import TraceIssue from "./trace-issue.svelte";
 
@@ -134,7 +134,7 @@
   }
 
   function runLabel(run: WorkflowRunView): string {
-    return `${formatFlowDateTime(run.createdAt, i18n.locale)} · v${run.version} · ${(copy.stepStatus as Record<string, string>)[run.status] ?? run.status}`;
+    return `${formatFlowDateTime(run.createdAt, i18n.locale)} · v${run.version} · ${runStatusLabel(run.status, copy)}`;
   }
 
   function toggle(key: string): void {
@@ -306,7 +306,7 @@
           <ul class="grid gap-1.5">
             {#each unfilled as item, index (index)}
               <li class={["grid gap-0.5 rounded-md border p-2", item.fails ? "border-status-danger/40" : ""]} data-testid="workflow-trace-unfilled-item" data-node-id={item.nodeId} data-field={item.field} data-fails={item.fails}>
-                <span class="text-xs font-medium" data-testid="workflow-trace-unfilled-name">{nameOf(item.nodeId)}{item.pass > 0 ? ` · ${fmt(words.pass, { pass: item.pass })}` : ""} · <span class="font-mono">{item.field}</span></span>
+                <span class="text-xs font-medium" data-testid="workflow-trace-unfilled-name">{nameOf(item.nodeId)}{item.pass > 0 ? ` · ${fmt(words.pass, { pass: item.pass })}` : ""} · <span title={item.field}>{traceFieldLabel(definition.nodes.find((node) => node.id === item.nodeId)?.type ?? "", item.field, copy)}</span></span>
                 <code class={["font-mono text-xs break-all", item.fails ? "text-status-danger" : "text-muted-foreground"]}>{item.expression}</code>
                 <span class="text-muted-foreground text-xs">{item.fails ? fmt(words.failsHere, { why: unfilledSentence(item, copy) }) : unfilledSentence(item, copy)}</span>
               </li>
@@ -340,10 +340,10 @@
               </div>
               <p class="text-muted-foreground text-xs">{visitBranchText(definition, visit, copy, i18n.locale)}</p>
               {#if visit.code}<p class="text-status-danger text-xs break-words">{fmt(words.failsHere, { why: failureSentence(visit, copy) })}</p>{/if}
-              {#each visitInputs(visit) as input (input.field)}
-                {@const key = `${visit.index}:${input.field}`}
+              {#each visitInputs(visit, copy) as input, index (index)}
+                {@const key = `${visit.index}:${input.field}:${index}`}
                 <div class="grid min-w-0 gap-0.5" data-testid="workflow-trace-input" data-field={input.field}>
-                  <span class="text-muted-foreground font-mono text-2xs">{input.field}</span>
+                  <span class="text-muted-foreground text-2xs wrap-anywhere" title={input.field}>{traceFieldLabel(visit.type, input.field, copy)}</span>
                   <pre class="bg-surface-recess m-0 max-h-60 overflow-auto rounded px-2 py-1 font-mono text-xs wrap-anywhere whitespace-pre-wrap" data-kind={input.kind}>{input.kind === "placeholder" ? placeholderSentence(input, copy, nameOf) : open.has(key) || !input.cut ? input.value : `${input.shown}…`}</pre>
                   {#if input.cut}
                     <Button variant="link" size="xs" class="h-auto justify-start p-0 text-xs pointer-coarse:min-h-11" onclick={() => toggle(key)} data-testid="workflow-trace-fold">

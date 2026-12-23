@@ -1,5 +1,6 @@
 /** What a step's output shows in the run view, one row per key. */
 import { cutText, textLength } from "@pdmux/core";
+import type { Messages } from "#lib/i18n/messages.js";
 import { WHOLE_OUTPUT_KEYS, shownWhole } from "./run-model";
 
 /** Text longer than this is cut in the panel; the API's own bounds still apply. */
@@ -32,3 +33,9 @@ export function outputRows(output: Record<string, unknown> | null, omit: (key: s
 
 /** How much of a sent notification's body the engine keeps (`notify-body.ts` in the API); the run view says so when it is cut. */
 export const NOTIFY_BODY_KEPT = 16_384;
+
+/** Only the engine's own field names have labels. A custom key is shown as written. */
+export function outputName(key: string, copy: Messages["workflows"]): string {
+  const names: Readonly<Record<string, string>> = copy.runView.outputNames;
+  return Object.hasOwn(names, key) ? names[key] ?? key : key;
+}

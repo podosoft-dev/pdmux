@@ -32,7 +32,7 @@
   import { blockRows } from "../run-blocks";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, tellsEarlierAttempt, TIMELINE_LIMIT, waitsByItself } from "../run-model";
   import { attemptsMade, rowStart } from "../run-rows";
-  import { failureWords, stepSaid } from "../error-words";
+  import { stepSaid } from "../error-words";
   import { confirmedSince, inLineShort } from "../job-view";
   import { goesOnAfterLost } from "../exec-lost";
   import { decisionByText, decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
@@ -162,9 +162,9 @@
    * whose answer was lost is about to run again: the step's detail says what was lost.
    */
   function stepSaidText(step: WorkflowStepView): string | null {
-    if (tellsEarlierAttempt(step) || goesOnAfterLost(step) || stepSaid(step, copy.runView.cleanup.codes) === null) return null;
+    if (tellsEarlierAttempt(step) || goesOnAfterLost(step)) return null;
     // A stop nobody could confirm, confirmed since. The step's panel names the host.
-    return confirmedSince(step, null, copy, i18n.locale) ?? failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text;
+    return confirmedSince(step, null, copy, i18n.locale) ?? stepSaid(step, copy.runView.cleanup.codes, copy.runView.codes);
   }
 </script>
 

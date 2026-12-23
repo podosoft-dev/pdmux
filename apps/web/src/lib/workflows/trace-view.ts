@@ -7,12 +7,13 @@
  * sends anything: the one request is `workflowsApi.trace`, which only reads.
  */
 import { ApiError } from "@podosoft/podokit-api-client";
-import { cutText, DISPATCH_TEXT_MAX, inspectCaller, RUN_SUBJECT_KEY_MAX, RUN_SUBJECT_URL_MAX, textLength, type TraceGiven, type TraceNote, type TraceInput, type TraceResult, type TraceUnfilled, type TraceVisit, type WorkflowDefinition } from "@pdmux/core";
+import { cutText, DISPATCH_TEXT_MAX, WORKFLOW_NODE_TYPES, inspectCaller, RUN_SUBJECT_KEY_MAX, RUN_SUBJECT_URL_MAX, textLength, type TraceGiven, type TraceNote, type TraceInput, type TraceResult, type TraceUnfilled, type TraceVisit, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { NodeRunMark } from "./canvas-model";
-import { notYetWords } from "./error-words";
-import { edgeConditionLabel, nodeTitle } from "./node-form";
+import { notYetWords, stepSaid } from "./error-words";
+import { edgeConditionLabel, fieldLabel, nodeTitle } from "./node-form";
+import { valueLabel } from "./value-label";
 
 type Copy = Messages["workflows"];
 
@@ -176,9 +177,34 @@ export function visitTitle(visit: Pick<TraceVisit, "name" | "nodeId" | "type">, 
   return nodeTitle({ type: visit.type, ...(visit.name?.trim() ? { name: visit.name } : {}) }, copy);
 }
 
-/** What a visit shows of its settings: the ones that could be shown, each as a line with its value folded. */
-export function visitInputs(visit: Pick<TraceVisit, "inputs">): Array<TraceInput & { shown: string; total: number; cut: boolean }> {
-  return visit.inputs.map((input) => ({ ...input, ...folded(input.value) }));
+/** The same setting names as on the canvas, keeping any path inside a value. */
+export function traceFieldLabel(type: string, field: string, copy: Copy): string {
+  if (field === "headers") return copy.trace.headers;
+  if (field === "targets") return copy.trace.targets;
+  const [name = "", ...tail] = field.split(".");
+  return [fieldLabel(type, name, copy), ...tail].join(".");
+}
+
+/** Only fixed settings have a vocabulary. A rendered value belongs to the workflow. */
+function inputText(type: string, input: TraceInput, copy: Copy): string {
+  const { field, value } = input;
+  if (input.kind !== "fixed") return value;
+  // A trace includes the author's settings as JSON as well as its own description.
+  if (field === "questions" && !value.startsWith("{") && (type === "agent.task" || type === "agent.wait")) return copy.trace.answersQuestions;
+  const kind = WORKFLOW_NODE_TYPES[type]?.fields?.[field]?.kind;
+  if (kind === "boolean" && (value === "true" || value === "false")) return value === "true" ? copy.trace.yes : copy.trace.no;
+  if (kind !== "enum") return value;
+  return valueLabel(field, value, copy);
+}
+
+/** Everything a visit could show, folded after localization. */
+export function visitInputs(visit: Pick<TraceVisit, "inputs" | "type">, copy: Copy): Array<TraceInput & { shown: string; total: number; cut: boolean }> {
+  // A trace can include waitBackground as both the configured value and the effective setting.
+  const inputs = visit.inputs.filter((input, index, all) => input.field !== "waitBackground" || index === all.findIndex((other) => other.field === input.field && other.value === input.value));
+  return inputs.map((input) => {
+    const value = inputText(visit.type, input, copy);
+    return { ...input, value, ...folded(value) };
+  });
 }
 
 /**
@@ -259,10 +285,14 @@ export function unfilledSentence(item: Pick<TraceUnfilled, "code"> & Partial<Pic
 }
 
 /** Why a step would fail, in the reader's language, from its code (and the one limit a code names). */
-export function failureSentence(visit: Pick<TraceVisit, "code">, copy: Copy): string {
+export function failureSentence(visit: Pick<TraceVisit, "code"> & Partial<Pick<TraceVisit, "source" | "message">>, copy: Copy): string {
+  if (visit.source === "past-run" && visit.code && (Object.hasOwn(copy.runView.codes, visit.code) || Object.hasOwn(copy.runView.cleanup.codes, visit.code))) {
+    const sentence = stepSaid({ code: visit.code, message: visit.message ?? null }, copy.runView.cleanup.codes, copy.runView.codes);
+    if (sentence) return sentence;
+  }
   const words = copy.trace.fails as Record<string, string>;
   const code = visit.code ?? "";
-  const known = words[code];
+  const known = Object.hasOwn(words, code) ? words[code] : undefined;
   if (known !== undefined && code !== "other") return fmt(known, { max: DISPATCH_TEXT_MAX });
   return fmt(words.other ?? "", { code });
 }

@@ -38,9 +38,9 @@ const START = {
 const OPEN = { ...ASK, id: "step-open", output: { options: [] } } as unknown as WorkflowStep;
 const FAILED = { id: "step-cmd", nodeId: "cmd", nodeType: "host.exec", deadlineAt: null } as unknown as WorkflowStep;
 
-function workflowNotices(notices: PdmuxNotices, userLocale?: (userId: string) => Promise<string | null>): WorkflowNotices {
+function workflowNotices(notices: PdmuxNotices, userLocale?: (userId: string) => Promise<string | null>, name: string | null = "nightly"): WorkflowNotices {
   return new WorkflowNotices(notices, {
-    workflows: { findOne: async () => ({ id: "wf-1", name: "nightly" }) } as unknown as Pick<Repository<Workflow>, "findOne">,
+    workflows: { findOne: async () => name === null ? null : { id: "wf-1", name } } as unknown as Pick<Repository<Workflow>, "findOne">,
     steps: { findOne: async ({ where }: { where: { id: string } }) => ({ ...(where.id === START.id ? START : ASK), run: RUN }) } as unknown as Pick<Repository<WorkflowStep>, "findOne">,
     authority: { ceilingFor: async () => "admin" },
     decide: async () => {},
@@ -101,6 +101,16 @@ async function everyNotice(send: (request: NotifyRequest) => Promise<unknown>): 
     .noteHeartbeat({ ...HOST, organizationId: "org-1", reportedAt: NOW / 1000, receivedAt: NOW }, [idle("$1"), idle("$2")]);
   await Bun.sleep(10);
 }
+
+it("[TC-PDWEB-585] localizes only a missing workflow name, even when a real name matches the English fallback", async () => {
+  const requests: NotifyRequest[] = [];
+  const notices = new PdmuxNotices(async (request) => { requests.push(request); }, () => ORIGIN);
+  await workflowNotices(notices, undefined, null).run(RUN, "running", null);
+  await workflowNotices(notices, undefined, "A workflow").run(RUN, "running", null);
+  expect(requests.map((request) => request.title)).toEqual(["A workflow: started", "A workflow: started"]);
+  expect(requests[0]?.localized?.ko).toMatchObject({ title: "이름 미상: 시작", message: "이름 미상 워크플로의 실행이 시작됐습니다." });
+  expect(requests[1]?.localized?.ko).toMatchObject({ title: "A workflow: 시작", message: "A workflow 워크플로의 실행이 시작됐습니다." });
+});
 
 describe("[TC-PDNOTIFY-009] pdmux's notices carry English and Korean", () => {
   it("has the same keys and placeholders in both languages, and Korean words in Korean", () => {

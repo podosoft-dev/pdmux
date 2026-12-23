@@ -88,11 +88,17 @@
     const taken = new Set(draft.inputs.map((input) => input.key));
     let n = draft.inputs.length + 1;
     while (taken.has(`input${n}`)) n++;
-    set({ inputs: [...draft.inputs, { key: `input${n}`, label: `Input ${n}`, type: "string" }] });
+    set({ inputs: [...draft.inputs, { key: `input${n}`, label: fmt(copy.settings.newInputLabel, { number: n }), type: "string" }] });
   }
 
   /** Inputs whose default was empty text before something was typed over it: clearing the field gives that back. */
   const wasEmptyText = new Set<string>();
+
+  const booleanDefaults = $derived([
+    { value: "unset", label: copy.settings.inputUnset },
+    { value: "true", label: copy.run.yes },
+    { value: "false", label: copy.run.no },
+  ]);
 
   function setDefault(index: number, raw: string): void {
     patchInput(index, (input) => {
@@ -248,6 +254,15 @@
             <Label for={`input-default-${index}`}>{input.type === "select" ? copy.settings.inputOptions : copy.settings.inputDefault}</Label>
             {#if input.type === "select"}
               <Input id={`input-default-${index}`} value={(input.options ?? []).join(", ")} disabled={!editable} onchange={(event) => patchInput(index, (current) => ({ ...current, options: tagsOf(event.currentTarget.value) }))} />
+            {:else if input.type === "boolean"}
+              {@const selected = input.default === undefined ? "unset" : String(input.default)}
+              {@const selectedLabel = booleanDefaults.find((option) => option.value === selected)?.label ?? copy.settings.inputUnset}
+              <Select.Root type="single" value={selected} disabled={!editable} onValueChange={(value) => setDefault(index, value === "unset" ? "" : value)}>
+                <Select.Trigger id={`input-default-${index}`} title={selectedLabel} class="tap-target min-w-0 w-full"><SelectName text={selectedLabel} /></Select.Trigger>
+                <Select.Content>
+                  {#each booleanDefaults as option (option.value)}<Select.Item value={option.value}><SelectName text={option.label} wrap /></Select.Item>{/each}
+                </Select.Content>
+              </Select.Root>
             {:else}
               <Input id={`input-default-${index}`} value={input.default === undefined ? "" : String(input.default)} disabled={!editable} oninput={(event) => setDefault(index, event.currentTarget.value)} />
             {/if}

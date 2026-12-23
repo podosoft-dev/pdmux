@@ -19,3 +19,17 @@ describe("[TC-PDWEB-480] the audit page names a person's typing into a held sess
     }
   });
 });
+
+it("[TC-PDWEB-584] names workflow actions in the audit table and its filter without changing the action code", () => {
+  for (const code of [
+    "workflow.run.conversation", "workflow.node-run", "workflow.not-sent", "workflow.run.interrupted",
+    "workflow.ask.answered", "mcp.tool.workflow_issue_forget",
+  ]) {
+    const en = auditActionLabel(code, english.auditActions);
+    const ko = auditActionLabel(code, korean.auditActions);
+    expect(en, code).not.toBe(code);
+    expect(ko, code).toMatch(/\p{Script=Hangul}/u);
+    expect(ko, code).not.toBe(en);
+  }
+  expect(auditActionLabel("workflow.custom", korean.auditActions)).toBe("workflow.custom");
+});

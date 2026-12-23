@@ -7,6 +7,7 @@
  * read, as for any output: a step that does not have this shape is drawn as it always was.
  */
 import { stateValueEntries, humanSize, ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, parseWorkflow, type IssueSaveSkipReason, type WorkflowDefinition } from "@pdmux/core";
+import { valueLabel } from "./value-label";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { WorkflowRunView } from "./types";
@@ -199,7 +200,7 @@ export function wouldSendRows(view: WouldSendView, copy: Copy, locale = "en"): W
     case "notify":
       add("title", words.title, view.title);
       add("message", words.message, view.message, true);
-      add("level", words.level, (copy.values.level as Record<string, string>)[view.level] ?? view.level);
+      add("level", words.level, valueLabel("level", view.level, copy));
       break;
     case "save":
       add("host", words.host, view.host);
@@ -212,8 +213,8 @@ export function wouldSendRows(view: WouldSendView, copy: Copy, locale = "en"): W
       add("command", words.command, view.command);
       add("folder", words.folder, view.cwd);
       add("model", words.model, view.model);
-      add("effort", words.effort, view.effort);
-      add("permissionMode", words.permissionMode, view.permissionMode === null ? null : ((copy.values.permissionMode as Record<string, string>)[view.permissionMode] ?? view.permissionMode));
+      add("effort", words.effort, view.effort === null ? null : valueLabel("effort", view.effort, copy));
+      add("permissionMode", words.permissionMode, view.permissionMode === null ? null : valueLabel("permissionMode", view.permissionMode, copy));
       add("timeLimit", words.timeLimit, view.minutes === null ? null : fmt(words.minutes, { count: view.minutes }));
       add("prompt", words.prompt, view.promptLength === null ? null : fmt(words.promptLength, { count: view.promptLength.toLocaleString(locale) }));
       break;
@@ -226,7 +227,7 @@ export function wouldSendRows(view: WouldSendView, copy: Copy, locale = "en"): W
       add("issue", words.issue, view.issue);
       add("branch", words.branch, view.branch);
       add("paths", words.paths, view.paths.join("\n"), true);
-      add("stage", words.stage, view.stage === null ? null : ((copy.values.stage as Record<string, string>)[view.stage] ?? view.stage));
+      add("stage", words.stage, view.stage === null ? null : valueLabel("stage", view.stage, copy));
       break;
   }
   return rows;

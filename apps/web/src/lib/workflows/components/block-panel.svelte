@@ -11,7 +11,7 @@
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { callsIn, resultPorts, withResult } from "../local-blocks";
-  import { edgeConditionLabel } from "../node-form";
+  import { edgeConditionLabel, nodeTitle } from "../node-form";
   import StepSelect from "./step-select.svelte";
 
   let { block, document, phone, onChoose, onChange, onCreate, onDelete, onClose }: {
@@ -114,7 +114,7 @@
         </div>
         {#each ports as { node, when }, index (node.id + "." + when)}
           {@const value = block.exits.find((exit) => exit.from === node.id && exit.when === when)?.result ?? ""}
-          <Label for={`block-port-${index}`} class="text-xs wrap-anywhere">{node.name || node.id} · {edgeConditionLabel(node, when, copy, i18n.locale, block)}</Label>
+          <Label for={`block-port-${index}`} class="text-xs wrap-anywhere">{node.name || `${nodeTitle(node, copy)} (${node.id})`} · {edgeConditionLabel(node, when, copy, i18n.locale, block)}</Label>
           <Input class="tap-target" id={`block-port-${index}`} {value} placeholder={words.noResult} data-testid="workflow-block-result"
             oninput={(event) => onChange(withResult(block, node.id, when, event.currentTarget.value))} />
         {/each}

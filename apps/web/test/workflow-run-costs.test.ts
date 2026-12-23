@@ -66,8 +66,9 @@ describe("the attempts before a command's last one", () => {
     const body = render(RunStepDetail, { props: { step: step("host.exec", TRIED, { attempt: 3 }), node: null, session: null, now: Date.parse(clock("06:00:00")) } }).body;
     expect(body.match(/data-testid="workflow-exec-attempt-line"/g)).toHaveLength(3);
     expect(body.match(/data-testid="workflow-step-stream"/g)).toHaveLength(1);
-    const rows = [...body.matchAll(/<dt class="text-muted-foreground shrink-0 font-mono">([^<]*)<\/dt>/g)].map((match) => match[1]);
-    expect(rows).toEqual(["command", "argCount"]);
+    const rows = [...body.matchAll(/<dt [^>]*title="([^"]+)">([^<]*)<\/dt>/g)].map((match) => match.slice(1));
+    const names = korean.workflows.runView.outputNames;
+    expect(rows).toEqual([["command", names.command], ["argCount", names.argCount]]);
     // A command that never left is no result of -1.
     const unsent = detail(step("host.exec", { command: "x", argCount: 0, exitCode: -1, stdout: "", stderr: "", truncated: false, timedOut: false }, { status: "failed", code: "HOST_OFFLINE", message: "The agent is not connected" }));
     expect(unsent).not.toContain("-1");

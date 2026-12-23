@@ -27,7 +27,7 @@
   import { stopLines } from "../stop-view";
   import type { LiveStepView } from "../live-output";
   import { goesOnAfterLost, lostAnswerLines } from "../exec-lost";
-  import { NOTIFY_BODY_KEPT, outputRows } from "../step-output";
+  import { NOTIFY_BODY_KEPT, outputName, outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
   import { agentRunLines, resumedText } from "../agent-run-view";
   import { commandJobLine, confirmedSince, stoppedExit, commandInLine } from "../job-view";
@@ -390,19 +390,19 @@
             {#each rows as row (row.key)}
               {#if row.whole}
                 <div class="grid min-w-0 gap-0.5" data-pdmux-output-whole={row.key}>
-                  <dt class="text-muted-foreground font-mono">{row.key}</dt>
+                  <dt class="text-muted-foreground wrap-anywhere" title={row.key}>{outputName(row.key, copy)}</dt>
                   <!-- Left to right and isolated: a path's own letters never reorder what is around it. -->
                   <dd dir="ltr" class="min-w-0 font-mono break-all">{row.text}</dd>
                 </div>
               {:else if row.block}
                 <div class="grid min-w-0 gap-0.5">
-                  <dt class="text-muted-foreground font-mono">{row.key}</dt>
+                  <dt class="text-muted-foreground wrap-anywhere" title={row.key}>{outputName(row.key, copy)}</dt>
                   <!-- `min-w-0` and `wrap-anywhere`: a line with no space in it (a JSON value, a path) wraps inside its box instead of widening the card past a phone's screen. -->
                   <dd class="min-w-0"><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-2xs whitespace-pre-wrap wrap-anywhere" data-testid="workflow-step-output-block">{row.text}</pre></dd>
                 </div>
               {:else}
                 <div class="flex min-w-0 gap-2">
-                  <dt class="text-muted-foreground shrink-0 font-mono">{row.key}</dt>
+                  <dt class="text-muted-foreground max-w-1/2 shrink-0 wrap-anywhere" title={row.key}>{outputName(row.key, copy)}</dt>
                   <dd class="min-w-0 wrap-anywhere font-mono">{row.text}</dd>
                 </div>
               {/if}

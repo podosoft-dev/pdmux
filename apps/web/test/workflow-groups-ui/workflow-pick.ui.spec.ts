@@ -24,6 +24,17 @@ async function openPick(page: Page, run: Record<string, unknown>, query = "lang=
 test.describe("at a desk", () => {
   test.beforeEach(async ({ page }) => page.setViewportSize({ width: 1440, height: 900 }));
 
+  test("[TC-PDWEB-581] names engine output in Korean and keeps the raw keys and values", async ({ page }) => {
+    await openPick(page, took({ ...TOOK, usage: LOW_AND_OLD, ...MANY }), "lang=ko");
+    const names = korean.workflows.runView.outputNames;
+    const output = page.getByTestId("workflow-step-output");
+    await expect(output.locator("dt")).toHaveText([names.hostId, names.backend, names.sessionKey, names.account]);
+    await expect(output.locator("dt").first()).toHaveAttribute("title", "hostId");
+    await expect(output.locator("dd")).toHaveText(["h2", "tmux", "$1", "claude:ada@example.test"]);
+    expect(await clipped(page, '[data-testid="workflow-step-output"]')).toEqual([]);
+    await shot(page, "pick-output-ko");
+  });
+
   test("[TC-PDWEB-548] says which session was taken, what its account had left, and how many hosts were not", async ({ page }) => {
     await openPick(page, took({ ...TOOK, usage: LEFT, ...MANY }));
     await expect(page.getByTestId("workflow-step-result").locator("dt")).toHaveText([copy.session, "Host", copy.left]);

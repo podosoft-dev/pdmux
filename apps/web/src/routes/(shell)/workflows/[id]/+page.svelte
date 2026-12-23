@@ -300,13 +300,13 @@
     // The clean-up's entry follows nothing: it starts its own group to the right of the graph.
     const after = type === CLEANUP_ENTRY_TYPE ? undefined : addAfter;
     const position = addPosition(type, after);
-    const { definition, id } = addNode(graph.draft, type, { position, words: newNodeWords(copy), block: call, ...(after ? { after } : {}) });
+    const { definition, id } = addNode(graph.draft, type, { position, words: newNodeWords(copy, i18n.locale), block: call, ...(after ? { after } : {}) });
     changeGraph(layoutIfCrowded(definition));
     select(id);
   }
 
   function insert(edgeId: string, type: string, call?: WorkflowBlock): void {
-    const result = insertBetween(graph.draft, edgeId, type, newNodeWords(copy), call);
+    const result = insertBetween(graph.draft, edgeId, type, newNodeWords(copy, i18n.locale), call);
     if (!result) return;
     changeGraph(result.definition);
     select(result.id);

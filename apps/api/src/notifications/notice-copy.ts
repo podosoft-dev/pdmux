@@ -22,6 +22,7 @@ const en = {
   /** The sentence that ends a message cut to the notifier's limit (`fitMessage`). */
   cut: { withLink: "Cut short here. The rest is behind the link.", bare: "Cut short here." },
   workflow: {
+    defaultName: "A workflow",
     run: {
       started: { title: "{workflow}: started", message: "A run of {workflow} started." },
       succeeded: { title: "{workflow}: succeeded", message: "A run of {workflow} succeeded." },
@@ -124,6 +125,7 @@ const ko: NoticeCopy = {
   link: { open: "pdmux 에서 열기", run: "실행 열기" },
   cut: { withLink: "여기서 잘렸습니다. 나머지는 아래 링크에서 볼 수 있습니다.", bare: "여기서 잘렸습니다." },
   workflow: {
+    defaultName: "이름 미상",
     run: {
       started: { title: "{workflow}: 시작", message: "{workflow} 워크플로의 실행이 시작됐습니다." },
       succeeded: { title: "{workflow}: 성공", message: "{workflow} 워크플로의 실행이 성공했습니다." },

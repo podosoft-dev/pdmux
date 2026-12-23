@@ -59,6 +59,8 @@ import {
 import { DISPATCH_KEYS } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
+import { labelsIn } from "./outcome-labels";
+import { valueLabel } from "./value-label";
 import { issueField, type NodeWords } from "./graph";
 import { assigneeSummary } from "./queue-text";
 import { scheduleSummary } from "./schedule-text";
@@ -744,9 +746,19 @@ export function fieldLabel(type: string, name: string, copy: Copy): string {
   return own ?? (copy.fields as Record<string, string>)[name] ?? name;
 }
 
-/** A new approval's answers, a judge's and a task's reminder, in the language the person is editing in. */
-export function newNodeWords({ sheet }: Pick<Copy, "sheet">): NodeWords {
-  return { approve: sheet.defaultApprove, reject: sheet.defaultReject, yes: sheet.defaultJudgeYes, no: sheet.defaultJudgeNo, taskNudge: sheet.defaultTaskNudge };
+/** The editable defaults for a new approval, judge or task in the editor's language. */
+export function newNodeWords({ sheet, templates }: Copy, locale: string): NodeWords {
+  return {
+    approve: sheet.defaultApprove,
+    reject: sheet.defaultReject,
+    yes: sheet.defaultJudgeYes,
+    no: sheet.defaultJudgeNo,
+    taskNudge: sheet.defaultTaskNudge,
+    taskOutcomes: {
+      done: labelsIn(locale, templates.issueEndToEnd.outcomeDone),
+      blocked: labelsIn(locale, templates.issueEndToEnd.outcomeBlocked),
+    },
+  };
 }
 
 /** A node's title on the graph and in the sheet: its own name, or its type's label. */
@@ -854,7 +866,7 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     case "session.look":
       return text(config.pick);
     case "agent.start":
-      return [text(config.program), text(config.model), text(config.effort)].filter(Boolean).join(" · ");
+      return [text(config.program), text(config.model), valueLabel("effort", text(config.effort), copy)].filter(Boolean).join(" · ");
     case "agent.prompt":
     case TASK_TYPE:
       return text(config.text).replace(/\s+/g, " ");
@@ -883,7 +895,7 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return [text(config.left), op, text(config.right)].filter(Boolean).join(" ");
     }
     case "delay":
-      return typeof config.ms === "number" ? `${Math.round(config.ms / 1000)} s` : "";
+      return typeof config.ms === "number" ? fmt(copy.elapsed.seconds, { s: Math.round(config.ms / 1000) }) : "";
     case "trigger.event": {
       const sentence = (copy.eventSummary as Record<string, string>)[text(config.event)] ?? "";
       const severity = config.minSeverity === "warning" || config.minSeverity === "critical" ? (copy.values.minSeverity as Record<string, string>)[config.minSeverity] : "";

@@ -60,13 +60,7 @@ const NO_SENTENCE: readonly string[] = ["INPUT_DEFAULT_REQUIRED"];
  * test does not ask whether the engine still writes them; it asks that each has its sentence.
  */
 // `TEXT_TOO_LONG` is the engine's, returned by `@pdmux/core`'s `dispatchTextProblem` (a trace says it too).
-const FOUND_BY_REVIEW: readonly string[] = ["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "AUTOMATION_PAUSED", "TEXT_TOO_LONG"];
-
-/**
- * Written onto a step from another folder too, and still without a sentence: the same debt as `NO_SENTENCE`, with the file that
- * writes it, since the read of this folder does not see it. Until then a person reads the step's message, which names the setting.
- */
-const NO_SENTENCE_ELSEWHERE: Readonly<Record<string, string>> = { EXEC_INVALID: "../agents/agent-exec.service.ts" };
+const FOUND_BY_REVIEW: readonly string[] = ["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "EXEC_INVALID", "AUTOMATION_PAUSED", "TEXT_TOO_LONG"];
 
 /**
  * Not a step's or a run's code: a trace's note (`workflows.service.ts`), never written onto a run, that the read takes for one
@@ -107,8 +101,6 @@ describe("[TC-PDFLOW-463] every code the engine writes has a sentence, or is a k
     expect(NO_SENTENCE.filter((code) => said.has(code)), "listed, but a sentence exists now: remove it from the list").toEqual([]);
     expect(FOUND_BY_REVIEW.filter((code) => !said.has(code)), "written from another folder, no sentence in en and ko").toEqual([]);
     expect(NO_SENTENCE.filter((code) => !written.has(code)), "listed, but the engine no longer writes it: remove it from the list").toEqual([]);
-    expect(Object.keys(NO_SENTENCE_ELSEWHERE).filter((code) => said.has(code)), "listed, but a sentence exists now: remove it from the list").toEqual([]);
-    expect(Object.entries(NO_SENTENCE_ELSEWHERE).filter(([code, file]) => !readFileSync(join(__dirname, file), "utf8").includes(`"${code}"`)), "listed, but no longer written there: remove it from the list").toEqual([]);
     expect(TRACE_NOTES.filter((code) => !traceNotesSaid().has(code) || !written.has(code)), "a trace note the panel does not say, or no longer read: fix the list").toEqual([]);
     expect(Object.keys(QUEUE_REASONS).filter((code) => !queueReasonsSaid().has(code) || !written.has(code)), "a queue reason the run page does not say, or no longer written: fix the list").toEqual([]);
   });
