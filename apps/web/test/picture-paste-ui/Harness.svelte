@@ -10,6 +10,8 @@
   import { TerminalGrid, terminalPalette, type TerminalAdapter, type TerminalPaneActionContext } from "@pdmux/ui";
   import { terminalApi } from "../../src/lib/dashboard/api";
   import TerminalPaneActions from "../../src/lib/dashboard/components/terminal-pane-actions.svelte";
+  import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
+  import { NotePanel } from "../../src/lib/notes/note-panel.svelte";
   import { pictureSender } from "../../src/lib/dashboard/session-picture";
   import { uiTranslate } from "../../src/lib/dashboard/ui-i18n";
   import { getI18n } from "../../src/lib/i18n";
@@ -67,13 +69,14 @@
       show: (name: Name) => (layout = { ...layout, focusId: name, ...(phone ? { page: name === "one" ? 0 : 1 } : { zoomId: name === "one" ? null : name }) }),
     },
   });
+  const noteSource = { notes: new NoteCounts(), notePanel: new NotePanel() };
 </script>
 
 {#snippet actions(context: TerminalPaneActionContext)}
-  {#if !phone}<TerminalPaneActions actions={context} slim />{/if}
+  {#if !phone}<TerminalPaneActions {noteSource} actions={context} slim />{/if}
 {/snippet}
 {#snippet header(context: TerminalPaneActionContext)}
-  {#if context.slot.id === layout.focusId}<Portal to="#phone-actions"><TerminalPaneActions actions={context} compact slim /></Portal>{/if}
+  {#if context.slot.id === layout.focusId}<Portal to="#phone-actions"><TerminalPaneActions {noteSource} actions={context} compact slim /></Portal>{/if}
 {/snippet}
 
 <Tooltip.Provider>
