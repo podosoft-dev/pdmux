@@ -13,6 +13,7 @@ events = [json.loads(line) for line in trace.read_text().splitlines()]
 for event in events[-8:]:
     print("TC-PDTERM-304", event)
 last = events[-1]
+assert "sizeOffer" in last and "key" in last, "Safari never reached the terminal paste key"
 assert last["secure"] and last["overflow"] == 0
 assert last["resizeErrors"] == 0 and "180×48" in last["sizeOffer"]
 assert last["keyboard"] == "open" and last["key"][1]+last["key"][3] <= last["viewport"]

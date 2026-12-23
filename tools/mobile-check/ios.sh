@@ -20,8 +20,13 @@ mkdir -p "$RUNNER_TEMP/screens"
 ) &
 watcher=$!
 trap 'kill "$watcher" 2>/dev/null || true' EXIT
-allowance=150
-if [[ "$SURFACE" == terminal ]]; then allowance=720; fi
+allowance=720
+if [[ "$SURFACE" == safari ]]; then
+  allowance=420
+  # Start WebKit and compile the fixture while Xcode builds the clipboard source.
+  xcrun simctl bootstatus "$device" -b
+  xcrun simctl openurl "$device" 'http://127.0.0.1:5245/?phone&lang=en&warmup'
+fi
 xcodebuild test -project PDMux.xcodeproj -scheme PDMux -destination "id=$device" \
   -test-timeouts-enabled YES -default-test-execution-time-allowance "$allowance" \
   -parallel-testing-enabled NO -skipPackagePluginValidation -onlyUsePackageVersionsFromResolvedFile \

@@ -15,7 +15,7 @@ final class SafariPaste: XCTestCase {
         app.launchArguments = ["--demo", "--browser-clipboard"]
         app.launch()
         defer { shot("safari-result") }
-        guard safari.wait(for: .runningForeground, timeout: 18) else {
+        guard safari.wait(for: .runningForeground, timeout: 60) else {
             return XCTFail("The simulator did not open Safari")
         }
         let button = safari.webViews.buttons["Paste"].firstMatch
@@ -23,6 +23,18 @@ final class SafariPaste: XCTestCase {
         let offer = safari.webViews.buttons.matching(NSPredicate(format: "label CONTAINS '180×48'")).firstMatch
         let web = safari.webViews.firstMatch
         let tip = safari.buttons["xmark.circle.fill"].firstMatch
+        // Safari can be foregrounded on its start page while the terminal is
+        // still loading. Keep this wait separate from the gesture attempts.
+        let deadline = ProcessInfo.processInfo.systemUptime + 150
+        while !offer.exists && !next.exists && !button.exists {
+            if ProcessInfo.processInfo.systemUptime >= deadline {
+                shot("safari-not-ready")
+                return XCTFail("Safari did not expose the terminal controls")
+            }
+            if tip.exists && tip.isHittable { tip.tap() }
+            _ = next.waitForExistence(timeout: 3)
+        }
+        print("TC-PDTERM-304 Safari terminal ready")
         var focused = false
         for _ in 0..<14 {
             if tip.exists && tip.isHittable {

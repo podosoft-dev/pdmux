@@ -13,6 +13,7 @@ fixture=apps/web/test/picture-paste-ui
 cat >> "$fixture/index.html" <<'HTML'
 <script>
 setInterval(async () => {
+  if (new URLSearchParams(location.search).has("warmup")) return;
   const wire = window.harness?.wire;
   if (!wire) return;
   const key = document.querySelector('[data-pdmux-key="paste"]');
