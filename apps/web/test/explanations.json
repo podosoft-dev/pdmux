@@ -273,6 +273,7 @@
     "vm.confirm.attached": "danger",
     "vm.confirm.noneAttached": "danger",
     "vm.create.hint": "once",
+    "vm.create.tagsFormat": "format",
     "vm.hint.hibernate": "choice",
     "vm.hint.reset": "danger",
     "vm.hint.stop": "danger",

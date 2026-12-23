@@ -104,6 +104,8 @@ export interface CreateVmInput {
   cores: number | null;
   memoryMb: number | null;
   diskGb: number | null;
+  /** The new host's tags. */
+  tags: string[];
   /** One per dialog: a retried submit makes one machine. */
   idempotencyKey: string;
 }

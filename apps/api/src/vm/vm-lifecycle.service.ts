@@ -37,6 +37,8 @@ export interface CreateVmInput {
   memoryMb: number | null;
   /** The boot disk is grown to this; `null` takes the provider's default. */
   diskGb?: number | null;
+  /** The new host's tags, not the machine's at the provider. */
+  tags?: string[];
   idempotencyKey: string;
 }
 
@@ -209,7 +211,7 @@ export class VmLifecycleService implements VmLifecycleRunner {
     const ours = new Set((await this.rows.find({ where: { providerId: provider.id } })).map((row) => row.externalId));
 
     let vmid = await this.nextFree(driver, defaults.vmidMin, defaults.vmidMax, template.node, backupStores, ours);
-    const host = await this.hosts.create(organizationId, { label: input.label });
+    const host = await this.hosts.create(organizationId, { label: input.label, tags: input.tags ?? [] });
     const now = new Date();
     for (;;) {
       try {

@@ -96,8 +96,16 @@ keeps everything and costs only memory on disk.
 ## 4. Creating a machine
 
 **Add host → Create a VM** (administrators, when a provider is connected): a label, a template
-(the provider's default first), cores and memory. The new host is on every screen as
-"creating" at once:
+(the provider's default first), cores, memory, and the new host's **tags**. The new host is on
+every screen as "creating" at once.
+
+The tags are the host's in pdmux, not the machine's at the provider, so a workflow that picks
+hosts by tag can use the new one as soon as it connects. Up to 32, each of 1 to 32 characters
+without spaces (`tags` of `POST /vm/machines` and of the MCP tool `vm_create`); left out, the
+host has none. A request sent again with the same idempotency key answers with the first host
+and leaves its tags alone.
+
+What happens then:
 
 1. **An id** in the provider's range that no machine holds — including machines the token
    cannot see — and that **no backup storage on the node remembers**. Backups are grouped by id

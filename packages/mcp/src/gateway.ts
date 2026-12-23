@@ -464,6 +464,8 @@ export interface VmCreateRequest {
   cores?: number;
   memoryMb?: number;
   diskGb?: number;
+  /** The new host's tags. */
+  tags?: string[];
   /** The same key on a retry makes one machine; omitted, each call is a new machine. */
   idempotencyKey?: string;
 }

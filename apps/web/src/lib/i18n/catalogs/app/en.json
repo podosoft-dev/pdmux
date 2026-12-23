@@ -246,7 +246,13 @@
       "accepted": "Creating {name} — it appears as soon as it registers",
       "noTemplate": "This provider has no template, and none is set as its default.",
       "disk": "Disk (GB)",
-      "templateTagged": "{name} (automatic)"
+      "templateTagged": "{name} (automatic)",
+      "tagsFormat": "Comma separated, up to 32. Each has up to 32 characters and no spaces.",
+      "tagsProblem": {
+        "space": "“{tag}” has a space. Separate tags with commas.",
+        "long": "“{tag}” is longer than 32 characters.",
+        "many": "Enter up to 32 tags."
+      }
     },
     "remove": {
       "action": "Delete machine",

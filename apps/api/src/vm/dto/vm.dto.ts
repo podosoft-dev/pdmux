@@ -1,6 +1,8 @@
 import { Transform, Type } from "class-transformer";
 import { VM_ACTIONS, type VmAction } from "../vm-provider";
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -192,6 +194,11 @@ export class CreateVmDto {
 
   @IsOptional() @ValidateIf((_o, value) => value !== null) @Type(() => Number) @IsInt() @Min(8) @Max(65_536)
   diskGb: number | null = null;
+
+  /** The new host's tags. Without spaces, which a host's own form allows: a workflow finds hosts by tag and takes none with one. */
+  @IsOptional() @IsArray() @ArrayMaxSize(32) @IsString({ each: true }) @MaxLength(32, { each: true })
+  @Matches(/^\S+$/, { each: true, message: "each tag must be 1 to 32 characters without spaces" })
+  tags?: string[] | null;
 
   @IsString() @Matches(IDEMPOTENCY_KEY)
   idempotencyKey!: string;

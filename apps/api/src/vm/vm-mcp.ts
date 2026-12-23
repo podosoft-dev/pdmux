@@ -88,6 +88,7 @@ export class VmFleetTools implements FleetVmTools {
       cores: input.cores ?? null,
       memoryMb: input.memoryMb ?? null,
       diskGb: input.diskGb ?? null,
+      tags: input.tags ?? [],
       idempotencyKey: input.idempotencyKey,
     }, actor);
   }

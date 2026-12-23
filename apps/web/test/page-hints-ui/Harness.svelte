@@ -51,6 +51,7 @@
   provideHostRows(() => hosts.map((view) => ({ view, host: { id: view.id, name: view.label }, agents: agentRowsFor(view, usage.get(view.id), PROVIDERS, NOW), resources: { cpuPct: 22, memPct: 41, diskPct: 63, load1: 1.2, cores: 8, uptimeSec: 86400 }, history: null, services: [], prefs: {}, collapsed: false, panes: [], activity: null }) as unknown as ShellHostRow));
   const editor = provideHostEditor();
   if (part === "edit") editor.edit(HOST);
+  if (part === "add") editor.add();
 
   const data = {
     host,
@@ -104,7 +105,7 @@
       <HostDetail {data} />
     {:else if part === "hosts"}
       <HostsPage data={shellData as never} />
-    {:else if part === "edit"}
+    {:else if part === "edit" || part === "add"}
       <HostEditPanel {editor} />
     {:else if part === "shares"}
       <div class="p-4"><TeamShares team={{ id: "t1", name: "Platform" }} userId="u1" /></div>

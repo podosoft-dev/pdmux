@@ -158,7 +158,8 @@ their default templates.
   any destructive tool. `stop` and `reset` force it and need an admin token.
 - `vm_create { label }` makes a new machine from a template; it registers itself on
   first boot, so there is **nothing to install** — do not look for an ssh route. Retry with
-  the same `idempotencyKey` if you lost the answer.
+  the same `idempotencyKey` if you lost the answer. `tags` sets the new host's tags, so a
+  workflow that picks hosts by tag can use it at once.
 - `vm_delete` removes a machine pdmux created, with its disks, and its host. The plan
   carries the machine's name in `retryWith`; confirm with it unchanged.
 

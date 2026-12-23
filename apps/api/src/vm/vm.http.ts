@@ -171,6 +171,7 @@ export const vmHttpPlugin: AppPlugin = (context) => {
           cores: input.cores,
           memoryMb: input.memoryMb,
           diskGb: input.diskGb,
+          tags: input.tags ?? [],
           idempotencyKey: input.idempotencyKey,
         }, actorOf(session)),
         (result) => ({ type: "host", id: result.hostId, label: result.label, metadata: { provider: result.vm.provider.name, location: result.vm.location, externalId: result.vm.externalId } }));

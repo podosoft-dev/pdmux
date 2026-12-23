@@ -21,6 +21,7 @@
   import { causeMessage } from "#lib/dashboard/wording.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { vmApi } from "./api";
+  import { readTags } from "./create-tags";
   import { useVmPower } from "./power-controller.svelte";
   import { TEMPLATE_TAG, type CreatedVm, type VmCatalog, type VmProviderView } from "./types";
 
@@ -56,6 +57,8 @@
   let cores = $state("");
   let memoryGb = $state("");
   let diskGb = $state("");
+  let tagText = $state("");
+  const tags = $derived(readTags(tagText));
   let saving = $state(false);
   $effect(() => {
     ready = canSave && !saving;
@@ -103,7 +106,8 @@
   const canSave = $derived(
     label.trim() !== "" && provider !== null && (template !== DEFAULT || fallback !== null)
       && /^\d+$/.test(cores) && Number(cores) >= 1 && Number(memoryGb) >= 0.5
-      && (diskGb.trim() === "" || (/^\d+$/.test(diskGb.trim()) && Number(diskGb) >= 8)),
+      && (diskGb.trim() === "" || (/^\d+$/.test(diskGb.trim()) && Number(diskGb) >= 8))
+      && tags.problem === null,
   );
 
   async function submit(event: SubmitEvent): Promise<void> {
@@ -120,6 +124,7 @@
         cores: Number(cores),
         memoryMb: Math.round(Number(memoryGb) * 1024),
         diskGb: diskGb.trim() ? Number(diskGb) : null,
+        tags: tags.tags,
         idempotencyKey,
       });
       toast.success(fmt(i18n.t.vm.create.accepted, { name: created.vm.name }));
@@ -182,6 +187,21 @@
       <Label for="vm-create-disk">{i18n.t.vm.create.disk}</Label>
       <Input id="vm-create-disk" inputmode="numeric" bind:value={diskGb} data-testid="vm-create-disk" />
     </div>
+  </div>
+  <div class="flex flex-col gap-1.5">
+    <Label for="vm-create-tags">{i18n.t.dash.hosts.tags}</Label>
+    <Input
+      id="vm-create-tags"
+      class="tap-target"
+      bind:value={tagText}
+      aria-invalid={tags.problem ? "true" : undefined}
+      aria-describedby={tags.problem ? "vm-create-tags-format vm-create-tags-problem" : "vm-create-tags-format"}
+      data-testid="vm-create-tags"
+    />
+    <p id="vm-create-tags-format" class="text-muted-foreground text-xs">{i18n.t.vm.create.tagsFormat}</p>
+    {#if tags.problem}
+      <p id="vm-create-tags-problem" class="text-status-danger text-xs break-words" data-testid="vm-create-tags-problem">{fmt(i18n.t.vm.create.tagsProblem[tags.problem.kind], { tag: tags.problem.tag })}</p>
+    {/if}
   </div>
   {#if !formId}
     <Dialog.Footer>

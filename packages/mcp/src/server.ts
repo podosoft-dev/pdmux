@@ -683,6 +683,7 @@ function registerFleetTools(
         cores: z.number().int().min(1).max(128).optional(),
         memoryMb: z.number().int().min(512).max(1_048_576).optional(),
         diskGb: z.number().int().min(8).max(65_536).optional().describe("Omit sizes for the provider's defaults"),
+        tags: z.array(z.string().max(32).regex(/^\S+$/)).max(32).optional().describe("The new host's tags, by which workflows find it: each without spaces. Omit for none"),
         idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
       },
     },
