@@ -53,6 +53,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   sentAt: "engine",
   // When tmux made the session: a retry compares it, so as not to take another session with its number.
   sessionCreatedAt: "engine",
+  // A person worked in the session after an earlier end of the run: `sessionEnd` says so again once the run is over.
+  sessionTyped: "engine",
   sessionKey: { engineOn: SESSION_STEPS },
   check: { engineOn: ["session.check"] },
   from: { engineOn: ["handoff"] },
@@ -74,7 +76,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   hostId: "shown", hostLabel: "shown", humanAnswerAt: "shown", humanInputAt: "shown", humanInputBy: "shown", interrupted: "shown", issue: "shown", json: "shown",
   kept: "shown", key: "shown", lastSentAt: "shown", lines: "shown", lostAnswers: "shown", max: "shown", message: "shown", model: "shown", nodeId: "shown", nudges: "shown",
   options: "shown", outcome: "shown", overlapCount: "shown", overlaps: "shown", pass: "shown", passed: "shown", path: "shown", paths: "shown", previousAttempts: "shown",
-  program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", saved: "shown", sent: "shown", sessionName: "shown",
+  opened: "shown", opening: "shown", program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", saved: "shown", sent: "shown", sessionEnd: "shown", sessionEndsAt: "shown", sessionName: "shown",
   since: "shown", skipped: "shown", skippedMore: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
   text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unanswered: "shown", unconnected: "shown", url: "shown", usage: "shown",
   value: "shown", values: "shown", verdicts: "shown", votes: "shown", waitedMs: "shown", wouldSend: "shown",

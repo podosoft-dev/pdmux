@@ -20,6 +20,11 @@ export interface PoolAsk {
   held?: boolean;
   /** Exclude shells whose permission comes only from the organization default. */
   chosenOnly?: boolean;
+  /**
+   * The key of the one session the asker has just opened itself. ⚠ FOR THAT SESSION ONLY, and only the ten minutes: it is still
+   * refused once somebody has it open or typed in it.
+   */
+  opened?: string;
 }
 
 export type FreeHostSession = HostSession & { activity: MuxActivity; automation: HostSessionAutomation };
@@ -62,7 +67,7 @@ export function whyNotFree(view: Pick<HostView, "reportedAt" | "terminal">, sess
   // Its subagents still work: the CLI goes on by itself with what they bring back.
   if (backgroundLeft(activity, "agents") > 0) return "background";
   if (ask.profile && activity.profile !== ask.profile) return "other-program";
-  const offered = automation.enabledFrom === "session" || (!ask.chosenOnly && clearsTypedLine(view) && leftAlone(session, activity, view.reportedAt));
+  const offered = automation.enabledFrom === "session" || (!ask.chosenOnly && clearsTypedLine(view) && leftAlone(session, activity, view.reportedAt, ask.opened));
   return offered ? null : "not-offered";
 }
 
@@ -87,9 +92,15 @@ export function chosenFirst(a: { session: HostSession }, b: { session: HostSessi
  * stays until its last session ends. Some of them clear no line, and every start there is refused: it would be picked and
  * fail again with each run.
  */
-function leftAlone(session: HostSession, activity: MuxActivity, reportedAt: number | null | undefined): boolean {
+function leftAlone(session: HostSession, activity: MuxActivity, reportedAt: number | null | undefined, opened?: string): boolean {
   if (activity.state !== "shell" || session.attached > 0) return false;
   if (session.backend === "native" && session.createdAt === undefined) return false;
+  if (opened !== undefined && session.backend === "native" && session.sessionId === opened) return !typedIn(session);
   if (activity.since === undefined || typeof reportedAt !== "number") return false;
   return reportedAt - Math.max(activity.since, activity.lastOutputAt ?? 0, activity.humanInputAt ?? 0) > SHELL_LEFT_ALONE_SEC;
+}
+
+/** Whether a person ever typed in the session or answered its CLI there, as its host reports it. Input pdmux sent is neither. */
+export function typedIn({ activity }: Pick<HostSession, "activity">): boolean {
+  return activity?.humanInputAt !== undefined || activity?.humanAnswerAt !== undefined;
 }

@@ -18,9 +18,11 @@ import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workfl
 import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { DrainSwitch } from "./drain-switch";
+import { registerFlowJobs } from "./flow-jobs";
 import { createPatternEvaluator } from "./pattern-evaluator";
+import { runSessions } from "./run-sessions";
 import { WorkflowDrain } from "./workflow-drain";
-import { FLOW_ADVANCE_JOB, FLOW_SAVED_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
+import { FLOW_SWEEP_JOB, SWEEP_MS, WorkflowEngine } from "./workflow-engine";
 import { WORKFLOW_CONTINUE_BUDGET, WORKFLOW_CONVERSATION_BUDGET, WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_LIVE_OUTPUT_BUDGET, WORKFLOW_NODE_RUN_BUDGET, WORKFLOW_RUN_BUDGET, WORKFLOW_TRACE_BUDGET } from "./workflow.contract";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
@@ -80,6 +82,7 @@ export const workflowModule: PodokitModule = {
       savedFiles: pdmux.agentFiles,
       transfers: pdmux.fileTransfers,
       claims: pdmux.claims,
+      sessions: runSessions({ terminals: pdmux.headlessTerminal, mux: pdmux.terminalMux, hosts: pdmux.hosts, ask: (hostId) => pdmux.agentRegistry.sendToHost(hostId, { type: "collect", what: "heartbeat" }) }),
       programs: (organizationId) => pdmux.aiPrograms.catalog(organizationId),
       exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
     });
@@ -181,14 +184,8 @@ export const workflowModule: PodokitModule = {
       void unsubscribe?.();
     });
     services.onStart(() => {
-      // A job that fails here (the database away, say) leaves its step or run as it
-      // was; the sweeper finds it within a minute.
-      void queue.process(FLOW_START_JOB, (payload) => engine.start(payload));
-      void queue.process(FLOW_ADVANCE_JOB, (payload) => engine.advance(payload));
-      void queue.process(FLOW_STEP_JOB, (payload) => engine.step(payload));
-      void queue.process(FLOW_SAVED_JOB, (payload) => engine.removeSaved(payload));
-      void queue.process(FLOW_SWEEP_JOB, () => engine.sweep());
-      void queue.schedule(FLOW_SWEEP_JOB, FLOW_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
+      registerFlowJobs(queue, engine);
+      void queue.schedule(FLOW_SWEEP_JOB, FLOW_SWEEP_JOB, {}, { everyMs: SWEEP_MS }).catch(() => undefined);
       // Heartbeats wake steps waiting on a session's state; no step polls a host.
       void pdmux.hostEvents.subscribe((event) => void engine.noteHostEvent(event).catch((error: unknown) => {
         logger.warn(`Wake workflow steps failed: ${String(error)}`);

@@ -212,7 +212,7 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
  */
 const OTHER_HOSTS: Readonly<Record<string, readonly string[]>> = {
   "session.look": ["hosts", "hostsMore", "count"],
-  "session.pick": ["skipped", "skippedMore", "prefer", "account", "usage"],
+  "session.pick": ["skipped", "skippedMore", "prefer", "account", "usage", "opening", "openFailed"],
 };
 
 /**

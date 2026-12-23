@@ -168,6 +168,7 @@ export interface PdmuxServices {
   agentUpdates: AgentUpdateService;
   terminalRelay: TerminalRelayService;
   terminalMux: TerminalMuxController;
+  headlessTerminal: HeadlessTerminal;
   sessionPictures: SessionPictureService;
   prefs: PrefsService;
   hostMcpKeys: HostMcpKeysService;
@@ -376,12 +377,13 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     const row = rows[0];
     return row ? (row.name?.trim() ? row.name : row.email) : null;
   };
+  const headlessTerminal = new HeadlessTerminal({
+    relay: terminalRelay,
+    hosts,
+    bufferBytes: async (scopeId) => (await fleetSettings.resolve(scopeId)).terminalBufferBytes,
+  });
   mcp.setTerminalTools({
-    client: new HeadlessTerminal({
-      relay: terminalRelay,
-      hosts,
-      bufferBytes: async (scopeId) => (await fleetSettings.resolve(scopeId)).terminalBufferBytes,
-    }),
+    client: headlessTerminal,
     nameOf: personName,
   });
   // Both modules configure before this one (app.ts), so each is there unless it is not installed.
@@ -558,6 +560,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     fileTransfers,
     terminalRelay,
     terminalMux,
+    headlessTerminal,
     sessionPictures,
     prefs,
     hostMcpKeys,

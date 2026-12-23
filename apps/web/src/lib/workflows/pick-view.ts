@@ -16,14 +16,14 @@ import { formatFlowClock, formatFlowDateTime, sameFlowDay } from "./time";
 import type { WorkflowStepView } from "./types";
 
 export type Words = Pick<Messages, "dash" | "pdmux" | "workflows">;
-export type PickStep = Pick<WorkflowStepView, "nodeType" | "status" | "code" | "output" | "firstStartedAt" | "startedAt" | "createdAt">;
+export type PickStep = Pick<WorkflowStepView, "nodeType" | "status" | "code" | "output" | "firstStartedAt" | "startedAt" | "createdAt" | "carriedFromRunId">;
 type Stored = Readonly<Record<string, unknown>>;
 
 const PICK_TYPE = "session.pick";
 
 /** One thing the step's detail says of the choice, beside its attempt and its exit code. */
 export interface PickFact {
-  key: "session" | "host" | "left";
+  key: "session" | "host" | "left" | "opening";
   label: string;
   value: string;
   /** As little left as the host card draws in its warning colour. */
@@ -104,6 +104,19 @@ export function usageLeft(value: unknown, step: PickStep, words: Words, locale: 
   return usage && share ? { value: share.text, low: share.low, note: allReset(usage) ? copy.limitsReset : measuredText(usage, step, words, locale) } : null;
 }
 
+/**
+ * Whether the run, or the one its pick was `carried` over from, opened the session by itself, and what became of it once the run was over;
+ * null when it did not. One that is left for now says from when on it is ended (`sessionEndsAt`).
+ */
+function openedText({ opened, sessionEnd, sessionEndsAt }: Stored, carried: boolean, words: Words, locale: string): string | null {
+  const copy = words.workflows.runView.pick;
+  if (opened !== true) return null;
+  if (carried) return copy.openedEarlier;
+  const end = wordsFor(copy.sessionEnd, (text(sessionEnd) ?? "").replace(/^kept: /u, "")) ?? copy.opened;
+  const time = formatFlowDateTime(text(sessionEndsAt) ?? "", locale);
+  return time === "" ? end : fmt(copy.sessionEndsAt, { end, time });
+}
+
 /** The session the step took, the host it is on and what its account had left, and which keys of the output that says. */
 export function pickFacts(step: PickStep, words: Words, locale: string): PickFacts {
   const facts: PickFact[] = [];
@@ -113,9 +126,15 @@ export function pickFacts(step: PickStep, words: Words, locale: string): PickFac
   const copy = words.workflows.runView.pick;
   const session = text(output.sessionName);
   if (session) {
-    facts.push({ key: "session", label: copy.session, value: session });
+    const opened = openedText(output, Boolean(step.carriedFromRunId), words, locale);
+    facts.push({ key: "session", label: copy.session, value: session, ...(opened ? { note: opened } : {}) });
     said.add("sessionName");
+    if (opened) for (const key of ["opened", "sessionEnd", "sessionEndsAt"]) said.add(key);
   }
+  const opening = text(record(output.opening)?.hostLabel);
+  if (opening) facts.push({ key: "opening", label: copy.opening, value: opening });
+  // Why a host opened none stands in the list of hosts.
+  if (opening || output.openFailed !== undefined) for (const key of ["opening", "openFailed", "openTries"]) said.add(key);
   const host = text(output.hostLabel);
   if (host) {
     facts.push({ key: "host", label: words.workflows.runView.rows.host, value: host });
@@ -160,9 +179,14 @@ function sessionLine(raw: unknown, words: Words): PickLine[] {
 }
 
 /** Why a host was not taken. One that was only behind says what was left there, where the step went by that. */
-function hostWhy(host: Stored, words: Words): string {
+function hostWhy(host: Stored, words: Words, failed: ReadonlyMap<string, string>): string {
   const copy = words.workflows.runView.pick;
   const reason = text(host.reason) ?? "";
+  const code = reason === "open-failed" ? failed.get(text(host.hostId) ?? "") : undefined;
+  if (code !== undefined) {
+    const said = wordsFor(words.workflows.runView.codes, code);
+    return said === undefined ? fmt(copy.openFailedCode, { why: copy.hosts["open-failed"], code }) : fmt(copy.openFailedWhy, { why: copy.hosts["open-failed"], said });
+  }
   if (reason !== "behind") return wordsFor(copy.hosts, reason) ?? copy.unknownReason;
   if (host.usage === null) return copy.behindNotMeasured;
   const usage = record(host.usage);
@@ -172,14 +196,24 @@ function hostWhy(host: Stored, words: Words): string {
   return fmt(usage.stale === true ? copy.behindOld : copy.behindLeft, { share: share.text });
 }
 
-function hostLine(raw: unknown, words: Words): PickHostLine[] {
+/** What each host said that opened no session, by the host's id. */
+function openFailures(output: Stored | null): ReadonlyMap<string, string> {
+  const listed = Array.isArray(output?.openFailed) ? output.openFailed : [];
+  return new Map(listed.flatMap((one): Array<[string, string]> => {
+    const hostId = text(record(one)?.hostId);
+    const code = text(record(one)?.code);
+    return hostId && code ? [[hostId, code]] : [];
+  }));
+}
+
+function hostLine(raw: unknown, words: Words, failed: ReadonlyMap<string, string>): PickHostLine[] {
   const host = record(raw);
   const name = text(host?.hostLabel) ?? text(host?.hostId);
   if (!host || !name) return [];
   const more = count(host.sessionsMore);
   return [{
     name,
-    why: hostWhy(host, words),
+    why: hostWhy(host, words, failed),
     sessions: (Array.isArray(host.sessions) ? host.sessions : []).flatMap((session) => sessionLine(session, words)),
     more: more > 0 ? fmt(words.workflows.runView.pick.sessionsMore, { count: more }) : null,
   }];
@@ -190,7 +224,8 @@ export function pickHosts(step: PickStep, words: Words): PickHosts | null {
   const listed = step.nodeType === PICK_TYPE ? step.output?.skipped : undefined;
   if (!Array.isArray(listed)) return null;
   const copy = words.workflows.runView.pick;
-  const hosts = listed.flatMap((host) => hostLine(host, words));
+  const failed = openFailures(step.output);
+  const hosts = listed.flatMap((host) => hostLine(host, words, failed));
   const more = count(step.output?.skippedMore);
   if (hosts.length + more === 0) return null;
   const took = text(step.output?.sessionName) !== null;

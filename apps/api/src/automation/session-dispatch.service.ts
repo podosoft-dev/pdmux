@@ -1140,6 +1140,21 @@ export class SessionDispatchService {
     return answered ? (answered.finishedAt ?? answered.updatedAt).getTime() : null;
   }
 
+  /**
+   * What pdmux was asked to type or press in this session since `sinceMs`, the latest first, whoever asked. ⚠ THE HOST CALLS NONE OF IT
+   * TYPING (`humanInputAt`): a prompt a person sent from a page or through MCP is known here alone. Left out is what never went out.
+   * `via`: only what came by one of these ways.
+   */
+  async inputSince(organizationId: string, hostId: string, target: DispatchTarget, sinceMs: number, via?: readonly DispatchVia[]): Promise<Array<Pick<SessionDispatch, "id" | "via">>> {
+    const rows = await this.repos.dispatches.find({
+      where: { organizationId, hostId, backend: target.backend, sessionKey: target.sessionKey, action: In(["send", "start", "keys", "interrupt"]), ...(via ? { via: In([...via]) } : {}), createdAt: MoreThanOrEqual(new Date(sinceMs)) },
+      select: { id: true, via: true, status: true, sentAt: true },
+      order: { createdAt: "DESC" },
+      take: 100,
+    });
+    return rows.filter(({ status, sentAt }) => sentAt !== null || (status !== "refused" && status !== "expired"));
+  }
+
   private async gate(
     organizationId: string,
     hostId: string,

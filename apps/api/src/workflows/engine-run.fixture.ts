@@ -18,7 +18,7 @@ import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import type { HostView } from "../hosts/host-view";
 import type { McpTier } from "../mcp/mcp-tier";
 import type { PatternEvaluator } from "./pattern-evaluator";
-import { FLOW_ADVANCE_JOB, FLOW_SAVED_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { FLOW_ADVANCE_JOB, FLOW_SAVED_JOB, FLOW_SESSIONS_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 
@@ -128,7 +128,7 @@ function emptyDatabase(): Promise<Buffer> {
   return schema;
 }
 
-export async function engineRun(extra: Partial<EngineDependencies> = {}): Promise<EngineRun> {
+async function ownDatabase(): Promise<DataSource> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-engine-run-"));
   const database = join(root, "test.sqlite");
   await writeFile(database, await emptyDatabase());
@@ -142,6 +142,12 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
   });
   await db.initialize();
   made.push({ db, root });
+  return db;
+}
+
+/** `shared`: a database of the caller's own, a real PostgreSQL; the caller closes it. */
+export async function engineRun(extra: Partial<EngineDependencies> = {}, shared?: DataSource): Promise<EngineRun> {
+  const db = shared ?? await ownDatabase();
   const repos = {
     workflows: db.getRepository(Workflow),
     versions: db.getRepository(WorkflowVersion),
@@ -248,6 +254,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
       else if (job.name === FLOW_ADVANCE_JOB) await engine.advance(job.payload);
       else if (job.name === FLOW_STEP_JOB) await engine.step(job.payload);
       else if (job.name === FLOW_SAVED_JOB) await engine.removeSaved(job.payload);
+      else if (job.name === FLOW_SESSIONS_JOB) await engine.settleSessions(job.payload);
       // A queue's key is taken while its job waits or runs, and free again once the job is done.
       if (job.key !== undefined) keys.delete(job.key);
     }

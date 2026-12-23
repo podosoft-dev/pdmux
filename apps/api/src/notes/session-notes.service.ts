@@ -6,7 +6,7 @@ import { And, Equal, In, IsNull, LessThanOrEqual, Like, MoreThan, Not, Or, type 
 import { AppException } from "../common/app-exception";
 import { wellFormed } from "../common/text-cut";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
-import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
+import { endedUnlessListed } from "../automation/listed-sessions";
 import { anotherSession, creationTime } from "../automation/same-session";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLocale } from "../notifications/notice-copy";
@@ -486,9 +486,7 @@ export class SessionNotesService {
 
   /**
    * A host reported its sessions: the delivery of an ended session's notes and its switch end, by
-   * the same reading of a heartbeat as claims (`ClaimsService.noteHeartbeat`): absence from a list
-   * at the protocol's cap proves nothing. Native sessions end only when the list names any or the report
-   * says that the session engine answered (`nativeListed`; an older agent never says so). The notes
+   * the same reading of a heartbeat as claims (`endedUnlessListed`). The notes
    * an ended session sent are marked too, and a running session's notes follow its name.
    *
    * ⚠ A SENDER ENDS ONLY AFTER A REPORT NAMED IT (`senderUnreported`). A session can send before
@@ -499,7 +497,6 @@ export class SessionNotesService {
    * a session of the last report is left a note (`receiver`).
    */
   async noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean, before: readonly MuxSession[] = []): Promise<void> {
-    const cut = sessions.length >= HEARTBEAT_SESSIONS_MAX;
     const at = this.now();
     // Raw bigint columns are strings on PostgreSQL and numbers on SQLite.
     type Time = string | number | null;
@@ -523,12 +520,11 @@ export class SessionNotesService {
         if (key !== null) live.set(`${backend}/${key}`, session);
       }
     }
-    const nativeAnswered = nativeListed ?? sessions.some((session) => sessionKeyOf(session, "native") !== null);
     // On upgrade, a row has no time yet. The report the agent just replaced can still identify it.
     const previous = new Map(before.map((session) => [sessionKeyOf(session, "tmux"), tmuxTime(session)]));
     const check = (ref: NoteSessionRef, made: Time): { name?: string; time: number | null; ended: boolean } => {
       const session = live.get(`${ref.backend}/${ref.sessionKey}`);
-      if (!session) return { time: null, ended: !cut && (ref.backend === "tmux" || nativeAnswered) };
+      if (!session) return { time: null, ended: endedUnlessListed({ sessions, nativeListed }, ref.backend) };
       const time = tmuxTime(session);
       const was = made === null ? previous.get(ref.sessionKey) : Number(made);
       return { name: nameLine(session.name), time, ended: anotherSession(was, time) };

@@ -1,5 +1,6 @@
 import { hostInWorkflowScope, type WorkflowDefinition } from "@pdmux/core";
 
+import type { PickFull } from "../automation/automation-slots";
 import { creationTime } from "../automation/same-session";
 import { sessionKeyOf, type DispatchBackend } from "../automation/session-dispatch.service";
 import { chosenFirst, whyNotFree, type PoolAsk, type SessionRefusal } from "../automation/session-pool";
@@ -33,9 +34,12 @@ export interface PickCandidate {
 
 /**
  * Why no session was taken on a host. `keep-free`: no more are free than the step leaves to people. `account-busy`: another
- * run drives the account its AI CLI uses there. `behind`: it had one, and another host came first.
+ * run drives the account its AI CLI uses there. `behind`: it had one, and another host came first. The `open-` ones and `busy` only
+ * where the step may open a session (`session-open.ts`): none is opened there, because it failed a moment ago, the host's agent
+ * cannot, sessions nobody decided for take no automated input, or the host is too loaded. `sessions-left`: the workflow would have a
+ * place there, but for sessions its runs opened and left behind.
  */
-export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind";
+export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind" | "open-failed" | "open-unsupported" | "open-off" | "busy" | "sessions-left";
 
 /** `taken`: somebody else took hold of it as this step was about to. */
 export type SessionSkipReason = SessionRefusal | "taken";
@@ -140,6 +144,12 @@ export class PickLook {
     this.close(candidate, "account-busy");
   }
 
+  /** No session is opened on this host either, and why. */
+  unopened(hostId: string, reason: HostSkipReason): void {
+    const host = this.hosts.find(({ view }) => view.id === hostId);
+    if (host) host.reason = reason;
+  }
+
   /** The hosts in reach that were not taken, in the order of the host list; `taken` is the one that was, when one was. */
   skippedOutput(taken: string | null, usage: AccountUsage | null): SkippedOutput {
     const hosts = this.hosts.filter(({ view }) => view.id !== taken);
@@ -175,7 +185,7 @@ export class PickLook {
 }
 
 /** The reasons for which a host's sessions were not looked at, or no longer are what its last report said. */
-const NOT_LOOKED_INTO: ReadonlySet<HostSkipReason> = new Set<HostSkipReason>(["offline", "disabled", "program-missing", "host-limit"]);
+const NOT_LOOKED_INTO: ReadonlySet<HostSkipReason> = new Set<HostSkipReason>(["offline", "disabled", "program-missing", "host-limit", "sessions-left"]);
 
 /**
  * The hosts a `session.pick` with `config` may use, in the order of `views`, each with what is against it and its sessions.
@@ -186,9 +196,9 @@ export function hostsInReach(
   scope: WorkflowDefinition["hostScope"],
   config: Record<string, unknown>,
   programsOf: (hostId: string) => string[] | null,
-  full: ReadonlySet<string> = new Set(),
+  full: ReadonlyMap<string, PickFull> = new Map(),
 ): HostInReach[] {
-  return views.filter((view) => hostInWorkflowScope(view, scope, config)).map((view) => lookAt(view, config, programsOf, full.has(view.id)));
+  return views.filter((view) => hostInWorkflowScope(view, scope, config)).map((view) => lookAt(view, config, programsOf, full.get(view.id)));
 }
 
 /**
@@ -203,10 +213,10 @@ export async function orderCandidates<T extends { hostId: string }>(candidates: 
   return [...prefer.flatMap((hostId) => line.filter((one) => one.hostId === hostId)), ...line.filter((one) => !prefer.includes(one.hostId))];
 }
 
-function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (hostId: string) => string[] | null, full: boolean): HostInReach {
+function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (hostId: string) => string[] | null, full: PickFull | undefined): HostInReach {
   if (!view.enabled) return { view, reason: "disabled", free: 0, sessions: [] };
   if (!view.online) return { view, reason: "offline", free: 0, sessions: [] };
-  if (full) return { view, reason: "host-limit", free: 0, sessions: [] };
+  if (full) return { view, reason: full === "left" ? "sessions-left" : "host-limit", free: 0, sessions: [] };
   const ask = poolAsk(config);
   // ⚠ UNKNOWN IS NOT "NOT INSTALLED". An agent that does not report its CLIs yet keeps
   // its hosts in play; only a list that leaves the program out excludes one.

@@ -186,6 +186,9 @@ export const RESUME_PLACES: readonly string[] = ["session", "hostId", "cwd"];
  */
 function inapplicable(type: string, name: string, config: Record<string, unknown>): boolean {
   if (type === "session.pick" && name === "holdAccount") return !config.program;
+  // What is opened is an empty shell.
+  if (type === "session.pick" && name === "open") return config.want !== "shell";
+  if (type === "session.pick" && name === "closeLeftAfterHours") return config.want !== "shell" || config.open !== true;
   if (type === "approval" && name === "session") return approvalGrants(config).size === 0;
   if (type === TASK_TYPE) {
     const format = taskFormat(config);
@@ -227,7 +230,7 @@ function inOrder(type: string, names: readonly string[]): string[] {
 }
 
 /** The fields that take others away while they are set (`inapplicable`), and which. */
-export const TAKES_AWAY: Readonly<Record<string, readonly string[]>> = { resume: RESUME_PLACES, detached: ["execTimeoutMs"], choicesFrom: ANSWER_FIELDS, projects: ["project"] };
+export const TAKES_AWAY: Readonly<Record<string, readonly string[]>> = { resume: RESUME_PLACES, detached: ["execTimeoutMs"], choicesFrom: ANSWER_FIELDS, want: ["open", "closeLeftAfterHours"], open: ["closeLeftAfterHours"], projects: ["project"] };
 
 /**
  * Whether a field that another one has taken away is written all the same, by a definition made elsewhere: shown, it can

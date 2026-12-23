@@ -7,6 +7,7 @@ import { recordAudit } from "../common/audit-text";
 import { AutomationSlot, type LeaseGrants, type SlotKind } from "./automation-slot.entity";
 import type { InterventionBasis } from "./intervention";
 import { cutText } from "../common/text-cut";
+import { openingResource, readOpenedResource } from "./opened-session";
 
 /** Most grants one lease holds (`LEASE_GRANTS_MAX` of `@pdmux/protocol`). */
 export const LEASE_GRANT_LIMIT = 8;
@@ -69,7 +70,15 @@ export interface PickLimit {
   maxPerHost: number;
   /** A continuation takes its leases before inserting its run. */
   carrying?: boolean;
+  /** Names of opened sessions that are not counted: the ones the asker is about to take or open itself. */
+  own?: readonly string[];
 }
+
+/**
+ * Why a workflow may take no more sessions on a host. `held`: its runs use as many as it may. `left`: it would have room, but for
+ * sessions its runs opened and left behind.
+ */
+export type PickFull = "held" | "left";
 
 export interface SlotClaim {
   /** The claim's own id, for a holder that may come to hold another one (`releaseClaim`); the database makes one otherwise. */
@@ -119,19 +128,48 @@ export class AutomationSlots {
    * Count leases, including leases from earlier versions of this workflow. A continued run
    * may still be taking its sessions before its row exists. Its temporary association with
    * the workflow shares the lease's holder, renewal and release. Count each lease only once.
+   *
+   * ⚠ A SESSION A RUN OPENED COUNTS FOR AS LONG AS IT IS REMEMBERED (`opened-session.ts`), whether or not a run still holds it. Counted
+   * by its lease alone, every failure would leave one behind and the next run open another, up to the most a host takes.
    */
-  async fullPickHosts(limit: PickLimit, hostId?: string, within?: EntityManager): Promise<Set<string>> {
-    const query = (within?.getRepository(AutomationSlot) ?? this.slots).createQueryBuilder("slot")
+  async fullPickHosts(limit: PickLimit, hostId?: string, within?: EntityManager): Promise<Map<string, PickFull>> {
+    const slots = within?.getRepository(AutomationSlot) ?? this.slots;
+    const now = new Date(this.now());
+    const leased = slots.createQueryBuilder("slot")
       .leftJoin("workflow_runs", "run", 'run.id = slot.runId')
       .leftJoin(AutomationSlot, "carried", "carried.holderId = slot.holderId AND carried.resource = :prefix || slot.holderId", {
         prefix: `carried:${limit.workflowId}:`,
       })
-      .where("slot.kind = 'lease' AND slot.expiresAt > :now", { now: new Date(this.now()) })
+      .where("slot.kind = 'lease' AND slot.expiresAt > :now", { now })
       .andWhere('("run"."workflowId" = :workflowId OR carried.id IS NOT NULL)', { workflowId: limit.workflowId })
-      .select("slot.hostId", "hostId").groupBy("slot.hostId")
-      .having("COUNT(*) >= :maximum", { maximum: limit.maxPerHost });
-    if (hostId !== undefined) query.andWhere("slot.hostId = :hostId", { hostId });
-    return new Set((await query.getRawMany<{ hostId: string }>()).map((row) => row.hostId));
+      .select("slot.hostId", "hostId").addSelect("slot.resource", "resource");
+    const opened = slots.createQueryBuilder("slot")
+      .innerJoin("workflow_runs", "run", 'run.id = slot.runId')
+      .leftJoin(AutomationSlot, "asking", "asking.hostId = slot.hostId AND asking.runId = slot.runId AND asking.resource LIKE 'opening:%' AND asking.expiresAt > :now", { now })
+      .where("slot.kind = 'flow' AND slot.resource LIKE 'opened:%' AND slot.expiresAt > :now", { now })
+      .andWhere('"run"."workflowId" = :workflowId', { workflowId: limit.workflowId })
+      .select("slot.hostId", "hostId").addSelect("slot.resource", "resource").addSelect("asking.resource", "asking");
+    if (hostId !== undefined) for (const query of [leased, opened]) query.andWhere("slot.hostId = :hostId", { hostId });
+    const leases = await leased.getRawMany<{ hostId: string; resource: string }>();
+    const taken = new Set(leases.map(({ resource }) => resource));
+    const held = new Map<string, number>();
+    const left = new Map<string, number>();
+    const count = (of: Map<string, number>, id: string): unknown => of.set(id, (of.get(id) ?? 0) + 1);
+    for (const lease of leases) count(held, lease.hostId);
+    for (const row of await opened.getRawMany<{ hostId: string; resource: string; asking: string | null }>()) {
+      const session = readOpenedResource(row.resource);
+      if (!session || limit.own?.includes(session.name)) continue;
+      // One a run holds is counted by its lease.
+      if (session.sessionKey !== null && taken.has(leaseResource(row.hostId, "native", session.sessionKey))) continue;
+      count(row.asking === openingResource(row.hostId) ? held : left, row.hostId);
+    }
+    const full = new Map<string, PickFull>();
+    for (const id of new Set([...held.keys(), ...left.keys()])) {
+      const used = held.get(id) ?? 0;
+      if (used >= limit.maxPerHost) full.set(id, "held");
+      else if (used + (left.get(id) ?? 0) >= limit.maxPerHost) full.set(id, "left");
+    }
+    return full;
   }
 
   async claim(claims: SlotClaim[], limit?: PickLimit): Promise<boolean> {
@@ -308,6 +346,11 @@ export class AutomationSlots {
   /** Keeps when the session a lease holds was created, for one taken before its host said it; never another time over one. */
   async learnSession(id: string, createdAt: number): Promise<void> {
     await this.slots.update({ id, sessionCreatedAt: IsNull() }, { sessionCreatedAt: createdAt });
+  }
+
+  /** Gives a claim another name. True for the one caller that did: false when there is none by the old one (any more). */
+  async rename(resource: string, to: string): Promise<boolean> {
+    return Boolean((await this.slots.update({ resource }, { resource: to })).affected);
   }
 
   async extend(holderId: string, expiresAt: Date): Promise<void> {

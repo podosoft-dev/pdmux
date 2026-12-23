@@ -3188,6 +3188,7 @@ the `session.pick` step. A `session.look` that names this step uses the same set
   even while another run has reserved it. It leaves that reservation alone. The session stays exclusive. A retry or
   continuation (§5.2) follows the original pick's setting when it takes the session again. The installed program
   check, the idle session's program filter, usage ordering and the `account` and `usage` outputs stay the same.
+- **`open: true`** opens a session where none is free; see *Opening a session* below.
 - **Nothing fits**: the step waits. Heartbeats and automation changes in its organization wake
   it; it does not poll. It fails with `NO_SESSION` at its timeout (30 minutes unless set).
 
@@ -3223,6 +3224,59 @@ uses there: an account with 90% of its session and 20% of its week left counts a
   limit, and when that was measured (null when the host did not say). `window: null`, always with 100: every limit has reset, so
   none is left to name. `usage: null`: nobody measured it.
 
+**Opening a session** (`open: true`, off when left out). When no session is free on any host in the step's reach, the run opens an
+empty native shell on one of them and takes it.
+
+```json
+{ "want": "shell", "tags": ["build"], "open": true, "maxPerHost": 2 }
+```
+
+- **What it needs.** `want: "shell"` (`PICK_OPEN_SHELL_ONLY`), `maxPerHost` (`PICK_OPEN_NEEDS_LIMIT`), and no `offered: "chosen"`
+  (`PICK_OPEN_CONTRADICTS`). A definition without them is not saved.
+- **Where.** On a host that reports, has native sessions and an agent that clears the line before a start, is not too busy to start an
+  AI CLI (§5), and whose account no other run holds. Hosts are tried by `prefer` and `order`. A new host that gets one of the `tags` is
+  used without a change to the workflow.
+- **Who.** The run's owner, by the same check as when that person opens a terminal, and in the audit log (`workflow.session.opened`).
+  Nothing is opened while the organization's *Allow automated input* is off by default or its automation is paused, nor in a dry run.
+- **How many.** One at a time on each host, and never more than `maxPerHost` for the workflow. **A session that a run opened and left
+  behind counts**, as one that a run holds does, until its host no longer has it or a person took it over (below), however long that is: the record of its
+  run is then kept past the usual 30 days, for as long as the session is remembered. A host "no longer has it" when a report names all its native sessions and not this one. One
+  that its session engine did not answer for says nothing: the session goes on counting, and trying its run again is not refused. Without any report that has it, a session is
+  forgotten after 30 days, and at once when its host is removed. A step that waits only because of
+  those has the reason `sessions-left` for the host: end the ones nobody needs, or have a look at why the runs fail.
+- **While it opens** the step waits, with `opening: { hostId, hostLabel, name, at }` in its output, and no other run waits for it. The
+  name (`flow-…`) is made from the step, and the host refuses a second session of that name: after a lost answer or a restart of the
+  server the step finds the one session by its name. A host that refused, or whose session was not ready in 90 seconds, is left
+  alone for 2 minutes; `openFailed` names it with the code.
+- **Only this step** may take the new session before the ten minutes a shell must be left alone, and not once a person typed in it or
+  has it open. The output of a pick that took it has `opened: true`.
+- **What becomes of it.** When the run is over, the session it opened is looked at with a new report from its host:
+
+  | The run | The session |
+  |---|---|
+  | succeeded | is ended, with whatever runs in it |
+  | failed or was cancelled | is ended while it is an empty shell; with a program in it, it stays, and is ended once that is over or `closeLeftAfterHours` have passed (below) |
+  | gave it back itself (`lease.release`) before it ended | is ended while it is an empty shell; with a program in it, it is ended `closeLeftAfterHours` after the run, also when the run succeeded. When another run of the same workflow worked in it, the time counts from the end of that one |
+  | never took it, as it was not ready in 90 seconds | is ended while it is an empty shell; with a program in it, `closeLeftAfterHours` after the run's end, however the run ended |
+  | was handed over | stays |
+
+  It always stays once a person typed or answered a question in it, had pdmux send something to it since the run took it (from a page or through
+  MCP), has it open, or switched automated input off for it, and when something else holds it, a run of another workflow sent something
+  to it, or the run's owner may no longer end it. It is that person's or that run's from then on, and does not count for the workflow any
+  more. One that a person typed in or had pdmux send something to stays also when the failed run is tried again and succeeds. A lease of the workflow's own that a restart of the server left behind is waited out. **When the host does not say whether somebody typed or has it open, nothing is ended.** What cannot be settled, because
+  the host is away or does not answer, is tried again every minute, until 30 days after the last report that had the session. `sessionEnd` in the pick's output says what
+  became of it (`ended`, `ended-late`, `gone`, or `kept: ` and why), and the audit log has `workflow.session.ended`.
+- **How long one is left** (`closeLeftAfterHours`, a whole number of 0 to 168; 24 when left out; only with `open`, otherwise
+  `PICK_CLOSE_LEFT_NEEDS_OPEN`). A failed or cancelled run leaves its session with an AI CLI in it, so that a person can have a look and
+  the run can be tried again. So long after the run's end, or after that of the last run of the workflow that worked in it (§5.2), it is ended **with the AI CLI in it**, after
+  the same new report: never once a person took it over as above, and not while somebody has it open or the host does not say;
+  that is looked at again every minute. Neither a restart of the server nor a host that was away starts the time again. 0 keeps the session until somebody ends
+  it, and its place with it. The pick's output says when it may be ended (`sessionEndsAt`), and after that `sessionEnd: "ended-late"`; the
+  entry in the audit log then has `reason: "left-too-long"`.
+- **A session the run did not open is never ended**, also not by a run that continues another one in its session (§5.2). An ended session
+  cannot be continued in: trying the failed run again or skipping its step is refused with 409 `SESSION_CLOSED` and the pick's `nodeId`,
+  and nothing changes. Continue the run from that pick (§5.2) to get another session.
+
 **What it did not take.** `skipped` in the step's output lists the hosts in its reach it did not take, in the order of the host list:
 `{ hostId, hostLabel, reason, sessions: [{ name, reason, state }] }`. A step that waits has it too, written again only when
 it changed, and one that failed with `NO_SESSION` keeps what it saw last. A host outside the `hostScope` or the step's `hostIds`
@@ -3234,8 +3288,13 @@ and `tags` is not listed, so an empty list without a session means that no host 
 | `program-missing` | it reports its AI CLIs, and `program` is not among them |
 | `no-session` | none of its sessions is free; `sessions` says why |
 | `host-limit` | this workflow already holds its maximum number of sessions on the host |
+| `sessions-left` | with `open`: it would have room, but for sessions that its runs opened and left behind |
 | `keep-free` | no more are free than `keepFree` leaves to people |
 | `account-busy` | this pick requires an account reservation and another run holds it |
+| `open-failed` | with `open`: it opened no session less than 2 minutes ago; `openFailed` has the code |
+| `open-unsupported` | with `open`: nothing is free, and its agent has no native sessions or is too old |
+| `open-off` | with `open`: nothing is free, and automated input is off by default, so none is opened |
+| `busy` | with `open`: nothing is free, and it is too busy to start an AI CLI |
 | `behind` | it had a session, and another host came first; with `mostRemaining` its `usage` says what it had left |
 
 | Session `reason` | Meaning |
@@ -3414,10 +3473,11 @@ of the sessions `session.pick` may take it tries first. A wrong answer, a slow o
 **`session.look`** reads what a later `session.pick` would find now, and goes on at once.
 
 - **Config.** `pick` (required): the id of that `session.pick`. Its own settings say which hosts count and in which order:
-  `hostIds`, `tags`, `want`, `offered`, `program`, `keepFree`, `maxPerHost` and `order` are read there, so there is no second copy to keep in step. Its `prefer`
+  `hostIds`, `tags`, `want`, `offered`, `program`, `keepFree`, `maxPerHost`, `open` and `order` are read there, so there is no second copy to keep in step. Its `prefer`
   is not read: that is what comes of the look. A `pick` that does not run after the look is refused (`LOOK_PICK_INVALID`).
   `unclearWhen`: which of the reasons below count, all three when it is left out, none when it is empty. `closePct`: 0 to 50, 10 when
   it is left out.
+  With `open`, and only when no host has a free session, the hosts where one could be opened are the answer, with `freeSessions: 0`.
 - **Branches.** `none`: no host has a session to take. `clear`: one host has, or none of the reasons holds for the first one.
   `unclear`: at least one does, and `unclear` in the output lists them.
 
@@ -3665,7 +3725,7 @@ instead of changing a run that is no longer the one the person saw.
   it is refused with 409 `RUN_LIMIT_REACHED` and the runs that have them (`details.runs`), and
   nothing changes. A lock group (§5.8) is the same: while another run holds it or waits for it, the
   answer is 409 `GROUP_BUSY`. The leases it held are then taken again, and with them the slots of the accounts its
-  sessions work with (`SESSION_TAKEN` when the session went to someone else, or with `details.reason: "ACCOUNT_BUSY"` when another run
+  sessions work with (`SESSION_CLOSED` when a session the run opened itself was ended since, `SESSION_TAKEN` when the session went to someone else, or with `details.reason: "ACCOUNT_BUSY"` when another run
   uses the account), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
   branches. **A tmux session that may be another one by now is not taken**: after tmux restarts, a new session gets
   the number of one that ended. Where the host says when tmux made each session, the run keeps that time with the session it

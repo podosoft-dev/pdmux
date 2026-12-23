@@ -29,8 +29,26 @@ export const JUDGE_HOST_BRANCH = 'decided';
 /** The longest `prefer` of a `session.pick`, as written. */
 export const PICK_PREFER_MAX = 4_000;
 
+/**
+ * How long a session that a failed or cancelled run opened, and left with a program in it, is kept: `closeLeftAfterHours` of the
+ * `session.pick` that opened it. 0 keeps it until somebody ends it.
+ */
+export const PICK_CLOSE_LEFT_HOURS = { min: 0, max: 168, default: 24 } as const;
+
 /** The branch a look takes for how many hosts it found and why the first of them is not plain. */
 export function lookBranch(count: number, unclear: readonly unknown[]): LookBranch {
 	if (count === 0) return 'none';
 	return unclear.length > 0 ? 'unclear' : 'clear';
+}
+
+/** Why a `session.pick` may not have `open`, each at the field to change. */
+export function openIssues(config: Record<string, unknown>): { field: string; code: string; message: string }[] {
+	if (config.open !== true) {
+		return config.closeLeftAfterHours === undefined ? [] : [{ field: 'closeLeftAfterHours', code: 'PICK_CLOSE_LEFT_NEEDS_OPEN', message: 'closeLeftAfterHours is about the sessions that open makes: it goes with open only' }];
+	}
+	return [
+		...(config.want === 'shell' ? [] : [{ field: 'open', code: 'PICK_OPEN_SHELL_ONLY', message: 'open makes an empty shell: it goes with want shell only' }]),
+		...(config.maxPerHost === undefined ? [{ field: 'maxPerHost', code: 'PICK_OPEN_NEEDS_LIMIT', message: 'open needs maxPerHost: how many sessions this workflow may hold on one host' }] : []),
+		...(config.offered === 'chosen' ? [{ field: 'open', code: 'PICK_OPEN_CONTRADICTS', message: 'offered chosen takes only sessions a person chose, and open makes one nobody did: leave one of them out' }] : []),
+	];
 }

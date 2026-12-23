@@ -126,11 +126,12 @@ import {
   hookStepKind,
   readableOutput,
   stepHookNote,
+  PICK_CLOSE_LEFT_HOURS,
 } from "@pdmux/core";
 import type { DispatchKey, ExecContext, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
-import { accountResource, type AutomationSlots } from "../automation/automation-slots";
+import { accountResource, type AutomationSlots, type PickLimit } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, LeaseTime, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
 import { agentConnecting, FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
 import { MAY_BE_ANOTHER, SESSION_NOT_FOUND, creationTime, sameSession } from "../automation/same-session";
@@ -181,6 +182,8 @@ import { hostLast, HostTurns } from "./host-turns";
 import { AccountUsage } from "./host-usage";
 import { hostsInReach, orderCandidates, PickLook, poolAsk, type HostInReach, type PickCandidate, type SeenSession } from "./pick-look";
 import { readPrefer, type Preference } from "./pick-prefer";
+import { CLOSED_ENDS, SessionCloser, noOpenedSession, noLongerThere, withoutEnd, type ReportedHost } from "./session-close";
+import { SessionOpener, type RunSessions } from "./session-open";
 import { chosenHost, choosesHost, HOST_CHOICES_NOTE, hostChoices, keptOffer, offerOf, onlyHost, type Offer } from "./judge-hosts";
 import { lookAtHosts } from "./session-look";
 import { needsInput, onlyLeadsToInput } from "./input-off";
@@ -244,6 +247,10 @@ export const FLOW_STEP_JOB = "pdmux.flow.step";
 export const FLOW_SWEEP_JOB = "pdmux.flow.sweep";
 /** One try at removing the files an ended run saved to hosts. Deduplicated by `run:<id>:saved:<n>`. */
 export const FLOW_SAVED_JOB = "pdmux.flow.saved";
+/** Ends the sessions a run opened itself, or leaves them to who uses them (`session-close.ts`). */
+export const FLOW_SESSIONS_JOB = "pdmux.flow.sessions";
+/** How often `FLOW_SWEEP_JOB` runs. */
+export const SWEEP_MS = 60_000;
 
 /** Runs one owner may have going at once in an organization that set no limit of its own (`workflowRunsPerOwner`); more wait in line. */
 export const OWNER_RUN_CAP = FLEET_SETTING_DEFAULTS.workflowRunsPerOwner;
@@ -301,6 +308,8 @@ function commandLimitMs({ type, config }: Pick<WorkflowNode, "type" | "config">)
 /** Past a check's own limit before nobody answering counts: the server's wait is 5 s past it. */
 const CHECK_GRACE_MS = 30_000;
 const LEASE_TTL_MS = 30 * 60_000;
+/** A pick writes down the session it took within milliseconds. A lease that no step names after this long is one a stopped server left. */
+const LOST_LEASE_MS = 10_000;
 /** How many runs are woken at once when the server's drain ends (`wakeHeld`). */
 const HELD_WOKEN = 100;
 /** How long one start of a run may be taking its sessions back before another may try (`takeSessionsBack`). */
@@ -587,11 +596,11 @@ export interface EngineRepositories {
 export interface EngineDependencies {
   repos: EngineRepositories;
   slots: AutomationSlots;
-  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "setRunTags" | "acknowledgeIntervention" | "withdraw" | "notedUnder"> & Partial<Pick<SessionDispatchService, "personAnsweredSince" | "leasesOfRun" | "isOwnPrompt">>;
+  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "setRunTags" | "acknowledgeIntervention" | "withdraw" | "notedUnder"> & Partial<Pick<SessionDispatchService, "personAnsweredSince" | "inputSince" | "leasesOfRun" | "isOwnPrompt">>;
   hosts: {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
-    getById(id: string): Promise<{ organizationId: string } | null>;
+    getById(id: string): Promise<({ organizationId: string } & ReportedHost) | null>;
     /** When the server received the host's stored heartbeat, in ms; null when it does not know. */
     heartbeatReceivedAt(hostId: string): number | null;
   };
@@ -631,6 +640,8 @@ export interface EngineDependencies {
   transfers?: SaveTransfers;
   /** Jobs on hosts (`agent.run`); absent, such a step fails saying so. */
   jobs?: AgentRunDeps["jobs"];
+  /** Opens and ends sessions as a run's owner (`session-open.ts`); absent, no run opens one. */
+  sessions?: RunSessions;
   /** Work claims (`docs/CLAIMS.md`); absent, a claim step fails saying so. */
   claims?: RunClaims;
   /** The command that ends a program of the scope (`agent.stop`), null when none is written; absent, only the built-ins' are known. */
@@ -1069,11 +1080,14 @@ function pickAccountResource(node: WorkflowNode | undefined, account: unknown): 
     ? accountResource(program, account) : null;
 }
 
-/** All picks of a workflow share the same ceiling. When several name one, honor the lowest. */
-function pickLimit(workflowId: string, definition: WorkflowDefinition, carrying = false) {
+/**
+ * All picks of a workflow share the same ceiling. When several name one, honor the lowest. `own`: the names of the sessions this is
+ * asked for, which take no place from themselves.
+ */
+function pickLimit(workflowId: string, definition: WorkflowDefinition, own: readonly unknown[] = [], carrying = false): PickLimit | undefined {
   const limits = definition.nodes.flatMap(({ type, config }) =>
     type === "session.pick" && typeof config.maxPerHost === "number" ? [config.maxPerHost] : []);
-  return limits.length ? { workflowId, maxPerHost: Math.min(...limits), carrying } : undefined;
+  return limits.length ? { workflowId, maxPerHost: Math.min(...limits), carrying, own: own.filter((name) => typeof name === "string") } : undefined;
 }
 
 /** How many of the workflow's runs may be open for this one to start; null is no limit, as for a run of one node, which takes no place. */
@@ -1283,6 +1297,9 @@ export class WorkflowEngine {
   private dryFilesAfter = NO_RUN;
   private readonly savedLook: SavedFilesLook;
   private readonly hostTurns: HostTurns;
+  /** Both null on a server that opens no sessions for runs. */
+  private readonly opener: SessionOpener | null = null;
+  private readonly closer: SessionCloser | null = null;
   private readonly earlierRuns: EarlierRuns;
   private readonly returns: IssueReturns;
   private readonly now: () => number;
@@ -1315,6 +1332,27 @@ export class WorkflowEngine {
       },
     });
     this.hostTurns = new HostTurns(deps.repos.steps, this.now);
+    if (deps.sessions) {
+      const { sessions, slots, hosts, dispatch } = deps;
+      const shared = { sessions, slots, hosts, steps: deps.repos.steps, audit: (entry: AuditEntry) => this.deps.audit(entry), now: () => this.now() };
+      this.opener = new SessionOpener({
+        ...shared,
+        inputByDefault: async (organizationId) => (await deps.settings.resolve(organizationId)).automatedInputDefault,
+        coresOf: (hostId) => this.ports.coresOf(hostId),
+        wake: (stepId) => this.wake(stepId, 0, false),
+      });
+      this.closer = new SessionCloser({
+        ...shared, dispatch, runs: deps.repos.runs,
+        closeLeftHours: async (run, nodeId) => {
+          const hours = (await this.runDefinition(run)).definition.nodes.find(({ id }) => id === nodeId)?.config.closeLeftAfterHours;
+          return typeof hours === "number" ? hours : PICK_CLOSE_LEFT_HOURS.default;
+        },
+        mayAct: async (run) => {
+          const tier = await deps.authority.ceilingFor(run.ownerId, run.organizationId);
+          return tierAtLeast(tier, run.ownerTier ?? "operate") && tierAtLeast(tier, "operate");
+        },
+      });
+    }
     this.earlierRuns = { steps: deps.repos.steps, runOf: (runId) => deps.repos.runs.findOne({ where: { id: runId } }) };
     this.agentRuns = new AgentRunJobs({
       steps: deps.repos.steps,
@@ -1846,12 +1884,12 @@ export class WorkflowEngine {
         let leaseId: string;
         let expiresAt: string;
         try {
-          ({ leaseId, expiresAt } = await this.deps.dispatch.lease(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, this.caller(from), LEASE_TTL_MS, runId, pickLimit(from.workflowId, definition, runId !== from.id)));
+          ({ leaseId, expiresAt } = await this.deps.dispatch.lease(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, this.caller(from), LEASE_TTL_MS, runId, pickLimit(from.workflowId, definition, [output.sessionName], runId !== from.id)));
         } catch (error: unknown) {
           if (!(error instanceof AppException)) throw error;
           throw new AppException("SESSION_TAKEN", `The session ${name} is no longer free for a run`, 409, { nodeId: pick.nodeId, reason: error.code });
         }
-        const lease = { stepId: pick.id, leaseId, output: { ...output, leaseId } };
+        const lease = { stepId: pick.id, leaseId, output: { ...withoutEnd(output), leaseId } };
         taken.push(lease);
         const same = await this.sameAsHeld(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, output);
         if (!same) throw mayBeAnother(name, { nodeId: pick.nodeId });
@@ -2959,6 +2997,8 @@ export class WorkflowEngine {
       throw new AppException("STEP_NOT_RETRYABLE", "A repeat group is tried again through the step inside it that failed", 409, { revision: run.revision });
     }
     const steps = await this.expectRecoverable(run, step, expected);
+    // Before the CLI in it is looked at, which would say less.
+    if (run.status === "failed") await this.expectSessions(run, heldPicks(steps));
     const resumed = step.nodeType === "agent.start" && step.dispatchId ? await this.startedCli(run, step) : null;
     const attempt = step.attempt + 1;
     const change = resumed ? { action: "continue" as const } : { action: "retry" as const, attempt, ...(step.pass > 0 ? { pass: step.pass } : {}) };
@@ -3141,6 +3181,7 @@ export class WorkflowEngine {
     const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
     const picks = heldPicks(steps);
     if (picks.length === 0) return taken;
+    await this.expectSessions(run, picks);
     const { definition } = await this.runDefinition(run);
     for (const pick of picks) {
       const output = pick.output;
@@ -3148,8 +3189,8 @@ export class WorkflowEngine {
       const details = { revision: run.revision, nodeId: pick.nodeId };
       const target: DispatchTarget = { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey };
       try {
-        const { leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, output.hostId, target, this.caller(run), LEASE_TTL_MS, run.id, pickLimit(run.workflowId, definition));
-        const lease = { stepId: pick.id, leaseId, output: { ...output, leaseId } };
+        const { leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, output.hostId, target, this.caller(run), LEASE_TTL_MS, run.id, pickLimit(run.workflowId, definition, [output.sessionName]));
+        const lease = { stepId: pick.id, leaseId, output: { ...withoutEnd(output), leaseId } };
         taken.push(lease);
         const same = await this.sameAsHeld(run.organizationId, output.hostId, target, output);
         if (!same) throw mayBeAnother(name, details);
@@ -3162,6 +3203,20 @@ export class WorkflowEngine {
       }
     }
     return taken;
+  }
+
+  /**
+   * Refuses to go on with a failed run when a session it opened itself was closed since (`session-close.ts`): its steps would type into
+   * nothing. ⚠ ONLY ONE IT OPENED: the key of any other native session is taken on trust, as it always was (`sameAsHeld`).
+   */
+  private async expectSessions(run: WorkflowRun, picks: readonly WorkflowStep[]): Promise<void> {
+    for (const { nodeId, output } of picks) {
+      if (output?.opened !== true || typeof output.hostId !== "string") continue;
+      const view = await this.deps.hosts.getView(run.organizationId, output.hostId).catch(() => null);
+      const gone = view?.online === true && noLongerThere(await this.deps.hosts.getById(output.hostId), (session) => session.sessionId === output.sessionKey);
+      if (!gone && !CLOSED_ENDS.has(output.sessionEnd)) continue;
+      throw new AppException("SESSION_CLOSED", `The session ${String(output.sessionName)}, which this run opened, was closed after the run ended; continue the run from ${nodeId} to get another`, 409, { revision: run.revision, nodeId });
+    }
   }
 
   /**
@@ -3650,16 +3705,28 @@ export class WorkflowEngine {
    * ⚠ ONE ANSWER FOR THE PICK AND FOR THE `session.look` BEFORE IT, which would else point to a host the pick does not take.
    * `prefer`: the pick's own setting, filled in; a look comes before there is one.
    */
-  private async pickable(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, prefer = ""): Promise<{ reach: HostInReach[]; look: PickLook; accounts: AccountUsage; candidates: PickCandidate[]; preference: Preference }> {
+  private async pickable(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, prefer = "", step: WorkflowStep | null = null): Promise<{ reach: HostInReach[]; look: PickLook; accounts: AccountUsage; candidates: PickCandidate[]; preference: Preference; openable: HostInReach[] }> {
     const views = await this.deps.hosts.list(run.organizationId);
-    const limit = pickLimit(run.workflowId, definition);
+    // What the step asked for itself does not stand in its own way.
+    const limit = pickLimit(run.workflowId, definition, step && node.config.open === true ? this.opener?.own(step, views.map(({ id }) => id)) : []);
     const full = limit ? await this.deps.slots.fullPickHosts(limit) : undefined;
     const reach = hostsInReach(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId), full);
     const look = new PickLook(reach);
     const accounts = new AccountUsage(views, programOfPick(node), this.now());
-    const preference = readPrefer(prefer, reach, look.candidates);
-    const candidates = await orderCandidates(look.candidates, node.config.order, { workflowId: run.workflowId, turns: this.hostTurns, usage: accounts, prefer: preference.hostIds });
-    return { reach, look, accounts, candidates, preference };
+    const openable = await this.openableOn(run, node, reach, step);
+    const preference = readPrefer(prefer, reach, [...look.candidates, ...openable.map(({ view }) => ({ hostId: view.id }))]);
+    const order = { workflowId: run.workflowId, turns: this.hostTurns, usage: accounts, prefer: preference.hostIds };
+    const candidates = await orderCandidates(look.candidates, node.config.order, order);
+    const inTurn = openable.length > 0 ? await orderCandidates(openable.map((host) => ({ host, hostId: host.view.id })), node.config.order, order) : [];
+    return { reach, look, accounts, candidates, preference, openable: inTurn.map(({ host }) => host) };
+  }
+
+  /** The hosts of `reach` where the pick `node` may open a session now. None in a dry run, which changes nothing outside itself. */
+  private async openableOn(run: WorkflowRun, node: WorkflowNode, reach: readonly HostInReach[], step: WorkflowStep | null, look?: PickLook): Promise<HostInReach[]> {
+    if (node.config.open !== true || run.dryRun || !this.opener) return [];
+    const program = programOfPick(node);
+    const account = (hostId: string): string | null => pickAccountResource(node, program ? this.ports.accountOf(hostId, program) : null);
+    return this.opener.hosts(run.organizationId, reach, step, account, look && ((hostId, reason) => look.unopened(hostId, reason)));
   }
 
   /**
@@ -3669,10 +3736,27 @@ export class WorkflowEngine {
   private async lookForPick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, pass: number): Promise<StepResult> {
     const pick = definition.nodes.find((one) => one.id === node.config.pick && one.type === "session.pick");
     if (!pick) return fail("LOOK_PICK_INVALID", `${String(node.config.pick)} is not a session.pick of this workflow`, "never");
-    const { reach, accounts, candidates } = await this.pickable(run, definition, pick);
+    const { reach, accounts, candidates: free, openable } = await this.pickable(run, definition, pick);
+    // ⚠ AS THE PICK DOES IT: it opens a session only where no session is free on any host.
+    const candidates = free.length > 0 ? free : openable.map(({ view }) => ({ hostId: view.id }));
     const { branch, output } = lookAtHosts(node.config, { reach, accounts, candidates, coresOf: (hostId) => this.ports.coresOf(hostId) });
     if (onlyLeadsToInput(definition, node, branch, pass) && !(await this.deps.flags.automation())) return fail("AUTOMATION_DISABLED", INPUT_OFF_MESSAGE);
     return done("succeeded", { branch, output });
+  }
+
+  /**
+   * Gives back the sessions a pick of `run` took just before the server stopped, which is before any step had them: the run would else
+   * wait for a session that it holds itself. True while there is one too new to tell from what another pick of the run is taking now.
+   */
+  private async giveBackLost(run: WorkflowRun): Promise<boolean> {
+    const leases = await this.deps.slots.leasesOfRun(run.organizationId, run.id);
+    if (leases.length === 0) return false;
+    // ⚠ READ AFTER THE LEASES: one written down in between is then seen.
+    const picks = await this.repos.steps.find({ where: { runId: run.id, nodeType: "session.pick" } });
+    const unnamed = leases.filter(({ holderId }) => !picks.some(({ output }) => output?.leaseId === holderId));
+    const lost = unnamed.filter(({ createdAt }) => createdAt.getTime() <= this.now() - LOST_LEASE_MS);
+    for (const { holderId } of lost) await this.deps.dispatch.releaseLease(run.organizationId, holderId);
+    return lost.length < unnamed.length;
   }
 
   private async pick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
@@ -3684,7 +3768,13 @@ export class WorkflowEngine {
     // ⚠ FROM ANSWERS OF THIS RUN: one it carried over is about the hosts as they were when the earlier run asked.
     const filled = node.config.prefer === undefined ? null : await this.fields(run, node, ["prefer"], undefined, await this.context(run, { carriedAnswers: false }));
     if (filled && !filled.ok) return filled.result;
-    const { look, accounts, candidates, preference } = await this.pickable(run, definition, node, filled ? fieldOf(filled.rendered, "prefer") : "");
+    // The session it asked a host for may be the one on that lease: it is neither taken nor given up before that is known.
+    if ((await this.giveBackLost(run)) && step.output?.opening) return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt: deadline };
+    const { reach, look, accounts, candidates: free, preference, openable } = await this.pickable(run, definition, node, filled ? fieldOf(filled.rendered, "prefer") : "", step);
+    // A session this step asked a host for comes before any other: the step waits for it, and takes that one or gives it up.
+    const opener = node.config.open === true && !run.dryRun ? this.opener : null;
+    const own = await opener?.look(run, step);
+    const candidates = own?.kind === "wait" ? [] : own?.kind === "ready" ? [own.candidate] : free;
     const turns = node.config.order === "leastRecent" ? this.hostTurns : null;
     // Said only where it decided something.
     const usage = node.config.order === "mostRemaining" ? accounts : null;
@@ -3693,7 +3783,7 @@ export class WorkflowEngine {
       let leaseId: string;
       let expiresAt: string;
       try {
-        ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl, run.id, pickLimit(run.workflowId, definition)));
+        ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl, run.id, pickLimit(run.workflowId, definition, [candidate.name])));
       } catch (error: unknown) {
         // Taken a moment ago, or the host went away: the next candidate.
         if (!(error instanceof AppException)) throw error;
@@ -3705,7 +3795,7 @@ export class WorkflowEngine {
       if (!run.dryRun) turns?.took(leaseId, run.workflowId, candidate.hostId);
       // ⚠ LOOKED AT AGAIN, NOW THAT IT IS HELD: the lease asks only whether input is on and nobody holds it, and a person
       // may have opened the session, or typed there, since the list was read.
-      const again = await this.leasedNow(run, node, candidate);
+      const again = await this.leasedNow(run, node, candidate, own?.kind === "ready");
       if (again?.reason !== null) {
         look.changed(candidate, again);
         turns?.gaveBack(leaseId);
@@ -3731,6 +3821,7 @@ export class WorkflowEngine {
           continue;
         }
       }
+      if (own?.kind === "ready") await opener?.taken(step, candidate.name);
       return done("succeeded", {
         output: {
           hostId: candidate.hostId,
@@ -3740,6 +3831,7 @@ export class WorkflowEngine {
           sessionName: candidate.name,
           ...(candidate.createdAt !== null ? { sessionCreatedAt: candidate.createdAt } : {}),
           leaseId,
+          ...(own?.kind === "ready" ? { opened: true } : {}),
           ...(account ? { account } : {}),
           ...(usage ? { usage: usage.leftOn(candidate.hostId) } : {}),
           ...look.skippedOutput(candidate.hostId, usage),
@@ -3749,7 +3841,24 @@ export class WorkflowEngine {
     }
     // ⚠ WRITTEN ONLY WHEN IT SAYS SOMETHING NEW: a waiting pick looks again with every heartbeat of its organization. Compared as
     // values and not as text, since `jsonb` gives an object's keys back in an order of its own.
-    const output = { ...look.skippedOutput(null, usage), ...(preference.said ? { prefer: preference.said } : {}) };
+    const said = preference.said ? { prefer: preference.said } : {};
+    let output: Record<string, unknown> = { ...look.skippedOutput(null, usage), ...said, ...own?.state };
+    // One it could not take after all is given up here, and the next look opens another.
+    if (own?.kind === "ready") output = { ...output, ...(await opener?.gaveUp(step, { hostId: own.candidate.hostId, hostLabel: own.candidate.hostLabel, name: own.candidate.name, at: "" }, "SESSION_NOT_TAKEN")) };
+    if (own?.kind === "none" && opener) {
+      const limit = pickLimit(run.workflowId, definition);
+      // ⚠ ASKED AGAIN: a host whose free sessions were all taken from under this look is one to open on now.
+      const now = await this.openableOn(run, node, reach, { ...step, output }, look);
+      const inTurn = [...openable.filter((host) => now.includes(host)), ...now.filter((host) => !openable.includes(host))];
+      output = { ...look.skippedOutput(null, usage), ...said, ...own.state };
+      for (const host of limit ? inTurn : []) {
+        const opening = await opener.begin(run, { ...step, output }, host, limit!, output);
+        if (opening) {
+          output = { ...output, opening };
+          break;
+        }
+      }
+    }
     return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt: deadline, ...(isDeepStrictEqual(step.output, output) ? {} : { output }) };
   }
 
@@ -3757,11 +3866,11 @@ export class WorkflowEngine {
    * The session this step has just leased as it is now, and why it is no longer one to choose (`reason`, null while it still is).
    * Null when the very one is not there: by now the number can be a newer session's, its host is gone, or the read failed.
    */
-  private async leasedNow(run: WorkflowRun, node: WorkflowNode, { hostId, backend, sessionKey, createdAt }: PickCandidate): Promise<SeenSession | null> {
+  private async leasedNow(run: WorkflowRun, node: WorkflowNode, { hostId, backend, sessionKey, createdAt }: PickCandidate, opened = false): Promise<SeenSession | null> {
     try {
       const view = await this.deps.hosts.getView(run.organizationId, hostId);
       const session = view.sessions.find((one) => sessionKeyOf(one, backend) === sessionKey && creationTime(one) === createdAt);
-      return session ? { session, reason: whyNotFree(view, session, { ...poolAsk(node.config), held: true }) } : null;
+      return session ? { session, reason: whyNotFree(view, session, { ...poolAsk(node.config), held: true, ...(opened ? { opened: sessionKey } : {}) }) } : null;
     } catch {
       return null;
     }
@@ -6877,6 +6986,8 @@ export class WorkflowEngine {
       if (typeof leaseId !== "string") continue;
       await this.deps.dispatch.releaseLease(run.organizationId, leaseId).catch(() => undefined);
     }
+    // Once its sessions are given back: those it opened itself are ended by a job of their own, which waits for their hosts.
+    if (await this.closer?.ended(run, steps).catch(() => true)) await this.enqueue(FLOW_SESSIONS_JOB, { runId: run.id }, {});
     this.deps.audit({
       action: `workflow.run.${status}`,
       actorId: run.ownerId,
@@ -6987,6 +7098,16 @@ export class WorkflowEngine {
     const next = await removeSavedOf(this.repos, files, run, attempt, (entry) => this.deps.audit(entry));
     if (next !== null) await this.enqueue(FLOW_SAVED_JOB, { runId, attempt: attempt + 1 }, { delayMs: next, deduplicationKey: `run:${runId}:saved:${attempt + 1}` });
     this.changed(run.organizationId);
+  }
+
+  /**
+   * Ends the sessions a run opened, as far as that can be done now (`SessionCloser`). While workflows are off on this server, none.
+   * `at`: the sweep that asked. One that waited until the next sweep is left to that one, so that slow hosts do not pile them up.
+   */
+  async settleSessions(payload: unknown): Promise<void> {
+    if (!isRecord(payload) || typeof payload.runId !== "string" || !(await this.deps.flags.workflows())) return;
+    if (typeof payload.at === "number" && payload.at + SWEEP_MS < this.now()) return;
+    await this.closer?.settle(payload.runId);
   }
 
   /** Why this end switches the run's workflow off, when its own version's `pauseOn` names it; null when it does not. */
@@ -7423,7 +7544,10 @@ export class WorkflowEngine {
     if (event.type === "host.heartbeat" && this.watchedHosts.has(hostId)) await this.wakeWaiting("session", hostId);
     if (this.watchedOrgs.size > 0) {
       const organizationId = await this.organizationOf(hostId);
-      if (organizationId && this.watchedOrgs.has(organizationId)) await this.wakeWaiting("pick", organizationId);
+      if (organizationId && this.watchedOrgs.has(organizationId)) {
+        if (event.type === "host.heartbeat") await this.closer?.reported(organizationId, hostId).catch(() => undefined);
+        await this.wakeWaiting("pick", organizationId);
+      }
     }
   }
 
@@ -7588,7 +7712,7 @@ export class WorkflowEngine {
       if (typeof leaseId !== "string") continue;
       await this.deps.dispatch.renewLease(pick.organizationId, leaseId, LEASE_TTL_MS).catch(() => undefined);
     }
-    const old = { status: In(FINAL_RUN as WorkflowRunStatus[]), finishedAt: LessThan(new Date(now - RETENTION_MS)) };
+    const old = { status: In(FINAL_RUN as WorkflowRunStatus[]), finishedAt: LessThan(new Date(now - RETENTION_MS)), id: noOpenedSession() };
     await this.leaveDryRunFiles(old);
     const kept = await expireRuns(this.repos.runs, old, now);
     if (kept) this.logger.warn(`Retain expired runs because issue memory is full or busy count=${kept}`);
@@ -7597,6 +7721,8 @@ export class WorkflowEngine {
     await this.sweepQuietRuns(now);
     await this.refreshWatch();
     await this.sweepSavedFiles();
+    // ⚠ ANOTHER KEY EACH MINUTE: the desktop app's queue keeps the key of a job that is done, and would take none by the same again.
+    for (const runId of (await this.closer?.due()) ?? []) await this.enqueue(FLOW_SESSIONS_JOB, { runId, at: this.now() }, { deduplicationKey: `run:${runId}:sessions:${Math.floor(now / SWEEP_MS)}` });
     // Last: a host that does not answer takes its time.
     await this.sweepDryRunFiles();
   }

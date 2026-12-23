@@ -15,7 +15,7 @@ import { In, LessThanOrEqual, MoreThan, type Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
 import { isUniqueViolation } from "../automation/automation-slots";
-import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
+import { endedUnlessListed } from "../automation/listed-sessions";
 import { anotherSession, creationTime } from "../automation/same-session";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { ProductLogger } from "../logging/product-logger";
@@ -538,17 +538,9 @@ export class ClaimsService {
 
   /**
    * A claim ends with its session. A heartbeat that does not report a session ends its
-   * claims, with the rules the automation permissions use and one more:
-   *
-   * - tmux: the agent keeps sending the last list it read while tmux does not answer, so a
-   *   stalled tmux ends nothing, and a list without the session means it ended (a replaced
-   *   tmux server reuses `$0`, so its old claims must not pass to the new session).
-   * - native: the agent leaves native sessions out of a beat when the engine does not
-   *   answer. A beat proves the engine answered only when it lists at least one native
-   *   session or says so (`nativeListed`, from agent 0.1.54); only such a beat ends a native
-   *   claim. Otherwise the claim ends with its lifetime. `nativeListed: false` overrules the
-   *   list: one of the host's engines answered and another, which may hold the session, did not.
-   * - a list at the protocol's cap (256) may have been cut, so it ends nothing.
+   * claims, where the beat proves that the session ended (`endedUnlessListed`); otherwise the
+   * claim ends with its lifetime. A replaced tmux server reuses `$0`, so its old claims must
+   * not pass to the new session.
    *
    * ⚠ A SESSION THAT IS STILL LISTED CAN BE ANOTHER ONE: the machine or tmux started again while the agent was away, so no
    * beat was without it. Another creation time under the key ends the claim too, native ones included (`anotherSession`).
@@ -572,8 +564,6 @@ export class ClaimsService {
     const times = this.madeAt.get(hostId);
     const there = new Set(rows.map((row) => row.id));
     for (const id of [...(times?.keys() ?? [])]) if (!there.has(id)) times?.delete(id);
-    const cut = sessions.length >= HEARTBEAT_SESSIONS_MAX;
-    const nativeAnswered = nativeListed ?? sessions.some((session) => sessionKeyOf(session, "native") !== null);
     const ended: WorkClaim[] = [];
     const renamed: WorkClaim[] = [];
     const renewed: WorkClaim[] = [];
@@ -595,8 +585,7 @@ export class ClaimsService {
         if (end && (await this.claims.update({ id: row.id, expiresAt: row.expiresAt }, { expiresAt: end, updatedAt: () => '"updatedAt"' })).affected !== 0) renewed.push(row);
         continue;
       }
-      if (cut) continue;
-      if (row.backend === "tmux" || (row.backend === "native" && nativeAnswered)) ended.push(row);
+      if (row.backend && endedUnlessListed({ sessions, nativeListed }, row.backend)) ended.push(row);
     }
     if (ended.length > 0) await this.claims.delete({ id: In(ended.map((row) => row.id)) });
     for (const row of ended) this.madeAt.get(hostId)?.delete(row.id);

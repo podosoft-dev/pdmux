@@ -1803,7 +1803,7 @@ it("[TC-PDAUTO-710] two PostgreSQL connections cannot claim different sessions p
     const results = await Promise.allSettled(claims.map((claim) => slots.claim([claim], limit)));
     expect(results.filter((result) => result.status === "fulfilled" && result.value)).toHaveLength(2);
     for (const result of results) if (result.status === "rejected") expect(result.reason).toMatchObject({ code: "SESSION_HOST_LIMIT" });
-    expect(await slots.fullPickHosts(limit)).toEqual(new Set([hostId]));
+    expect(await slots.fullPickHosts(limit)).toEqual(new Map([[hostId, "held"]]));
   } finally {
     for (const claim of claims) await slots.release(claim.holderId);
   }

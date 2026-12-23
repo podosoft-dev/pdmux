@@ -13,7 +13,7 @@
 import { compileBlocks, EXPANDED_WORKFLOW_LIMITS, type WorkflowBlock } from './workflow-blocks.js';
 import { WAIT_BACKGROUND } from './background-work.js';
 import { JUDGE_VOTES_MAX } from './judge-votes.js';
-import { JUDGE_HOST_BRANCH, LOOK_BRANCHES, LOOK_CLOSE_PCT, LOOK_UNCLEAR, PICK_PREFER_MAX } from './workflow-host-choice.js';
+import { JUDGE_HOST_BRANCH, LOOK_BRANCHES, LOOK_CLOSE_PCT, LOOK_UNCLEAR, openIssues, PICK_CLOSE_LEFT_HOURS, PICK_PREFER_MAX } from './workflow-host-choice.js';
 import { QUESTIONS_RULES_MAX, questionsProblems } from './workflow-questions.js';
 import {
 	ISSUE_ASSIGNEE_PATTERN,
@@ -527,6 +527,10 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			keepFree: { kind: 'number', min: 0, max: 16 },
 			offered: { kind: 'enum', values: ['available', 'chosen'] },
 			maxPerHost: { kind: 'number', min: 1, max: 100 },
+			/** Opens a session where none is free (`openIssues`). Off when left out. */
+			open: { kind: 'boolean' },
+			/** When one of those that a failed run left behind is ended. Only with `open`. */
+			closeLeftAfterHours: { kind: 'number', min: PICK_CLOSE_LEFT_HOURS.min, max: PICK_CLOSE_LEFT_HOURS.max },
 			leaseTtlSec: { kind: 'number', min: 60, max: 14_400 },
 		},
 	},
@@ -2501,6 +2505,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'session.pick' && node.config.order === 'mostRemaining' && node.config.program === undefined) {
 			issues.add(`${path}.program`, 'PICK_PROGRAM_REQUIRED', 'order mostRemaining goes by what the account of an AI CLI has left: name the CLI (program)', at);
 		}
+		if (node.type === 'session.pick') for (const { field, code, message } of openIssues(node.config)) issues.add(`${path}.${field}`, code, message, at);
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
 		if (node.type === 'notify') notifyHoldIssues(node.config, path, at, issues);
 		if (node.type === 'session.check') {
