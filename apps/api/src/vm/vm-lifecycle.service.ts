@@ -1,5 +1,6 @@
 import type { Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
+import { NOBODY } from "../fleet/credential-grant";
 import type { HostsService } from "../hosts/hosts.service";
 import { ProductLogger } from "../logging/product-logger";
 import type { HostEvents } from "../pdmux/host-events";
@@ -18,7 +19,7 @@ import {
 } from "./vm-operations.service";
 import { DEFAULT_POOL, TEMPLATE_TAG, type VmCatalog, type VmProviderDriver, type VmRef } from "./vm-provider";
 import type { VmProvider } from "./vm-provider.entity";
-import type { VmProvidersService } from "./vm-providers.service";
+import { isConfirmed, unconfirmed, type VmProvidersService } from "./vm-providers.service";
 
 /** How a new machine gets its enrollment code, and how pdmux learns that it used it. */
 export interface VmEnrollment {
@@ -177,7 +178,10 @@ export class VmLifecycleService implements VmLifecycleRunner {
   /** A created machine that never enrolled: a new code in its firmware, and a restart to read it. */
   async reenroll(organizationId: string, hostId: string, actor: VmActor): Promise<HostVmView> {
     const row = await this.machines.machine(organizationId, hostId);
+    // Judged here, where somebody asks: the code itself is made later, in the background.
+    await this.hosts.assertMayHandOut(organizationId, row.hostId, actor.granter ?? NOBODY);
     const provider = await this.providers.row(organizationId, row.providerId);
+    if (!isConfirmed(provider) && await this.hosts.wouldReceiveCredentials(organizationId, { hostId: row.hostId })) throw unconfirmed(provider);
     return this.start(row, provider, "enroll", "firmware", actor, "enroll");
   }
 
@@ -199,6 +203,8 @@ export class VmLifecycleService implements VmLifecycleRunner {
     if (earlier) return this.answer(organizationId, earlier);
 
     const provider = await this.providers.row(organizationId, input.providerId);
+    // Who may not hand out credentials at all is told so when the host is made.
+    if (!isConfirmed(provider) && actor.granter?.mayGrant(organizationId) && await this.hosts.wouldReceiveCredentials(organizationId, { tags: input.tags ?? [] })) throw unconfirmed(provider);
     const { defaults } = provider.config;
     const driver = this.providers.driver(provider);
     const catalog = await driver.discover();
@@ -211,7 +217,7 @@ export class VmLifecycleService implements VmLifecycleRunner {
     const ours = new Set((await this.rows.find({ where: { providerId: provider.id } })).map((row) => row.externalId));
 
     let vmid = await this.nextFree(driver, defaults.vmidMin, defaults.vmidMax, template.node, backupStores, ours);
-    const host = await this.hosts.create(organizationId, { label: input.label, tags: input.tags ?? [] });
+    const host = await this.hosts.create(organizationId, { label: input.label, tags: input.tags ?? [] }, actor.granter ? { granter: actor.granter } : {});
     const now = new Date();
     for (;;) {
       try {
@@ -354,9 +360,15 @@ export class VmLifecycleService implements VmLifecycleRunner {
   /** firmware → start (or restart) → wait for the agent → clear the firmware. Shared by create and re-enroll. */
   private async enrollFrom(row: HostVm, provider: VmProvider, driver: VmProviderDriver, ref: VmRef, boot: "start" | "restart", generation: number, kit: VmStepKit): Promise<void> {
     if (row.operationStep === "firmware") {
-      const enrollUrl = provider.config.enrollUrl ?? this.serverUrl();
+      // ⚠ READ AGAIN, AND ONE ROW FOR THE JUDGEMENT AND THE ADDRESSES: a clone takes minutes, and both the provider and the
+      // host's tags may have changed since the machine was asked for.
+      const now = await this.providers.row(row.organizationId, row.providerId);
+      if (!isConfirmed(now) && await this.hosts.wouldReceiveCredentials(row.organizationId, { hostId: row.hostId })) {
+        return kit.finish(row, now, driver, unconfirmed(now).code, generation);
+      }
+      const enrollUrl = now.config.enrollUrl ?? this.serverUrl();
       const { code } = await this.enrollment.mint(row.organizationId, row.hostId, row.operationRequestedById);
-      await driver.configure(ref, { firmware: { serial: code, sku: enrollUrl } });
+      await this.providers.driver(now).configure(ref, { firmware: { serial: code, sku: enrollUrl } });
       await kit.step(row, boot, null);
     }
     if (row.operationStep === "start" || row.operationStep === "restart") {

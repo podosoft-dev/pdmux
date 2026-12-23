@@ -1,7 +1,13 @@
-import { JOB_CHECK_MAX, type AgentJobStart, type AgentJobState } from "@pdmux/protocol";
+import { JOB_CHECK_MAX, type AgentJobStart, type AgentJobState, type ExecOutput } from "@pdmux/protocol";
 
 import { ProductLogger } from "../logging/product-logger";
 import type { AgentRegistryService } from "./agent-registry.service";
+
+/** Whoever keeps jobs of its own beside the recorded ones: each answers whether the frame was for one of them. */
+export interface JobKeeper {
+  takeState(hostId: string, job: AgentJobState): boolean;
+  takeOutput(hostId: string, output: ExecOutput): boolean;
+}
 
 /**
  * Job frames, out to an agent and back (`docs/CONTRACTS.md` C6-9). Nothing is kept here: a job outlives this process, so who
@@ -11,11 +17,18 @@ export class AgentJobsService {
   private readonly logger = new ProductLogger(AgentJobsService.name);
   private listener: ((hostId: string, job: AgentJobState) => Promise<void>) | null = null;
 
+  private keeper: JobKeeper | null = null;
+
   constructor(private readonly registry: Pick<AgentRegistryService, "isWelcomed" | "commandAbility" | "sendToHost" | "onHostConnect">) {}
 
   /** Set once at start-up by whoever records the jobs. */
   onState(listener: (hostId: string, job: AgentJobState) => Promise<void>): void {
     this.listener = listener;
+  }
+
+  /** ⚠ ASKED BEFORE THE LISTENER, which stops every job it does not know. */
+  keptBy(keeper: JobKeeper): void {
+    this.keeper = keeper;
   }
 
   /** A host's agent was welcomed, and what it can do is known. */
@@ -55,6 +68,12 @@ export class AgentJobsService {
 
   /** One `jobState` of a host. */
   async take(hostId: string, job: AgentJobState): Promise<void> {
+    if (this.keeper?.takeState(hostId, job)) return;
     await this.listener?.(hostId, job);
+  }
+
+  /** What a job printed, when it is one that `keptBy` was told of. */
+  takeOutput(hostId: string, output: ExecOutput): boolean {
+    return this.keeper?.takeOutput(hostId, output) ?? false;
   }
 }

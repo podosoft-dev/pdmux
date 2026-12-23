@@ -91,8 +91,8 @@ export const hostsApi = {
    */
   move: (id: string, targetEmail: string): Promise<HostView> =>
     api.post<HostView>(`/hosts/${id}/move`, { targetEmail }),
-  remove: (id: string): Promise<{ id: string; label: string }> =>
-    api.del<{ id: string; label: string }>(`/hosts/${id}`),
+  remove: (id: string): Promise<{ id: string; label: string; credentialsLeft?: string[] }> =>
+    api.del<{ id: string; label: string; credentialsLeft?: string[] }>(`/hosts/${id}`),
   setEnabled: (id: string, enabled: boolean): Promise<HostView> =>
     api.put<HostView>(`/hosts/${id}/enabled`, { enabled }),
   // The whole order travels, not the moved pair: that makes a reorder idempotent

@@ -42,6 +42,8 @@ try {
   ]);
   const ports = JSON.parse(docker(["inspect", name, "--format", '{{json .NetworkSettings.Ports}}']));
   testEnv.POSTGRES_PORT = ports["5432/tcp"][0].HostPort;
+  // Specs that run on SQLite too have their PostgreSQL cases skipped without this.
+  testEnv.PDMUX_TEST_POSTGRES_URL = `postgres://${testEnv.POSTGRES_USER}:${password}@127.0.0.1:${testEnv.POSTGRES_PORT}/${testEnv.POSTGRES_DB}`;
   let ready = false;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
@@ -57,7 +59,7 @@ try {
   if (!ready) throw new Error("Isolated PostgreSQL did not become ready");
   // The upgrade path, then (from source only, not against a built image) the workflow engine on the same
   // server: the paths SQLite cannot see. That spec makes a database of its own from the migrations.
-  const specs = ["integration/migration-upgrade.spec.ts", ...(image ? [] : ["integration/migration-first-start.spec.ts", "integration/layout-revision-migration.spec.ts", "integration/workflow-postgres.spec.ts", "integration/job-locks-postgres.spec.ts", "integration/isolation-postgres.spec.ts", "integration/session-notes-postgres.spec.ts", "integration/note-calls-postgres.spec.ts", "integration/automation-default-postgres.spec.ts", "integration/claim-lifetime-postgres.spec.ts", "integration/workflow-starters.spec.ts", "integration/workflow-drain-postgres.spec.ts"])];
+  const specs = ["integration/migration-upgrade.spec.ts", ...(image ? [] : ["integration/migration-first-start.spec.ts", "integration/layout-revision-migration.spec.ts", "integration/workflow-postgres.spec.ts", "integration/job-locks-postgres.spec.ts", "integration/isolation-postgres.spec.ts", "integration/session-notes-postgres.spec.ts", "integration/note-calls-postgres.spec.ts", "integration/automation-default-postgres.spec.ts", "integration/claim-lifetime-postgres.spec.ts", "integration/workflow-starters.spec.ts", "integration/workflow-drain-postgres.spec.ts", "src/host-credentials/host-credentials.migration.spec.ts", "src/host-credentials/host-credential-delivery.spec.ts"])];
   let failed = 0;
   for (const spec of specs) {
     const result = spawnSync(process.execPath, ["test", spec, "--timeout", "60000"], {

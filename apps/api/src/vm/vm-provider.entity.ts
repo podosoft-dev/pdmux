@@ -30,6 +30,13 @@ export class VmProvider {
   @Column({ type: "text" })
   secret!: string;
 
+  /**
+   * `settingsKey` of what a signed-in fleet administrator confirmed. ⚠ NOT A FLAG: whoever writes one of those settings
+   * later has unconfirmed them, in whatever way and order the writes come. Empty: nobody did, as on every older row.
+   */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  confirmedSettings!: string | null;
+
   @Column({ type: "timestamptz", nullable: true })
   lastTestedAt!: Date | null;
 

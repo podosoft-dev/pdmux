@@ -184,7 +184,7 @@ import { AccountUsage } from "./host-usage";
 import { hostsInReach, orderCandidates, PickLook, poolAsk, type HostInReach, type PickCandidate, type SeenSession } from "./pick-look";
 import { readPrefer, type Preference } from "./pick-prefer";
 import { CLOSED_ENDS, SessionCloser, noOpenedSession, noLongerThere, withoutEnd, type ReportedHost } from "./session-close";
-import { SessionOpener, type RunSessions } from "./session-open";
+import { SessionOpener, type OpenerDeps, type RunSessions } from "./session-open";
 import { chosenHost, choosesHost, HOST_CHOICES_NOTE, hostChoices, keptOffer, offerOf, onlyHost, type Offer } from "./judge-hosts";
 import { lookAtHosts } from "./session-look";
 import { needsInput, onlyLeadsToInput } from "./input-off";
@@ -644,6 +644,8 @@ export interface EngineDependencies {
   jobs?: AgentRunDeps["jobs"];
   /** Opens and ends sessions as a run's owner (`session-open.ts`); absent, no run opens one. */
   sessions?: RunSessions;
+  /** Hosts whose credentials are not all there (`OpenerDeps`); absent, no host has any. */
+  credentialsNotReady?: OpenerDeps["credentialsNotReady"];
   /** Work claims (`docs/CLAIMS.md`); absent, a claim step fails saying so. */
   claims?: RunClaims;
   /** The command that ends a program of the scope (`agent.stop`), null when none is written; absent, only the built-ins' are known. */
@@ -1341,6 +1343,7 @@ export class WorkflowEngine {
         ...shared,
         inputByDefault: async (organizationId) => (await deps.settings.resolve(organizationId)).automatedInputDefault,
         coresOf: (hostId) => this.ports.coresOf(hostId),
+        ...(deps.credentialsNotReady ? { credentialsNotReady: deps.credentialsNotReady } : {}),
         wake: (stepId) => this.wake(stepId, 0, false),
       });
       this.closer = new SessionCloser({
@@ -7569,13 +7572,13 @@ export class WorkflowEngine {
   }
 
   /**
-   * A host reported in, or its sessions' automation changed. Steps waiting on that
+   * A host reported in, or its sessions' automation or its credentials changed. Steps waiting on that
    * host's sessions, and picks waiting in its organization, look again — no polling.
    */
   async noteHostEvent(event: unknown): Promise<void> {
     if (!isRecord(event) || typeof event.hostId !== "string") return;
     if (event.type === "host.removed") await this.agentRuns.removed(event.hostId);
-    if (event.type !== "host.heartbeat" && event.type !== "host.automation-changed") return;
+    if (event.type !== "host.heartbeat" && event.type !== "host.automation-changed" && event.type !== "host.credentials-changed") return;
     if (this.watchedHosts.size === 0 && this.watchedOrgs.size === 0) return;
     const hostId = event.hostId;
     if (event.type === "host.heartbeat" && this.watchedHosts.has(hostId)) await this.wakeWaiting("session", hostId);

@@ -3328,6 +3328,8 @@ and `tags` is not listed, so an empty list without a session means that no host 
 | `keep-free` | no more are free than `keepFree` leaves to people |
 | `account-busy` | this pick requires an account reservation and another run holds it |
 | `open-failed` | with `open`: it opened no session less than 2 minutes ago; `openFailed` has the code |
+| `CREDENTIALS_PENDING` | with `open`: a credential the host should have has not arrived yet. The step goes on by itself when it has. A session that is open already is taken whatever the credentials are |
+| `CREDENTIALS_FAILED` | with `open`: a credential could not be delivered to the host, or two of them clash there. Another host is used where there is one |
 | `open-unsupported` | with `open`: nothing is free, and its agent has no native sessions or is too old |
 | `open-off` | with `open`: nothing is free, and automated input is off by default, so none is opened |
 | `busy` | with `open`: nothing is free, and it is too busy to start an AI CLI |

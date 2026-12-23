@@ -52,6 +52,9 @@ const EXCEPTIONS: Record<string, string> = {
   "IntegrationConnection.secret": "encrypted, base64",
   "HostConnector.secret": "encrypted, base64",
   "HttpConnection.headerSecret": "encrypted, base64",
+  "HostCredential.secret": "encrypted, base64",
+  "HostCredentialStateRow.sentRevisions": "ids of ours: uuids of the revisions this server sent",
+  "HostCredential.createdBy": "an id of ours: the signed-in account's user id",
   "VmProvider.secret": "encrypted, base64",
   "FileTransfer.currentPath": "a path the transfer already holds",
   "FileTransfer.errorCode": "a code of ours",
@@ -89,7 +92,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "AiProgram.organizationId", "AiProgram.programId", "UserHostPref.userId",
     "UserLayout.userId", "IntegrationConnection.organizationId", "ServiceExposure.organizationId",
     "HostConnector.organizationId", "FileTransfer.userId", "FileTransfer.organizationId",
-    "HttpConnection.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
+    "HttpConnection.organizationId", "HostCredential.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
     "VmProvider.organizationId", "SessionNote.organizationId", "SessionNoteMute.organizationId",
     // `personal:` and the signed-in account's id.
     "ResourceShare.homeScope",
@@ -98,6 +101,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "AgentToken.tokenHash", "AgentEnrollment.codeHash", "HostMcpKey.keyHash",
     "HostMcpKey.keyPrefix", "UserMcpKey.keyHash", "UserMcpKey.keyPrefix",
     "DesktopLink.tokenHash", "Workflow.webhookTokenHash", "SessionNote.dedupeKey",
+    "VmProvider.confirmedSettings",
   ],
   "a share's session: SharesService.create takes a native session's UUID only (400 otherwise), and the access decision looks up a UUID only": [
     "ResourceShare.sessionKey",
@@ -122,6 +126,9 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "HostVm.origin", "HostVm.observedState", "HostVm.operation",
     "HostVm.operationStep", "VmProvider.kind", "SessionNote.backend",
     "SessionNote.senderKind", "SessionNote.kind", "SessionNoteMute.backend",
+  ],
+  "a host credential's name, kind, target and tags: `hostCredentialProblems` holds them to patterns or refuses a NUL and half of a character, TC-PDHOST-089": [
+    "HostCredential.name", "HostCredential.kind", "HostCredential.target", "HostCredentialTargetRow.tag", "HostCredentialStateRow.credentialName", "HostCredentialStateRow.kind", "HostCredentialStateRow.target",
   ],
   "typed text: the service refuses it (assertStorable)": [
     "Host.label", "Host.description", "Host.address",
@@ -199,6 +206,8 @@ const VARCHAR_SAFE: Record<string, string[]> = {
 
 /** Varchar columns fed from outside (a host, a provider, a chat): each must carry the transformer. */
 const FED_VARCHARS = [
+  // How a delivery ended, in the words of the host's agent.
+  "HostCredentialStateRow.state", "HostCredentialStateRow.code",
   "WorkflowIssueRecord.seenCommentId", "WorkflowIssueMove.assigneeBefore", "WorkflowIssueMove.assigneeAfter", "WorkflowIssueMove.subjectKey",
   "HostVm.externalId", "HostVm.name", "HostVm.operationTask", "HostConnector.externalId", "HostConnector.name", "VmProvider.lastErrorCode",
   "SessionDispatch.folderTrustFolder", "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "WorkflowIssueRecord.subjectKey", "WorkflowIssueRecord.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",

@@ -39,6 +39,11 @@
   import { vmApi } from "#lib/vm/api.js";
   import type { VmProviderView } from "#lib/vm/types.js";
   import VmCreateForm from "#lib/vm/vm-create-form.svelte";
+  import TagGrantNote from "#lib/host-credentials/tag-grant-note.svelte";
+  import HostDeleteNote from "#lib/host-credentials/host-delete-note.svelte";
+  import { sayLeftBehind } from "#lib/host-credentials/left-behind.js";
+  import { credentialFailure } from "#lib/host-credentials/words.js";
+  import { errorCode } from "#lib/dashboard/api.js";
   import HostInstallStep from "./host-install-step.svelte";
   import type { HostEditor } from "./host-editor.svelte.js";
 
@@ -61,6 +66,12 @@
 
   let form = $state({ label: "", address: "", description: "", tags: "" });
   let saving = $state(false);
+  const tagsOf = (text: string): string[] => text.split(",").map((tag) => tag.trim()).filter(Boolean);
+  /** The tags the host had when the panel opened: what is added to them may carry credentials. */
+  let tagsBefore = $state<string[]>([]);
+  let checkingTags = $state(false);
+  /** Why the server refused these tags, until they are changed. */
+  let tagsRefused = $state<string | null>(null);
   /** A new host is installed by hand, or — when the fleet has a VM provider — created as a VM. */
   let mode = $state<"install" | "vm">("install");
   let providers = $state<VmProviderView[]>([]);
@@ -88,6 +99,7 @@
       if (!next) return;
       seed = null;
       mode = "install";
+      [tagsBefore, tagsRefused] = [[], null];
       if (next.kind === "add") {
         adding = true;
         hostId = null;
@@ -102,6 +114,7 @@
       step = next.kind === "install" ? "install" : "info";
       const row = shell.feed.hosts.find((item) => item.id === next.hostId);
       fallbackLabel = row?.label ?? "";
+      tagsBefore = [...(row?.tags ?? [])];
       form = {
         label: row?.label ?? "",
         address: row?.address ?? "",
@@ -125,15 +138,13 @@
       toast.error(i18n.t.dash.error.hostLabel);
       return;
     }
+    if (checkingTags) return;
     saving = true;
     const input = {
       label: form.label.trim(),
       address: form.address.trim() || null,
       description: form.description.trim() || null,
-      tags: form.tags
-        .split(",")
-        .map((tag) => tag.trim())
-        .filter(Boolean),
+      tags: tagsOf(form.tags),
     };
     try {
       if (hostId && !adding) {
@@ -152,7 +163,9 @@
         step = "install";
       }
     } catch (cause: unknown) {
-      toast.error(causeMessage(cause, i18n.t));
+      const code = errorCode(cause);
+      if (code === "TAG_GRANTS_CREDENTIALS" || code === "CREDENTIAL_LIMIT") tagsRefused = credentialFailure(cause, i18n.t);
+      else toast.error(causeMessage(cause, i18n.t));
     } finally {
       saving = false;
     }
@@ -163,7 +176,7 @@
     if (!id) return false;
     try {
       // Through the shell: it refreshes the fleet AND drops any pane still pointed at the host.
-      await shell.removeHost(id);
+      sayLeftBehind(await shell.removeHost(id), i18n.t);
       editor.close();
       onDeleted?.(id);
       return true;
@@ -186,7 +199,7 @@
     if (step === "install") return undefined;
     // The VM form has no buttons of its own here: the panel's footer submits it.
     if (mode === "vm" && adding) return { label: i18n.t.vm.create.submit, form: VM_FORM_ID, disabled: !vmReady, testId: "vm-create-submit" };
-    return { label: editing ? i18n.t.dash.form.save : i18n.t.dash.form.create, form: FORM_ID, disabled: saving, testId: "host-save" };
+    return { label: editing ? i18n.t.dash.form.save : i18n.t.dash.form.create, form: FORM_ID, disabled: saving || checkingTags, testId: "host-save" };
   });
 </script>
 
@@ -257,13 +270,16 @@
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="host-tags">{i18n.t.dash.hosts.tags}</Label>
-          <Input class="tap-target" id="host-tags" bind:value={form.tags} />
+          <Input class="tap-target" id="host-tags" bind:value={form.tags} oninput={() => (tagsRefused = null)} aria-invalid={tagsRefused !== null} />
           <p class="text-muted-foreground text-xs">{i18n.t.dash.hosts.tagsHint}</p>
+          {#key editor.mode}<TagGrantNote hostId={adding ? null : hostId} before={tagsBefore} after={tagsOf(form.tags)} refused={tagsRefused} bind:checking={checkingTags} />{/key}
         </div>
       </form>
     {/if}
   {/if}
 </EditPanel>
+
+{#snippet credentialsLeft()}{#if host}<HostDeleteNote hostId={host.id} />{/if}{/snippet}
 
 <!-- The one popup that may open over the panel: deleting is irreversible and takes the tokens
      with it, so the label is typed again. -->
@@ -274,5 +290,6 @@
   label={host?.label ?? ""}
   confirmLabel={i18n.t.dash.hosts.delete}
   testId="host-delete"
+  details={credentialsLeft}
   onConfirm={remove}
 />

@@ -100,7 +100,7 @@
   {#if details}
     <!-- Bounded and scrollable: the caller decides how many rows this is, and a
          dialog that grows past the viewport puts its own confirm button off screen. -->
-    <div class={["overflow-y-auto text-sm", roomy ? "max-h-[min(26rem,50dvh)]" : "max-h-52"]} data-testid={`${testId}-details`}>{@render details()}</div>
+    <div class={["overflow-y-auto text-sm empty:hidden", roomy ? "max-h-[min(26rem,50dvh)]" : "max-h-52"]} data-testid={`${testId}-details`}>{@render details()}</div>
   {/if}
   {#if label}
     <Input bind:value={typed} placeholder={label} data-testid={`${testId}-input`} aria-label={label} />

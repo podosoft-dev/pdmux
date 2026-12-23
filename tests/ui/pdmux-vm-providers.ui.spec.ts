@@ -28,6 +28,8 @@ function provider(name: string, machineCount: number): Provider {
     lastTestedAt: "2026-10-19T08:00:00.000Z",
     lastErrorCode: null,
     machineCount,
+    confirmed: true,
+    settingsKey: "a".repeat(64),
   };
 }
 
@@ -75,7 +77,7 @@ test("[TC-PDVM-027] settings list the fleet's providers, add one, keep the secre
   await form.getByTestId("vm-p-save").click();
   await expect(form).toBeHidden();
   const edit = sent.find((entry) => entry.method === "PATCH");
-  expect(edit?.body).toMatchObject({ sleepRequiresTag: "pdmux" });
+  expect(edit?.body).toMatchObject({ sleepRequiresTag: "pdmux", confirms: "a".repeat(64) });
   expect(edit?.body).not.toHaveProperty("tokenSecret");
   expect(edit?.body).not.toHaveProperty("caCertificate");
 

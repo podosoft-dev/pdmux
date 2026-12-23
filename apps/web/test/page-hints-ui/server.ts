@@ -13,13 +13,14 @@ const ANSWERS: Record<string, unknown> = {
   "GET /account/mcp-tokens/policy": { ceiling: "operate", tiers: ["read", "operate"], expiryDays: [30, 90] },
   "GET /ai-programs": { programs: [], catalog: [] },
   "GET /http-connections": { connections: [] },
+  "GET /host-credentials": { credentials: [], withdrawing: [] },
   "GET /integrations/cloudflare": null,
   "GET /vm/provider-kinds": ["proxmox"],
   "GET /vm/providers": [
     {
       id: "p1", kind: "proxmox", name: "lab-cluster", baseUrl: "https://pve.example.com:8006", tokenId: "pdmux@pve!vm-provider", caFingerprint: null,
       defaults: { node: null, template: null, storage: null, pool: null, vmidMin: 9100, vmidMax: 9199, cores: 4, memoryMb: 8192, diskGb: 60, fullClone: false },
-      sleepRequiresTag: null, backupBeforeSleep: null, enrollUrl: null, lastTestedAt: "2026-12-18T01:00:00Z", lastErrorCode: null, machineCount: 2,
+      sleepRequiresTag: null, backupBeforeSleep: null, enrollUrl: null, lastTestedAt: "2026-12-18T01:00:00Z", lastErrorCode: null, machineCount: 2, confirmed: true, settingsKey: "a".repeat(64),
     },
   ],
   "GET /shares": { shares: [], canManage: true },

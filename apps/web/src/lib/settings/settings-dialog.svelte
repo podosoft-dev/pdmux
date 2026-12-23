@@ -27,6 +27,7 @@
   import KeyIcon from "@lucide/svelte/icons/key-round";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import PlugIcon from "@lucide/svelte/icons/plug";
+  import KeySquareIcon from "@lucide/svelte/icons/key-square";
   import CloudIcon from "@lucide/svelte/icons/cloud";
   import WrenchIcon from "@lucide/svelte/icons/wrench";
   import XIcon from "@lucide/svelte/icons/x";
@@ -44,6 +45,7 @@
   import AccessPanel from "./panels/access.svelte";
   import AiProgramsPanel from "./panels/ai-programs.svelte";
   import HttpConnectionsPanel from "./panels/http-connections.svelte";
+  import HostCredentialsPanel from "./panels/host-credentials.svelte";
   import ConnectionPanel from "./panels/connection.svelte";
   import { useSettings, type SettingsTab } from "./settings-state.svelte.js";
   import { fleetPanelData, settingsRead } from "./settings-data.js";
@@ -71,6 +73,8 @@
     { id: "access" as const, label: i18n.t.dash.mcpTokens.title, icon: KeyIcon, draft: false, help: i18n.t.dash.mcpTokens.blurb },
     { id: "aiPrograms" as const, label: i18n.t.aiPrograms.title, icon: SparklesIcon, draft: false, help: i18n.t.aiPrograms.description },
     { id: "httpConnections" as const, label: i18n.t.httpConnections.title, icon: PlugIcon, draft: false, help: i18n.t.httpConnections.description },
+    // Only for who may read them: the server refuses everybody else, and the desktop app has none.
+    ...(data.canManage && !data.desktopStatus.local ? [{ id: "hostCredentials" as const, label: i18n.t.hostCredentials.title, icon: KeySquareIcon, draft: false, help: i18n.t.hostCredentials.description }] : []),
     ...(data.desktopStatus.local ? [
       { id: "connection" as const, label: i18n.t.desktop.title, icon: CloudIcon, draft: false, help: i18n.t.desktop.localDescription },
       { id: "advanced" as const, label: i18n.t.desktop.preferences.advanced, icon: WrenchIcon, draft: false },
@@ -187,6 +191,7 @@
                   {:else if item.id === "access"}<AccessPanel />
                   {:else if item.id === "aiPrograms"}<AiProgramsPanel canManage={data.canManage} />
                   {:else if item.id === "httpConnections"}<HttpConnectionsPanel canManage={data.canManage} />
+                  {:else if item.id === "hostCredentials"}<HostCredentialsPanel />
                   {:else if item.id === "connection"}{#if connection}<ConnectionPanel data={connection} refresh={refreshConnection} onConnectionChange={() => { fleetServer = null; }} />{:else}{@render loading()}{/if}
                   {:else if item.id === "advanced"}<AdvancedSettings />{/if}
                 {/if}

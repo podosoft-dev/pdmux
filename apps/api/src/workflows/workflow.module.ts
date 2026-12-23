@@ -49,6 +49,7 @@ export const workflowModule: PodokitModule = {
     if (isDesktopRuntime()) return;
     const pdmux = services.resolve(PDMUX);
     const dataSource = pdmux.dataSource;
+    const deliveries = pdmux.hostCredentialDeliveries;
     const repos = {
       workflows: dataSource.getRepository(Workflow),
       versions: dataSource.getRepository(WorkflowVersion),
@@ -83,6 +84,7 @@ export const workflowModule: PodokitModule = {
       transfers: pdmux.fileTransfers,
       claims: pdmux.claims,
       sessions: runSessions({ terminals: pdmux.headlessTerminal, mux: pdmux.terminalMux, hosts: pdmux.hosts, ask: (hostId) => pdmux.agentRegistry.sendToHost(hostId, { type: "collect", what: "heartbeat" }) }),
+      ...(deliveries ? { credentialsNotReady: (organizationId, hostIds) => deliveries.notReady(organizationId, hostIds) } : {}),
       programs: (organizationId) => pdmux.aiPrograms.catalog(organizationId),
       exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
     });

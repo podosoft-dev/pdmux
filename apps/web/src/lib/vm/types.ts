@@ -52,6 +52,10 @@ export interface VmProviderView {
   lastTestedAt: string | null;
   lastErrorCode: string | null;
   machineCount: number;
+  /** Whether a signed-in administrator confirmed where its machines come from and report to. */
+  confirmed: boolean;
+  /** Names those settings as they are here; sent back as `confirms`. */
+  settingsKey: string;
 }
 
 export interface VmProviderInput {
@@ -76,6 +80,8 @@ export interface VmProviderInput {
   sleepRequiresTag: string | null;
   backupBeforeSleep: string | null;
   enrollUrl: string | null;
+  /** Only to change one: the `settingsKey` it was shown with. */
+  confirms?: string;
 }
 
 export interface VmCatalog {

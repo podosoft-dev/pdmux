@@ -1,6 +1,8 @@
 import { IsNull, MoreThan, Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
+import { type CredentialGranter, JUDGED_EARLIER, NOBODY } from "../fleet/credential-grant";
 import { HostsService, type IssuedEnrollment } from "../hosts/hosts.service";
+import { ProductLogger } from "../logging/product-logger";
 import { AgentEnrollment } from "./agent-enrollment.entity";
 import {
   canonicalizeEnrollmentCode,
@@ -104,11 +106,22 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 export class AgentEnrollmentsService {
+  private readonly logger = new ProductLogger(AgentEnrollmentsService.name);
+  private readonly redeemedListeners: ((hostId: string) => Promise<void>)[] = [];
+
   constructor(
     private readonly enrollments: Repository<AgentEnrollment>,
     private readonly hosts: HostsService,
     private readonly tokens: AgentTokensService,
   ) {}
+
+  /**
+   * Told when a host was registered again, before its agent gets the token it connects with. The code is spent by then,
+   * so what fails here is logged and the machine gets its token all the same.
+   */
+  onRedeemed(listener: (hostId: string) => Promise<void>): void {
+    this.redeemedListeners.push(listener);
+  }
 
   /**
    * Lets `POST /hosts` hand a code over with the host it just created.
@@ -119,8 +132,8 @@ export class AgentEnrollmentsService {
    * code", so nothing about creating a host rides on the mint succeeding.
    */
   connect(): void {
-    this.hosts.setEnrollmentIssuer(async (organizationId, hostId, createdByUserId): Promise<IssuedEnrollment> => {
-      const minted = await this.create(organizationId, hostId, createdByUserId);
+    this.hosts.setEnrollmentIssuer(async (organizationId, hostId, createdByUserId, granter): Promise<IssuedEnrollment> => {
+      const minted = await this.create(organizationId, hostId, createdByUserId, null, granter);
       // Narrowed on purpose: the caller gets the secret, its id and its deadline,
       // not the whole row's audit fields.
       return {
@@ -146,8 +159,10 @@ export class AgentEnrollmentsService {
     hostId: string,
     createdByUserId: string | null,
     tokenExpiresInDays: number | null = null,
+    granter: CredentialGranter = NOBODY,
   ): Promise<MintedAgentEnrollment> {
     const host = await this.hosts.get(organizationId, hostId, true);
+    await this.hosts.assertMayHandOut(organizationId, host.id, granter);
     await this.enrollments.update(
       { hostId: host.id, consumedAt: IsNull(), revokedAt: IsNull() },
       { revokedAt: new Date() },
@@ -270,8 +285,15 @@ export class AgentEnrollmentsService {
       host.id,
       installerTokenName(now),
       row.tokenExpiresInDays,
+      // Whoever made the code was judged then, and the machine that spends it is nobody's session.
+      JUDGED_EARLIER,
     );
     await this.enrollments.update({ id: row.id }, { tokenId: minted.id });
+    for (const listener of this.redeemedListeners) {
+      await listener(host.id).catch((error: unknown) => {
+        this.logger.warn(`Tell of a host registered again failed host=${host.id}: ${error instanceof Error ? error.name : "error"}`);
+      });
+    }
 
     return {
       hostId: host.id,

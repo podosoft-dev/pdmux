@@ -10,6 +10,7 @@ import { Database } from "./database/database";
 import { initializeApplicationDataSource } from "./database/schema-readiness";
 import { FleetSetting } from "./fleet/fleet-setting.entity";
 import { FleetSettingsService } from "./fleet/fleet-settings.service";
+import { credentialsLeftOn } from "./host-credentials/held-credentials";
 import { Host } from "./hosts/host.entity";
 import { StaleHostsProcessor } from "./hosts/stale-hosts.processor";
 import { StaleHostsService } from "./hosts/stale-hosts.service";
@@ -47,7 +48,7 @@ export async function configureWorkers(setup: WorkerSetup): Promise<WorkerDefini
   setup.onClose(() => dataSource.destroy());
   const settings = new FleetSettingsService(dataSource.getRepository(FleetSetting));
   const metrics = new MetricsService(dataSource.getRepository(HostMetricSample));
-  const stale = new StaleHostsProcessor(new StaleHostsService(dataSource.getRepository(Host), settings));
+  const stale = new StaleHostsProcessor(new StaleHostsService(dataSource.getRepository(Host), settings, (hostId) => credentialsLeftOn(dataSource.manager, hostId)));
   const retention = new MetricsRetentionProcessor(
     new MetricsRetentionService(dataSource.getRepository(Host), settings, metrics),
   );

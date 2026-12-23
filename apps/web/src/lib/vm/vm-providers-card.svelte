@@ -9,11 +9,15 @@
    * tests before it stores), so a typo is a refusal on this form rather than a power button that
    * fails later. The token secret is write-only: the form never shows it back, and leaving it
    * empty on edit keeps the stored one.
+   *
+   * Saving also confirms where new machines come from and report to, which a machine that receives host credentials
+   * needs. While nobody has, the form says it first and shows what is confirmed, also what is folded away below.
    */
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import ServerCogIcon from "@lucide/svelte/icons/server-cog";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -187,6 +191,7 @@
           ...rest,
           ...(secret ? { tokenSecret: secret } : {}),
           ...(ca ? { caCertificate: ca } : {}),
+          confirms: editing.settingsKey,
         });
       } else {
         saved = await vmApi.createProvider(value);
@@ -196,6 +201,8 @@
       await load();
     } catch (error) {
       toast.error(describe(error));
+      // Changed by somebody else meanwhile: opened again, the form has what is stored now.
+      void load();
     } finally {
       saving = false;
     }
@@ -269,6 +276,18 @@
     }),
   );
 
+  /** What saving confirms, as it stands in the form. */
+  const confirming = $derived.by(() => {
+    const { form } = i18n.t.vm.settings;
+    return [
+      { id: "url", label: form.baseUrl, value: baseUrl.trim() || "—" },
+      { id: "token", label: form.tokenId, value: tokenId.trim() || "—" },
+      { id: "ca", label: form.ca, value: caCertificate.trim() ? form.caNew : (editing?.caFingerprint ?? form.caSystem) },
+      { id: "template", label: form.template, value: templateNode.trim() && templateVmid.trim() ? `${templateNode.trim()} · ${templateVmid.trim()}` : form.templateAuto },
+      { id: "enroll", label: form.enrollUrl, value: enrollUrl.trim() || origin },
+    ];
+  });
+
   const whole = (value: string, min: number): boolean => /^\d+$/.test(value.trim()) && Number(value) >= min;
   const canSave = $derived(
     platform === "proxmox" && /^https:\/\/\S+$/.test(baseUrl.trim()) && tokenId.includes("!")
@@ -317,6 +336,7 @@
               <p class="text-muted-foreground truncate font-mono text-xs" title={provider.caFingerprint}>{i18n.t.vm.settings.form.fingerprint}: {provider.caFingerprint}</p>
             {/if}
             {#if canManage && provider.machineCount > 0}<p id={`vm-provider-in-use-${provider.id}`} class="text-muted-foreground text-xs" data-testid="vm-provider-in-use">{i18n.t.vm.settings.inUse}</p>{/if}
+            {#if canManage && !provider.confirmed}<p class="text-muted-foreground text-xs" data-testid="vm-provider-unconfirmed">{i18n.t.vm.settings.unconfirmed}</p>{/if}
             <p class={`text-xs ${provider.lastErrorCode ? "text-status-danger" : "text-muted-foreground"}`} data-testid="vm-provider-status">{status(provider)}</p>
           </div>
           {#if canManage}
@@ -354,6 +374,20 @@
     <!-- Only what a connection cannot do without is open: the platform, the address and the
          token. Everything optional is folded, each fold saying in one line what it holds. -->
     <div class="-mx-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
+      {#if editing && !editing.confirmed}
+        <div class="border-status-warning/40 flex gap-2 rounded-lg border p-3 text-sm" data-testid="vm-p-confirm">
+          <TriangleAlertIcon class="text-status-warning mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <div class="grid min-w-0 gap-2">
+            <p>{i18n.t.vm.settings.form.confirm}</p>
+            <dl class="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[minmax(0,12rem)_1fr]">
+              {#each confirming as { id, label, value } (id)}
+                <dt class="text-muted-foreground">{label}</dt>
+                <dd class="wrap-anywhere" data-testid={`vm-p-confirm-${id}`}>{value}</dd>
+              {/each}
+            </dl>
+          </div>
+        </div>
+      {/if}
       <div class="grid gap-1.5">
         <Label>{i18n.t.vm.settings.platform.label}</Label>
         <!-- The planned platforms are listed but cannot be chosen: the choice is visible, and honest. -->

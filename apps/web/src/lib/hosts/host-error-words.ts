@@ -7,3 +7,13 @@ export function hostErrorMessage(cause: unknown, t: Messages): string {
   if (errorCode(cause) === "HOST_SERVICE_NOT_FOUND") return t.dash.error.notFound;
   return causeMessage(cause, t);
 }
+
+/** Why a host could not be handed to another account. */
+export function moveErrorMessage(cause: unknown, t: Messages): string {
+  const code = errorCode(cause);
+  if (code === "HOST_EXTERNAL_ACCESS_ACTIVE") return t.dash.hosts.moveExternalAccess;
+  // Here both speak of what has to be done first, not of who may do it.
+  if (code === "HOST_HOLDS_CREDENTIALS") return t.hostCredentials.moveHolds;
+  if (code === "TAG_GRANTS_CREDENTIALS") return t.hostCredentials.moveTag;
+  return causeMessage(cause, t);
+}

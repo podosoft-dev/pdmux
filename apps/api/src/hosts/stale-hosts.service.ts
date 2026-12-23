@@ -47,6 +47,8 @@ export class StaleHostsService {
   constructor(
     private readonly hosts: Repository<Host>,
     private readonly settings: FleetSettingsService,
+    /** The names of the credentials a host was given and has not given up (`heldNames`). */
+    private readonly credentialsOn: (hostId: string) => Promise<string[]>,
   ) {}
 
   async runOnce(now: Date = new Date()): Promise<StaleHostSweep> {
@@ -93,7 +95,10 @@ export class StaleHostsService {
 
     let removed = 0;
     for (const host of doomed) {
+      let credentialsLeft: string[];
       try {
+        // Nobody can take them away any more, so the trail says what is still on that machine.
+        credentialsLeft = await this.credentialsOn(host.id);
         await this.hosts.delete({ id: host.id });
       } catch (error) {
         this.logger.warn(`Remove stale host failed host=${host.id} scope=${organizationId}: ${String(error)}`);
@@ -120,6 +125,7 @@ export class StaleHostsService {
           reason: "stale",
           retentionDays,
           lastSeenAt: host.lastSeenAt?.toISOString() ?? null,
+          ...(credentialsLeft.length > 0 ? { credentialsLeft } : {}),
         },
       });
     }

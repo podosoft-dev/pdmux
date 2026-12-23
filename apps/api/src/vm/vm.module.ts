@@ -1,8 +1,10 @@
 import { RATE_LIMIT_ROUTES } from "@podosoft/podokit-runtime";
 import { Elysia } from "elysia";
+import type { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import type { PodokitModule } from "../core/services";
 import { authBaseUrl } from "../auth/auth-environment";
 import { isDesktopRuntime } from "../desktop/local-auth";
+import { JUDGED_EARLIER } from "../fleet/credential-grant";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { HostVm } from "./host-vm.entity";
 import { HostVmsService } from "./host-vms.service";
@@ -14,6 +16,23 @@ import { VmProvidersService } from "./vm-providers.service";
 import { VM_CREATE_BUDGET, VM_POWER_BUDGET } from "./vm.contract";
 import { vmHttpPlugin } from "./vm.http";
 import { VM, VM_OPERATIONS } from "./vm.module-key";
+
+/**
+ * A created machine enrolls like any host: with a code from the enrollments service. Its current code disappears once
+ * redeemed, which is how "enrolled" is told from "waiting". The code is made in the background, for a machine whose
+ * tags were judged when it was asked for.
+ */
+export function machineEnrollment(enrollments: Pick<AgentEnrollmentsService, "create" | "current">): VmEnrollment {
+  return {
+    mint: async (organizationId, hostId, actorId) => ({ code: (await enrollments.create(organizationId, hostId, actorId, null, JUDGED_EARLIER)).code }),
+    state: async (organizationId, hostId) => {
+      const current = await enrollments.current(organizationId, hostId);
+      if (!current) return "enrolled";
+      if (current.status === "live") return "waiting";
+      return current.status === "expired" ? "expired" : "enrolled";
+    },
+  };
+}
 
 /**
  * VM providers: connect a VM platform, link or create the machine behind a host, power it.
@@ -33,17 +52,6 @@ export const vmModule: PodokitModule = {
     );
     const machines = new HostVmsService(pdmux.dataSource.getRepository(HostVm), providers, pdmux.hosts, pdmux.hostEvents);
     const operations = new VmOperationsService(pdmux.dataSource.getRepository(HostVm), providers, pdmux.hostEvents);
-    // A created machine enrolls like any host: with a code from the enrollments service. Its
-    // current code disappears once redeemed, which is how "enrolled" is told from "waiting".
-    const enrollment: VmEnrollment = {
-      mint: async (organizationId, hostId, actorId) => ({ code: (await pdmux.agentEnrollments.create(organizationId, hostId, actorId)).code }),
-      state: async (organizationId, hostId) => {
-        const current = await pdmux.agentEnrollments.current(organizationId, hostId);
-        if (!current) return "enrolled";
-        if (current.status === "live") return "waiting";
-        return current.status === "expired" ? "expired" : "enrolled";
-      },
-    };
     const lifecycle = new VmLifecycleService(
       pdmux.dataSource.getRepository(HostVm),
       providers,
@@ -51,7 +59,7 @@ export const vmModule: PodokitModule = {
       operations,
       pdmux.hosts,
       pdmux.hostEvents,
-      enrollment,
+      machineEnrollment(pdmux.agentEnrollments),
       authBaseUrl,
     );
     services.register(VM, { providers, machines, operations, lifecycle });

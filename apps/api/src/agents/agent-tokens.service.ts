@@ -2,6 +2,7 @@ import { Repository } from "typeorm";
 import type { AgentRefusalReason } from "@pdmux/protocol";
 import { AppException } from "../common/app-exception";
 import { assertStorable } from "../common/text-cut";
+import { type CredentialGranter, NOBODY } from "../fleet/credential-grant";
 import { HostsService } from "../hosts/hosts.service";
 import { AgentDisconnectService } from "./agent-disconnect.service";
 import { AgentToken } from "./agent-token.entity";
@@ -94,9 +95,11 @@ export class AgentTokensService {
     hostId: string,
     name: string,
     expiresInDays: number | null = null,
+    granter: CredentialGranter = NOBODY,
   ): Promise<MintedAgentToken> {
     assertStorable({ name });
     const host = await this.hosts.get(organizationId, hostId, true);
+    await this.hosts.assertMayHandOut(organizationId, host.id, granter);
     return this.issue(host.id, name, expiresInDays === null ? null : expiryFrom(new Date(), expiresInDays));
   }
 
@@ -156,8 +159,9 @@ export class AgentTokensService {
    * silently turns it into another 7 days, forever, without deciding to. Extending
    * is a separate decision and it is made by minting.
    */
-  async rotate(organizationId: string, hostId: string, id: string): Promise<MintedAgentToken> {
+  async rotate(organizationId: string, hostId: string, id: string, granter: CredentialGranter = NOBODY): Promise<MintedAgentToken> {
     const existing = await this.getScoped(organizationId, hostId, id);
+    await this.hosts.assertMayHandOut(organizationId, existing.hostId, granter);
     const minted = await this.issue(existing.hostId, existing.name, existing.expiresAt);
     await this.tokens.update({ id: existing.id }, { revokedAt: new Date() });
     this.disconnect.applyTokenRevoked(existing.id);

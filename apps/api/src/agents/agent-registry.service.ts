@@ -1,5 +1,5 @@
 import { ProductLogger } from "../logging/product-logger";
-import { AGENT_CLOSE_REPLACED, type AgentCommandAbility, type AgentDownstream, type TerminalServerFrame, type AgentTerminalAbility } from "@pdmux/protocol";
+import { AGENT_CLOSE_REPLACED, type AgentCommandAbility, type AgentCredentialAbility, type AgentDownstream, type TerminalServerFrame, type AgentTerminalAbility } from "@pdmux/protocol";
 
 /**
  * Minimal socket surface the registry needs. Depending on this instead of `ws`
@@ -75,6 +75,11 @@ export class AgentRegistryService {
 	setCommandAbility(hostId: string, ability: AgentCommandAbility): void { this.commandAbilities.set(hostId, ability); }
 	/** What the agent connected now said it can do with a command; null while none is connected or it has not said hello. */
 	commandAbility(hostId: string): AgentCommandAbility | null { return this.isConnected(hostId) ? this.commandAbilities.get(hostId) ?? null : null; }
+	private readonly credentialAbilities = new Map<string, AgentCredentialAbility | null>();
+	/** ⚠ BEFORE `setTerminalAbility`, which tells the connect subscribers. */
+	setCredentialAbility(hostId: string, ability: AgentCredentialAbility | null): void { this.credentialAbilities.set(hostId, ability); }
+	/** Which credentials the agent connected now can keep: null when it knows of none, undefined before its hello or while none is connected. */
+	credentialAbility(hostId: string): AgentCredentialAbility | null | undefined { return this.isConnected(hostId) ? this.credentialAbilities.get(hostId) : undefined; }
 	hasHello(hostId: string): boolean { return this.terminalAbilities.has(hostId); }
 	terminalAbility(hostId: string): AgentTerminalAbility { return this.isConnected(hostId) ? this.terminalAbilities.get(hostId) ?? { nativeSessions: false, screenProtocol: 0 } : { nativeSessions: false, screenProtocol: 0 }; }
   private readonly terminalHandlers = new Set<TerminalFrameHandler>();
@@ -94,6 +99,7 @@ export class AgentRegistryService {
   register(hostId: string, socket: AgentSocket, tokenId: string): void {
 	this.terminalAbilities.delete(hostId);
 	this.commandAbilities.delete(hostId);
+	this.credentialAbilities.delete(hostId);
 	this.agentVersions.delete(hostId);
     const existing = this.connections.get(hostId);
     if (existing && existing.socket !== socket) {

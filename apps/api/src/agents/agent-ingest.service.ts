@@ -1,5 +1,5 @@
 import { ProductLogger } from "../logging/product-logger";
-import { agentUpstreamSchema, safeParse, type AgentLocalRequest, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage, type SessionNotice } from "@pdmux/protocol";
+import { agentUpstreamSchema, safeParse, type AgentCredentialState, type AgentLocalRequest, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage, type SessionNotice } from "@pdmux/protocol";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { GitIngestService } from "../git/git-ingest.service";
 import { viewClock, type HostClock } from "../hosts/host-clock";
@@ -79,11 +79,18 @@ export class AgentIngestService {
     this.dispatches = dispatches;
   }
 
-  private jobs: Pick<AgentJobsService, "take"> | null = null;
+  private jobs: Pick<AgentJobsService, "take" | "takeOutput"> | null = null;
 
   /** Where `jobState` frames go. Set once at start-up. */
-  setJobs(jobs: Pick<AgentJobsService, "take">): void {
+  setJobs(jobs: Pick<AgentJobsService, "take" | "takeOutput">): void {
     this.jobs = jobs;
+  }
+
+  private credentials: { take(hostId: string, state: AgentCredentialState): Promise<void> } | null = null;
+
+  /** Where `credentialState` frames go. Set once at start-up; the desktop app sets none. */
+  setCredentials(credentials: { take(hostId: string, state: AgentCredentialState): Promise<void> }): void {
+    this.credentials = credentials;
   }
 
   private checks: Pick<AgentCheckService, "settle"> | null = null;
@@ -174,6 +181,7 @@ export class AgentIngestService {
     switch (frame.type) {
       case "hello":
 		this.registry.setCommandAbility(hostId, frame.hello.commands);
+		this.registry.setCredentialAbility(hostId, frame.hello.credentials ?? null);
 		this.registry.setTerminalAbility(hostId, frame.hello.terminal, frame.hello.agentVersion);
         await this.registry.storeHello(hostId, () => this.hosts.applyHello(hostId, frame.hello));
         this.events.publish({ type: "host.hello", hostId });
@@ -273,12 +281,16 @@ export class AgentIngestService {
       case "execOutput":
         // Kept in memory while a step waits for the command, and only from the host it was sent to. No event is
         // published: the text goes to the run page that asks for it (`workflows/live-step.ts`).
-        await this.exec.live.take(hostId, frame.output);
+        if (!this.jobs?.takeOutput(hostId, frame.output)) await this.exec.live.take(hostId, frame.output);
         return { ok: true, type: frame.type };
 
       case "jobState":
         // Nothing is stored here: the step that started the job is (`workflows/agent-run-jobs.ts`).
         await this.jobs?.take(hostId, frame.job);
+        return { ok: true, type: frame.type };
+
+      case "credentialState":
+        await this.credentials?.take(hostId, frame.state);
         return { ok: true, type: frame.type };
 
       case "fsDir":

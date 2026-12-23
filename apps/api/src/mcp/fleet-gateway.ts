@@ -236,6 +236,9 @@ const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "runnin
  * way and it must not be "improved": 403 confirms the id exists, which is a fact the
  * caller was not entitled to.
  *
+ * ⚠ NOTHING HERE HANDS OUT A HOST CREDENTIAL. No call passes a granter (`fleet/credential-grant.ts`), so a tag that
+ * carries one, and a code for a host that receives one, are refused whoever the key belongs to.
+ *
  * ⚠ NOTHING HERE MINTS A CREDENTIAL, and no tool reaches the routes that do. The
  * enrollment code is the apparent exception and is not one — it is single-use, dies
  * in fifteen minutes, is scoped to one host the caller already controls, and
@@ -398,8 +401,9 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async updateHost(hostId: string, patch: CreateHostInput & { enabled?: boolean }): Promise<HostSummary> {
-    await this.deps.hosts.update(this.scope, hostId, patch);
-    this.deps.audit({ tool: "host_update", target: { type: "host", id: hostId }, metadata: { fields: Object.keys(patch) } });
+    let tags: { before: string[]; after: string[] } | undefined;
+    await this.deps.hosts.update(this.scope, hostId, patch, { tagsChanged: (change) => { tags = change; } });
+    this.deps.audit({ tool: "host_update", target: { type: "host", id: hostId }, metadata: { fields: Object.keys(patch), ...(tags ? { tags } : {}) } });
     return this.detail(hostId);
   }
 
@@ -550,7 +554,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async deleteHost(hostId: string): Promise<{ id: string; label: string }> {
-    const removed = await this.deps.hosts.remove(this.scope, hostId);
+    // The names of credentials that may still be on the machine are in the audit log, not for a tool.
+    const { credentialsLeft: _left, ...removed } = await this.deps.hosts.remove(this.scope, hostId);
     this.deps.audit({
       tool: "host_delete",
       target: { type: "host", id: removed.id, label: removed.label },

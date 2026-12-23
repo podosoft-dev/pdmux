@@ -47,6 +47,8 @@
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import BulkUpdateDialog from "#lib/dashboard/components/bulk-update-dialog.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
+  import { sayLeftBehind } from "#lib/host-credentials/left-behind.js";
+  import HostDeleteNote from "#lib/host-credentials/host-delete-note.svelte";
   import ReachDot from "#lib/dashboard/components/reach-dot.svelte";
   import { disconnectedFor } from "#lib/dashboard/disconnected.js";
   import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
@@ -262,10 +264,11 @@
     bulkBusy = true;
     let removed = 0;
     const failed: string[] = [];
+    const left = new Set<string>();
     try {
       for (const host of doomed) {
         try {
-          await hostsApi.remove(host.id);
+          for (const name of (await hostsApi.remove(host.id)).credentialsLeft ?? []) left.add(name);
           removed += 1;
         } catch {
           failed.push(host.label);
@@ -277,6 +280,7 @@
       if (failed.length > 0) {
         toast.error(`${fmt(i18n.t.dash.agent.bulkDeleteFailed, { count: failed.length })}: ${failed.join(", ")}`);
       }
+      sayLeftBehind([...left], i18n.t);
       selectedIds = [];
       await reload();
     } finally {
@@ -327,7 +331,7 @@
       // Through the shell, not `hostsApi` directly: it refreshes the fleet AND drops
       // any pane still pointed at the host, which is the half a screen cannot do for
       // itself. Same call the card's own Delete makes.
-      await shell.removeHost(host.id);
+      sayLeftBehind(await shell.removeHost(host.id), i18n.t);
     } catch (cause: unknown) {
       toast.error(message(cause));
     }
@@ -573,19 +577,25 @@
 {#snippet bulkDeleteList()}
   <ul class="space-y-0.5" data-testid="bulk-delete-list">
     {#each selected as host (host.id)}
-      <li class="flex items-center justify-between gap-3">
-        <span class="truncate font-medium">{host.label}</span>
-        <span class="text-muted-foreground shrink-0">{hostAddress(host) ?? "—"}</span>
+      <li>
+        <div class="flex items-center justify-between gap-3">
+          <span class="truncate font-medium">{host.label}</span>
+          <span class="text-muted-foreground shrink-0">{hostAddress(host) ?? "—"}</span>
+        </div>
+        <HostDeleteNote hostId={host.id} />
       </li>
     {/each}
   </ul>
 {/snippet}
+
+{#snippet credentialsLeft()}{#if deleting}<HostDeleteNote hostId={deleting.id} />{/if}{/snippet}
 
 <ConfirmDialog
   bind:open={deleteOpen}
   title={i18n.t.dash.hosts.deleteTitle}
   warning={fmt(i18n.t.dash.hosts.deleteWarning, { label: deleting?.label ?? "" })}
   label={deleting?.label ?? ""}
+  details={credentialsLeft}
   confirmLabel={i18n.t.dash.hosts.delete}
   testId="host-delete"
   onConfirm={confirmDelete}

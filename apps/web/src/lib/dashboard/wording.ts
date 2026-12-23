@@ -23,6 +23,9 @@ export function codeMessage(code: string | null, t: Messages): string {
   if (code === "NETWORK_ERROR") return t.dash.error.offline;
   if (code === "TEXT_NOT_STORABLE") return t.dash.error.textNotStorable;
   if (code === "TEXT_TOO_COMPLEX") return t.dash.error.textTooComplex;
+  // An install code or a token of a host that receives credentials would hand them to whoever holds it.
+  if (code === "HOST_HOLDS_CREDENTIALS") return t.hostCredentials.hostHolds;
+  if (code === "TAG_GRANTS_CREDENTIALS") return t.hostCredentials.errors.TAG_GRANTS_CREDENTIALS;
   // The agent would not press a person's answer: the dialog on the screen may be another question.
   // No screen sends such an answer yet (`POST /terminal/:hostId/sessions/keys` with `askId`): the
   // card that does reads the request's failed code (`GET /terminal/dispatches/:dispatchId`) here.

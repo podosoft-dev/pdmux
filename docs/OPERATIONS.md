@@ -157,7 +157,7 @@ database of its own made by the same migrations, it then runs the workflow engin
 (`apps/api/integration/workflow-postgres.spec.ts`): the paths the SQLite engine spec cannot see, such
 as the advisory lock that lets one run take an issue and what `jsonb` refuses. The specs beside it do the
 same for what two connections write at the same moment, such as one job's end heard twice
-(`job-locks-postgres.spec.ts`). To repeat the same test with
+(`job-locks-postgres.spec.ts`), and for the tables of host credentials and one delivery through them. To repeat the same test with
 a locally built final API image, run `bun tools/test-migration-upgrade.mjs <image>` after building the
 API (that runs the upgrade spec only: the engine spec needs the source). `bun tools/check-api-image-migrations.mjs <image>` inspects its embedded registry without a
 database or network; the release workflow runs this for each native image before publishing its tag.
@@ -677,6 +677,54 @@ every event with its default severity; the names are a contract with saved rules
   §3.2). That does not depend on a target or a rule: an event fires workflows even when no
   notification is routed, and the rules above do not filter what a workflow sees.
 
+### 2-10. Host credentials
+
+A fleet administrator can keep a token or a key on the server and assign it to hosts, by tag or one by
+one, instead of signing in on each host by hand (`docs/CONTRACTS.md` C8). Values are encrypted in the
+database with `BETTER_AUTH_SECRET`, together with the row and the scope they belong to, and no route,
+log line or audit entry returns them. A connected host is sent what it should have at once, and any
+other when it connects; what became of it is shown for each host (`docs/CONTRACTS.md` C8-2).
+
+- **Administrators only, signed in.** An API key cannot list, add or assign them, whatever its tier.
+- **A VM provider is confirmed before its machines receive credentials.** After an update every provider
+  is unconfirmed, and it is again when an API key changes where its machines come from or report to.
+  Until an administrator opens it in Settings, checks the addresses shown there and saves it, no machine
+  with a tag that carries a credential is made there (`VM_PROVIDER_UNCONFIRMED`). Other machines are not affected.
+- **A tag that carries a credential is an administrator's too.** An API key or a coding CLI that
+  creates hosts or changes their tags is refused for such a tag, and cannot have an install code or a
+  token made for a host that receives a credential (`docs/CONTRACTS.md` C8-1). A script that does this
+  today needs a tag without credentials, or a person for that step. Before the first credential goes on
+  a tag, look at the codes and tokens its hosts already have: they keep working.
+- **Prefer a credential made for one purpose, with an expiry.** Whoever can open a session on a host
+  can read what that host was given, and removing a credential here does not make its issuer forget
+  it. After a leak, revoke it at the issuer first.
+- **`AGENT_UPDATE_REQUIRED`** means that the host's agent is too old to take credentials: update it.
+- **A file without a path** is on the host in the agent's state directory, as `credentials/<name>`:
+  `~/.local/state/pdmux/credentials/<name>`, or `/var/lib/pdmux/credentials/<name>` where the agent is
+  installed for the whole system. No command is told where it is.
+- **`CREDENTIAL_HELD_UNKNOWN`** means that the host has a value this server never gave it. It is sent
+  nothing until somebody sends again (§4-0), or until it no longer names a value that this server has no
+  record of giving it.
+- **A failed delivery** is tried again after 1, 5 and 30 minutes and then left until the host connects
+  again or somebody applies it again.
+- **A sign-in credential signs a CLI in** (`codex`, `gh`) under the account the agent runs as, and
+  withdrawing it signs that CLI out, also when a person signed in there since. Withdrawing does not make
+  the issuer forget the token. A host may have the variable `GH_TOKEN` or `GITHUB_TOKEN` as well:
+  the sign-in is stored all the same, and in a session that has the variable `gh` uses the variable. A host whose `gh` has two accounts cannot be signed out by itself
+  (`CREDENTIAL_LOGOUT_FAILED`): run `gh auth logout` there.
+- **Signing in with a device code** is one person's own account on one host. Everybody who can open a
+  session there then works as that person, so it needs an administrator and is in the audit log. To
+  take it back, sign out on the host (`codex logout`, `gh auth logout`) or at the provider.
+- **Open sessions keep the value they were started with.** After replacing one, the count of sessions
+  with an earlier value says how many to end.
+- **A deleted credential stays listed as being withdrawn** until every host it was sent to confirms
+  the removal. A host that never comes back stays in that list until the host itself is deleted, and
+  what it had stays on the machine: the deletion names it, and the audit log keeps the names.
+- **Withdraw before moving.** A host with credentials cannot be moved to another account.
+- The desktop app keeps none, and a computer it shares with a server receives none.
+
+After restoring a database or changing the secret, see §4-0.
+
 ## 3. Retention and capacity
 
 | Data | Default retention | Adjusting it |
@@ -717,10 +765,35 @@ opens, so another default of the server, the database or the role does not chang
 - **Redis is cache and queues.** Losing it drops sessions and empties queues; it is not a recovery
   target.
 - **Keep `BETTER_AUTH_SECRET` with the backup.** Settings encrypted in the database (OAuth secrets,
-  SMTP passwords) are unlocked with it. Lose it and those values cannot be decrypted.
+  SMTP passwords, host credentials) are unlocked with it. Lose it and those values cannot be decrypted.
 
 Recovery: restore the database → confirm migrations → start API and web → agents **reconnect
 automatically** and cards fill within minutes (if storage was empty, details rebuild progressively).
+
+### 4-0. Host credentials after a restore or a lost key
+
+- **`BETTER_AUTH_SECRET` lost or changed.** The stored values cannot be decrypted. Each such
+  credential shows `CREDENTIAL_UNREADABLE`; the others, and everything else, keep working. Enter the
+  value again on each one: its name and hosts are still there. What hosts already have is not affected.
+- **An older database restored.** The server goes back to the values and assignments of that day. A
+  value replaced since then is the old one again, and a credential deleted since then is back.
+  - A host that still has a newer value is sent nothing. Its credentials show
+    `CREDENTIAL_HELD_UNKNOWN`, and one that this database does not know is listed as `unknown-…`. Enter
+    again what was replaced and add again what was added, then send again to the host: what it has is
+    replaced, or taken away where nothing here has it, and its CLIs are signed in again.
+  - ⚠ **Not every host can be told.** One that has nothing newer is sent the old list as soon as it
+    connects: its agent started again since (variables are in its memory alone), or all that changed was
+    a deletion. So before the hosts can reach the server, revoke at the issuer what was deleted or
+    replaced since then, and look through the list afterwards.
+  - ⚠ **A sign-in is never noticed**: a host cannot say which one it has, so where nothing else stops it a
+    sign-in replaced since then still reads "Applied" with the newer key on the host, until you send that
+    credential again.
+- **An agent that lost its list of files** (`<state directory>/credentials/.hosts/<host id>.json.damaged`
+  is there) cannot say what the host has, and is sent its credentials like any other. A file of a
+  credential withdrawn before that stays on the host and shows `CREDENTIAL_NO_ANSWER`: delete it by hand,
+  then the `.damaged` file.
+- **A copied dump** holds the values encrypted. Whoever has the dump and `BETTER_AUTH_SECRET` can
+  read them, so keep the two in different places.
 
 ### 4-1. While PostgreSQL is unavailable
 

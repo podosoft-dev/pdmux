@@ -242,6 +242,17 @@ describe("[TC-PDAGENT-064] enrollment code redemption", () => {
     await expect(ctx.enrollments.redeem(retyped, IP)).resolves.toMatchObject({ hostId: host.id });
   });
 
+  it("[TC-PDHOST-126] tells of a host registered again before its token is out, and gives the token whatever comes of that", async () => {
+    const host = await ctx.hosts.create(ORG_A, { label: "box" });
+    const told: string[] = [];
+    ctx.enrollments.onRedeemed(async (hostId) => { await Bun.sleep(5); told.push(hostId); });
+    ctx.enrollments.onRedeemed(async () => { throw new Error("no database"); });
+    const minted = await ctx.enrollments.create(ORG_A, host.id, null);
+    expect(told).toEqual([]);
+    expect((await ctx.enrollments.redeem(minted.code, IP)).token).toBeTruthy();
+    expect(told).toEqual([host.id]);
+  });
+
   it("is single-use even when two installers redeem at the same instant", async () => {
     const host = await ctx.hosts.create(ORG_A, { label: "build-01" });
     const minted = await ctx.enrollments.create(ORG_A, host.id, "user-1");

@@ -37,9 +37,10 @@ export interface PickCandidate {
  * run drives the account its AI CLI uses there. `behind`: it had one, and another host came first. The `open-` ones and `busy` only
  * where the step may open a session (`session-open.ts`): none is opened there, because it failed a moment ago, the host's agent
  * cannot, sessions nobody decided for take no automated input, or the host is too loaded. `sessions-left`: the workflow would have a
- * place there, but for sessions its runs opened and left behind.
+ * place there, but for sessions its runs opened and left behind. `CREDENTIALS_…`, with `open` too: something the host should have to
+ * sign in with has not arrived there, or could not be delivered, and a new session would keep going without it.
  */
-export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind" | "open-failed" | "open-unsupported" | "open-off" | "busy" | "sessions-left";
+export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind" | "open-failed" | "open-unsupported" | "open-off" | "busy" | "sessions-left" | "CREDENTIALS_PENDING" | "CREDENTIALS_FAILED";
 
 /** `taken`: somebody else took hold of it as this step was about to. */
 export type SessionSkipReason = SessionRefusal | "taken";
