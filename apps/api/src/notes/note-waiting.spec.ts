@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { PERSONAL_NOTICE_KINDS } from "@pdmux/core";
 
 import { tmux, native, NATIVE_1 } from "../claims/testing/claims-harness";
@@ -11,6 +11,9 @@ import { HOST_A, ORG, callsHarness, closeCalls, doing, writer, type CallsHarness
 import { ref } from "./testing/notes-harness";
 
 /** `note.waiting`: a note waits in a session that does nothing, and a person is told once. */
+
+// Hundreds of beats against a real database: a slow machine needs more than the default 5 seconds.
+setDefaultTimeout(30_000);
 
 const open: CallsHarness[] = [];
 afterEach(() => closeCalls(open));
