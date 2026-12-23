@@ -239,7 +239,8 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}, shared?
     claims: said("claim") as NonNullable<EngineDependencies["claims"]>,
     now: () => clock.now,
     // A port that never answers is a server that stopped, unless a spec says how long it is waited for.
-    noticeWaitMs: 600_000,
+    // The longest a timer takes: one that goes off once its test is over has the engine go on over a closed database.
+    noticeWaitMs: 2_147_483_647,
     ...extra,
   };
   let engine = new WorkflowEngine(deps);
