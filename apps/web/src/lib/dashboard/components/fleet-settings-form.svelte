@@ -121,7 +121,7 @@
   type FleetTab = "collection" | "limits" | "access" | "automation" | "integrations" | "sweep";
   const TAB_GROUPS = {
     collection: ["cadence", "history"],
-    limits: ["caps", "lists"],
+    limits: ["caps", "workflows", "lists"],
     access: ["access"],
     // Its own tab, not under CLI tokens: it is the emergency stop for workflows and
     // tools alike, and where a person looks for it is "automation".

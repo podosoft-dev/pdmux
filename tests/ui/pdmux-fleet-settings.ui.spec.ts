@@ -106,7 +106,7 @@ test.describe.serial("pdmux fleet settings", () => {
     // Every group is still on this screen — a tab away — and the fields add up to all of them.
     const tabs: [string, string[]][] = [
       ["collection", ["cadence", "history"]],
-      ["limits", ["caps", "lists"]],
+      ["limits", ["caps", "workflows", "lists"]],
       ["access", ["access"]],
       // The emergency stop for automated input has a tab of its own.
       ["automation", ["automation"]],
@@ -121,9 +121,9 @@ test.describe.serial("pdmux fleet settings", () => {
       // Visible ones only: the other tabs stay in the page, hidden, so a draft survives a switch.
       fields += await page.locator("[data-testid^='fleet-field-']:visible").count();
     }
-    // ⚠ THE COUNT IS THE POINT. Fourteen numbers and two lists; a setting missing from
+    // ⚠ THE COUNT IS THE POINT. Fifteen numbers and two lists; a setting missing from
     // the screen is a setting that is still curl-only.
-    expect(fields).toBe(16);
+    expect(fields).toBe(17);
     await page.locator("[data-testid='fleet-tab-collection']").click();
 
     // What the settings of a card have in common is behind the circled i at its title.

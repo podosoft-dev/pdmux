@@ -444,6 +444,8 @@ export interface FleetSettingsView {
   staleHostRetentionDays?: number;
   /** Days a workflow run that only checked is kept; absent on an API from before the setting, which reads as the default, 1. */
   workflowQuietRunRetentionDays?: number;
+  /** How many workflow runs of one owner go at once; absent on an API from before the setting, which reads as the default, 5. */
+  workflowRunsPerOwner?: number;
   /** Days exchanged session notes are kept for people, 0 only while a session can receive them; absent on an API from before the setting. */
   sessionNoteRetentionDays?: number;
   /** Whether this fleet accepts fleet-wide MCP tokens. Host-scoped keys are unaffected. */

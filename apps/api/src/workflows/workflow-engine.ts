@@ -141,6 +141,7 @@ import { shownPath } from "../common/text-cut";
 import { claimAuditMetadata } from "../claims/claim-audit";
 import type { ClaimOverlapView, ClaimSessionRef, ClaimView } from "../claims/claims.service";
 import { AppException } from "../common/app-exception";
+import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
@@ -203,7 +204,7 @@ import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
 import { skipBranch } from "./skip-branch";
 import { phaseOf } from "./step-phase";
 import { acknowledgedUpTo, heldNow, heldPicks, lastPick, leasesToRelease, passRowOf, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, workedInAnother, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
-import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
+import { noPlace, noPlaceRefusal, ownerFull, ownerOpen, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { drainEndOf, drainRefusal, NEVER_DRAINED, NOT_DRAINING, type DrainState, type DrainSwitch } from "./drain-switch";
 import { leaveLines } from "./workflow-drain";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
@@ -243,8 +244,8 @@ export const FLOW_SWEEP_JOB = "pdmux.flow.sweep";
 /** One try at removing the files an ended run saved to hosts. Deduplicated by `run:<id>:saved:<n>`. */
 export const FLOW_SAVED_JOB = "pdmux.flow.saved";
 
-/** Runs one owner may have going at once; more wait in line. */
-export const OWNER_RUN_CAP = 5;
+/** Runs one owner may have going at once in an organization that set no limit of its own (`workflowRunsPerOwner`); more wait in line. */
+export const OWNER_RUN_CAP = FLEET_SETTING_DEFAULTS.workflowRunsPerOwner;
 
 /** Why a queued run waits and does not start (`queueReasons`). The numbers are what a person may be told. */
 export type QueueReason =
@@ -1957,7 +1958,7 @@ export class WorkflowEngine {
     const run = await this.repos.runs.findOne({ where: { id: runId } });
     if (!run || run.status !== "queued") return;
     // Off, or the owner is at their limit: the run stays queued. A finishing run or the
-    // sweeper wakes it; start jobs run one at a time, so the owner's count below holds.
+    // sweeper wakes it.
     if (!(await this.deps.flags.workflows())) return;
     const drain = await this.drain();
     // Kept in the queue, where `drainTurned` finds it.
@@ -1965,8 +1966,8 @@ export class WorkflowEngine {
     const { definition } = await this.runDefinition(run);
     // ⚠ A RUN IN CLEAN-UP STILL COUNTS. Its clean-up resets what the run touched; a run that
     // started beside it (with `maxRuns: 1`, the one run allowed) would work on a half-reset host.
-    const limits = { maxRuns: maxRunsFor(run, definition), ...this.serverLimit() };
-    if ((await this.ownerFull(run)) || (await noPlace(this.repos.runs, run, limits))) {
+    const limits = { maxRuns: maxRunsFor(run, definition), owner: await this.ownerLimit(run), ...this.serverLimit() };
+    if (await noPlace(this.repos.runs, run, limits)) {
       // Held back by something other than its lock group: it does not stand in the group's line meanwhile.
       await this.leaveLine(run);
       return;
@@ -2031,16 +2032,27 @@ export class WorkflowEngine {
     await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${run.revision + 1}` });
   }
 
-  /** Whether the run's owner has as many runs going as a person may have. A run of one node is not one of them, and is held back by none. */
-  private async ownerFull(run: Pick<WorkflowRun, "ownerId" | "onlyNodeId">): Promise<boolean> {
-    if (run.onlyNodeId) return false;
-    return (await this.ownerOpen(run.ownerId)) >= OWNER_RUN_CAP;
+  /** The limit of the run's owner, for the statement that starts it. A run of one node is not counted, and is held back by none. */
+  private async ownerLimit(run: Pick<WorkflowRun, "organizationId" | "ownerId" | "onlyNodeId">): Promise<StartLimits["owner"]> {
+    return run.onlyNodeId ? null : { id: run.ownerId, max: await this.runsPerOwner(run.organizationId) };
   }
 
-  /** How many runs of the owner count against a person's limit. */
-  private async ownerOpen(ownerId: string): Promise<number> {
-    const own = { ownerId, onlyNodeId: IsNull() };
-    return this.repos.runs.count({ where: [{ ...own, status: In(["running", "needs-attention"]) }, { ...own, cleanupStatus: "running" }] });
+  /**
+   * How many runs one owner may have going at once in the organization.
+   * ⚠ A SETTING THAT CANNOT BE READ IS THE DEFAULT, never "no limit".
+   */
+  private async runsPerOwner(organizationId: string): Promise<number> {
+    try {
+      return (await this.deps.settings.resolve(organizationId)).workflowRunsPerOwner ?? OWNER_RUN_CAP;
+    } catch (error: unknown) {
+      this.logger.warn(`Read the run limit failed, using ${OWNER_RUN_CAP} scope=${organizationId}: ${String(error)}`);
+      return OWNER_RUN_CAP;
+    }
+  }
+
+  /** The organization's limit was raised: its waiting runs look again now. What this loses, the minute's sweep finds. */
+  async runLimitRaised(organizationId: string): Promise<void> {
+    for (const run of await wakeable(this.repos.runs).andWhere("run.organizationId = :organizationId", { organizationId }).take(200).getMany()) await this.wakeRun(run);
   }
 
   /**
@@ -2059,14 +2071,19 @@ export class WorkflowEngine {
       for (const run of waiting) reasons.set(run.id, { code: "DRAINING" });
       return reasons;
     }
+    const caps = new Map<string, number>();
     const owners = new Map<string, number>();
     const placed = new Map<string, number>();
     for (const run of waiting) {
       if (!run.onlyNodeId) {
-        if (!owners.has(run.ownerId)) owners.set(run.ownerId, await this.ownerOpen(run.ownerId));
-        const open = owners.get(run.ownerId)!;
-        if (open >= OWNER_RUN_CAP) {
-          reasons.set(run.id, { code: "OWNER_LIMIT", limit: OWNER_RUN_CAP, open });
+        const { organizationId } = run;
+        const owner = `${organizationId}|${run.ownerId}`;
+        if (!caps.has(organizationId)) caps.set(organizationId, await this.runsPerOwner(organizationId));
+        if (!owners.has(owner)) owners.set(owner, await ownerOpen(this.repos.runs, run));
+        const limit = caps.get(organizationId)!;
+        const open = owners.get(owner)!;
+        if (open >= limit) {
+          reasons.set(run.id, { code: "OWNER_LIMIT", limit, open });
           continue;
         }
       }
@@ -2151,9 +2168,11 @@ export class WorkflowEngine {
     if (run.status === "queued" && (await this.drain()).on) throw drainRefusal(run.revision, "queued");
     if (run.status !== "queued" || !run.lockWaiting || !use) throw new AppException("GROUP_NOT_WAITING", "This run is not waiting for its lock group", 409, { revision: run.revision });
     const { definition } = await this.runDefinition(run);
-    if (await this.ownerFull(run)) throw new AppException("OWNER_RUN_LIMIT", `The workflow's owner already has ${OWNER_RUN_CAP} runs going; try again once one of them has ended`, 409, { revision: run.revision });
-    const limits = { maxRuns: definition.concurrency?.maxRuns ?? null, ...this.serverLimit() };
-    const full = await noPlaceRefusal(this.repos.runs, run, limits);
+    const limits: StartLimits = { maxRuns: definition.concurrency?.maxRuns ?? null, owner: await this.ownerLimit(run), ...this.serverLimit() };
+    const refusal = async (): Promise<AppException | null> => (await ownerFull(this.repos.runs, run, limits))
+      ? new AppException("OWNER_RUN_LIMIT", `The workflow's owner already has as many runs going as this organization allows (${limits.owner?.max}); try again once one of them has ended`, 409, { revision: run.revision })
+      : noPlaceRefusal(this.repos.runs, run, limits);
+    const full = await refusal();
     if (full) throw full;
     const tier = await this.deps.authority.ceilingFor(run.ownerId, run.organizationId);
     if (!tier) throw new AppException("OWNER_UNAUTHORIZED", "The workflow's owner no longer has access to this fleet", 409, { revision: run.revision });
@@ -2163,7 +2182,7 @@ export class WorkflowEngine {
       status: "running", revision, ownerTier: tier, startedAt: this.date(), updatedAt: this.date(), ...due,
       changes: [...(run.changes ?? []), { at: this.date().toISOString(), byId: by.id, byName: cutText(by.name, 255), revision, action: "start-now" as const, aheadRunIds }].slice(-CHANGES_KEPT),
     }), this.date());
-    if (!ahead) throw (await noPlaceRefusal(this.repos.runs, run, limits)) ?? (await this.conflict(run.id));
+    if (!ahead) throw (await refusal()) ?? (await this.conflict(run.id));
     await this.started(run, definition);
     return { run: await this.repos.runs.findOneOrFail({ where: { id: run.id } }), ahead };
   }

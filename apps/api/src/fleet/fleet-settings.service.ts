@@ -23,6 +23,7 @@ export class FleetSettingsService {
   private changeListener: FleetSettingsChangeListener = () => {};
   private pausedListener: FleetSettingsChangeListener = () => {};
   private resumedListener: FleetSettingsChangeListener = () => {};
+  private runLimitListener: FleetSettingsChangeListener = () => {};
 
   constructor(
     private readonly repo: Repository<FleetSetting>,
@@ -42,6 +43,11 @@ export class FleetSettingsService {
   /** Called once by the workflows: what stood still while the organization's automation was paused may go on. */
   onAutomationResumed(listener: FleetSettingsChangeListener): void {
     this.resumedListener = listener;
+  }
+
+  /** Called once by the workflows: runs that waited at the organization's old limit may start. */
+  onRunLimitRaised(listener: FleetSettingsChangeListener): void {
+    this.runLimitListener = listener;
   }
 
   async resolve(organizationId: string): Promise<FleetSettings> {
@@ -71,6 +77,7 @@ export class FleetSettingsService {
     const settings = await this.resolve(organizationId);
     // First, as the push takes a moment for every connected host.
     if (switched) await this.notify("Wake workflow steps", settings.automationPaused ? this.pausedListener : this.resumedListener, organizationId);
+    if (settings.workflowRunsPerOwner > before.workflowRunsPerOwner) await this.notify("Wake workflow runs", this.runLimitListener, organizationId);
     await this.notify("Config push", this.changeListener, organizationId);
     return settings;
   }

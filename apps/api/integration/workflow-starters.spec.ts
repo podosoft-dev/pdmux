@@ -129,6 +129,19 @@ describe.skipIf(server === null)("two workflow starters on PostgreSQL", () => {
     }
   });
 
+  it("[TC-PDAUTO-738] four starts at once of an owner with three runs going start exactly two, of whatever workflow", async () => {
+    for (let round = 0; round < ROUNDS; round++) {
+      const owner = person();
+      const plain = (await a.service.create(ORG, owner, holding("Plain"))).id;
+      const grouped = (await a.service.create(ORG, owner, holding("Grouped", { concurrency: { group: `limit-${round}`, mode: "shared" } }))).id;
+      const going = [await queued(plain, owner), await queued(plain, owner), await queued(plain, owner)];
+      for (const runId of going) await a.engine.start({ runId });
+      const late = [await queued(plain, owner), await queued(grouped, owner), await queued(plain, owner), await queued(grouped, owner)];
+      await Promise.all(late.map((runId, index) => (index % 2 === 0 ? a : b).engine.start({ runId })));
+      expect(await counted([...going, ...late]), `round ${round}`).toBe(5);
+    }
+  });
+
   it("[TC-PDAUTO-137] a retry in one process and a start in the other do not both get the place", async () => {
     for (let round = 0; round < ROUNDS; round++) {
       const owner = person();

@@ -91,6 +91,7 @@ export const workflowModule: PodokitModule = {
     pdmux.hosts.addRemovingGuard((hostId) => engine.agentRuns.leaving(hostId));
     pdmux.fleetSettings.onAutomationPaused((organizationId) => engine.automationPaused(organizationId));
     pdmux.fleetSettings.onAutomationResumed((organizationId) => engine.automationResumed(organizationId));
+    pdmux.fleetSettings.onRunLimitRaised((organizationId) => engine.runLimitRaised(organizationId));
     pdmux.agentExec.live.onUnknown((hostId, commandId) => engine.liveStepOf(hostId, commandId));
     // Notify nodes, transitions and approval buttons go through PodoKit's notifier; its
     // rules decide who hears about what.

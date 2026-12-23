@@ -79,6 +79,13 @@ export class UpdateFleetSettingsDto {
   @Max(30)
   workflowQuietRunRetentionDays?: number;
 
+  // How many workflow runs of one owner may go at once in this organization.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  workflowRunsPerOwner?: number;
+
   // Days session notes are kept for people. 0 keeps none past their delivery.
   @IsOptional()
   @IsInt()

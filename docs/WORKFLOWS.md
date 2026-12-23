@@ -4550,7 +4550,12 @@ are not workflow runs ([AUTOMATION.md](AUTOMATION.md)).
   deleting, starting, cancelling, deciding approvals and rotating a webhook are the owner's or a
   fleet administrator's: a run acts with the owner's authority, so starting it is borrowing that
   authority.
-- **Limits.** Five running runs per owner; more wait in line and start as others end. A
+- **Limits.** One owner has a limited number of runs going at once in an organization; more wait in line and
+  start as others end. The limit is the organization setting `workflowRunsPerOwner` (`PUT /fleet/settings`, 1 to 50,
+  **5 by default**), which a fleet administrator changes under **Fleet settings → Limits & lists**. Each
+  organization counts its own runs only. Running runs, runs that need attention and runs in clean-up count; paused ones
+  and a run of a single node do not. After the limit is raised, waiting runs start within a minute; after it is lowered, the
+  runs that are going go on to their end and new ones wait. A limit that cannot be read is taken as 5. A
   definition's `concurrency.maxRuns` limits one workflow, and `concurrency.group` keeps runs of
   different workflows apart (§5.8). A run has its place from its start to its
   end, also while it is paused, needs attention or is in clean-up: resuming it is always allowed, and

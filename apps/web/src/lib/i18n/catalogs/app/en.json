@@ -922,6 +922,10 @@
           "title": "Caps",
           "blurb": "The most that is collected of commits, files and text. The terminal buffer is how much output is kept for each pane, and a larger one uses more memory."
         },
+        "workflows": {
+          "title": "Workflows",
+          "blurb": "Runs over the limit wait in line and start as others end. A higher limit uses more of the hosts and of the AI accounts at once. After lowering it, the runs already going go on to their end."
+        },
         "lists": {
           "title": "Lists",
           "blurb": "The folders are scanned on every host. A host with folders of its own uses those instead."
@@ -987,6 +991,9 @@
         },
         "terminalBufferBytes": {
           "label": "Terminal buffer per pane (bytes)"
+        },
+        "workflowRunsPerOwner": {
+          "label": "Runs one person’s workflows may have at once"
         },
         "gitRoots": {
           "label": "Folders to scan for Git repositories"

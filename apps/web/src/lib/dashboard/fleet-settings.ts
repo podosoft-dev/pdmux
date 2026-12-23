@@ -32,6 +32,7 @@ export const FLEET_NUMBER_KEYS = [
   "metricRetentionDays",
   "staleHostRetentionDays",
   "workflowQuietRunRetentionDays",
+  "workflowRunsPerOwner",
   "sessionNoteRetentionDays",
 ] as const;
 export type FleetNumberKey = (typeof FLEET_NUMBER_KEYS)[number];
@@ -80,6 +81,7 @@ export const FLEET_NUMBER_BOUNDS: Record<FleetNumberKey, NumberBounds> = {
   metricRetentionDays: { min: 1, max: 3650 },
   staleHostRetentionDays: { min: 0, max: 3650 },
   workflowQuietRunRetentionDays: { min: 1, max: 30 },
+  workflowRunsPerOwner: { min: 1, max: 50 },
   // 0 keeps a note only while a session can receive it.
   sessionNoteRetentionDays: { min: 0, max: 90 },
 };
@@ -92,7 +94,7 @@ export const FLEET_NUMBER_BOUNDS: Record<FleetNumberKey, NumberBounds> = {
  * `staleHostRetentionDays` has a value to compare against rather than an `undefined`
  * that every caller would have to re-decide the meaning of.
  */
-export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDays: number; workflowQuietRunRetentionDays: number; sessionNoteRetentionDays: number } = {
+export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDays: number; workflowQuietRunRetentionDays: number; workflowRunsPerOwner: number; sessionNoteRetentionDays: number } = {
   heartbeatSec: 5,
   gitIntervalSec: 120,
   gitRoots: [],
@@ -110,6 +112,7 @@ export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDay
   // machines nobody pointed at on the schedule of an upgrade. See the API's comment.
   staleHostRetentionDays: 0,
   workflowQuietRunRetentionDays: 1,
+  workflowRunsPerOwner: 5,
   sessionNoteRetentionDays: 30,
   // Off for the same reason as the line above: an upgrade must not hand a fleet a
   // credential shape it never asked for.
@@ -124,7 +127,7 @@ export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDay
   automationPaused: false,
 };
 
-export type FleetGroupId = "cadence" | "history" | "caps" | "lists" | "sweep" | "access" | "updates" | "hooks" | "automation";
+export type FleetGroupId = "cadence" | "history" | "caps" | "workflows" | "lists" | "sweep" | "access" | "updates" | "hooks" | "automation";
 
 export interface FleetGroup {
   id: FleetGroupId;
@@ -146,6 +149,7 @@ export const FLEET_FIELD_GROUPS: readonly FleetGroup[] = [
   { id: "cadence", keys: ["heartbeatSec", "gitIntervalSec", "usageIntervalSec", "probeTimeoutMs"] },
   { id: "history", keys: ["metricStepSec", "metricRetentionDays", "workflowQuietRunRetentionDays", "sessionNoteRetentionDays"] },
   { id: "caps", keys: ["gitLimit", "gitDetailBudget", "statusFileCap", "bodyMaxChars", "terminalBufferBytes"] },
+  { id: "workflows", keys: ["workflowRunsPerOwner"] },
   { id: "lists", keys: ["gitRoots", "usageProviders"] },
   { id: "sweep", keys: ["staleHostRetentionDays"] },
   // Its own group for the same reason the sweep has one: this is not another
@@ -217,6 +221,7 @@ export function draftFrom(settings: FleetSettingsView): FleetDraft {
     metricRetentionDays: String(settings.metricRetentionDays),
     staleHostRetentionDays: String(savedNumber(settings, "staleHostRetentionDays")),
     workflowQuietRunRetentionDays: String(settings.workflowQuietRunRetentionDays ?? FLEET_SETTING_FALLBACK.workflowQuietRunRetentionDays),
+    workflowRunsPerOwner: String(savedNumber(settings, "workflowRunsPerOwner")),
     sessionNoteRetentionDays: String(savedNumber(settings, "sessionNoteRetentionDays")),
     // Booleans ride as text so the draft stays one shape; the API stores them the
     // same way (`String(value)` out, `value === "true"` in).

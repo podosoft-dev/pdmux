@@ -7,7 +7,8 @@ import { mayStart } from "./workflow-pause";
 import type { WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
 
 /**
- * Who has a place among a workflow's open runs (`concurrency.maxRuns`), and how a run takes one.
+ * Who has a place among a workflow's open runs (`concurrency.maxRuns`) and among its owner's
+ * (the organization's `workflowRunsPerOwner`), and how a run takes one.
  *
  * ⚠ THE CHECK AND THE START ARE ONE STATEMENT. Counting first and starting after let two start jobs that
  * overlapped both count the same free place. The update that starts the run carries the count in its own
@@ -40,6 +41,19 @@ export function hasPlaceNow(run: Pick<WorkflowRun, "status" | "cleanupStatus">):
   return PLACED_RUN.includes(run.status) || run.cleanupStatus === "running";
 }
 
+/**
+ * True of a row that counts against its owner's limit. Not the same as having a place in the workflow: a paused run
+ * does not count here, nor does an ended one whose job is still being stopped, and a run of one node never does.
+ */
+function countsForOwner(alias: string): string {
+  return `("${alias}"."onlyNodeId" IS NULL AND ("${alias}"."status" IN ('running', 'needs-attention') OR "${alias}"."cleanupStatus" = 'running'))`;
+}
+
+/** How many runs of the run's owner count against that person's limit in the run's organization. */
+export async function ownerOpen(runs: Repository<WorkflowRun>, run: Pick<WorkflowRun, "organizationId" | "ownerId">): Promise<number> {
+  return runs.createQueryBuilder("run").where(`run.organizationId = :org AND run.ownerId = :owner AND ${countsForOwner("run")}`, { org: run.organizationId, owner: run.ownerId }).getCount();
+}
+
 /** The text every start in an organization takes the same advisory lock by. */
 export function startLockKey(organizationId: string): string {
   return `workflow-start|${organizationId}`;
@@ -66,9 +80,11 @@ export async function oneStartAtATime<T>(runs: Repository<WorkflowRun>, organiza
   });
 }
 
-/** What a run must find free to start: a place among its workflow's, when that has a limit, and its lock group. */
+/** What a run must find free to start: a place among its workflow's, when that has a limit, one among its owner's, and its lock group. */
 export interface StartLimits {
   maxRuns: number | null;
+  /** Its owner, and how many of their runs may go at once in the run's organization; absent for a run that limit does not hold. */
+  owner?: { id: string; max: number } | null;
   /** Its group's condition (`groupFree`). */
   group?: { sql: string; parameters: Record<string, unknown> } | null;
   /** The server's own condition, true while it starts runs (`NOT_DRAINING`); absent where nothing drains it. */
@@ -98,6 +114,12 @@ export async function changeOne(
       { workflow: run.workflowId, maxRuns: limits.maxRuns },
     );
   }
+  if (limits.owner) {
+    builder.andWhere(
+      `(SELECT COUNT(*) FROM "workflow_runs" "own" WHERE "own"."organizationId" = :ownerOrg AND "own"."ownerId" = :ownerId AND "own"."id" <> :id AND ${countsForOwner("own")}) < :ownerMax`,
+      { ownerOrg: run.organizationId, ownerId: limits.owner.id, ownerMax: limits.owner.max },
+    );
+  }
   if (limits.group) builder.andWhere(limits.group.sql, limits.group.parameters);
   return ((await builder.execute()).affected ?? 0) > 0;
 }
@@ -116,8 +138,14 @@ export async function takePlace(
   return oneStartAtATime(runs, run.organizationId, (manager) => changeOne(manager, runs, run, from, limits, patch));
 }
 
-/** Whether the run's workflow has no place free for it. */
-export async function noPlace(runs: Repository<WorkflowRun>, run: Pick<WorkflowRun, "id" | "workflowId">, limits: StartLimits): Promise<boolean> {
+/** Whether the run's owner has as many runs going as `limits` lets them. */
+export async function ownerFull(runs: Repository<WorkflowRun>, run: Pick<WorkflowRun, "organizationId">, limits: StartLimits): Promise<boolean> {
+  return !!limits.owner && (await ownerOpen(runs, { organizationId: run.organizationId, ownerId: limits.owner.id })) >= limits.owner.max;
+}
+
+/** Whether the run's owner or its workflow has no place free for it. */
+export async function noPlace(runs: Repository<WorkflowRun>, run: Pick<WorkflowRun, "id" | "organizationId" | "workflowId">, limits: StartLimits): Promise<boolean> {
+  if (await ownerFull(runs, run, limits)) return true;
   return limits.maxRuns !== null && (await placeHolders(runs, run.workflowId, run.id)).length >= limits.maxRuns;
 }
 

@@ -47,6 +47,13 @@ export interface FleetSettings {
    */
   workflowQuietRunRetentionDays: number;
   /**
+   * How many workflow runs of one owner may go at once in this organization; more wait in line
+   * (`run-places.ts`). Each organization counts its own.
+   *
+   * ⚠ NOT PUSHED TO AGENTS: the server's engine alone reads it.
+   */
+  workflowRunsPerOwner: number;
+  /**
    * Days the text of a session note is kept for people after it was sent (`docs/SESSION-NOTES.md`).
    * A session still receives a note for a day at most, whatever this says. `0` keeps nothing past
    * that: a note is gone once no session can receive it.
@@ -156,6 +163,7 @@ export const FLEET_SETTING_DEFAULTS: FleetSettings = {
   metricStepSec: 30,
   metricRetentionDays: 7,
   workflowQuietRunRetentionDays: 1,
+  workflowRunsPerOwner: 5,
   sessionNoteRetentionDays: 30,
   // 0 = never remove a host automatically. See the field's comment: this is the
   // one default whose other values delete data the operator did not point at.
@@ -187,6 +195,7 @@ const NUMBER_BOUNDS: Record<string, { min: number; max: number }> = {
   metricStepSec: { min: 5, max: 3600 },
   metricRetentionDays: { min: 1, max: 3650 },
   workflowQuietRunRetentionDays: { min: 1, max: 30 },
+  workflowRunsPerOwner: { min: 1, max: 50 },
   // 0 is a value here too: keep no history of notes.
   sessionNoteRetentionDays: { min: 0, max: 90 },
   // ⚠ `min: 0` IS LOAD-BEARING: like the key above, this is one where 0 is a value
@@ -247,6 +256,7 @@ export function resolveFleetSettings(rows: { key: string; value: string }[]): Fl
       case "metricStepSec":
       case "metricRetentionDays":
       case "workflowQuietRunRetentionDays":
+      case "workflowRunsPerOwner":
       case "sessionNoteRetentionDays":
       case "staleHostRetentionDays":
         out[row.key] = clampNumber(row.key, Number(row.value), FLEET_SETTING_DEFAULTS[row.key]);

@@ -43,7 +43,7 @@ const SETTINGS: Place[] = [
       ["dash.fleet.field.agentAutoUpdate.label", "dash.fleet.field.agentAutoUpdate.hint"], ["dash.fleet.group.hooks.title", "dash.fleet.group.hooks.blurb"], ["dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.hint"]],
     stays: ["dash.fleet.appliesNow", "dash.fleet.field.agentAutoUpdate.warning", "dash.fleet.field.agentHooks.warning"],
     read: [["textbox", "dash.fleet.field.probeTimeoutMs.label", "dash.fleet.field.probeTimeoutMs.why"], ["checkbox", "dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.hint"], ["checkbox", "dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.warning"]] },
-  { name: "fleet-limits", query: "part=settings&tab=fleet", open: press("fleet-tab-limits"), hints: [["dash.fleet.group.caps.title", "dash.fleet.group.caps.blurb"], ["dash.fleet.group.lists.title", "dash.fleet.group.lists.blurb"]], stays: ["dash.fleet.listHint"],
+  { name: "fleet-limits", query: "part=settings&tab=fleet", open: press("fleet-tab-limits"), hints: [["dash.fleet.group.caps.title", "dash.fleet.group.caps.blurb"], ["dash.fleet.group.workflows.title", "dash.fleet.group.workflows.blurb"], ["dash.fleet.group.lists.title", "dash.fleet.group.lists.blurb"]], stays: ["dash.fleet.listHint"],
     read: [["textbox", "dash.fleet.field.gitRoots.label", "dash.fleet.listHint"]] },
   { name: "fleet-access", query: "part=settings&tab=fleet", open: press("fleet-tab-access"), hints: [["dash.fleet.group.access.title", "dash.fleet.group.access.blurb"]], stays: ["dash.fleet.field.mcpUserTokens.warning"],
     read: [["checkbox", "dash.fleet.field.mcpUserTokens.label", "dash.fleet.field.mcpUserTokens.warning"]] },
