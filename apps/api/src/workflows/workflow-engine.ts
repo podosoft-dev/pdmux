@@ -54,6 +54,7 @@ import {
   repeatFrontier,
   failuresDropped,
   repeatPasses,
+  scheduleFills,
   resolveInputs,
   sessionNodeOf,
   startNeedsNote,
@@ -209,6 +210,7 @@ import { skipBranch } from "./skip-branch";
 import { phaseOf } from "./step-phase";
 import { acknowledgedUpTo, heldNow, heldPicks, lastPick, leasesToRelease, passRowOf, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, workedInAnother, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, ownerFull, ownerOpen, placeHolders, takePlace, type StartLimits } from "./run-places";
+import { firingId, firingOf, hadBefore, NoRoom, readyForNext, recordIfRoom } from "./schedule-fill";
 import { drainEndOf, drainRefusal, NEVER_DRAINED, NOT_DRAINING, type DrainState, type DrainSwitch } from "./drain-switch";
 import { leaveLines } from "./workflow-drain";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
@@ -1544,6 +1546,8 @@ export class WorkflowEngine {
     dryRunFiles?: boolean;
     /** The issue the run is about, when whoever started it said (a person, or a tool). */
     subject?: RunSubject | null;
+    /** Records the run in the place of a plain insert; one that refuses it throws. */
+    record?: (row: WorkflowRun) => Promise<void>;
   }): Promise<{ run: WorkflowRun; duplicate: boolean }> {
     const { workflow } = input;
     // ⚠ A TRIGGER NEVER STARTS A DRY RUN. A schedule, a webhook or an event that did would do
@@ -1590,7 +1594,8 @@ export class WorkflowEngine {
       updatedAt: this.date(),
     };
     try {
-      await this.repos.runs.insert(row as QueryDeepPartialEntity<WorkflowRun>);
+      if (input.record) await input.record(row as WorkflowRun);
+      else await this.repos.runs.insert(row as QueryDeepPartialEntity<WorkflowRun>);
     } catch (error: unknown) {
       if (input.deliveryId === null) throw error;
       const existing = await this.repos.runs.findOne({ where: { workflowId: workflow.id, deliveryId: input.deliveryId } });
@@ -2282,7 +2287,38 @@ export class WorkflowEngine {
       this.logger.log(`Schedule tick skipped at the lock group workflow=${workflowId} minute=${minute}`);
       return;
     }
-    await this.createRun({ workflow, trigger: "schedule", inputs: inputs.values, triggerData: { firedAt: minute }, deliveryId: `schedule:${minute}`, startedBy: null });
+    await this.createRun({ workflow, trigger: "schedule", inputs: inputs.values, triggerData: { firedAt: minute }, deliveryId: firingId({ minute, turn: 1 }), startedBy: null });
+  }
+
+  /**
+   * After a find or a pick of a run succeeded: the next run of its schedule's firing, where the schedule asks for one (`fill`)
+   * and there is something for it to do (`schedule-fill.ts`). What a server that stops here loses, the next firing makes up.
+   */
+  private async fillOn(run: WorkflowRun, definition: WorkflowDefinition, step: WorkflowStep): Promise<void> {
+    if (step.cleanup || (step.nodeType !== "issue.find" && step.nodeType !== "session.pick") || !scheduleFills(definition)) return;
+    const firing = firingOf(run);
+    if (!firing || !(await readyForNext(this.repos.runs, this.repos.steps, definition, step))) return;
+    const workflow = await this.repos.workflows.findOne({ where: { id: run.workflowId } });
+    if (!workflow?.enabled || workflow.triggerType !== "trigger.schedule" || !(await this.deps.flags.workflows()) || (await this.drain()).on) return;
+    // As the workflow is now: somebody may have turned this off, or changed the limit, since the run began.
+    const version = await this.repos.versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
+    const now = (await this.definitionOf(version.id)).definition;
+    const maxRuns = now.concurrency?.maxRuns;
+    if (!scheduleFills(now) || maxRuns === undefined || firing.turn >= maxRuns) return;
+    if ((await hadBefore(this.repos.runs, run, firing.minute)) || (await this.tickHasNoUse(workflow, now))) return;
+    const inputs = resolveInputs(now.inputs, {});
+    if (!inputs.ok) return this.startRefused(workflow.id, "schedule", inputs.issues);
+    const limits = { maxRuns, owner: await this.runsPerOwner(workflow.organizationId) };
+    const { minute, turn } = firing;
+    try {
+      await this.createRun({
+        workflow, trigger: "schedule", inputs: inputs.values, triggerData: { firedAt: minute }, deliveryId: firingId({ minute, turn: turn + 1 }), startedBy: null,
+        record: (row) => recordIfRoom(this.repos.runs, row, limits),
+      });
+    } catch (error: unknown) {
+      if (!(error instanceof NoRoom)) throw error;
+      this.logger.log(`Schedule stops here workflow=${workflow.id} minute=${minute} runs=${turn}: ${error.message}`);
+    }
   }
 
   /** A start nobody is waiting for that the inputs refuse: one line in the log, with the inputs' names and never their values. */
@@ -5998,7 +6034,7 @@ export class WorkflowEngine {
 
   /** The runs that decide what `rule` skips: those still open anywhere in the organization, and this workflow's ended ones. */
   private async skipMemory(run: WorkflowRun, rule: SkipRule, ownKey: string | null, enabled: EnabledWindow | null): Promise<QueueMemory> {
-    const context = { workflowId: run.workflowId, runId: run.id, ownKey, now: this.now(), ...(enabled ? { createdAfter: enabled.after } : {}) };
+    const context = { workflowId: run.workflowId, runId: run.id, ownKey, now: this.now(), ...(enabled ? { createdAfter: enabled.after } : {}), firing: firingOf(run)?.minute ?? null };
     if (!skipIsActive(rule)) return new QueueMemory([], rule, context);
     // Read both halves in the same snapshot. A sweep between the two reads could count a run twice, or miss it.
     const read = async (manager: EntityManager): Promise<QueueMemory> => {
@@ -6017,7 +6053,7 @@ export class WorkflowEngine {
             { organizationId: run.organizationId, subjectKey: Not(IsNull()), status: In(OPEN_RUN), dryRun: false },
             { organizationId: run.organizationId, workflowId: run.workflowId, subjectKey: Not(IsNull()), status: In(FINAL_RUN), dryRun: false },
           ],
-          select: { id: true, createdAt: true, workflowId: true, subjectKey: true, subjectReset: true, status: true, finishedAt: true, updatedAt: true, cleanupStatus: true },
+          select: { id: true, createdAt: true, workflowId: true, trigger: true, deliveryId: true, subjectKey: true, subjectReset: true, status: true, finishedAt: true, updatedAt: true, cleanupStatus: true },
           order: { createdAt: "DESC", id: "DESC" },
           take: SUBJECT_MEMORY_ROWS, skip,
         });
@@ -6662,6 +6698,7 @@ export class WorkflowEngine {
         await this.auditLastCall(step);
         await this.letGo(step.id);
         await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
+        if (result.status === "succeeded") await this.fillOn(run, definition, step).catch((error: unknown) => this.logger.warn(`Start a schedule's next run failed run=${run.id}: ${String(error)}`));
         break;
       }
       case "wait": {

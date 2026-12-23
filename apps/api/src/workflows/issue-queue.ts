@@ -19,6 +19,7 @@ import {
 
 import type { IssueQuery, IssueTrackerClient } from "../issue-trackers";
 import type { CommentedIssues } from "./issue-commented";
+import { ofFiring } from "./schedule-fill";
 import type { WorkflowIssueRecord, WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
 
 const OPEN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -58,7 +59,7 @@ export function skipIsActive(rule: SkipRule): boolean {
 }
 
 /** The part of a run `QueueMemory` reads. */
-export type RunMemory = Pick<WorkflowRun, "id" | "createdAt" | "workflowId" | "subjectKey" | "subjectReset" | "status" | "finishedAt" | "updatedAt" | "cleanupStatus">;
+export type RunMemory = Pick<WorkflowRun, "id" | "createdAt" | "workflowId" | "subjectKey" | "subjectReset" | "status" | "finishedAt" | "updatedAt" | "cleanupStatus"> & Partial<Pick<WorkflowRun, "trigger" | "deliveryId">>;
 
 /**
  * How long after a run's end (its clean-up's, when it had one) a change to the issue is still the run's own: its last write,
@@ -99,11 +100,13 @@ export type SkipVerdict = { reason: IssueSkipReason; changedWithinGrace?: true }
  */
 export class QueueMemory {
   private readonly byKey = new Map<string, Remembered>();
+  /** The issues that runs of this run's own firing were about (`schedule-fill.ts`): ended or not, no later one takes them again. */
+  private readonly firing = new Set<string>();
 
   constructor(
     memory: readonly RunMemory[],
     private readonly rule: SkipRule,
-    private readonly context: { workflowId: string; runId: string; ownKey: string | null; now: number; /** With `createdAfterEnabled`: when the workflow was switched on; null when it never was. */ createdAfter?: number | null },
+    private readonly context: { workflowId: string; runId: string; ownKey: string | null; now: number; /** With `createdAfterEnabled`: when the workflow was switched on; null when it never was. */ createdAfter?: number | null; /** The minute of the schedule's firing that the run belongs to. */ firing?: string | null },
     private readonly stored = new Map<string, Pick<WorkflowIssueRecord, "tries" | "triesFrom"> & Partial<Pick<WorkflowIssueRecord, "ownWriteAt">>>(),
   ) {
     this.add(memory);
@@ -115,6 +118,7 @@ export class QueueMemory {
     for (const row of memory) {
       const key = row.subjectKey;
       if (key === null || key === context.ownKey || row.id === context.runId) continue;
+      if (context.firing && row.workflowId === context.workflowId && ofFiring({ trigger: row.trigger ?? "manual", deliveryId: row.deliveryId ?? null }, context.firing)) this.firing.add(key);
       const prior = this.stored.get(key);
       if (row.workflowId === context.workflowId && row.finishedAt && prior?.triesFrom && row.finishedAt < prior.triesFrom) continue;
       const reset = rule.remember && prior?.tries?.reset;
@@ -154,6 +158,7 @@ export class QueueMemory {
     if (this.tooOld(issue)) return { reason: "created" };
     const entry = this.byKey.get(issue.key);
     if (entry?.held) return { reason: "held" };
+    if (this.firing.has(issue.key)) return { reason: "cooldown" };
     const change = entry && entry.attempts > 0 ? this.change(entry, issue.updatedAt) : "none";
     const reset = change === "later";
     if (entry && !reset && this.rule.maxAttempts !== null && entry.attempts >= this.rule.maxAttempts) {

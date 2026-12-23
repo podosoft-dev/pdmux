@@ -71,6 +71,7 @@ export * from './workflow-language.js';
 export * from './http-connections.js';
 export * from './issue-tracker.js';
 export { findOnlyLooks } from './issue-find.js';
+export { scheduleFills } from './schedule-fill.js';
 export * from './issue-projects.js';
 export * from './issue-state.js';
 export * from './issue-stages.js';

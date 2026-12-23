@@ -2658,6 +2658,7 @@
       "facts": "Each value is filled from earlier steps when the approval opens, and shown as one line under the message. A value that names nothing shows as “Not given”."
     },
     "fieldRules": {
+      "fill": "Once a run has its issue and its session, the next one starts. It stops when no issue or no place is left.",
       "holdAccount": "Turn off to let runs share this account, even when another run has reserved it. Each session stays exclusive.",
       "open": "Once the run is over, the session it opened is ended, unless a person used it. If the run failed or was cancelled, a session with an AI CLI in it stays for the hours set for left-over sessions.",
       "closeLeftAfterHours": "A run that failed, was cancelled or gave the session back leaves the one it opened when an AI CLI is in it. It is ended, with that CLI, this many hours after the run, unless a person used it. Empty means 24 hours. With 0 it stays until somebody ends it.",
@@ -2692,6 +2693,7 @@
       "waitBackground": "Background work",
       "questions": "When the CLI asks",
       "cron": "Schedule (cron)",
+      "fill": "Start more runs until no place is free",
       "timezone": "Time zone",
       "signature": "Require a signature",
       "want": "Session",
@@ -3230,6 +3232,9 @@
       "TIME_LIMIT_WITH_TIMEOUT": "Set the time limit here or the step timeout below, not both.",
       "REMIND_INCOMPLETE": "Say when the first reminder goes out, and how many minutes apart they are when there is more than one.",
       "REMIND_AFTER_LIMIT": "The first reminder would go out after the approval stops waiting.",
+      "SCHEDULE_FILL_NEEDS_LIMIT": "Set how many runs may go at the same time in this workflow's settings.",
+      "SCHEDULE_FILL_NEEDS_FIND": "This needs a step that finds an issue and passes over those held by other runs.",
+      "SCHEDULE_FILL_EXCLUSIVE": "This starts runs side by side, and in this workflow's lock group each runs alone. Change the lock group in the workflow's settings, or turn this off.",
       "PICK_OPEN_SHELL_ONLY": "Only an empty shell can be opened. Choose the empty shell, or turn off opening a session.",
       "PICK_CLOSE_LEFT_NEEDS_OPEN": "This time is only for sessions the step opens. Turn on opening a session, or empty it.",
       "PICK_OPEN_NEEDS_LIMIT": "To open sessions, set how many this workflow may hold on one host.",

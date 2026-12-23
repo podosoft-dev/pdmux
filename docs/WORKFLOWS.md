@@ -326,7 +326,7 @@ lets you collapse each call separately. A server without block support cannot lo
 |---|---|---|
 | `trigger.manual` | a person starts it with inputs | `{ type }` |
 | `block.call` | expands a block from this definition at the call site (§2.2) | declared outputs only |
-| `trigger.schedule` | `cron` (5 or 6 fields) in `timezone`; one run per minute of the schedule (§3.1) | `{ type }` |
+| `trigger.schedule` | `cron` (5 or 6 fields) in `timezone`; one run per minute of the schedule, or with `fill` as many as find work and a place (§3.1) | `{ type }` |
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
 | `session.look` | what a later `session.pick` (`pick`) would find now: the hosts with a session to take, in its order, and whether the first one is plain. Holds nothing (§4.2) | `hosts`, `count`, `unclear`, `hostsMore`; branches `clear`, `unclear`, `none` |
@@ -485,6 +485,40 @@ name. `@pdmux/core` (`workflow-schedule.ts`) holds the conversion and its tests.
 
 Every other time a workflow screen shows (runs, steps, approvals) is in the browser's zone too,
 without a zone label.
+
+#### Filling the free places (`fill`)
+
+A schedule starts one run each time it fires. With `fill: true` that run starts the next one, and so on, until there is no
+issue or no place left. It is off unless a definition asks for it.
+
+```json
+{ "id": "start", "type": "trigger.schedule", "config": { "cron": "*/10 * * * *", "timezone": "UTC", "fill": true } }
+```
+
+- **When the next one starts.** Once a run has taken an issue and its first `session.pick` has succeeded; in a definition
+  without a `session.pick`, once it has taken an issue. Three issues and five places make three runs that work and one that
+  finds nothing.
+- **What it needs.** `concurrency.maxRuns` (`SCHEDULE_FILL_NEEDS_LIMIT`), and an `issue.find` that takes its issue: one
+  without `peek`, whose `skip.held` is `workflow` or `any` (`SCHEDULE_FILL_NEEDS_FIND`). An `exclusive` lock group lets one
+  run go at a time and is refused (`SCHEDULE_FILL_EXCLUSIVE`).
+- **Where it stops.** At a run that finds no issue or gets no session. At `maxRuns`, or at the owner's limit (§6), counting
+  the runs that go and those that wait: no run is made only to wait in line. And after `maxRuns` runs from one firing, even
+  when the earlier ones have ended, so that runs that end at once do not follow each other for ever. The next firing goes on
+  from there.
+- **An issue is taken once in a firing.** A later run of the same firing passes over what an earlier one took, also when that
+  run has ended and the tracker still lists the issue. `skipped` counts it as `cooldown`. The next firing may take it again,
+  as far as `skip` allows (§3.10).
+- **What starts no other run.** A run started by hand, continued, or by a dry run; a workflow that was turned off or whose
+  `fill` was turned off since; and a server that is being drained (§5.11).
+- **A restart makes no run twice.** Each run of a firing has a number of its own. If the server stops just before it makes the
+  next run, that run is not made, and the next firing goes on.
+- **Order the steps `session.look` → `issue.find` → `session.pick`.** A run then takes no issue it has no session for, and one
+  that finds nothing stays a check-only run (§3.15). Keep `maxRuns` below
+  the owner's limit: runs that fill every place of their owner make the runs that person starts wait in line.
+- **When every run fails.** Each firing makes up to `maxRuns` runs that fail, and the issues are taken again at the next one.
+  Set `skip.maxAttempts`: an issue that failed that often is left alone, and a firing then makes one run that finds nothing. A
+  failed run gives its place back. A session it opened stays
+  while an AI CLI is in it, for `closeLeftAfterHours` at most (24 when left out), and keeps its place until then.
 
 ### 3.2 Event triggers
 
@@ -4684,7 +4718,7 @@ are not workflow runs ([AUTOMATION.md](AUTOMATION.md)).
   end, also while it is paused, needs attention or is in clean-up: resuming it is always allowed, and
   a new run waits. The check and the start are one transaction, so two starts at the same moment do
   not both take the last place. A schedule tick that finds the workflow
-  at `maxRuns` (those runs and the queued ones) is skipped, not queued. Webhook and manual
+  at `maxRuns` (those runs and the queued ones) is skipped, not queued. With `fill` (§3.1) one firing starts several runs, within the same limits. Webhook and manual
   starts wait in line. Finished runs are deleted after 30 days, runs that only checked after a day by default (§3.15).
 - **The host-wide pause** stops new steps; a waiting step keeps waiting.
 

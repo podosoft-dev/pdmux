@@ -366,6 +366,7 @@
     "workflows.fieldRules.choices": "format",
     "workflows.fieldRules.closeLeftAfterHours": "danger",
     "workflows.fieldRules.comments": "format",
+    "workflows.fieldRules.fill": "danger",
     "workflows.fieldRules.fromMembers": "format",
     "workflows.fieldRules.holdAccount": "danger",
     "workflows.fieldRules.lastCommentBy": "danger",

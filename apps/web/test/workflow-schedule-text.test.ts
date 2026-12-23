@@ -43,7 +43,7 @@ describe("[TC-PDFLOW-025] a schedule reads as a sentence, not a cron", () => {
     expect(summary).toBe("평일 오전 9:00");
     expect(summary).not.toMatch(/UTC|\*/);
     // The editor writes the timezone with the cron, so the form has no field for it.
-    expect(nodeFields("trigger.schedule").map((spec) => [spec.name, spec.widget])).toEqual([["cron", "schedule"]]);
+    expect(nodeFields("trigger.schedule").map((spec) => [spec.name, spec.widget])).toEqual([["cron", "schedule"], ["fill", "switch"]]);
   });
 
   it("a cron the builder cannot draw still reads as words", () => {

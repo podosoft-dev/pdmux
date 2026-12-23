@@ -35,6 +35,7 @@ import {
 	ISSUE_STATUS_TEMPLATE_PATTERN,
 } from './issue-tracker.js';
 import { issueFindProblems } from './issue-find.js';
+import { scheduleFillProblems } from './schedule-fill.js';
 import { ISSUE_PROJECT_LIMITS, issueProjectsProblems } from './issue-projects.js';
 import { ISSUE_SKIP_CHECKED_KEYS, issueSkipProblems } from './issue-skip.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleLooksAtRun, ruleReadsRecord } from './session-check.js';
@@ -481,6 +482,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		fields: {
 			cron: { kind: 'string', required: true, maxLength: 120, pattern: CRON_PATTERN },
 			timezone: { kind: 'string', maxLength: 64, pattern: TIMEZONE_PATTERN },
+			/** Starts the next run once one has its issue and its session (`schedule-fill.ts`). Off when left out. */
+			fill: { kind: 'boolean' },
 		},
 	},
 	'trigger.webhook': {
@@ -2505,6 +2508,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'session.pick' && node.config.order === 'mostRemaining' && node.config.program === undefined) {
 			issues.add(`${path}.program`, 'PICK_PROGRAM_REQUIRED', 'order mostRemaining goes by what the account of an AI CLI has left: name the CLI (program)', at);
 		}
+		if (node.type === 'trigger.schedule') for (const { code, message } of scheduleFillProblems({ ...definition, nodes: definition.nodes.filter(({ id }) => !cleanup.has(id)) })) issues.add(`${path}.fill`, code, message, at);
 		if (node.type === 'session.pick') for (const { field, code, message } of openIssues(node.config)) issues.add(`${path}.${field}`, code, message, at);
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
 		if (node.type === 'notify') notifyHoldIssues(node.config, path, at, issues);
