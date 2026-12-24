@@ -24,6 +24,7 @@ export * from './viewport.js';
 export * from './metrics.js';
 export * from './usage.js';
 export * from './ai-programs.js';
+export * from './ai-cli-installs.js';
 export * from './hook-state.js';
 export * from './hook-fallback.js';
 export * from './ai-accounts.js';

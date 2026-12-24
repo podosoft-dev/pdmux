@@ -136,7 +136,7 @@ import {
   planAis,
   type AiOne,
   type AiPassed,
-  type AiPassReason,
+  type AiHosts,
   type AiPlan,
 } from "@pdmux/core";
 import type { DispatchKey, ExecContext, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
@@ -188,12 +188,13 @@ import { saveIssue, SaveSlots, saveSettings, type SaveContext, type SaveSettings
 import { checkedFolder } from "../issue-trackers/issue-save";
 import { plainRef } from "../issue-trackers/issue-detail";
 import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
+import type { AiCliNotReady } from "../ai-cli-installs/ai-cli-readiness";
 import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryClaims, dryFileWriter, dryNotifier, dryJob, drySender, dryTags, dryTracker, NotSent, type AgentRunNotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { hostLast, HostTurns } from "./host-turns";
 import { AccountUsage } from "./host-usage";
 import { closedForAi, closeForAi, keptAi, passedOf, pickedAi, pickedAiOf, turnsApart, unfitFor, withProgram, type AiDirectory, type PickedAi } from "./pick-ai";
-import { hostsInReach, orderCandidates, PickLook, poolAsk, type HostInReach, type PickCandidate, type SeenSession } from "./pick-look";
+import { hostsInReach, orderCandidates, PickLook, poolAsk, poolStart, type HostInReach, type PickCandidate, type SeenSession } from "./pick-look";
 import { readPrefer, type Preference } from "./pick-prefer";
 import { CLOSED_ENDS, SessionCloser, noOpenedSession, noLongerThere, withoutEnd, type ReportedHost } from "./session-close";
 import { openingHolder, SessionOpener, type Opened, type OpenerDeps, type RunSessions } from "./session-open";
@@ -662,6 +663,8 @@ export interface EngineDependencies {
   sessions?: RunSessions;
   /** Hosts whose credentials are not all there (`OpenerDeps`); absent, no host has any. */
   credentialsNotReady?: OpenerDeps["credentialsNotReady"];
+  /** Hosts on which an AI CLI whose version is set is not there yet or not signed in (`AiCliReadiness`); absent, none is. */
+  aiClisNotReady?(organizationId: string, programId: string, hostIds: readonly string[], programsOf: (hostId: string) => string[] | null): Promise<ReadonlyMap<string, AiCliNotReady>>;
   /** Work claims (`docs/CLAIMS.md`); absent, a claim step fails saying so. */
   claims?: RunClaims;
   /** The command that ends a program of the scope (`agent.stop`), null when none is written; absent, only the built-ins' are known. */
@@ -3802,14 +3805,17 @@ export class WorkflowEngine {
    * ⚠ ONE ANSWER FOR THE PICK AND FOR THE `session.look` BEFORE IT, which would else point to a host the pick does not take.
    * `prefer`: the pick's own setting, filled in; a look comes before there is one. `close`: closes hosts for another reason of its own.
    */
-  private async pickable(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, prefer = "", step: WorkflowStep | null = null, views?: HostView[], close?: (reach: HostInReach[], accounts: AccountUsage) => void): Promise<Pickable> {
+  private async pickable(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, prefer = "", step: WorkflowStep | null = null, views?: HostView[], close?: (reach: HostInReach[], accounts: AccountUsage, notReady?: ReadonlyMap<string, AiCliNotReady>) => void): Promise<Pickable> {
     views ??= await this.deps.hosts.list(run.organizationId);
     // What the step asked for itself does not stand in its own way.
     const limit = pickLimit(run.workflowId, definition, step && node.config.open === true ? this.opener?.own(step, views.map(({ id }) => id)) : []);
     const full = limit ? await this.deps.slots.fullPickHosts(limit) : undefined;
-    const reach = hostsInReach(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId), full);
+    const programsOf = (hostId: string): string[] | null => this.ports.programsOf(hostId);
+    const { want, program } = poolStart(node.config);
+    const notReady = want === "shell" && program !== null ? await this.deps.aiClisNotReady?.(run.organizationId, program, views.map(({ id }) => id), programsOf) : undefined;
+    const reach = hostsInReach(views, definition.hostScope, node.config, programsOf, full, notReady);
     const accounts = new AccountUsage(views, programOfPick(node), this.now());
-    close?.(reach, accounts);
+    close?.(reach, accounts, notReady);
     const look = new PickLook(reach);
     const openable = await this.openableOn(run, node, reach, step);
     const preference = readPrefer(prefer, reach, [...look.candidates, ...openable.map(({ view }) => ({ hostId: view.id }))]);
@@ -3936,24 +3942,27 @@ export class WorkflowEngine {
     const aiPassed: AiPassed[] = [];
     let last: { as: WorkflowNode; found: Pickable } | null = null;
     let away = false;
+    // ⚠ NOR IS ONE THAT IS BEING INSTALLED: waited for as long as the step may, since the install says itself when it failed for good.
+    let installing = false;
     // ⚠ AWAY IS NOT NONE LEFT: after a server's start its hosts come back one by one. The step wakes by itself when that time is over.
     const until = new Date((step.startedAt ?? this.date()).getTime() + AI_AWAY_WAIT_MS);
-    const comesBack = (): boolean => away && until.getTime() > this.now();
+    const comesBack = (): boolean => installing || (away && until.getTime() > this.now());
     for (const { turn, same } of turnsApart(plan, await this.programToDiffer(run, definition, node, step))) {
       if (turn.ai === null) {
         aiPassed.push({ name: turn.name, why: turn.why });
         continue;
       }
-      // ⚠ ONLY WITH NO OTHER LEFT, and one that is busy, or whose host is only away, is left.
+      // ⚠ ONLY WITH NO OTHER LEFT, and one that is busy, or whose host is only away or being given its program, is left.
       if (same && (node.config.aiSameIfAlone !== true || comesBack() || aiPassed.some(({ why }) => why === "busy"))) {
         aiPassed.push({ name: turn.name, why: "same-program" });
         continue;
       }
       const as = withProgram(node, turn.ai.spec);
-      const { found, why, away: comes } = await this.pickableBy(run, definition, as, turn.ai, plan, views, rests, prefer, step);
+      const { found, why, ...comes } = await this.pickableBy(run, definition, as, turn.ai, plan, views, rests, prefer, step);
       last = { as, found };
       if (why !== null) {
-        away ||= comes;
+        away ||= comes.away;
+        installing ||= comes.installing;
         aiPassed.push({ name: turn.name, why });
         continue;
       }
@@ -3981,7 +3990,7 @@ export class WorkflowEngine {
     // Every AI was switched off while its session was opened: nobody takes it, and what was held for it goes back.
     else if (own?.kind === "ready") output = { ...(await this.giveUpOpened(opener, step, own.candidate)), aiPassed };
     if (aiNoneLeft(aiPassed, plan.whenNone) === "stop") {
-      if (comesBack()) return waitingPick(run, step, deadline, output, until);
+      if (comesBack()) return waitingPick(run, step, deadline, output, installing ? null : until);
       return noAiLeft(node, name, aiPassed, output);
     }
     return waitingPick(run, step, deadline, output, null);
@@ -4042,13 +4051,12 @@ export class WorkflowEngine {
   }
 
   /** `pickable` for one AI: the pick `as` it names the AI's program, without the hosts where that may not be used now; `why`, when that is all of them. */
-  private async pickableBy(run: WorkflowRun, definition: WorkflowDefinition, as: WorkflowNode, ai: AiOne, { minLeftPct }: AiPlan, views: HostView[], rests: ReadonlyMap<string, ReadonlySet<string>>, prefer = "", step: WorkflowStep | null = null): Promise<{ found: Pickable; why: AiPassReason | null; away: boolean }> {
-    let why: AiPassReason | null = null;
-    let away = false;
-    const found = await this.pickable(run, definition, as, prefer, step, views, (reach, accounts) => {
-      ({ why, away } = closeForAi(reach, ai.spec.program, { accounts, lastKnown: () => new AccountUsage(views.map((view) => ({ ...view, online: true })), ai.spec.program, this.now()), programsOf: (hostId) => this.ports.programsOf(hostId), minLeftPct, restingOn: rests.get(ai.id) }));
+  private async pickableBy(run: WorkflowRun, definition: WorkflowDefinition, as: WorkflowNode, ai: AiOne, { minLeftPct }: AiPlan, views: HostView[], rests: ReadonlyMap<string, ReadonlySet<string>>, prefer = "", step: WorkflowStep | null = null): Promise<{ found: Pickable } & Omit<AiHosts, "closed">> {
+    let hosts: Omit<AiHosts, "closed"> = { why: null, away: false, installing: false };
+    const found = await this.pickable(run, definition, as, prefer, step, views, (reach, accounts, notReady) => {
+      hosts = closeForAi(reach, ai.spec.program, { accounts, lastKnown: () => new AccountUsage(views.map((view) => ({ ...view, online: true })), ai.spec.program, this.now()), programsOf: (hostId) => this.ports.programsOf(hostId), minLeftPct, notReady, restingOn: rests.get(ai.id) });
     });
-    return { found, why, away };
+    return { found, ...hosts };
   }
 
   /** What a pick that names an AI would find now, as `pickAi` goes through them; null when nothing has the name. */
@@ -4061,10 +4069,11 @@ export class WorkflowEngine {
     let left = false;
     for (const { turn: { ai }, same } of turnsApart(plan, await this.programToDiffer(run, definition, node, { nodeId: node.id, pass }))) {
       if (ai === null || (same && (node.config.aiSameIfAlone !== true || left))) continue;
-      const { found, why } = await this.pickableBy(run, definition, withProgram(node, ai.spec), ai, plan, views, rests);
+      const { found, why, away, installing } = await this.pickableBy(run, definition, withProgram(node, ai.spec), ai, plan, views, rests);
       if (why === null && found.candidates.length + found.openable.length > 0 && !(await this.aiFull(ai, run))) return found;
       last = found;
-      left ||= why === null;
+      // As for the pick, which waits for one that comes back or is being installed before it takes one of the same program.
+      left ||= why === null || away || installing;
       if (why === null && plan.whenBusy === "wait") break;
     }
     return { ...(last ?? (await this.pickable(run, definition, node, "", null, views))), candidates: [], openable: [] };
@@ -7990,13 +7999,13 @@ export class WorkflowEngine {
   }
 
   /**
-   * A host reported in, or its sessions' automation or its credentials changed. Steps waiting on that
+   * A host reported in, or its sessions' automation, its credentials or its AI CLIs changed. Steps waiting on that
    * host's sessions, and picks waiting in its organization, look again — no polling.
    */
   async noteHostEvent(event: unknown): Promise<void> {
     if (!isRecord(event) || typeof event.hostId !== "string") return;
     if (event.type === "host.removed") await this.agentRuns.removed(event.hostId);
-    if (event.type !== "host.heartbeat" && event.type !== "host.automation-changed" && event.type !== "host.credentials-changed") return;
+    if (event.type !== "host.heartbeat" && event.type !== "host.automation-changed" && event.type !== "host.credentials-changed" && event.type !== "host.ai-clis-changed") return;
     if (this.watchedHosts.size === 0 && this.watchedOrgs.size === 0) return;
     const hostId = event.hostId;
     if (event.type === "host.heartbeat" && this.watchedHosts.has(hostId)) await this.wakeWaiting("session", hostId);

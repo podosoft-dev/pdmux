@@ -1,0 +1,14 @@
+7ccbc8fe7dee6e607b6c112327a1462c794f4a494eb3ce5f8d8a2b3764c43588  codex-app-server-package-aarch64-apple-darwin.tar.gz
+5f97f7d00c22de7823bfd2da5561a0f76c444749b7b0917fd6ffaa33831934b1  codex-package-aarch64-apple-darwin.tar.gz
+7e1503dc5f50ec1d139ecb082b866bb35b2fe5a685d687ecda8e005782ce761e  codex-app-server-package-aarch64-pc-windows-msvc.tar.gz
+9cffd269f31e71f7910ce3f1517a272a931cd9a57fedc087a6e31dbae67130bd  codex-package-aarch64-pc-windows-msvc.tar.gz
+0b32b8f991453c5fd558e357eead3db600e8933c17d62c206a40e3c7cdcfae88  codex-app-server-package-aarch64-unknown-linux-musl.tar.gz
+bb96fb69894e0047233cb116a231cb14048c48245dd3a78cc4133925e5c580d8  codex-package-aarch64-unknown-linux-musl.tar.gz
+681287b485d2729f420ab243b8bab8b99354db8b4c960c469d356ecffb71e49b  codex-provisioned-package-aarch64-apple-darwin.tar.gz
+fbf5b71e04ffbb13b1f44c49d47a39fe9cb08f61bfcedbd9509c3c1ff8ab54f0  codex-provisioned-package-x86_64-apple-darwin.tar.gz
+cc067ea3b7eb44755eb0f1bdfd7181189f2f9982aa189924bd3eca27cf958fff  codex-app-server-package-x86_64-apple-darwin.tar.gz
+e3f772f590c2faf3bfee44c96b3c24f6491cc5b142356a32a567110afede27de  codex-package-x86_64-apple-darwin.tar.gz
+08bea6b41148358cae01a29158ad0019dc5423080c972c6ec5a83a259276a9f4  codex-app-server-package-x86_64-pc-windows-msvc.tar.gz
+d2a45511115ca306fe7827d55e202af3ac25a200962a6ac4cdbb35a621dcfa8b  codex-package-x86_64-pc-windows-msvc.tar.gz
+16c2e25259ffa3d225efabef97df62222e121c37f0c14e25e08d98d0c1ef6351  codex-app-server-package-x86_64-unknown-linux-musl.tar.gz
+2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2  codex-package-x86_64-unknown-linux-musl.tar.gz

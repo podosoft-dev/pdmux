@@ -55,6 +55,20 @@ describe('[TC-PDAUTO-810] the hosts an AI may be used on', () => {
 		expect(aiHosts(hosts, 5, new Set(['a'])).why).toBeNull();
 		expect(aiHosts(hosts, 5, new Set(['x', 'y'])).why).toBe('resting');
 	});
+
+	it('[TC-PDAUTO-825] nor where its program is signed out, and one that is being installed is still to come', () => {
+		const out = { ...on('a', 90), signedOut: true };
+		const comes = { ...on('b', null, false), installing: true };
+		const say = (...args: Parameters<typeof aiHosts>): unknown[] => { const { why, closed, installing } = aiHosts(...args); return [why, [...closed.values()], installing]; };
+		expect(say([out, on('b', 90)], 5)).toEqual([null, ['signed-out'], false]);
+		expect(say([out], 5)).toEqual(['signed-out', ['signed-out'], false]);
+		expect(say([out, on('b', 1)], 5)).toEqual(['signed-out', ['signed-out', 'used-up'], false]);
+		expect(say([out, on('b', 90)], 5, new Set(['b']))).toEqual(['resting', ['signed-out', 'resting'], false]);
+		expect(say([comes], 5)).toEqual(['installing', [], true]);
+		expect(say([comes, out], 5)).toEqual(['signed-out', ['signed-out'], true]);
+		// It could not be used there either.
+		expect(say([comes], 5, new Set(['b']))).toEqual(['no-host', [], false]);
+	});
 });
 
 describe('[TC-PDAUTO-730] a step that found no AI', () => {

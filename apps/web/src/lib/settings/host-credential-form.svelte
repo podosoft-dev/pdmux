@@ -14,10 +14,7 @@
     type HostCredentialField, type HostCredentialInput, type HostCredentialKind, type HostCredentialPreview, type HostCredentialTarget, type HostCredentialView,
   } from "@pdmux/core";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
-  import ServerIcon from "@lucide/svelte/icons/server";
-  import TagIcon from "@lucide/svelte/icons/tag";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
-  import XIcon from "@lucide/svelte/icons/x";
   import { toast } from "svelte-sonner";
   import SelectName from "#lib/components/select-name.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -30,11 +27,12 @@
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { credentialsApi } from "#lib/host-credentials/api.js";
+  import { NAMES_SHOWN, namesLine } from "./host-names.js";
   import { scopeHosts } from "#lib/host-credentials/scope-hosts.svelte.js";
   import { credentialFailure, credentialWords, refusedFields } from "#lib/host-credentials/words.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { FOOTER_BUTTON } from "#lib/popups/popup-classes.js";
-  import { SELECT_NAME_CONTENT } from "#lib/select-name-content.js";
+  import HostTargetPicker from "./host-target-picker.svelte";
 
   let { row, onClose }: {
     /** The credential being changed; null adds a new one. */
@@ -46,8 +44,6 @@
   const copy = $derived(i18n.t.hostCredentials);
   const form = $derived(copy.form);
   const scope = scopeHosts(useShellState());
-  /** Host names drawn before "Show all". */
-  const NAMES_SHOWN = 5;
   const LOGINS = Object.keys(HOST_CREDENTIAL_LOGINS);
 
   const stored = untrack(() => row);
@@ -79,17 +75,6 @@
   }
 
   // ---------------------------------------------------------------- where it goes
-
-  const tags = $derived([...new Set([...scope.hosts.flatMap((host) => host.tags), ...targets.flatMap((target) => ("tag" in target ? [target.tag] : []))])].sort((a, b) => a.localeCompare(b)));
-  const freeTags = $derived(tags.filter((tag) => !targets.some((target) => "tag" in target && target.tag === tag)));
-  const freeHosts = $derived(scope.hosts.filter(({ id }) => !targets.some((target) => "hostId" in target && target.hostId === id)));
-  const hostName = (id: string): string => scope.hosts.find((host) => host.id === id)?.label ?? stored?.hosts.find(({ hostId }) => hostId === id)?.label ?? id;
-  const targetName = (target: HostCredentialTarget): string => ("tag" in target ? fmt(copy.tag, { tag: target.tag }) : hostName(target.hostId));
-
-  function add(choice: string): void {
-    const [what, id] = [choice.slice(0, choice.indexOf(":")), choice.slice(choice.indexOf(":") + 1)];
-    if (id !== "") targets = [...targets, what === "tag" ? { tag: id } : { hostId: id }];
-  }
 
   let preview = $state<HostCredentialPreview | null>(null);
   let previewFailed = $state(false);
@@ -126,10 +111,7 @@
   /** Hosts that have it assigned now and would not any more. */
   const withdrawn = $derived(stored && preview ? stored.hosts.filter((host) => host.state !== "withdrawing" && !preview?.hosts.some(({ hostId }) => hostId === host.hostId)).map(({ label }) => label) : []);
   const folded = $derived(!allNames && [reached, clashing, overridden, full, withdrawn].some((names) => names.length > NAMES_SHOWN));
-  function names(all: readonly string[]): string {
-    if (allNames || all.length <= NAMES_SHOWN) return all.join(", ");
-    return fmt(form.reachMore, { hosts: all.slice(0, NAMES_SHOWN).join(", "), count: all.length - NAMES_SHOWN });
-  }
+  const names = (all: readonly string[]): string => namesLine(all, allNames, (hosts, count) => fmt(form.reachMore, { hosts, count }));
 
   // ---------------------------------------------------------------- the value
 
@@ -252,38 +234,7 @@
 
     <div class="grid gap-2">
       <Label for="host-credential-target">{form.targets}</Label>
-      {#if targets.length > 0}
-        <ul class="flex flex-wrap gap-2" data-testid="host-credential-chosen">
-          {#each targets as target, index ("tag" in target ? `tag:${target.tag}` : `host:${target.hostId}`)}
-            <li class="bg-surface-recess text-ui flex max-w-full min-w-0 items-center gap-1.5 rounded-md ps-2">
-              {#if "tag" in target}<TagIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />{:else}<ServerIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />{/if}
-              <span class="min-w-0 py-1 wrap-anywhere">{targetName(target)}</span>
-              <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(form.removeTarget, { target: targetName(target) })} onclick={() => (targets = targets.filter((_, at) => at !== index))}><XIcon class="size-3.5" aria-hidden="true" /></Button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      {#if freeTags.length + freeHosts.length > 0}
-        <Select.Root type="single" disabled={targets.length >= HOST_CREDENTIAL_LIMITS.targets} bind:value={() => "", add}>
-          <Select.Trigger id="host-credential-target" class="tap-target w-full min-w-0" data-testid="host-credential-target"><SelectName text={form.addTarget} class="text-muted-foreground" /></Select.Trigger>
-          <Select.Content class={SELECT_NAME_CONTENT}>
-            {#if freeTags.length > 0}
-              <Select.Group>
-                <Select.GroupHeading>{form.tags}</Select.GroupHeading>
-                {#each freeTags as tag (tag)}<Select.Item class="tap-target" value={`tag:${tag}`}><SelectName text={tag} wrap /></Select.Item>{/each}
-              </Select.Group>
-            {/if}
-            {#if freeHosts.length > 0}
-              <Select.Group>
-                <Select.GroupHeading>{form.hosts}</Select.GroupHeading>
-                {#each freeHosts as host (host.id)}<Select.Item class="tap-target" value={`host:${host.id}`}><SelectName text={host.label} wrap /></Select.Item>{/each}
-              </Select.Group>
-            {/if}
-          </Select.Content>
-        </Select.Root>
-      {:else if targets.length === 0}
-        <p class="text-muted-foreground text-sm">{form.noChoices}</p>
-      {/if}
+      <HostTargetPicker name="host-credential" bind:targets hosts={scope.hosts} known={stored?.hosts ?? []} />
       {@render problem("targets")}
 
       <div class="text-ui grid gap-1" aria-live="polite" aria-busy={previewing} data-testid="host-credential-reach">

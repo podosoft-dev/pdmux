@@ -36,7 +36,7 @@
   import { hookNoteView } from "../hook-note";
   import { backgroundWaitText } from "../background-wait";
   import { pendingAway, pendingParts, waitsToLookAgain } from "../step-pending";
-  import { passedAis, pickFacts, pickHosts, pickNoHost } from "../pick-view";
+  import { passedAis, pickFacts, pickHosts, pickNoHost, pickWaitText } from "../pick-view";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
   import AgentRunLive from "./agent-run-live.svelte";
   import AgentRunResult from "./agent-run-result.svelte";
@@ -246,7 +246,7 @@
         {#if startSaid}<p data-testid="workflow-step-started">{fmt(copy.runView.started, { time: formatFlowDateTime(rowStart(step), i18n.locale) })}</p>{/if}
         {#if away}<p class="text-foreground break-words" data-testid="workflow-step-pending-away">{away}</p>{/if}
         {#if pending}<p class="text-foreground break-words tabular-nums" data-testid="workflow-step-pending">{pending}</p>{/if}
-        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0 && command === null && !waitsToLookAgain(step)}<p data-testid="workflow-step-waiting">{inLine ?? waitingWords[waitingFor] ?? waitingFor}</p>{/if}
+        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0 && command === null && !waitsToLookAgain(step)}<p data-testid="workflow-step-waiting">{inLine ?? (waitingFor === "pick" ? pickWaitText(step, copy) : null) ?? waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if noHost}<p class="text-foreground break-words" data-testid="workflow-step-no-host">{noHost}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}

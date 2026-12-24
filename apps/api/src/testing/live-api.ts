@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_KEY_HEADER, AGENT_WS_PATH, TERMINAL_WS_PATH, type AgentCredentialAbility, type AgentCredentials, type AgentCredentialState } from "@pdmux/protocol";
+import { AGENT_KEY_HEADER, AGENT_WS_PATH, TERMINAL_WS_PATH, type AgentAiClis, type AgentAiCliState, type AgentCredentialAbility, type AgentCredentials, type AgentCredentialState } from "@pdmux/protocol";
 
 /**
  * A real API for a test: the server build in a process of its own, on SQLite, with real accounts,
@@ -31,7 +31,7 @@ export interface LiveApi {
   /** Signs a person in; the first call for an address makes the account. */
   signIn(email: string): Promise<{ id: string; who: Who }>;
   /** Connects something that answers as a host's agent; `seen` is what reached it, terminals only. */
-  connectAgent(token: string, credentials?: CredentialsAgent, options?: { verify?: boolean }): Promise<{ seen: string[]; close(): void }>;
+  connectAgent(token: string, credentials?: CredentialsAgent, options?: AgentOptions): Promise<{ seen: string[]; close(): void }>;
   /** `who` may hold any header of the upgrade, such as `origin`; none is added. */
   openTerminal(who: Who, hostId: string): Promise<LiveTerminal>;
   /** Everything the server has written, to its output and its error output. */
@@ -59,6 +59,12 @@ export interface CredentialsAgent {
   take(list: AgentCredentials): AgentCredentialState | null;
   /** Runs commands and jobs: every other frame it is sent, and what answers it. */
   runs?(frame: Record<string, unknown>, answer: (frame: Record<string, unknown>) => void): void;
+}
+
+export interface AgentOptions {
+  verify?: boolean;
+  /** Installs AI CLIs: the answer to a list, null for none. Without it the hello does not say so. */
+  aiClis?(list: AgentAiClis): AgentAiCliState | null;
 }
 
 type HeaderSocket = new (url: string, options: { headers: Record<string, string> }) => WebSocket;
@@ -163,6 +169,10 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
           if (state) socket.send(JSON.stringify({ type: "credentialState", state }));
         }
         credentials?.runs?.(frame, (answer) => socket.send(JSON.stringify(answer)));
+        if (frame.type === "aiClis") {
+          const state = options?.aiClis?.(frame.aiClis as AgentAiClis) ?? null;
+          if (state) socket.send(JSON.stringify({ type: "aiCliState", state }));
+        }
         if (frame.type !== "terminal") return;
         const inner = asRecord(frame.frame);
         seen.push(`${String(inner.type)}${typeof inner.data === "string" ? ` ${inner.data}` : ""}`);
@@ -172,6 +182,7 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
         ...(credentials?.runs ? { commands: { execOutput: true, jobs: true } } : {}),
         terminal: { nativeSessions: true, screenProtocol: 1 },
         ...(credentials ? { credentials: credentials.ability } : {}),
+        ...(options?.aiClis ? { aiClis: { install: true } } : {}),
       } })));
       if (!(await until(() => greeted))) throw new Error("The server did not greet the agent");
       return { seen, close: () => socket.close() };

@@ -102,7 +102,8 @@ export function hostCredentialValueProblem(value: string): string | null {
 	return [...value.trim()].length < HOST_CREDENTIAL_LIMITS.valueChars ? 'CREDENTIAL_VALUE_TOO_SHORT' : null;
 }
 
-function targetsProblem(targets: readonly HostCredentialTarget[]): string | null {
+/** What is wrong with where something goes; shared with `ai-cli-installs.ts`. */
+export function hostTargetsProblem(targets: readonly HostCredentialTarget[]): string | null {
 	if (targets.length > HOST_CREDENTIAL_LIMITS.targets) return 'CREDENTIAL_TARGETS_TOO_MANY';
 	const seen = new Set<string>();
 	for (const target of targets) {
@@ -126,7 +127,7 @@ export function hostCredentialProblems(input: HostCredentialInput, stored = fals
 	if (input.replaceExisting === true && input.kind !== 'file') add('replaceExisting', 'CREDENTIAL_SETTING_UNUSED');
 	if (input.value !== undefined) add('value', hostCredentialValueProblem(input.value));
 	else if (!stored) add('value', 'CREDENTIAL_VALUE_REQUIRED');
-	add('targets', targetsProblem(input.targets));
+	add('targets', hostTargetsProblem(input.targets));
 	return problems;
 }
 

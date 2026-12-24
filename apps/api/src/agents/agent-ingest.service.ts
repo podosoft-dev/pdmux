@@ -1,5 +1,5 @@
 import { ProductLogger } from "../logging/product-logger";
-import { agentUpstreamSchema, safeParse, type AgentCredentialState, type AgentLocalRequest, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage, type SessionNotice } from "@pdmux/protocol";
+import { agentUpstreamSchema, safeParse, type AgentAiCliState, type AgentCredentialState, type AgentLocalRequest, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage, type SessionNotice } from "@pdmux/protocol";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { GitIngestService } from "../git/git-ingest.service";
 import { viewClock, type HostClock } from "../hosts/host-clock";
@@ -93,6 +93,13 @@ export class AgentIngestService {
     this.credentials = credentials;
   }
 
+  private aiClis: { take(hostId: string, state: AgentAiCliState): Promise<void> } | null = null;
+
+  /** Where `aiCliState` frames go. Set once at start-up; the desktop app sets none. */
+  setAiClis(aiClis: { take(hostId: string, state: AgentAiCliState): Promise<void> }): void {
+    this.aiClis = aiClis;
+  }
+
   private checks: Pick<AgentCheckService, "settle"> | null = null;
 
   /** Where `sessionCheckResult` frames go. Set once at start-up, beside the dispatches. */
@@ -182,6 +189,7 @@ export class AgentIngestService {
       case "hello":
 		this.registry.setCommandAbility(hostId, frame.hello.commands);
 		this.registry.setCredentialAbility(hostId, frame.hello.credentials ?? null);
+		this.registry.setAiCliAbility(hostId, frame.hello.aiClis?.install === true);
 		this.registry.setTerminalAbility(hostId, frame.hello.terminal, frame.hello.agentVersion);
         await this.registry.storeHello(hostId, () => this.hosts.applyHello(hostId, frame.hello));
         this.events.publish({ type: "host.hello", hostId });
@@ -291,6 +299,10 @@ export class AgentIngestService {
 
       case "credentialState":
         await this.credentials?.take(hostId, frame.state);
+        return { ok: true, type: frame.type };
+
+      case "aiCliState":
+        await this.aiClis?.take(hostId, frame.state);
         return { ok: true, type: frame.type };
 
       case "fsDir":

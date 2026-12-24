@@ -133,9 +133,10 @@ export function aiNameFor(config: Readonly<Record<string, unknown>>, filled: str
 /**
  * Why an AI was not used. `no-host`: no host in reach is on and has its program. `resting`: it failed a moment ago. `busy`: it could
  * be used, but its places, or the sessions it could work in, are taken. `held-up`: every run that uses it waits for an AI itself, one of
- * them for one that this run uses, so that waiting for it could go on for ever. The last three are for steps that ask for more than a name.
+ * them for one that this run uses, so that waiting for it could go on for ever.
+ * `installing`: no host has its program yet, and one is being given it. `signed-out`: its program says that nobody signed it in. The last three are for steps that ask for more than a name.
  */
-export type AiPassReason = 'disabled' | 'deleted' | 'used-up' | 'no-host' | 'resting' | 'busy' | 'held-up' | 'mode-unsupported' | 'same-program' | 'step-unsupported';
+export type AiPassReason = 'disabled' | 'deleted' | 'used-up' | 'no-host' | 'installing' | 'signed-out' | 'resting' | 'busy' | 'held-up' | 'mode-unsupported' | 'same-program' | 'step-unsupported';
 /** A type, not an interface: a step keeps it as plain JSON. */
 export type AiPassed = { name: string; why: AiPassReason };
 
@@ -176,6 +177,10 @@ export interface AiHostFact {
 	leftPct: number | null;
 	/** Not usable only because it is not connected now, or was not heard yet: it may have the program and be back in a moment. */
 	away?: boolean;
+	/** Not usable only because the AI's program is still being installed there. */
+	installing?: boolean;
+	/** Its program says there that nobody signed it in. */
+	signedOut?: boolean;
 }
 
 /** How long a pick waits for hosts that are only away, from when it began: a server that starts again hears its hosts one by one. */
@@ -184,20 +189,25 @@ export const AI_AWAY_WAIT_MS = 5 * 60_000;
 /** On so many hosts an AI must have failed before it rests on all: on one, that host's sign-in may be the cause. */
 export const AI_REST_EVERYWHERE = 2;
 
+type AiClosed = 'signed-out' | 'used-up' | 'resting';
+
 export interface AiHosts {
 	/** Why the AI can be used on none of them; null when it can on some. */
-	why: Extract<AiPassReason, 'no-host' | 'used-up' | 'resting'> | null;
+	why: Extract<AiPassReason, 'no-host' | 'installing' | 'signed-out' | 'used-up' | 'resting'> | null;
 	/** The usable hosts where it may not be used now. ⚠ ONE NOBODY MEASURED IS NOT AMONG THEM: unknown is not used up. */
-	closed: Map<string, 'used-up' | 'resting'>;
+	closed: Map<string, AiClosed>;
 	/** A host that is only away could use it once it is back. */
 	away: boolean;
+	/** A host could use it once its program is installed there. */
+	installing: boolean;
 }
 
 /** Where an AI may be used now. `restingOn`: the hosts where it is resting, in reach or not. */
 export function aiHosts(facts: readonly AiHostFact[], minLeftPct: number, restingOn: ReadonlySet<string> = new Set()): AiHosts {
 	const usable = facts.filter((fact) => fact.usable);
 	const everywhere = restingOn.size >= AI_REST_EVERYWHERE;
-	const closes = ({ hostId, leftPct }: AiHostFact): 'used-up' | 'resting' | null => {
+	const closes = ({ hostId, leftPct, signedOut }: AiHostFact): AiClosed | null => {
+		if (signedOut) return 'signed-out';
 		if (leftPct !== null && leftPct <= minLeftPct) return 'used-up';
 		return everywhere || restingOn.has(hostId) ? 'resting' : null;
 	};
@@ -207,9 +217,13 @@ export function aiHosts(facts: readonly AiHostFact[], minLeftPct: number, restin
 		if (reason) closed.set(fact.hostId, reason);
 	}
 	const away = facts.some((fact) => fact.away === true && closes(fact) === null);
-	if (usable.length === 0) return { why: 'no-host', closed, away };
-	if (closed.size < usable.length) return { why: null, closed, away };
-	return { why: [...closed.values()].includes('resting') ? 'resting' : 'used-up', closed, away };
+	const installing = facts.some((fact) => fact.installing === true && closes(fact) === null);
+	const ends = { closed, away, installing };
+	if (usable.length === 0) return { why: installing ? 'installing' : 'no-host', ...ends };
+	if (closed.size < usable.length) return { why: null, ...ends };
+	// The one that passes by itself first, then the one a person can do something about.
+	const reasons = [...closed.values()];
+	return { why: (['resting', 'signed-out'] as const).find((reason) => reasons.includes(reason)) ?? 'used-up', ...ends };
 }
 
 /**
@@ -222,7 +236,7 @@ export function aiNoneLeft(passed: readonly AiPassed[], whenNone: AiListSpec['wh
 }
 
 const WHY_WORDS: Readonly<Record<AiPassReason, string>> = {
-	disabled: 'switched off', deleted: 'deleted', 'used-up': 'used up', 'no-host': 'no host that is on has its program', resting: 'resting after a failure', busy: 'no place or session is free',
+	disabled: 'switched off', deleted: 'deleted', 'used-up': 'used up', 'no-host': 'no host that is on has its program', installing: 'its program is still being installed', 'signed-out': 'nobody signed its program in', resting: 'resting after a failure', busy: 'no place or session is free',
 	'held-up': 'the runs that use it wait for an AI this run uses, so it was not waited for',
 	'mode-unsupported': 'its program lacks the permission mode', 'same-program': 'the same program', 'step-unsupported': 'its program cannot do this step',
 };

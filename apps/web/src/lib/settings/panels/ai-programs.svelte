@@ -11,8 +11,16 @@
    *
    * Changes apply at once (each is its own request), like host and token actions in
    * this dialog; the dialog's Save does not cover them.
+   *
+   * A CLI that pdmux can install has its version, its targets and how it stands on the hosts in the same row. Its hosts
+   * and the form for the version take the list's place, like the editor. The desktop app installs none and shows none.
    */
-  import type { ProgramCaps } from "@pdmux/core";
+  import { isAiCliId, type AiCliId, type AiCliInstallList, type AiCliInstallView, type ProgramCaps } from "@pdmux/core";
+  import { aiCliApi } from "#lib/ai-cli-installs/api.js";
+  import { removal, unsettled } from "#lib/ai-cli-installs/standing.js";
+  import { aiCliFailure, summaryOf } from "#lib/ai-cli-installs/words.js";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
+  import DownloadIcon from "@lucide/svelte/icons/download";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
@@ -31,6 +39,8 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { aiProgramsApi, blankSpec, builtinSpec, type AiProgramRow } from "#lib/workflows/programs.js";
   import AiProgramDialog from "../ai-program-dialog.svelte";
+  import CliDetails from "../ai-cli-details.svelte";
+  import CliForm from "../ai-cli-form.svelte";
 
   let { canManage, onEditing, onChanged }: { canManage: boolean; onEditing?: (on: boolean) => void; onChanged?: () => void } = $props();
   const i18n = getI18n();
@@ -47,12 +57,88 @@
   const settings = useSettings();
   // The window's own footer gives way while the editor (with its Cancel and Save) is drawn here.
   $effect(() => {
-    const on = Boolean(editing && dialogOpen);
-    onEditing?.(on);
-    if (!on) return;
-    settings?.setSubpage(true);
+    // Whatever is drawn instead of the list has the tab to itself.
+    onEditing?.(Boolean(editing && dialogOpen) || cli !== null);
+    settings?.setSubpage(Boolean(editing && dialogOpen) || cli?.view === "form");
     return () => settings?.setSubpage(false);
   });
+
+  // ---------------------------------------------------------------- the versions pdmux installs
+
+  const cliCopy = $derived(i18n.t.aiCliInstalls);
+  const shell = useShellState();
+  /** While something is under way on a host the list is read again this often. */
+  const REREAD_MS = 10_000;
+  let installs = $state.raw<AiCliInstallList | null>(null);
+  let installsFailed = $state(false);
+  let cli = $state<{ id: AiCliId; label: string; view: "details" | "form" } | null>(null);
+  let stopping = $state(false);
+  let retrying = $state(false);
+
+  /** Answers of overlapping reads may come in any order: only the last one asked for counts. */
+  let asked = 0;
+  async function loadInstalls(): Promise<void> {
+    const mine = ++asked;
+    try {
+      const answer = await aiCliApi.list();
+      if (mine === asked) [installs, installsFailed] = [answer, false];
+    } catch {
+      // What was read before stays: the page does not take back what it knew because one read failed.
+      if (mine === asked) installsFailed = true;
+    }
+  }
+  onMount(() => void loadInstalls());
+  const waiting = $derived(installs !== null && cli?.view !== "form" && unsettled(installs, Date.now()));
+  $effect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => { if (!document.hidden) void loadInstalls(); }, REREAD_MS);
+    return () => clearInterval(timer);
+  });
+
+  const installOf = (id: string): AiCliInstallView | null => installs?.installs.find(({ programId }) => programId === id) ?? null;
+  const removalOf = (id: string) => installs?.removing.find(({ programId }) => programId === id) ?? null;
+  const current = $derived(cli ? installOf(cli.id) : null);
+  const targetNames = (install: AiCliInstallView): string[] => install.targets.map((target) =>
+    "tag" in target ? fmt(i18n.t.hostCredentials.tag, { tag: target.tag }) : (install.hosts.find(({ hostId }) => hostId === target.hostId)?.label ?? shell.feed.hosts.find(({ id }) => id === target.hostId)?.label ?? target.hostId));
+
+  function openCli(caps: ProgramCaps, view: "details" | "form"): void {
+    if (isAiCliId(caps.id)) cli = { id: caps.id, label: caps.label, view };
+  }
+  function closeForm(saved?: AiCliInstallView): void {
+    if (saved && installs) installs = { ...installs, installs: [...installs.installs.filter(({ programId }) => programId !== saved.programId), saved] };
+    // Back to where it was opened from: the hosts of a program that has a version, else the list.
+    if (cli) cli = current || removalOf(cli.id) ? { ...cli, view: "details" } : null;
+    void loadInstalls();
+  }
+  async function retry(hostId?: string): Promise<void> {
+    if (!cli || retrying) return;
+    retrying = true;
+    try {
+      await aiCliApi.apply(cli.id, hostId);
+      toast.success(fmt(cliCopy.retried, { program: cli.label }));
+    } catch (cause) {
+      toast.error(aiCliFailure(cause, i18n.t));
+    } finally {
+      retrying = false;
+      await loadInstalls();
+    }
+  }
+  const leaving = $derived(removal(current?.hosts ?? [], new Set(shell.feed.hosts.filter((host) => host.connected).map(({ id }) => id))));
+  async function stop(): Promise<void> {
+    if (!cli || busy) return;
+    busy = true;
+    try {
+      await aiCliApi.remove(cli.id);
+      toast.success(fmt(cliCopy.stop.done, { program: cli.label }));
+      [stopping, cli] = [false, null];
+      await loadInstalls();
+    } catch (cause) {
+      toast.error(aiCliFailure(cause, i18n.t));
+    } finally {
+      busy = false;
+    }
+  }
+
   let removing = $state<{ row: AiProgramRow; caps: ProgramCaps } | null>(null);
   let busy = $state(false);
 
@@ -111,15 +197,53 @@
 
   const columns = $derived([
     { key: "label", icon: AppWindowIcon, label: copy.columns.program, sortable: true },
-    { key: "command", icon: TerminalIcon, label: copy.columns.command, hideBelow: "md" as const },
-    { key: "options", icon: SlidersHorizontalIcon, label: copy.columns.options, hideBelow: "sm" as const },
+    ...(installs ? [{ key: "installs", icon: DownloadIcon, label: cliCopy.column, hideBelow: "md" as const }] : []),
+    { key: "command", icon: TerminalIcon, label: copy.columns.command, hideBelow: installs ? "lg" as const : "md" as const },
+    { key: "options", icon: SlidersHorizontalIcon, label: copy.columns.options, hideBelow: installs ? "lg" as const : "sm" as const },
     { key: "source", icon: ShapesIcon, label: copy.columns.source },
     { key: "actions", label: "" },
   ]);
 </script>
 
+{#snippet notLoaded()}
+  {#if installsFailed}
+    <div class="flex flex-wrap items-center gap-3" data-testid="ai-cli-load-failed">
+      <p class="text-status-danger text-sm" role="alert">{cliCopy.loadFailed}</p>
+      <Button class="tap-target" variant="outline" size="sm" onclick={() => void loadInstalls()}>{cliCopy.reload}</Button>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet installed(caps: ProgramCaps)}
+  {@const install = installOf(caps.id)}
+  {@const left = install ? null : removalOf(caps.id)}
+  {#if isAiCliId(caps.id) && (install || left || canManage)}
+    <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 whitespace-normal" data-testid={`ai-cli-row-${caps.id}`}>
+      {#if install || left}
+        <div class="text-ui flex min-w-0 flex-[1_1_9rem] flex-col">
+          {#if install}
+            <span class="font-medium">{install.version}</span>
+            <span class="text-muted-foreground text-xs wrap-anywhere" data-testid="ai-cli-targets">{targetNames(install).join(", ") || cliCopy.noTargets}</span>
+          {/if}
+          <span class="text-xs" data-testid="ai-cli-summary">{#each summaryOf((install ?? left)?.hosts ?? [], i18n.t) as part, index (index)}<span class={["me-2 inline-block", part.tone]}>{part.text}</span>{/each}</span>
+        </div>
+        <Button class="tap-target" variant="outline" size="sm" aria-label={fmt(cliCopy.detailsOf, { program: caps.label })} onclick={() => openCli(caps, "details")} data-testid={`ai-cli-open-${caps.id}`}>{cliCopy.details}</Button>
+      {:else}
+        <Button class="tap-target" variant="outline" size="sm" aria-label={fmt(cliCopy.setVersionOf, { program: caps.label })} onclick={() => openCli(caps, "form")} data-testid={`ai-cli-open-${caps.id}`}>{cliCopy.setVersion}</Button>
+      {/if}
+    </div>
+  {:else if isAiCliId(caps.id)}
+    <span class="text-muted-foreground text-xs" data-testid={`ai-cli-row-${caps.id}`}>{cliCopy.none}</span>
+  {/if}
+{/snippet}
+
 {#if editing && dialogOpen}
   <AiProgramDialog inline bind:open={dialogOpen} initial={editing.spec} rowId={editing.row?.id ?? null} builtin={editing.builtin} onSaved={() => { onChanged?.(); void load(); }} />
+{:else if cli?.view === "form"}
+  <CliForm programId={cli.id} program={cli.label} install={current} onClose={closeForm} />
+{:else if cli}
+  <CliDetails program={cli.label} install={current} removal={removalOf(cli.id)} {canManage} {targetNames} {notLoaded} busy={retrying} onBack={() => (cli = null)}
+    onChange={() => { if (cli) cli = { ...cli, view: "form" }; }} onRetry={(hostId) => void retry(hostId)} onStop={() => (stopping = true)} />
 {:else}
 <div class="flex min-h-0 flex-col gap-4 p-4 sm:p-6" data-testid="ai-programs">
   <div class="flex min-h-8 min-w-0 items-center justify-between gap-3">
@@ -132,12 +256,13 @@
     {/if}
   </div>
   {#if !canManage}<p class="text-muted-foreground text-sm" data-testid="ai-programs-read-only">{copy.readOnly}</p>{/if}
+  {@render notLoaded()}
   {#if loading}
     <p class="text-muted-foreground text-sm">…</p>
   {:else if failed}
     <p class="text-status-danger text-sm" role="alert">{copy.loadFailed}</p>
   {:else}
-    <DataTable {columns} rows={catalog} getKey={(caps) => caps.id} empty="" bind:sort bind:page perPage={0} ariaLabel={copy.title}>
+    <DataTable {columns} rows={catalog} getKey={(caps) => caps.id} empty="" bind:sort bind:page perPage={0} ariaLabel={copy.title} details={installs ? installed : undefined}>
       {#snippet row(caps, context)}
         <Table.Cell class="font-medium" data-testid={`ai-program-row-${caps.id}`}>
           <div class="flex min-w-0 flex-col">
@@ -145,6 +270,7 @@
             <code class="text-muted-foreground font-mono text-xs">{caps.id}</code>
           </div>
         </Table.Cell>
+        {#if installs}<Table.Cell class={context.cellClass("installs")}>{@render installed(caps)}</Table.Cell>{/if}
         <Table.Cell class={context.cellClass("command")}><code class="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{commandOf(caps)}</code></Table.Cell>
         <Table.Cell class="text-muted-foreground text-xs {context.cellClass('options')}">
           {options(caps).join(" · ")}
@@ -169,10 +295,22 @@
     </DataTable>
   {/if}
 </div>
-
-
-
 {/if}
+
+<ConfirmFrame
+  bind:open={() => stopping, (next) => { if (!next && !busy) stopping = false; }}
+  title={fmt(cliCopy.stop.title, { program: cli?.label ?? "" })}
+  testId="ai-cli-stop-dialog"
+  {busy}
+>
+  <ul class="flex list-disc flex-col gap-1.5 ps-5 text-sm" data-testid="ai-cli-stop-what">
+    {#if leaving.now > 0}<li>{fmt(cliCopy.stop.now, { count: leaving.now })}</li>{/if}
+    {#if leaving.later > 0}<li>{fmt(cliCopy.stop.later, { count: leaving.later })}</li>{/if}
+    {#if leaving.now + leaving.later === 0}<li>{cliCopy.stop.nowhere}</li>{:else}<li>{cliCopy.stop.running}</li>{/if}
+    <li>{cliCopy.facts.own}</li>
+  </ul>
+  <ConfirmActions label={cliCopy.stop.confirm} {busy} cancelLabel={cliCopy.form.cancel} testId="ai-cli-stop-confirm" onCancel={() => (stopping = false)} onConfirm={() => void stop()} />
+</ConfirmFrame>
 
 <ConfirmFrame
   bind:open={() => removing !== null, (next) => { if (!next && !busy) removing = null; }}

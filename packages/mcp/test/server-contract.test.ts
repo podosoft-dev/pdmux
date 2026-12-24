@@ -1711,7 +1711,7 @@ describe("[TC-PDAUTO-484][TC-PDAUTO-485] a model is told which sessions are ther
       const said = JSON.stringify(tools.find((tool) => tool.name === name));
       expect(said, name).toMatch(/mostRemaining, the host whose account of program \(required with it\) has the most usage left/);
       expect(said, name).toMatch(/The order hostIds names hosts in is not used/);
-      expect(said, name).toMatch(/skipped lists the hosts in its reach with a reason \(offline, disabled, program-missing, no-session, keep-free, host-limit, account-busy, behind; with open also sessions-left, open-failed, open-unsupported, open-off, busy, CREDENTIALS_PENDING, CREDENTIALS_FAILED\)/);
+      expect(said, name).toMatch(/skipped lists the hosts in its reach with a reason \(offline, disabled, program-missing, program-installing, program-signed-out, no-session, keep-free, host-limit, account-busy, behind; with open also sessions-left, open-failed, open-unsupported, open-off, busy, CREDENTIALS_PENDING, CREDENTIALS_FAILED\)/);
       expect(said, name).toMatch(/session\.pick with open: true .* only while the organization's automated input is on by default, and never in a dry run/);
       expect(said, name).toMatch(/automation-off, held, pending, state, background, other-program, not-offered, taken/);
     }

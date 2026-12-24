@@ -2,6 +2,7 @@ import { DesktopConnection } from "../desktop/desktop-connection.entity";
 import { DesktopRecord } from "../desktop/desktop-record.entity";
 import { DesktopLink, DesktopLinkBlock } from "../desktop/desktop-link.entity";
 import type { DataSourceOptions } from "typeorm";
+import { AiCliInstall, AiCliInstallStateRow, AiCliInstallTargetRow } from "../ai-cli-installs/ai-cli-install.entity";
 import { AiProgram } from "../ai-programs/ai-program.entity";
 import { WorkflowAi } from "../ais/workflow-ai.entity";
 import { HostCredential, HostCredentialStateRow, HostCredentialTargetRow } from "../host-credentials/host-credential.entity";
@@ -55,6 +56,9 @@ export const APP_ENTITIES = [
   AgentEnrollment,
   AiProgram,
   WorkflowAi,
+  AiCliInstall,
+  AiCliInstallTargetRow,
+  AiCliInstallStateRow,
   HostCredential,
   HostCredentialStateRow,
   HostCredentialTargetRow,

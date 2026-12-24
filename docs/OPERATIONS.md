@@ -725,6 +725,34 @@ other when it connects; what became of it is shown for each host (`docs/CONTRACT
 
 After restoring a database or changing the secret, see §4-0.
 
+### 2-11. AI CLIs on hosts
+
+A fleet administrator can have pdmux install Claude Code, Codex and opencode on hosts, in one exact
+version each, by tag or one by one (`docs/CONTRACTS.md` C10). A new version is never taken by
+itself: somebody saves it.
+
+- **The server needs the internet when a version is saved**, for `downloads.claude.ai`,
+  `releases.openai.com` and `registry.npmjs.org` over HTTPS and without a redirect. **The hosts need it
+  for the download**, from the same names.
+- **Many hosts at once.** A change that reaches several connected hosts goes to each at a random moment within
+  30 seconds. Each then fetches up to 326 MB; a line slower than 0.5 Mbit/s does not finish in time.
+- **The lowest versions** are Claude Code 2.1.118, Codex 0.145.0 and opencode 1.19.0. An older Claude Code or
+  opencode would update itself or a CLI that a person installed there.
+- **Codex is checked by hash alone.** Its vendor's two lists must agree, and both come from the same
+  place. The others are signed (C10-1).
+- **The vendors' keys are part of the release.** When a vendor changes its key, saving a new version
+  fails with `AI_CLI_NOT_VERIFIED` until pdmux is upgraded. What is installed already goes on working.
+- **`AI_CLI_DIGEST` on a host** means that the file is no longer the one that was verified. Do not work
+  around it: ask why the vendor's file changed, and choose another version.
+- **`AGENT_UPDATE_REQUIRED`** means that the host's agent is too old to install them: update it.
+- **A failed install** is tried five times over about two and a half hours and then left. Repair the
+  cause, then apply it again. One that waits for sessions to end is not a failure: it goes on when they end.
+- **Machines cloned from one image** share the id that names the agent's folder. That matters only where they
+  also share a home: give each its own `/etc/machine-id` (`docs/AGENT_GO.md`).
+- **Everybody who may give a host a tag can bring it the CLIs of that tag.** They are verified files an
+  administrator chose, so unlike a credential's tag this one is not reserved.
+- A CLI that a person installed on a host stays as it is.
+
 ## 3. Retention and capacity
 
 | Data | Default retention | Adjusting it |

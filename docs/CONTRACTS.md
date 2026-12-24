@@ -1268,6 +1268,61 @@ from 0.1.56 on; what it does with it is in [`AGENT_GO.md`](AGENT_GO.md), "Creden
 
 ---
 
+## C6-11. AI CLI frames (`aiClis` → `aiCliState`)
+
+Which AI CLIs a host is to have from pdmux, each in one exact version, and how each stands there.
+
+```
+hello.aiClis?: { install }                 // absent: this agent installs none
+server -> agent   { type: 'aiClis', aiClis: { syncId, items: [
+                      { programId, version, revision, hold?, command, unpack, entry, node?,
+                        launcher: { args, env: [ { name, value? | file? } ] },
+                        files: [ { platform, url, digest, size, unpackedSize } ] } ] } }
+agent  -> server  { type: 'aiCliState', state: { syncId, items: [
+                      { programId, revision, state, version?, code?, inUse? } ] } }
+```
+
+- ⚠ **The list is everything pdmux is to have put on the host.** What pdmux put there and is not in it
+  is removed. A CLI that a person installed is neither changed nor removed.
+- ⚠ **The agent goes by its own table for what the frame may ask**: for each CLI the lowest version (C10),
+  the exact address of a version's file for a platform, and exactly the arguments and variables of its
+  launcher. It refuses anything else in its answer, and the other items still arrive. A vendor's new
+  address or another launcher therefore needs a new agent.
+- `version` is three numbers and nothing else. It becomes a part of an address and the name of a folder.
+- `revision` is a UUID for this version with exactly these files. It has no order.
+- `hold: true` means: keep what is there and fetch nothing. The server counts the tries and says when
+  the next one is. A fetch of that revision that is already under way goes on.
+- **`files`** has one entry for each platform: `linux` or `darwin`, then `x64` or `arm64`, then
+  `-baseline` for a processor without AVX2, then `-musl`. The agent takes its own platform. Without
+  AVX2 it takes the `-baseline` one where there is one. No entry for it is `AI_CLI_PLATFORM`.
+- **`digest`** is `sha256:` or `sha512:` and the hex digits, over the file as it was fetched. `size` and
+  `unpackedSize` are limits: more than either is refused.
+- **`unpack`** is `none` (the file is the program, and is given the name `entry`) or `tar.gz` (`entry` is
+  the program's path in the unpacked folder). No script of a package is run.
+- **`node`**: `entry` is a script for a Node.js of at least that major version, which has to be on the
+  host already. No CLI that pdmux installs needs it, and the agent refuses it.
+- **`launcher`** is what the short program that starts the CLI adds: `args` before the caller's own, and
+  variables. A `value` is always set. A `file` is the content of a file of pdmux's own; the variable gets
+  its path, unless it is set already. No CLI needs a `file` yet, and the agent refuses it.
+- The server sends the list only to an agent with `hello.aiClis.install`, after the `welcome`, and never
+  on the connection by which an update tries out a new binary.
+- **`aiCliState` is said at once and again at every change**, with the same `syncId`, and is always whole:
+  one of the list, or one to remove, that is not named is not there. An older server does not know the
+  frame, so it is never sent before an `aiClis`.
+- `state` is an open string: `installed`, `downloading`, `waiting`, `failed` (with a `code`), `removing`.
+  ⚠ `waiting` is said of a CLI that nothing was fetched for yet, `downloading` once its fetch began: the
+  server counts a try by it (C10-2).
+  `version` is what a session started now would use: while a new version is not there yet, the one before
+  it. `inUse` counts the processes that still run a version which waits to be removed, or for whose end a
+  new version waits, since a host keeps at most three of a CLI.
+- **The agent's codes**: `AI_CLI_PLATFORM`, `AI_CLI_DISK`, `AI_CLI_DOWNLOAD` (it did not
+  arrive whole, or not within 90 minutes), `AI_CLI_DIGEST` (it is another file), `AI_CLI_ARCHIVE` (what is in it is refused),
+  `AI_CLI_START` (it does not start, or says another version), `AI_CLI_REFUSED` (not in the agent's own
+  table) and `AI_CLI_FAILED`.
+- **Limits**: 16 CLIs in a list, 16 files for each, 32 items in an answer, 4 GiB for a file.
+
+---
+
 ## C7. HTTP response conventions
 
 - Errors follow the **error envelope**:
@@ -1526,3 +1581,123 @@ when there is nothing to say.
 
 Codes: `AI_UNKNOWN` (404), `AI_INVALID` (400, `details.problems: [{ field, code }]`), `AI_KEY_IMMUTABLE` (400), `AI_KEY_TAKEN`,
 `AI_LIMIT`, `AI_CHANGED` (409: it has another `revision` than the change was made to, or somebody else keeps changing it) and `AI_IN_USE` (409, `details.uses`).
+
+---
+
+## C10. AI CLIs on hosts
+
+A fleet administrator says which AI CLIs the hosts of a scope have from pdmux: Claude Code (`claude`),
+Codex (`codex`) and opencode (`opencode`), each in one exact version, assigned to
+tags and hosts. Where the files come from and how they are checked is code of the server
+(`apps/api/src/ai-cli-installs/ai-cli-recipes.ts`), not something a request can say. Gemini CLI is not offered,
+because its self-update cannot be turned off for an agent that is not root; one that a person installed is
+used as before.
+
+| Route | |
+|---|---|
+| `GET /ai-cli-installs` | `{ installs, removing }` |
+| `POST /ai-cli-installs/preview` | `{ programId, version, targets }` → what `PUT` would do, checked in the same way. Nothing is stored |
+| `PUT /ai-cli-installs/:programId` | `{ version, targets }` → the install. Creates or replaces |
+| `DELETE /ai-cli-installs/:programId` | → `{ programId }`. The hosts remove it |
+| `POST /ai-cli-installs/:programId/apply` | `{ hostId? }` → `{ programId, hosts }`. Starts the tries over |
+
+```
+install  { programId, version, checkedBy, revision, files: [ { platform, size } ], targets, hosts, createdAt, updatedAt }
+removing { programId, hosts }              // no version is set any more, and these have not confirmed
+preview  { version, checkedBy, files: [ { platform, size, unpackedSize } ], hosts: [ { hostId, label, by } ] }
+target   { tag } | { hostId }              // 16 at most
+host     { hostId, label, by, state, code, version, inUse, tries, nextTryAt, changedAt, signedIn? }
+```
+
+- ⚠ **A version and where it goes, and nothing else.** An unknown field is refused, so no request can
+  name a script, an address, a command or a hash.
+- **`version`** is three numbers: no `latest`, no range, no prerelease. Claude Code from 2.1.118, Codex
+  from 0.145.0, and opencode 1.x from 1.19.0. ⚠ A lower one updates itself or a CLI that a person
+  installed, or has no list of hashes (`docs/AGENT_GO.md`). The server and the agent both refuse it.
+- **Reading** is open to everybody who sees the hosts, API keys and the MCP tool `ai_programs_list`
+  included. **Writing** takes a signed-in fleet administrator; an API key of any tier is refused.
+- **One version of a CLI in a scope.** A host that is named and also has a tag gets it once; `by` then
+  says `host`. A host tagged later becomes one it goes to, without another request.
+- A computer that a desktop app shares receives none, and the desktop app has no such routes.
+- `by` is null for a host it is being removed from. `version` is what the host uses now, which may be
+  the version before. `state` is as in C6-11, and an open string.
+- A scope's own AI program with the same id and another command stands in the way
+  (`AI_CLI_COMMAND_REPLACED`): its workflows would start that one.
+
+### C10-1. How a version is checked
+
+The vendor is asked when a version is checked or saved, and nothing is stored unless it verifies. An answer
+that verified is kept in memory for 10 minutes for that CLI and version, so a check and the save after it ask
+once. Checks (`preview`) of one person run one after another.
+
+| CLI | From | `checkedBy` | Checked |
+|---|---|---|---|
+| Claude Code | `downloads.claude.ai` | `signature` | the OpenPGP signature on the manifest, with the vendor's key kept in the code, and the version inside it |
+| opencode | `registry.npmjs.org` | `registry` | the registry's signature on name, version and SHA-512, with npm's key kept in the code. It says what npm was given, not who gave it |
+| Codex | `releases.openai.com` | `digest` | two lists of the vendor's agree on the SHA-256. ⚠ Nothing is signed |
+
+- Only these hosts are asked, over HTTPS; a redirect is refused; an answer has 10 seconds and 2 MiB.
+- ⚠ **What was verified is pinned.** Each host compares its download with the hash stored here. A file
+  that no longer matches fails with `AI_CLI_DIGEST` and stays so. Saving the same version again, to
+  change where it goes, asks nobody and keeps the hashes and the `revision`.
+- `size` and `unpackedSize` are not signed, except Claude Code's. They limit a download; the hash decides.
+
+### C10-2. Delivery
+
+- **When.** A host is sent its whole list (C6-11), an empty one too, after each connection and whenever
+  a version, an assignment or its tags change. ⚠ Where a change reaches several connected hosts, each is
+  told at a random moment within 30 seconds, so that they do not all download at once. A single host is
+  told at once, and so is one that connects.
+- **Which answer counts.** Every one to the last list of the present connection.
+- **A try** is counted when the host says that the download began (`downloading`), or that the install
+  failed, once for a list. After a failure the next comes 1, 5 and 30 minutes and 2 hours later, and after
+  five there is no more until another version or `apply`. ⚠ A new connection does not start them over, and a
+  download that it cuts off was a try. Meanwhile the item stays in the list with `hold`, so the host keeps
+  the version it has.
+- **Waiting is no try and has no end**: for another CLI's download, or for sessions to end (`inUse`).
+- `AI_CLI_DIGEST` and `AI_CLI_PLATFORM` are not tried again by themselves.
+- A host that does not finish an install within two hours of its download has failed with
+  `AI_CLI_NO_ANSWER`. So has one that says nothing of a list for a minute; that is not counted as a try, and
+  the list is sent again at its next connection.
+- **Removing** is the same list without the CLI. The row stays `removing` until the host no longer names
+  it; `inUse` says how many processes still run it.
+- An agent without `hello.aiClis` is sent nothing, and its hosts show `AGENT_UPDATE_REQUIRED`.
+- The event `host.ai-clis-changed` says that a state on a host changed, with the host's id alone. It also
+  says that an AI CLI there was signed in or out (C10-4).
+
+### C10-3. Codes and audit
+
+| Code | Status | |
+|---|---|---|
+| `AI_CLI_INVALID` | 400 | `details.problems`: `{ field, code }`, with `AI_CLI_VERSION_INVALID`, `AI_CLI_VERSION_TOO_OLD`, `AI_CLI_VERSION_UNSUPPORTED`, `AI_CLI_TARGETS_INVALID`, `AI_CLI_TARGETS_TOO_MANY` or `AI_CLI_HOST_DESKTOP` |
+| `AI_CLI_VERSION_UNKNOWN` | 400 | the vendor has no such version |
+| `AI_CLI_NOT_VERIFIED` | 502 | `details.reason` says which check failed. Nothing was stored |
+| `AI_CLI_SOURCE_UNREACHABLE` | 502 | the vendor did not answer |
+| `AI_CLI_UNKNOWN` | 404 | not one of the four |
+| `AI_CLI_NOT_SET`, `HOST_NOT_FOUND` | 404 | also for another scope's |
+| `AI_CLI_COMMAND_REPLACED` | 409 | |
+| `AI_CLI_CHANGED` | 409 | somebody else saved another version meanwhile |
+| `AI_CLI_PERSON_REQUIRED` | 403 | an API key |
+| `AI_CLI_UNAVAILABLE` | 404 | in the desktop app |
+
+Audit actions: `ai-cli.set` (the version `before` and `after`, `checkedBy`, the revision, targets and
+hosts), `ai-cli.remove`, `ai-cli.apply`, and `ai-cli.state` when one was installed, failed or was
+removed on a host, without an actor.
+
+### C10-4. Whether it is signed in
+
+A workflow's `session.pick` passes over a host whose set CLI is not signed in (`docs/WORKFLOWS.md` §3), so
+the server asks: `claude auth status` and `codex login status`, at each connection, after an install, after a
+sign-in or sign-out by pdmux, and at most once a minute while a pick wants to know.
+
+- `GET /ai-cli-installs` says the last answer as `signedIn` of a host: true, false, or null for unknown. Reading
+  it asks no host.
+- ⚠ **Yes, no or unknown, in memory, and nothing else.** The CLIs print the account with it. That is not read,
+  stored, logged or sent on.
+- **Unknown keeps the host in use**: opencode, a CLI that did not answer, and Codex on a host
+  that is given `CODEX_API_KEY` or `OPENAI_API_KEY`, which Codex does not count as a sign-in.
+- ⚠ A sign-in that only a person's shell knows, a variable in a profile for instance, is not seen: the CLI is
+  asked without that shell and says no.
+- **After an install** a `login` credential for that CLI that failed is tried at once with all its tries. One
+  that was applied is given again only if the CLI then says it is not signed in, and once.
+- Nothing pdmux runs approves the hooks that Codex asks about. That is a person's.

@@ -1,0 +1,191 @@
+[
+ {
+  "name": "opencode-darwin-arm64",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "feb00123ba69cc2ddf614794b95777945fdd522e",
+   "tarball": "https://registry.npmjs.org/opencode-darwin-arm64/-/opencode-darwin-arm64-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-GZjEsOTlr/e8fUF+lsFtTJGNIyHfUZcN9+iN6uXAbsH6t1PJABZrWE+5Lu2raX7g/EUXXCCB9NJ9L0AyMcWkKA==",
+   "signatures": [
+    {
+     "sig": "MEUCIGGEB8zOi4UTc4b5rc6qBAmuVjawss/tRUxF6up9i1U5AiEAp/COSwBDtzeirG/sDrbY6EKUXzf5N/sL31iHmBP1yuU=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEUCIQCqb+jYuNmlK5JGZ9SQQgkaLYH4ARFCGI5OaLhiDkx3RAIgdEFMQFq+6+t1SloJXrtqB9Q1fo6+j2F12FMjJ4nn/X0=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 182133711
+  }
+ },
+ {
+  "name": "opencode-darwin-x64-baseline",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "8cfc0f0453b6e996bac147f349628d8ce0e20f74",
+   "tarball": "https://registry.npmjs.org/opencode-darwin-x64-baseline/-/opencode-darwin-x64-baseline-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-UkAI+p9HgDEnAlCOBLTAIqN4gW2+7yBEJxlNeioI1393n9RuMpJlHcOscvJG6yZn+wRRaFlSN2ct4sSLHGMhBQ==",
+   "signatures": [
+    {
+     "sig": "MEUCIHObZdCw+cbBuvQVYeapjlj4Q5I1PNdqkJ4t4e/1riGXAiEA/r0cMcMh8/Z3WQwbdnjZrVfOtahKqLCshkStCXoV8cY=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEYCIQCNtgSXi28CC17CilIIgzEXwqBc2tWcWZ2D3w+wLSK5gQIhANaiIW5l9lW4CGOQ0nniTgjBEcwUT4uhVZ36K0GauZbM",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 195440628
+  }
+ },
+ {
+  "name": "opencode-darwin-x64",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "3949f119b080605975c28f351303fb745078c373",
+   "tarball": "https://registry.npmjs.org/opencode-darwin-x64/-/opencode-darwin-x64-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-70AIcsjh9ywsh+cuRmSkMziKm/doJ0u9J/5BvU/ZCBpRYPWlKupGNWFRNua3xfjMqSjGuAmbQI2HjFpN+1OPyg==",
+   "signatures": [
+    {
+     "sig": "MEUCIQDhAxl1eHtj4mLVxM6DFTlPnGYSslm3mljUoTNdTg5NcwIgGS5MME+1hnPTCRtv4R+xi6GAwTuPYNLVgIS9yFUoQ6Q=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEUCIQDS+Ie5JwPELLfnmeCFpDoK7Vtx1b1BLabyJGW17aCM2wIgFpKP3ILYFdrTsATokcQnFLQJRFaVzryYtLHsyxmZePo=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 195440619
+  }
+ },
+ {
+  "name": "opencode-linux-arm64-musl",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "85b43d5a226b5785fbcdffc7a521b9042cd4fbc0",
+   "tarball": "https://registry.npmjs.org/opencode-linux-arm64-musl/-/opencode-linux-arm64-musl-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-mEKapEaz3mYXj27b2qXQT0da7whVAMr0hojM1EO7O4wo63XiJnTUVnMj6C3B6vh8yo5Y7ONFwpFq/264+4FCyQ==",
+   "signatures": [
+    {
+     "sig": "MEYCIQCYQrs0EeQiE8gfYSfBF1baMHrEvnpOOBP5V0xd5tsQxQIhAI92emYznjUDbnCXdHj/xiLrRL3JjIXpsUkV/mMmMXIE",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEQCIQCKeq0TofIcSM/+5/+LCz5haYnzvD+PutsCG8CTVl+bvAIfExmn8wUOrnhgKGK4qWNLlPLb+k2VNosBUPFFf0+fFw==",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 218963222
+  }
+ },
+ {
+  "name": "opencode-linux-arm64",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "304953cc58d65afb091e637368c099f0a0f8a1b1",
+   "tarball": "https://registry.npmjs.org/opencode-linux-arm64/-/opencode-linux-arm64-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-WnlZe6BgxKMeauniWrfiKNSq2tkz4FGwAdsBMeN5WPwsxURVu6Qm2eQuv1SvmJYGEmNKxyVfX3m1worvcP+c9Q==",
+   "signatures": [
+    {
+     "sig": "MEUCIQDgAPI9k62R+bRWxbUSTIOf+2AsII+AqpCOnHwrjI/akgIgQQCp3TBO4jWqbj1C/N8tOQsBc5pJFVX0mGlFi7WDyas=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEUCIQDgmz2068utzi8WBLOgrOO/qrO4/00KqoMzs8iXLLwmWQIgaQRitEo4vI2ZXSdtY/3BPS4KxDLEtvctapGotjI+ijk=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 212651141
+  }
+ },
+ {
+  "name": "opencode-linux-x64-baseline-musl",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "05f12c02305fe93f9ddd04d83239002013a45b64",
+   "tarball": "https://registry.npmjs.org/opencode-linux-x64-baseline-musl/-/opencode-linux-x64-baseline-musl-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-qCdyZ7YMqwQ2KD7o9usUqA1B8B7pp4w/JozlN7NvVKHBIKE4t/hSYzVsovnsJK1zHkPY+yYa4qK5YQH333/+Yw==",
+   "signatures": [
+    {
+     "sig": "MEQCIASFlG2KKWm+v8FO/lx5l1cIzeITPebldNpG3yZ4xrDdAiBVPvs00ryGuVf5Dv7oviSF95PY31MtLauiXS9kAPMCbA==",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEQCIAZBWfqqwC/4cf6dotcJx8awQj/2tTZfpo96Rq/DqIarAiAF0phCZDCXzIv3CebHcx9XfNu/Zbnzq7Kbe1bXELI5lQ==",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 223053403
+  }
+ },
+ {
+  "name": "opencode-linux-x64-baseline",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "7e8dbec59fdffcf07498d0af18bb3ca648cbeb2d",
+   "tarball": "https://registry.npmjs.org/opencode-linux-x64-baseline/-/opencode-linux-x64-baseline-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-514i1cj8ZGcgQKXg3EqAe2YVV5ID7EK3u6LuIqsSPhpVnWDwWjiJejYzhOWHbRMYpfbVbt6DHabs9BUbwHn7zg==",
+   "signatures": [
+    {
+     "sig": "MEUCIDk9W3RXMY7KsC/XS9BhbNhNkvOX3RHH5Bs/tcdUxGH1AiEA8IkOoTCkpZqavX6hVYb1WZzp3nVS1se69hN7V9nZfNQ=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEUCIQCVPg7QIRi/T9GyMXeuRKzfxpmUFbhXBIN7v8u+a6suJgIgEa7duubJNHiS0Uc4EVKaKNupZ0M/PSxwNmNhcdgb2P4=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 215845186
+  }
+ },
+ {
+  "name": "opencode-linux-x64-musl",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "de7af85346ced52d414d6b435ea63720bc828d54",
+   "tarball": "https://registry.npmjs.org/opencode-linux-x64-musl/-/opencode-linux-x64-musl-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-8hpOy4jogGewFDKDIyh4sLiDKsMKYmP0s6Y5xh2EgVgAkIjvj9sftxw2s9u6Ah4xKoUZ9nbu1Zbf4K03jL4qmg==",
+   "signatures": [
+    {
+     "sig": "MEQCIGS8xpycZWGojyNv2Hkx63uYlJnnLPsPRTHuZ6Jn2N2MAiBKXtM2+l8XKZFLhiEyOcmb5WAnm21vWY5hk+K0N5k2uA==",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEUCIQC+hzglluZp1iHez7F2I+VrfZrybJb6h8eSZmSrbCqYRAIgXWD19k+T+cf3XU4I9F11hVDHJUvERXkfZKicqo+kg3Q=",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 223053394
+  }
+ },
+ {
+  "name": "opencode-linux-x64",
+  "version": "1.19.6",
+  "dist": {
+   "shasum": "167f49072a7af90684417ac1b7aab69d417e5cdc",
+   "tarball": "https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-1.19.6.tgz",
+   "fileCount": 2,
+   "integrity": "sha512-SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A==",
+   "signatures": [
+    {
+     "sig": "MEYCIQCDaY6R8eyBO8XjwnQTj+be0Qh9lkRu9ACaOfQ7MTVeggIhAN1JMy2aaOjAlXEZEeoHWpep9mQngwOia/QHpNjF40AK",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    },
+    {
+     "sig": "MEQCIH9vrkg0T4vfwnJ78fddPTJ2gRovpmgVH54ieQn5obTlAiBhT6rtKN+wzLHa8jzvY6MGmzMZPcV0wY4OuDoazYzQiA==",
+     "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+    }
+   ],
+   "unpackedSize": 215845177
+  }
+ }
+]

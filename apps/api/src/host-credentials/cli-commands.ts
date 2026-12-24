@@ -1,4 +1,5 @@
-import { HOST_CREDENTIAL_LOGINS, type HostCredentialLogin } from "@pdmux/core";
+import { HOST_CREDENTIAL_LOGINS, type AiCliId, type HostCredentialLogin } from "@pdmux/core";
+import type { ExecResult } from "@pdmux/protocol";
 
 /**
  * Every command the server runs on a host to sign a CLI in or out. ⚠ NOBODY SENDS A COMMAND: a credential or a request
@@ -42,6 +43,40 @@ export function loginOf(target: string): { cli: LoginCli; args: readonly string[
   const { cli } = HOST_CREDENTIAL_LOGINS[target as HostCredentialLogin];
   return { cli, args: LOGIN_ARGS[target as HostCredentialLogin], logout: LOGOUT[cli], forget: FORGET[cli] };
 }
+
+export interface SignInQuestion {
+  command: string;
+  args: readonly string[];
+  /** Whether it is signed in; null when what it said does not tell. ⚠ NOTHING ELSE OF IT IS READ: it names the account. */
+  read(result: Pick<ExecResult, "exitCode" | "stdout" | "stderr" | "code" | "timedOut">): boolean | null;
+  /** Variables it can work with and does not count as a sign-in. */
+  unlessGiven: readonly string[];
+}
+
+/** How an AI CLI is asked whether it is signed in. Those that are not here cannot say. Read of Claude Code 2.1.357 and Codex 0.180.0. */
+export const SIGN_IN_QUESTIONS: Readonly<Partial<Record<AiCliId, SignInQuestion>>> = {
+  claude: {
+    command: "claude", args: ["auth", "status"], unlessGiven: [],
+    read: ({ stdout, code, timedOut }) => {
+      if (code !== null || timedOut) return null;
+      try {
+        const said: unknown = JSON.parse(stdout);
+        const loggedIn = typeof said === "object" && said !== null && "loggedIn" in said ? said.loggedIn : null;
+        return typeof loggedIn === "boolean" ? loggedIn : null;
+      } catch {
+        return null;
+      }
+    },
+  },
+  codex: {
+    command: "codex", args: ["login", "status"], unlessGiven: ["CODEX_API_KEY", "OPENAI_API_KEY"],
+    read: ({ exitCode, stdout, stderr, code, timedOut }) => {
+      if (code !== null || timedOut) return null;
+      if (exitCode === 0) return true;
+      return `${stdout}\n${stderr}`.split("\n").some((line) => line.trim() === "Not logged in") ? false : null;
+    },
+  },
+};
 
 /** The CLIs that can be signed in with a device code, as `POST /hosts/:hostId/sign-ins` names them. */
 export const SIGN_IN_PROGRAMS = ["codex", "gh"] as const;

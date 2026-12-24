@@ -527,6 +527,7 @@ describe("selection only ever widens", () => {
     "api-workflows": ["apps/api/src/ai-programs/ai-program-profiles.ts", [A + "pdmux-notify.api.spec.ts", A + "account-sessions.api.spec.ts"]],
     "api-claims": ["apps/api/src/claims/claim-audit.ts", [U + "pdmux-home-claims.ui.spec.ts", U + "pdmux-home-hosts.ui.spec.ts"]],
     "api-notes": ["apps/web/src/lib/notes/notes-model.ts", [U + "pdmux-session-notes.ui.spec.ts"]],
+    "ai-cli-installs": ["apps/api/src/ai-cli-installs/ai-cli-recipes.ts", [A + "hosts.api.spec.ts", U + "pdmux-popups.ui.spec.ts"]],
     "api-vm": ["apps/api/src/vm/dto/vm.dto.ts", [U + "pdmux-terminal-presentation.ui.spec.ts", U + "pdmux-vm-power.ui.spec.ts"]],
     "api-git": ["apps/api/src/git/commit-order.ts", [U + "pdmux-git-refresh.ui.spec.ts", U + "pdmux-dashboard.ui.spec.ts"]],
     "api-files": ["apps/api/src/file-transfers/file-transfer-budget.ts", [A + "pdmux-files.api.spec.ts", U + "pdmux-file-links.ui.spec.ts"]],
@@ -569,7 +570,7 @@ describe("selection only ever widens", () => {
 
   test("the Go packages above a leaf, written down from go list", () => {
     if (!haveGo()) return;
-    expect(select(["agent/internal/git/commits.go"], real).go.packages).toEqual(["cmd/pdmux-agent", "internal/activity", "internal/agent", "internal/check", "internal/cli", "internal/collect", "internal/git", "internal/jobs", "internal/session", "internal/sys", "internal/term", "internal/update", "internal/usage"]);
+    expect(select(["agent/internal/git/commits.go"], real).go.packages).toEqual(["cmd/pdmux-agent", "internal/activity", "internal/agent", "internal/aicli", "internal/check", "internal/cli", "internal/collect", "internal/git", "internal/jobs", "internal/session", "internal/sys", "internal/term", "internal/update", "internal/usage"]);
     expect(select(["agent/internal/semver/semver.go"], real).go.packages).toContain("internal/update");
     expect(select(["agent/internal/semver/semver.go"], real).go.packages).toContain("internal/cli");
   });

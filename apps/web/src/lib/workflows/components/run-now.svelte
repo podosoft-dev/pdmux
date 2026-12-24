@@ -13,6 +13,7 @@
   import { failureWords } from "../error-words";
   import { confirmedSince } from "../job-view";
   import { nodeTitle, typeLabel } from "../node-form";
+  import { pickWaitText } from "../pick-view";
   import { formatElapsed, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, stepWaitingFor, tellsEarlierAttempt, waitsByItself } from "../run-model";
   import { rowStart } from "../run-rows";
   import { pendingAway, pendingParts, waitsToLookAgain } from "../step-pending";
@@ -52,7 +53,7 @@
     // A Claude that has ended is not waited for, nor a job no host has: the step's row says what comes when the run goes on.
     const doing = agentRunDoing(step);
     const reason = doing === "ended" || doing === "unsent" ? null : stepWaitingFor(step);
-    return backgroundWaitText(step, node, copy) ?? inLineShort(step, node?.config, copy) ?? (reason === null ? null : ((copy.runView.waitingFor as Record<string, string>)[reason] ?? null));
+    return backgroundWaitText(step, node, copy) ?? inLineShort(step, node?.config, copy) ?? (reason === null ? null : (reason === "pick" ? pickWaitText(step, copy) : null) ?? ((copy.runView.waitingFor as Record<string, string>)[reason] ?? null));
   });
   const facts = $derived([
     ...(step.startedAt ? [fmt(copy.runView.rows.startedAt, { time: formatFlowClock(rowStart(step), i18n.locale) })] : []),

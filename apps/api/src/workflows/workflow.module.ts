@@ -51,6 +51,7 @@ export const workflowModule: PodokitModule = {
     const pdmux = services.resolve(PDMUX);
     const dataSource = pdmux.dataSource;
     const deliveries = pdmux.hostCredentialDeliveries;
+    const readiness = pdmux.aiCliReadiness;
     const repos = {
       workflows: dataSource.getRepository(Workflow),
       versions: dataSource.getRepository(WorkflowVersion),
@@ -88,6 +89,7 @@ export const workflowModule: PodokitModule = {
       claims: pdmux.claims,
       sessions: runSessions({ terminals: pdmux.headlessTerminal, mux: pdmux.terminalMux, hosts: pdmux.hosts, ask: (hostId) => pdmux.agentRegistry.sendToHost(hostId, { type: "collect", what: "heartbeat" }) }),
       ...(deliveries ? { credentialsNotReady: (organizationId, hostIds) => deliveries.notReady(organizationId, hostIds) } : {}),
+      ...(readiness ? { aiClisNotReady: (organizationId, programId, hostIds, programsOf) => readiness.notReady(organizationId, programId, hostIds, programsOf) } : {}),
       programs: (organizationId) => pdmux.aiPrograms.catalog(organizationId),
       ais,
       exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
@@ -173,6 +175,7 @@ export const workflowModule: PodokitModule = {
       enabled: workflowsEnabled,
       drain,
       programs: pdmux.aiPrograms,
+      installs: isDesktopRuntime() ? null : pdmux.aiCliInstalls,
       connections: pdmux.httpConnections,
       ais,
       // As `actorOf` names a signed-in person: the name, else the email. Read only.

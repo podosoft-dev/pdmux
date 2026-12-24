@@ -272,6 +272,21 @@ export function pickHosts(step: PickStep, words: Words): PickHosts | null {
   };
 }
 
+/**
+ * What a waiting pick waits for where every host in reach lacks the same thing, its AI CLI or the sign-in: no session is
+ * what is missing then. ⚠ Null as soon as one host is passed over for something else, or is not listed.
+ */
+export function pickWaitText(step: Pick<PickStep, "nodeType" | "status" | "output">, copy: Words["workflows"]): string | null {
+  const listed = step.nodeType === PICK_TYPE && step.status === "waiting" ? step.output?.skipped : undefined;
+  if (!Array.isArray(listed) || listed.length === 0 || count(step.output?.skippedMore) > 0) return null;
+  const reasons = new Set(listed.map((host) => record(host)?.reason));
+  const installing = reasons.delete("program-installing");
+  const signedOut = reasons.delete("program-signed-out");
+  if (reasons.size > 0) return null;
+  const { waits } = copy.runView.pick;
+  return installing && signedOut ? waits.both : waits[installing ? "program-installing" : "program-signed-out"];
+}
+
 /** No host is in the step's scope, in a sentence. ⚠ ONLY WHERE THE SERVER SAID SO, with an empty list and no session. */
 export function pickNoHost(step: PickStep, words: Words): string | null {
   if (step.nodeType !== PICK_TYPE || !step.output || text(step.output.sessionName) !== null) return null;

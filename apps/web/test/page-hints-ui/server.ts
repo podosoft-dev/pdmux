@@ -13,6 +13,7 @@ const ANSWERS: Record<string, unknown> = {
   "GET /account/mcp-tokens/policy": { ceiling: "operate", tiers: ["read", "operate"], expiryDays: [30, 90] },
   "GET /ai-programs": { programs: [], catalog: [] },
   "GET /ais": { ais: [] },
+  "GET /ai-cli-installs": { installs: [], removing: [] },
   "GET /http-connections": { connections: [] },
   "GET /host-credentials": { credentials: [], withdrawing: [] },
   "GET /integrations/cloudflare": null,

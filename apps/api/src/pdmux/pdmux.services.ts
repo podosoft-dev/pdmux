@@ -74,6 +74,10 @@ import { RepoCommit } from "../git/repo-commit.entity";
 import { RepoRef } from "../git/repo-ref.entity";
 import { Repo } from "../git/repo.entity";
 import { HostGitRoot } from "../hosts/host-git-root.entity";
+import { AiCliDeliveries } from "../ai-cli-installs/ai-cli-delivery";
+import { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
+import { AiCliInstallsService } from "../ai-cli-installs/ai-cli-installs.service";
+import { VendorReader } from "../ai-cli-installs/vendor-fetch";
 import { AiProgram } from "../ai-programs/ai-program.entity";
 import { AiProgramsService } from "../ai-programs/ai-programs.service";
 import { HttpConnection } from "../http-connections/http-connection.entity";
@@ -149,9 +153,12 @@ export interface PdmuxServices {
   hostGitRoots: HostGitRootsService;
   aiPrograms: AiProgramsService;
   /** Values kept encrypted for the hosts they are assigned to. */
+  aiCliInstalls: AiCliInstallsService;
   hostCredentials: HostCredentialsService;
   /** Null in the desktop app, which keeps no credentials. */
   hostCredentialDeliveries: HostCredentialDeliveries | null;
+  /** Null on the desktop, where no AI CLI is installed for anybody. */
+  aiCliReadiness: AiCliReadiness | null;
   /** Null on a desktop, like the deliveries. */
   deviceSignIns: DeviceSignIns | null;
   httpConnections: HttpConnectionsService;
@@ -236,7 +243,12 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   // Late-bound: the claims service needs the notices, which are built further down.
   let claimsOf: ClaimsService | null = null;
   let notesOf: SessionNotesService | null = null;
-  hosts.setListChangeListener((change) => hostListChanged(change, events, claimsOf, notesOf));
+  const aiCliInstalls = new AiCliInstallsService(dataSource, hosts, new VendorReader());
+  hosts.setListChangeListener((change) => {
+    hostListChanged(change, events, claimsOf, notesOf);
+    // A new host, other tags or another account: what is to be installed on it may be something else now.
+    if (!isDesktopRuntime() && ["host.created", "host.edited", "host.moved"].includes(change.type)) void aiCliInstalls.settled(change.scopeId);
+  });
   const hostServices = new HostServicesService(dataSource.getRepository(HostService), hosts);
   const hostGitRoots = new HostGitRootsService(dataSource.getRepository(HostGitRoot), hosts);
   const aiPrograms = new AiProgramsService(dataSource.getRepository(AiProgram));
@@ -309,12 +321,15 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const hostTurns = new HostTurns();
   const credentialNews = {
     audit: (entry: AuditEntry): void => void recordAudit(entry).catch(() => undefined),
-    changed: (hostId: string): void => { events.publish({ type: "host.credentials-changed", hostId }); },
+    changed: (hostId: string): void => {
+      events.publish({ type: "host.credentials-changed", hostId });
+      aiCliReadiness?.look(hostId);
+    },
   };
-  const hostCredentialDeliveries = isDesktopRuntime() ? null : new HostCredentialDeliveries({
-    dataSource, credentials: hostCredentials, registry: agentRegistry, ...credentialNews,
-    logins: new HostCredentialLogins({ dataSource, credentials: hostCredentials, registry: agentRegistry, exec: agentExec, turns: hostTurns, ...credentialNews }),
-  });
+  const credentialLogins = isDesktopRuntime() ? null : new HostCredentialLogins({ dataSource, credentials: hostCredentials, registry: agentRegistry, exec: agentExec, turns: hostTurns, ...credentialNews });
+  const hostCredentialDeliveries = credentialLogins ? new HostCredentialDeliveries({ dataSource, credentials: hostCredentials, registry: agentRegistry, ...credentialNews, logins: credentialLogins }) : null;
+  const aiClisChanged = (hostId: string): void => { events.publish({ type: "host.ai-clis-changed", hostId }); };
+  const aiCliReadiness = credentialLogins ? new AiCliReadiness({ dataSource, registry: agentRegistry, exec: agentExec, turns: hostTurns, logins: credentialLogins, changed: aiClisChanged }) : null;
   const deviceSignIns = isDesktopRuntime() ? null : new DeviceSignIns({ hosts, jobs: agentJobs, turns: hostTurns, audit: credentialNews.audit });
   if (deviceSignIns) {
     agentJobs.keptBy(deviceSignIns);
@@ -325,6 +340,16 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hostCredentials.setDelivery(hostCredentialDeliveries);
     agentIngest.setCredentials(hostCredentialDeliveries);
     agentEnrollments.onRedeemed((hostId) => hostCredentialDeliveries.registeredAgain(hostId));
+  }
+  const aiCliDeliveries = isDesktopRuntime() ? null : new AiCliDeliveries({
+    dataSource, installs: aiCliInstalls, registry: agentRegistry,
+    audit: (entry) => void recordAudit(entry).catch(() => undefined),
+    changed: aiClisChanged,
+    installed: (hostId, programId) => aiCliReadiness?.installed(hostId, programId),
+  });
+  if (aiCliDeliveries) {
+    aiCliInstalls.setDelivery(aiCliDeliveries);
+    agentIngest.setAiClis(aiCliDeliveries);
   }
   const configPush = new AgentConfigPushService(
     fleetSettings,
@@ -536,6 +561,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hosts.setConnectedProbe((hostId) => agentRegistry.isConnected(hostId));
 	hosts.setTerminalProbe((hostId) => agentRegistry.terminalAbility(hostId));
     cloudflare.connect();
+    if (aiCliReadiness) background.stops.push(aiCliReadiness.start());
+    if (aiCliDeliveries) background.stops.push(aiCliDeliveries.start());
     if (hostCredentialDeliveries) {
       background.stops.push(hostCredentialDeliveries.start());
       // ⚠ AFTER THE TUNNEL'S: that one can fail, and the host then stays, with its credentials.
@@ -584,8 +611,10 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hostServices,
     hostGitRoots,
     aiPrograms,
+    aiCliInstalls,
     hostCredentials,
     hostCredentialDeliveries,
+    aiCliReadiness,
     deviceSignIns,
     httpConnections,
     notices,

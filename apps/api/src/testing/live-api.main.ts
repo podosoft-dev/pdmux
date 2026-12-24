@@ -3,6 +3,7 @@
  * `live-api.ts` in a process of its own. Before it listens it adds what that schema step leaves out
  * (the notifier's tables and the membership migrations), and it prints its port and its routes.
  */
+import { answerForVendors } from "../ai-cli-installs/vendor-answers.fixture";
 import { createApp } from "../app";
 import { validateEnv } from "../config/env.validation";
 import { serveApi } from "../core/serve";
@@ -18,6 +19,8 @@ import { PDMUX_GATEWAY } from "../pdmux/pdmux.ws";
 import { membershipChanges } from "../auth/memberships";
 
 async function main(): Promise<void> {
+  // Nothing a test does reaches a vendor of an AI CLI: their real answers, kept with the tests, stand in.
+  answerForVendors();
   const source = createAppDataSource();
   await source.initialize();
   const runner = source.createQueryRunner();

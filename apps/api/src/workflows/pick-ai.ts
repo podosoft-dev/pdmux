@@ -3,6 +3,7 @@ import {
   type AiHosts, type AiListSpec, type AiOne, type AiPassed, type AiPassReason, type AiPlan, type AiRecord, type AiTurn, type ProgramCaps, type WorkflowDefinition, type WorkflowNode,
 } from "@pdmux/core";
 
+import type { AiCliNotReady } from "../ai-cli-installs/ai-cli-readiness";
 import type { AccountUsage } from "./host-usage";
 import type { HostInReach, HostSkipReason } from "./pick-look";
 
@@ -83,17 +84,25 @@ export function unfitFor(definition: WorkflowDefinition, node: WorkflowNode, pro
   };
 }
 
-const CLOSED_FOR: Readonly<Record<"used-up" | "resting", HostSkipReason>> = { "used-up": "used-up", resting: "ai-resting" };
+const CLOSED_FOR: Readonly<Record<"used-up" | "resting" | "signed-out", HostSkipReason>> = { "signed-out": "program-signed-out", "used-up": "used-up", resting: "ai-resting" };
 
-/** Closes the hosts of `reach` where the AI with `program` may not be used now; why, when that is all of them, and whether one that is only away could use it (`away`). */
-export function closeForAi(reach: readonly HostInReach[], program: string, by: { accounts: AccountUsage; lastKnown: () => AccountUsage; programsOf: (hostId: string) => string[] | null; minLeftPct: AiListSpec["minLeftPct"]; restingOn?: ReadonlySet<string> }): Omit<AiHosts, "closed"> {
-  const isAway = ({ view }: HostInReach): boolean => view.enabled && !view.online && mayHaveProgram(by.programsOf(view.id), program);
+/**
+ * Closes the hosts of `reach` where the AI with `program` may not be used now; why, when that is all of them, and whether one that is only
+ * away, or is still being given the program, could use it (`away`, `installing`). `notReady`: what keeps the program from being started.
+ * ⚠ FROM `notReady` AND NOT FROM A HOST'S `reason`: one that is full says only that, and its program is signed out all the same.
+ */
+export function closeForAi(reach: readonly HostInReach[], program: string, by: { accounts: AccountUsage; lastKnown: () => AccountUsage; programsOf: (hostId: string) => string[] | null; minLeftPct: AiListSpec["minLeftPct"]; notReady?: ReadonlyMap<string, AiCliNotReady>; restingOn?: ReadonlySet<string> }): Omit<AiHosts, "closed"> {
+  const installing = (hostId: string): boolean => by.notReady?.get(hostId) === "program-installing";
+  const mayHave = (hostId: string): boolean => mayHaveProgram(by.programsOf(hostId), program);
+  const isAway = ({ view }: HostInReach): boolean => view.enabled && !view.online && (mayHave(view.id) || installing(view.id));
   // What an account has left is said of hosts that are on. ⚠ OF ONE THAT IS AWAY THE LAST REPORT COUNTS HERE: used up then, it is not waited for.
   const last = reach.some(isAway) ? by.lastKnown() : null;
-  const { why, closed, away } = aiHosts(reach.map(({ view, ...rest }) => ({
+  const { why, closed, ...comes } = aiHosts(reach.map(({ view, ...rest }) => ({
     hostId: view.id,
     // ⚠ A HOST THAT DOES NOT SAY WHICH PROGRAMS IT HAS MAY HAVE THIS ONE, as for any pick (`lookAt`).
-    usable: view.enabled && view.online && mayHaveProgram(by.programsOf(view.id), program),
+    usable: view.enabled && view.online && mayHave(view.id) && !installing(view.id),
+    installing: view.enabled && view.online && installing(view.id),
+    signedOut: by.notReady?.get(view.id) === "program-signed-out",
     away: isAway({ view, ...rest }),
     leftPct: (view.online ? by.accounts : last ?? by.accounts).leftOn(view.id)?.remainingPct ?? null,
   })), by.minLeftPct, by.restingOn);
@@ -101,11 +110,12 @@ export function closeForAi(reach: readonly HostInReach[], program: string, by: {
     const reason = closed.get(host.view.id);
     if (reason) host.reason = CLOSED_FOR[reason];
   }
-  return { why, away };
+  return { why, ...comes };
 }
+
+const KEEPS_OFF: ReadonlySet<HostSkipReason | null | undefined> = new Set<HostSkipReason>(["used-up", "ai-resting", "program-missing", "program-installing", "program-signed-out"]);
 
 /** Whether `closeForAi`, or the program it lacks, keeps the AI off this host. */
 export function closedForAi(reach: readonly HostInReach[], hostId: string): boolean {
-  const reason = reach.find(({ view }) => view.id === hostId)?.reason;
-  return reason === "used-up" || reason === "ai-resting" || reason === "program-missing";
+  return KEEPS_OFF.has(reach.find(({ view }) => view.id === hostId)?.reason);
 }

@@ -1,9 +1,10 @@
 import { agentExecSchema, agentUpstreamSchema, agentDownstreamSchema, execResultSchema, type ExecResult, type AgentCredentialAbility, type AgentCredentials, type AgentCredentialState } from "@pdmux/protocol";
 import type { AuditEntry } from "../audit/audit-events";
+import { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
 import { AppException } from "../common/app-exception";
 import { WITHOUT_SCRIPT } from "./cli-shell";
 import { HostCredentialDeliveries } from "./host-credential-delivery";
-import { HostCredentialLogins } from "./host-credential-logins";
+import { HostCredentialLogins, type LoginDeps } from "./host-credential-logins";
 import { HostTurns } from "./host-turns";
 import { HostCredentialsService } from "./host-credentials.service";
 import type { HostCredentialStateRow } from "./host-credential.entity";
@@ -117,6 +118,12 @@ export class FakeClis {
       if (this.signedIn.delete(command)) return {};
       return command === "gh" ? { exitCode: 1, stderr: "not logged in to any hosts\n" } : { stderr: "Not logged in\n" };
     }
+    // Claude Code 2.1.357 and codex 0.180.0. ⚠ THE ACCOUNT IS IN IT, as it is in the real one's.
+    if (command === "claude" && args.join(" ") === "auth status") {
+      const loggedIn = this.signedIn.has("claude");
+      return { exitCode: loggedIn ? 0 : 1, stdout: `${JSON.stringify({ loggedIn, authMethod: loggedIn ? "claude.ai" : "none", ...(loggedIn ? { email: this.signedIn.get("claude"), orgName: "Example" } : {}) }, null, 2)}\n` };
+    }
+    if (command === "codex" && args.join(" ") === "login status") return this.signedIn.has("codex") ? { stderr: `Logged in using an API key - ${this.signedIn.get("codex")}\n` } : { exitCode: 1, stderr: "Not logged in\n" };
     if (stdin === undefined) return { exitCode: 1 };
     this.signedIn.set(command, stdin);
     // ⚠ WORSE THAN THE REAL ONES: it says the value back.
@@ -165,6 +172,8 @@ export async function deliveryHarness(postgres?: string) {
   const hellos = new Map<string, AgentCredentialAbility | null>();
   const audits: AuditEntry[] = [];
   const changed: string[] = [];
+  /** The hosts whose AI CLIs became ready, or no longer are. */
+  const readyChanged: string[] = [];
   const clis = new FakeClis();
   clis.variables = (hostId) => [...(agents.get(hostId)?.kept.values() ?? [])].flatMap(({ variable }) => variable ?? []);
   const turns = new HostTurns();
@@ -174,6 +183,7 @@ export async function deliveryHarness(postgres?: string) {
   const disconnect = (hostId: string): void => { for (const tell of disconnects) tell(hostId); };
   let deliveries!: HostCredentialDeliveries;
   let service!: HostCredentialsService;
+  let readiness!: AiCliReadiness;
   let stop: () => void = () => {};
   /** What is under way, answers included. */
   const busy = new Set<Promise<void>>();
@@ -187,11 +197,9 @@ export async function deliveryHarness(postgres?: string) {
       onHostConnect: (handler: (hostId: string) => unknown) => { connects.push((hostId) => void handler(hostId)); return () => {}; },
       onHostDisconnect: (handler: (hostId: string, reason: "closed") => unknown) => { disconnects.push((hostId) => void handler(hostId, "closed")); return () => {}; },
     };
-    const news = { audit: (entry: AuditEntry): void => { audits.push(entry); }, changed: (hostId: string): void => { changed.push(hostId); } };
-    const logins = new HostCredentialLogins({
-      dataSource: base.db, credentials: service, clock, turns, ...news,
-      registry: { ...registry, agentVersion: (hostId) => agents.get(hostId)?.version ?? null },
-      exec: {
+    const news = { audit: (entry: AuditEntry): void => { audits.push(entry); }, changed: (hostId: string): void => { changed.push(hostId); readiness.look(hostId); } };
+    const versions = { ...registry, agentVersion: (hostId: string): string | null => agents.get(hostId)?.version ?? null };
+    const exec: LoginDeps["exec"] = {
         // As `AgentExecService`: refused before anything is sent, or an answer that keeps to the contract.
         run: async (_organizationId, hostId, input) => {
           if (!agents.has(hostId)) throw new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);
@@ -201,8 +209,11 @@ export async function deliveryHarness(postgres?: string) {
           if (!clis.held) busy.add(over);
           return work;
         },
-      },
-    });
+    };
+    const logins = new HostCredentialLogins({ dataSource: base.db, credentials: service, clock, turns, ...news, registry: versions, exec });
+    // As `pdmux.services.ts` wires it.
+    readiness = new AiCliReadiness({ dataSource: base.db, registry: versions, exec, turns, logins, changed: (hostId) => { readyChanged.push(hostId); }, now: () => clock.now() });
+    const stopReadiness = readiness.start();
     deliveries = new HostCredentialDeliveries({
       dataSource: base.db, credentials: service, clock, logins, ...news,
       registry: {
@@ -220,7 +231,8 @@ export async function deliveryHarness(postgres?: string) {
     });
     service.setDelivery(deliveries);
     base.hosts.setCredentialGate(service);
-    stop = deliveries.start();
+    const stopDeliveries = deliveries.start();
+    stop = () => { stopReadiness(); stopDeliveries(); };
   };
   const answer = (hostId: string, state: AgentCredentialState): void => {
     const frame = agentUpstreamSchema.parse(JSON.parse(JSON.stringify({ type: "credentialState", state })));
@@ -252,9 +264,10 @@ export async function deliveryHarness(postgres?: string) {
     }
   };
   return {
-    ...base, clock, clis, turns, audits, changed, settle, answer, start,
+    ...base, clock, clis, turns, audits, changed, readyChanged, settle, answer, start,
     get service(): HostCredentialsService { return service; },
     get deliveries(): HostCredentialDeliveries { return deliveries; },
+    get readiness(): AiCliReadiness { return readiness; },
     letIn,
     /** The agent of a host comes up; `again`, the same process with what it kept. */
     async up(hostId: string, ability: AgentCredentialAbility | null = { env: true, file: true }, again?: FakeAgent): Promise<FakeAgent> {

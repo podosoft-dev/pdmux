@@ -56,6 +56,8 @@ const EXCEPTIONS: Record<string, string> = {
   "HostCredential.secret": "encrypted, base64",
   "HostCredentialStateRow.sentRevisions": "ids of ours: uuids of the revisions this server sent",
   "HostCredential.createdBy": "an id of ours: the signed-in account's user id",
+  "AiCliInstall.files": "made by the recipes: our addresses, hashes held to a pattern, numbers",
+  "AiCliInstall.createdBy": "an id of ours: the signed-in account's user id",
   "VmProvider.secret": "encrypted, base64",
   "FileTransfer.currentPath": "a path the transfer already holds",
   "FileTransfer.errorCode": "a code of ours",
@@ -93,7 +95,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "AiProgram.organizationId", "WorkflowAi.organizationId", "WorkflowAi.updatedBy", "AiProgram.programId", "UserHostPref.userId",
     "UserLayout.userId", "IntegrationConnection.organizationId", "ServiceExposure.organizationId",
     "HostConnector.organizationId", "FileTransfer.userId", "FileTransfer.organizationId",
-    "HttpConnection.organizationId", "HostCredential.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
+    "HttpConnection.organizationId", "HostCredential.organizationId", "AiCliInstall.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
     "VmProvider.organizationId", "SessionNote.organizationId", "SessionNoteMute.organizationId",
     // `personal:` and the signed-in account's id.
     "ResourceShare.homeScope",
@@ -133,6 +135,9 @@ const VARCHAR_SAFE: Record<string, string[]> = {
   ],
   "a host credential's name, kind, target and tags: `hostCredentialProblems` holds them to patterns or refuses a NUL and half of a character, TC-PDHOST-089": [
     "HostCredential.name", "HostCredential.kind", "HostCredential.target", "HostCredentialTargetRow.tag", "HostCredentialStateRow.credentialName", "HostCredentialStateRow.kind", "HostCredentialStateRow.target",
+  ],
+  "an AI CLI's id, version, check and tags: `aiCliProblems` and the recipes hold them to a pattern or a list, TC-PDHOST-117": [
+    "AiCliInstall.programId", "AiCliInstall.version", "AiCliInstall.checkedBy", "AiCliInstallTargetRow.tag", "AiCliInstallStateRow.programId", "AiCliInstallStateRow.appliedVersion",
   ],
   "typed text: the service refuses it (assertStorable)": [
     "Host.label", "Host.description", "Host.address",
@@ -212,6 +217,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
 const FED_VARCHARS = [
   // How a delivery ended, in the words of the host's agent.
   "HostCredentialStateRow.state", "HostCredentialStateRow.code",
+  "AiCliInstallStateRow.state", "AiCliInstallStateRow.code",
   "WorkflowIssueRecord.seenCommentId", "WorkflowIssueMove.assigneeBefore", "WorkflowIssueMove.assigneeAfter", "WorkflowIssueMove.subjectKey",
   "HostVm.externalId", "HostVm.name", "HostVm.operationTask", "HostConnector.externalId", "HostConnector.name", "VmProvider.lastErrorCode",
   "SessionDispatch.folderTrustFolder", "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "WorkflowIssueRecord.subjectKey", "WorkflowIssueRecord.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",

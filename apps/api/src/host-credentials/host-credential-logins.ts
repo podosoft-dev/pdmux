@@ -129,6 +129,32 @@ export class HostCredentialLogins {
     });
   }
 
+  /** The CLI was installed on this host just now: what failed there for want of it has all its tries again, at once. */
+  async installed(hostId: string, cli: string): Promise<void> {
+    const line = this.lines.get(hostId);
+    if (!line) return;
+    for (const row of (await this.rows.of(hostId)).values()) {
+      if (row.kind !== "login" || signedIn(row) || loginOf(row.target)?.cli !== cli) continue;
+      line.failed.delete(keyOf(row));
+      line.after.delete(keyOf(row));
+    }
+    this.wake(hostId);
+  }
+
+  /** The CLI was installed just now and has no sign-in, though it was given one: it is given it once more. Whether one is on its way there. */
+  async lost(hostId: string, cli: string): Promise<boolean> {
+    const line = this.lines.get(hostId);
+    if (!line) return false;
+    let given = false;
+    for (const row of (await this.rows.of(hostId)).values()) {
+      if (row.kind !== "login" || !row.wanted || row.state === "conflict" || loginOf(row.target)?.cli !== cli) continue;
+      given = true;
+      if (row.state === "applied") line.forced.add(row.credentialId);
+    }
+    this.wake(hostId);
+    return given;
+  }
+
   /** The host is about to be deleted: signs it out of what it was signed in with, for as long as `ms`. */
   async leave(hostId: string, ms: number): Promise<void> {
     const line = this.lines.get(hostId);

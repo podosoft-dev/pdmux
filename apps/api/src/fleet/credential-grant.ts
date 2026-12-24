@@ -53,3 +53,13 @@ export interface HostCredentialGate {
   /** Whether a host is assigned any credential, or, with `orHolds`, still has one to remove. */
   receives(organizationId: string, hostId: string, orHolds?: boolean): Promise<boolean>;
 }
+
+/**
+ * Who may say which AI CLIs pdmux installs: the same person, because it puts a program on many hosts at once. Unlike a
+ * credential, everybody who sees the hosts may read it, keys and MCP included; and a tag that carries an install is
+ * anybody's to add, because all it brings is a verified file an administrator chose.
+ */
+export function assertMayManageAiClis(session: ScopedSession): void {
+  if (session.apiKey) throw new AppException("AI_CLI_PERSON_REQUIRED", "Installing AI programs needs a signed-in person, not an API key", 403);
+  assertCanManageFleet(session);
+}

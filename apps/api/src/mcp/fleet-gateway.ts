@@ -60,6 +60,7 @@ import { assertSwitchChange, type SwitchCaller } from "../automation/session-swi
 import { AppException } from "../common/app-exception";
 import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, skipRefusal } from "./approval-doors";
 import { approvalKeyNotAllowed, ENABLE_NOTE, enableKeyNotAllowed, GATE_REFUSALS } from "./approval-right";
+import type { AiCliInstallsService } from "../ai-cli-installs/ai-cli-installs.service";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 import type { WorkflowAisService } from "../ais/workflow-ais.service";
 import type { ClaimsService } from "../claims/claims.service";
@@ -215,6 +216,8 @@ export interface FleetWorkflowTools {
   /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
   enabled: () => Promise<boolean>;
   programs: Pick<AiProgramsService, "catalog">;
+  /** What pdmux installs, to read. ⚠ NO TOOL CHANGES IT (`assertMayManageAiClis`). Absent in the desktop app. */
+  installs?: Pick<AiCliInstallsService, "list"> | null;
   connections: Pick<HttpConnectionsService, "list">;
   /** The AIs of a scope; absent where nothing manages them. */
   ais?: Pick<WorkflowAisService, "list">;
@@ -1294,7 +1297,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async aiPrograms(hostId?: string): Promise<unknown> {
-    const { programs } = this.workflows;
+    const { programs, installs } = this.workflows;
     const hosts = hostId ? [await this.deps.hosts.get(this.scope, hostId)] : await this.deps.hosts.list(this.scope);
     return {
       programs: await programs.catalog(this.scope),
@@ -1305,6 +1308,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
         installed: host.aiPrograms ? host.aiPrograms.programs : null,
         checkedAt: host.aiPrograms ? host.aiPrograms.checkedAt : null,
       })),
+      ...(installs ? { managed: (await installs.list(this.scope)).installs.map(({ programId, version, checkedBy, hosts: on }) => ({
+        programId, version, checkedBy,
+        hosts: on.filter((host) => hostId === undefined || host.hostId === hostId.toLowerCase()).map((host) => ({ hostId: host.hostId, state: host.state, code: host.code, version: host.version })),
+      })) } : {}),
     };
   }
 

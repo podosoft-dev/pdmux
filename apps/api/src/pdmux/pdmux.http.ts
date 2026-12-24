@@ -3,7 +3,7 @@ import { DESKTOP } from "../desktop/desktop.module";
 import { isDesktopRuntime } from "../desktop/local-auth";
 import type { AccessDecision } from "../fleet/access";
 import { ROUTE_LEVELS } from "../fleet/access-levels";
-import { assertMayManageCredentials, granterOf } from "../fleet/credential-grant";
+import { assertMayManageAiClis, assertMayManageCredentials, granterOf } from "../fleet/credential-grant";
 import { MEMBERSHIPS } from "../auth/memberships";
 import type { MemberCheck } from "../fleet/member-scope";
 import { actorOf as shareActorOf, sharesFor, sharesHttpPlugin } from "../shares/shares.http";
@@ -63,6 +63,7 @@ import {
 import { MuxCopyModeDto, MuxHistoryDto, MuxRenameDto, MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
 import { PICTURE_REQUEST_SECONDS } from "../terminal/session-picture.service";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
+import { ApplyAiCliInstallDto, PreviewAiCliInstallDto, SetAiCliInstallDto } from "../ai-cli-installs/dto/ai-cli-install.dto";
 import { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
 import type { DeviceSignIns } from "../host-credentials/device-sign-ins";
 import { ApplyHostCredentialDto, CreateHostCredentialDto, PreviewHostCredentialDto, StartSignInDto, UpdateHostCredentialDto } from "../host-credentials/dto/host-credential.dto";
@@ -185,6 +186,14 @@ function credentialAudit(view: HostCredentialView): { type: string; id: string; 
     type: "host-credential", id: view.id, label: view.name,
     metadata: { kind: view.kind, target: view.target, targets: view.targets, hosts: view.hosts.map((host) => host.hostId), revision: view.revision },
   };
+}
+
+/** The scope whose AI CLI installs this request reads, or, with `manage`, changes. A desktop app has none. */
+async function aiCliScope(services: PdmuxServices, request: Request, manage: boolean): Promise<{ session: AuthSession; scope: string }> {
+  if (isDesktopRuntime()) throw new AppException("AI_CLI_UNAVAILABLE", "The desktop app does not install AI programs on hosts", 404);
+  const session = await sessionFor(services, request);
+  if (manage) assertMayManageAiClis(session);
+  return { session, scope: resolveScopeId(session) };
 }
 
 /** What an action done through a team share adds to its audit row: the team that let it through. Nothing for the caller's own scope. */
@@ -493,6 +502,44 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       return audit(services, request, session, "ai-program.delete", () =>
         services.aiPrograms.remove(resolveScopeId(session), params.id),
       (result) => ({ type: "ai-program", id: result.id, label: result.programId }));
+    })
+    // The AI CLIs pdmux installs on the scope's hosts (docs/CONTRACTS.md C10): everyone reads them, a signed-in fleet
+    // administrator alone changes them.
+    .get("/ai-cli-installs", async ({ request }) => {
+      const { scope } = await aiCliScope(services, request, false);
+      const list = await services.aiCliInstalls.list(scope);
+      return services.aiCliReadiness?.withSignIns(list) ?? list;
+    })
+    // Asks the vendor and changes nothing, so it leaves no audit entry; the same person as for the change itself.
+    .post("/ai-cli-installs/preview", async ({ request, body }) => {
+      const { session, scope } = await aiCliScope(services, request, true);
+      const { programId, ...input } = dto(PreviewAiCliInstallDto, body);
+      return services.aiCliInstalls.preview(scope, programId, input, userId(session));
+    })
+    .put("/ai-cli-installs/:programId", async ({ request, params, body }) => {
+      const { session, scope } = await aiCliScope(services, request, true);
+      const input = dto(SetAiCliInstallDto, body);
+      const { install } = await audit(services, request, session, "ai-cli.set", () =>
+        services.aiCliInstalls.set(scope, params.programId, input, userId(session)),
+      ({ before, install }) => ({
+        type: "ai-cli", id: install.programId, label: install.programId,
+        metadata: { before, after: install.version, checkedBy: install.checkedBy, revision: install.revision, targets: install.targets, hosts: install.hosts.map((host) => host.hostId) },
+      }));
+      return install;
+    })
+    .delete("/ai-cli-installs/:programId", async ({ request, params }) => {
+      const { session, scope } = await aiCliScope(services, request, true);
+      const { programId } = await audit(services, request, session, "ai-cli.remove", () =>
+        services.aiCliInstalls.remove(scope, params.programId),
+      ({ programId, before, hosts }) => ({ type: "ai-cli", id: programId, label: programId, metadata: { before, after: null, hosts } }));
+      return { programId };
+    })
+    .post("/ai-cli-installs/:programId/apply", async ({ request, params, body }) => {
+      const { session, scope } = await aiCliScope(services, request, true);
+      const input = dto(ApplyAiCliInstallDto, body ?? {});
+      return audit(services, request, session, "ai-cli.apply", () =>
+        services.aiCliInstalls.apply(scope, params.programId, input.hostId),
+      (result) => ({ type: "ai-cli", id: result.programId, label: result.programId, metadata: { hosts: result.hosts.map((host) => host.hostId) } }));
     })
     // The scope's HTTP connections: everyone reads them (the workflow editor offers them),
     // changing them is the fleet's administrators'. Header values go in and never come out.

@@ -80,6 +80,11 @@ export class AgentRegistryService {
 	setCredentialAbility(hostId: string, ability: AgentCredentialAbility | null): void { this.credentialAbilities.set(hostId, ability); }
 	/** Which credentials the agent connected now can keep: null when it knows of none, undefined before its hello or while none is connected. */
 	credentialAbility(hostId: string): AgentCredentialAbility | null | undefined { return this.isConnected(hostId) ? this.credentialAbilities.get(hostId) : undefined; }
+	private readonly aiCliAbilities = new Map<string, boolean>();
+	/** ⚠ BEFORE `setTerminalAbility`, as `setCredentialAbility` is. */
+	setAiCliAbility(hostId: string, installs: boolean): void { this.aiCliAbilities.set(hostId, installs); }
+	/** Whether the agent connected now installs AI CLIs; undefined before its hello or while none is connected. */
+	installsAiClis(hostId: string): boolean | undefined { return this.isConnected(hostId) ? this.aiCliAbilities.get(hostId) : undefined; }
 	hasHello(hostId: string): boolean { return this.terminalAbilities.has(hostId); }
 	terminalAbility(hostId: string): AgentTerminalAbility { return this.isConnected(hostId) ? this.terminalAbilities.get(hostId) ?? { nativeSessions: false, screenProtocol: 0 } : { nativeSessions: false, screenProtocol: 0 }; }
   private readonly terminalHandlers = new Set<TerminalFrameHandler>();
@@ -100,6 +105,7 @@ export class AgentRegistryService {
 	this.terminalAbilities.delete(hostId);
 	this.commandAbilities.delete(hostId);
 	this.credentialAbilities.delete(hostId);
+	this.aiCliAbilities.delete(hostId);
 	this.agentVersions.delete(hostId);
     const existing = this.connections.get(hostId);
     if (existing && existing.socket !== socket) {

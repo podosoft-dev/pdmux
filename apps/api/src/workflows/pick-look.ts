@@ -1,5 +1,6 @@
 import { hostInWorkflowScope, mayHaveProgram, type WorkflowDefinition } from "@pdmux/core";
 
+import type { AiCliNotReady } from "../ai-cli-installs/ai-cli-readiness";
 import type { PickFull } from "../automation/automation-slots";
 import { creationTime } from "../automation/same-session";
 import { sessionKeyOf, type DispatchBackend } from "../automation/session-dispatch.service";
@@ -40,8 +41,10 @@ export interface PickCandidate {
  * place there, but for sessions its runs opened and left behind. `CREDENTIALS_…`, with `open` too: something the host should have to
  * sign in with has not arrived there, or could not be delivered, and a new session would keep going without it. `used-up` and
  * `ai-resting` where the step chooses an AI (`pick-ai.ts`): its account has too little left there, or it failed there a moment ago.
+ * The other two `program-` ones only where the version of the AI CLI is set for the host: it is not there yet, or says that nobody
+ * signed it in.
  */
-export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind" | "open-failed" | "open-unsupported" | "open-off" | "busy" | "sessions-left" | "CREDENTIALS_PENDING" | "CREDENTIALS_FAILED" | "used-up" | "ai-resting";
+export type HostSkipReason = "offline" | "disabled" | "program-missing" | "program-installing" | "program-signed-out" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind" | "open-failed" | "open-unsupported" | "open-off" | "busy" | "sessions-left" | "CREDENTIALS_PENDING" | "CREDENTIALS_FAILED" | "used-up" | "ai-resting";
 
 /** `taken`: somebody else took hold of it as this step was about to. */
 export type SessionSkipReason = SessionRefusal | "taken";
@@ -77,6 +80,11 @@ export const SKIPPED_NAME_MAX = 64;
 export function poolAsk(config: Record<string, unknown>): PoolAsk {
   const want = config.want === "idle" ? "idle" : "shell";
   return { want, chosenOnly: config.offered === "chosen", profile: want === "idle" && typeof config.program === "string" ? config.program : null };
+}
+
+/** What a `session.pick` is to start in the session; null when it does not say. */
+export function poolStart(config: Record<string, unknown>): { want: PoolAsk["want"]; program: string | null } {
+  return { want: poolAsk(config).want, program: typeof config.program === "string" ? config.program : null };
 }
 
 /** A session as it was last looked at, and what is against it; null when nothing is. */
@@ -187,11 +195,12 @@ export class PickLook {
 }
 
 /** The reasons for which a host's sessions were not looked at, or no longer are what its last report said. */
-const NOT_LOOKED_INTO: ReadonlySet<HostSkipReason> = new Set<HostSkipReason>(["offline", "disabled", "program-missing", "host-limit", "sessions-left"]);
+const NOT_LOOKED_INTO: ReadonlySet<HostSkipReason> = new Set<HostSkipReason>(["offline", "disabled", "program-missing", "program-installing", "program-signed-out", "host-limit", "sessions-left"]);
 
 /**
  * The hosts a `session.pick` with `config` may use, in the order of `views`, each with what is against it and its sessions.
- * `programsOf`: the AI CLIs installed on a host, null when that is not known.
+ * `programsOf`: the AI CLIs installed on a host, null when that is not known. `notReady`: the hosts on which the one that is
+ * asked for cannot be started yet, though it is to be there.
  */
 export function hostsInReach(
   views: readonly HostView[],
@@ -199,8 +208,9 @@ export function hostsInReach(
   config: Record<string, unknown>,
   programsOf: (hostId: string) => string[] | null,
   full: ReadonlyMap<string, PickFull> = new Map(),
+  notReady: ReadonlyMap<string, AiCliNotReady> = new Map(),
 ): HostInReach[] {
-  return views.filter((view) => hostInWorkflowScope(view, scope, config)).map((view) => lookAt(view, config, programsOf, full.get(view.id)));
+  return views.filter((view) => hostInWorkflowScope(view, scope, config)).map((view) => lookAt(view, config, programsOf, full.get(view.id), notReady.get(view.id)));
 }
 
 /**
@@ -215,7 +225,7 @@ export async function orderCandidates<T extends { hostId: string }>(candidates: 
   return [...prefer.flatMap((hostId) => line.filter((one) => one.hostId === hostId)), ...line.filter((one) => !prefer.includes(one.hostId))];
 }
 
-function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (hostId: string) => string[] | null, full: PickFull | undefined): HostInReach {
+function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (hostId: string) => string[] | null, full: PickFull | undefined, notReady: AiCliNotReady | undefined): HostInReach {
   if (!view.enabled) return { view, reason: "disabled", free: 0, sessions: [] };
   if (!view.online) return { view, reason: "offline", free: 0, sessions: [] };
   if (full) return { view, reason: full === "left" ? "sessions-left" : "host-limit", free: 0, sessions: [] };
@@ -223,6 +233,7 @@ function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (ho
   // ⚠ UNKNOWN IS NOT "NOT INSTALLED". An agent that does not report its CLIs yet keeps
   // its hosts in play; only a list that leaves the program out excludes one.
   if (ask.want === "shell" && typeof config.program === "string") {
+    if (notReady) return { view, reason: notReady, free: 0, sessions: [] };
     if (!mayHaveProgram(programsOf(view.id), config.program)) return { view, reason: "program-missing", free: 0, sessions: [] };
   }
   const sessions = view.sessions.map((session): SeenSession => ({ session, reason: whyNotFree(view, session, ask) }));
