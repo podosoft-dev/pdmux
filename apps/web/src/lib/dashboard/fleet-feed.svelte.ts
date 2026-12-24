@@ -17,8 +17,9 @@
  * stayed green. `now` is the clock of the last attempt, and `connection` says whether the data
  * on screen is current; the shell draws it as unknown while it is not.
  */
-import type { HostSeries } from "@pdmux/core";
+import type { HostSeries, TerminalSlot } from "@pdmux/core";
 import { errorCode, hostsApi, metricsApi } from "./api";
+import { EndedSessions } from "./ended-sessions";
 import { hostSeries, ownerOffline } from "./map";
 import type { HostView } from "./types";
 import { FleetEvents, type LayoutNotice } from "./fleet-events";
@@ -66,6 +67,7 @@ export class FleetFeed {
   private historyBusy = false;
   private reading: Promise<void> | null = null;
   private rereading: Promise<void> | null = null;
+  private readonly ended = new EndedSessions();
   private readonly events: FleetEvents;
   private readonly workflowListeners = new Set<() => void>();
   private readonly noticeListeners = new Set<() => void>();
@@ -190,6 +192,11 @@ export class FleetFeed {
     this.historyTimer = null;
   }
 
+  /** A session was ended from this screen: it leaves the list now, not at its host's next report. */
+  sessionEnded(slot: TerminalSlot): void {
+    this.hosts = this.ended.add(slot, this.hosts, Date.now());
+  }
+
   /** Reads the hosts and then their trends again, as after a page load. */
   async reload(): Promise<void> {
     await this.refresh();
@@ -229,7 +236,7 @@ export class FleetFeed {
     try {
       const hosts = await hostsApi.list();
       const land = alongside ? await alongside : null;
-      this.hosts = hosts;
+      this.hosts = this.ended.apply(hosts, Date.now());
       land?.();
       this.lastSuccessAt = Date.now();
       this.error = null;

@@ -366,12 +366,13 @@ export class ShellState {
   }
 
   /**
-   * A session was ended from this screen: close the panes on it, then read the fleet again.
-   * The panes go first, so a refresh that fails or takes long does not leave them on screen.
+   * A session was ended from this screen: close the panes on it and drop its row, then read the
+   * fleet again. Both go first, so a refresh that fails or takes long does not leave them on screen.
    */
   async sessionTerminated(slot: TerminalSlot): Promise<void> {
     const next = clearSessionSlots(this.layout, slot);
     if (next !== this.layout) this.apply(next);
+    this.feed.sessionEnded(slot);
     await this.feed.refresh();
   }
 

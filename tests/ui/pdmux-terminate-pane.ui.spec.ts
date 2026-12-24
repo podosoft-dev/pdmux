@@ -94,7 +94,23 @@ async function confirmEnd(page: Page, name: string): Promise<void> {
   await expect(confirm).toBeHidden();
 }
 
-test("[TC-PDWEB-597] [TC-PDWEB-598] [TC-PDWEB-599] ending a session on the grid empties its pane and leaves the others attached", async ({ page, request }) => {
+/**
+ * From here on the page is answered the host list the server answers now, as it is between the
+ * end of a session and the host's next report. Answers how many reads were served that way.
+ */
+async function holdHostList(page: Page, sessions: string[]): Promise<() => number> {
+  const earlier = (await (await page.request.get("/api/hosts")).json()) as unknown;
+  for (const name of sessions) expect(JSON.stringify(earlier)).toContain(`"${name}"`);
+  let served = 0;
+  await page.route("**/api/hosts", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    served += 1;
+    await route.fulfill({ json: earlier });
+  });
+  return () => served;
+}
+
+test("[TC-PDWEB-597] [TC-PDWEB-598] [TC-PDWEB-599] [TC-PDWEB-605] [TC-PDWEB-606] ending a session on the grid empties its pane, drops its row and leaves the others", async ({ page, request }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const layoutName = (await readLayout(request))?.name ?? "default";
@@ -128,6 +144,8 @@ test("[TC-PDWEB-597] [TC-PDWEB-598] [TC-PDWEB-599] ending a session on the grid 
     await askInList("end-tmux");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("session-terminate-confirm")).toBeHidden();
+    const row = (name: string): ReturnType<Page["locator"]> => rows.locator(`[data-pdmux-session='${name}']`);
+    await expect(row("end-tmux")).toBeVisible();
     const refuse = "**/api/terminal/*/sessions/terminate";
     await page.route(refuse, (route) => route.fulfill({ status: 504, json: { success: false, error: { code: "SESSION_TIMEOUT", message: "The session engine did not answer", statusCode: 504, path: "/terminal", timestamp: new Date().toISOString() } } }));
     await askInList("end-tmux");
@@ -138,16 +156,23 @@ test("[TC-PDWEB-597] [TC-PDWEB-598] [TC-PDWEB-599] ending a session on the grid 
     await page.unroute(refuse);
     expect(await shownIds(page)).toEqual(["p-menu", "p-native", "p-stays", "p-tmux"]);
     expect(tmux("list-clients", "-F", "#{session_name}").split("\n").sort()).toEqual(["end-menu", "end-stays", "end-tmux"]);
+    for (const name of ["end-tmux", "end-native", "end-menu", "end-stays"]) await expect(row(name)).toBeVisible({ timeout: 15_000 });
     await page.screenshot({ path: test.info().outputPath("before.png") });
 
+    const served = await holdHostList(page, ["end-tmux", "end-native", "end-menu", "end-stays"]);
     await askInList("end-tmux");
     await confirmEnd(page, "end-tmux");
     await expect.poll(() => shownIds(page)).toEqual(["p-menu", "p-native", "p-stays"]);
     await expect(page.locator(".pdmux-pane-empty[data-pdmux-cell='1']")).toBeVisible();
+    await expect.poll(served).toBeGreaterThan(0);
+    await expect(row("end-tmux")).toHaveCount(0);
+    await expect(row("end-native")).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath("ended.png") });
 
     await askInList("end-native");
     await confirmEnd(page, "end-native");
     await expect.poll(() => shownIds(page)).toEqual(["p-menu", "p-stays"]);
+    await expect(row("end-native")).toHaveCount(0);
 
     const menuPane = page.locator("[data-pdmux-pane='p-menu']");
     await menuPane.locator(".pdmux-pane-head").hover();
@@ -155,7 +180,11 @@ test("[TC-PDWEB-597] [TC-PDWEB-598] [TC-PDWEB-599] ending a session on the grid 
     await page.locator("[data-pdmux-terminate]").click();
     await confirmEnd(page, "end-menu");
     await expect.poll(() => shownIds(page)).toEqual(["p-stays"]);
+    // Every read since the first end listed all four.
+    for (const name of ["end-tmux", "end-native", "end-menu"]) await expect(row(name)).toHaveCount(0);
+    await expect(row("end-stays")).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("after.png") });
+    await page.unroute("**/api/hosts");
 
     // The pane that was not ended is the same surface in the same place, and still types.
     await expect(stays).toHaveAttribute("data-probe", "same");
@@ -174,7 +203,7 @@ test("[TC-PDWEB-597] [TC-PDWEB-598] [TC-PDWEB-599] ending a session on the grid 
   });
 });
 
-test("[TC-PDWEB-598] a phone's session sheet empties the pane of the session it ends", async ({ browser, context, request }) => {
+test("[TC-PDWEB-598] [TC-PDWEB-605] a phone's session sheet empties the pane of the session it ends and drops its row", async ({ browser, context, request }) => {
   test.setTimeout(90_000);
   const layoutName = (await readLayout(request))?.name ?? "default";
   await withHost(request, test.info().project.use.baseURL, ["end-phone", "end-stays"], async ({ hostId, tmuxIds, tmuxNames }) => {
@@ -185,13 +214,20 @@ test("[TC-PDWEB-598] a phone's session sheet empties the pane of the session it 
       await ready(phone, "/terminals");
       await expect(phone.locator("[data-pdmux-pane='p-end-phone']")).toBeVisible();
       await phone.getByTestId("phone-session-button").click();
-      const trigger = phone.getByTestId("phone-session-sheet").locator("[data-pdmux-session-menu='end-phone']");
+      const sheet = phone.getByTestId("phone-session-sheet");
+      const trigger = sheet.locator("[data-pdmux-session-menu='end-phone']");
       await expect(trigger).toBeVisible({ timeout: 15_000 });
+      await expect(sheet.locator("[data-pdmux-session-menu='end-stays']")).toBeVisible();
+      const served = await holdHostList(phone, ["end-phone", "end-stays"]);
       await trigger.click();
       await phone.getByTestId("session-menu-terminate").click();
       await confirmEnd(phone, "end-phone");
       await expect(phone.locator("[data-pdmux-pane='p-end-phone']")).toHaveCount(0);
       await expect.poll(() => savedIds(request)).toEqual([null, "p-end-stays"]);
+      await expect.poll(served).toBeGreaterThan(0);
+      if (!(await sheet.isVisible())) await phone.getByTestId("phone-session-button").click();
+      await expect(sheet.locator("[data-pdmux-session-menu='end-stays']")).toBeVisible();
+      await expect(trigger).toHaveCount(0);
       await phone.screenshot({ path: test.info().outputPath("phone-after.png") });
       expect(tmuxNames()).toEqual(["end-stays"]);
     } finally { await mobile.close(); }
