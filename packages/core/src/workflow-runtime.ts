@@ -14,7 +14,7 @@ import { cutText } from './workflow-task.js';
 
 /** How much of a value that is not a number a condition's failure repeats: enough to recognise it. */
 const NOT_A_NUMBER_SHOWN = 80;
-import { execOutcomeBranches, type ExecOutcomeWarning } from './workflow-exec.js';
+import { execOutcomeBranches, execZeroOutcomes, type ExecOutcomeWarning } from './workflow-exec.js';
 import { edgeConditions, edgesBy, effectiveEdges, effectiveGraph, isAgainEdge, isTriggerType, outerGraph, repeatBody, repeatPasses, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
@@ -274,6 +274,38 @@ export function execOutcomeWarnings(definition: WorkflowGraph): ExecOutcomeWarni
 	// The defaults become edges once, not once for every outcome.
 	const graph = effectiveGraph(definition);
 	return definition.nodes.flatMap((node) => (node.type === 'host.exec' ? execOutcomeBranches(node.config).filter((name) => !branchLeaves(graph, node, name)).map((outcome) => ({ nodeId: node.id, outcome })) : []));
+}
+
+/** What a save tells about a command's outcomes: the workflow runs, and may not go where its author meant. */
+export interface ExecRouteWarning {
+	nodeId: string;
+	/** The outcome no line leaves (`OUTCOME_FOLLOWS_SUCCESS` only). */
+	name?: string;
+	code: 'OUTCOME_FOLLOWS_SUCCESS' | 'OUTCOME_OTHERS_END';
+}
+
+/**
+ * The two quiet ways of a command with outcomes. Told, never refused: both can be meant.
+ * ⚠ EXIT 0 ONLY: an outcome no line leaves for another code goes to `failure`, like any command that failed.
+ * - With a `success` line, an outcome no line leaves follows it, as if the command had said yes.
+ * - Without one, where a line leaves an outcome of exit 0, any other answer on exit 0 goes nowhere and
+ *   counts as succeeded. A repeat group's `done` line is a way on too: the pass ends and the group takes it.
+ *
+ * `definition` is the graph a run follows, with its blocks expanded.
+ */
+export function execRouteWarnings(definition: WorkflowGraph): ExecRouteWarning[] {
+	const graph = effectiveGraph(definition);
+	return definition.nodes.flatMap((node): ExecRouteWarning[] => {
+		if (node.type !== 'host.exec') return [];
+		const onZero = execZeroOutcomes(node.config);
+		const leaves = (branch: string): boolean => branchLeaves(graph, node, branch);
+		if (leaves('success')) return onZero.filter(({ name }) => !leaves(name)).map(({ name }) => ({ nodeId: node.id, name, code: 'OUTCOME_FOLLOWS_SUCCESS' }));
+		const all = onZero.find(({ when }) => when.match === undefined);
+		if (!onZero.some(({ name }) => leaves(name)) || (all && leaves(all.name))) return [];
+		const group = definition.nodes.find(({ id }) => id === node.group);
+		if (group && hasBranchEdge(graph, group, 'done')) return [];
+		return [{ nodeId: node.id, code: 'OUTCOME_OTHERS_END' }];
+	});
 }
 
 /** How a repeat group's pass ended, once nothing in it is under way. */

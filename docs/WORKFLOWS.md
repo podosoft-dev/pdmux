@@ -2619,6 +2619,15 @@ it to read an exit code or a line.
   it. A run that gets it takes the built-in branch instead (`success` on 0, `failure` otherwise), so it never ends
   quietly on a branch that goes nowhere; the output still says which outcome matched and holds its `values`, and
   `unconnected: true` says no line left it. A default branch (§2) counts as a line.
+- **What a save says.** The workflow's answer (a save or a read, over the API and MCP, and the editor for the
+  draft) has `warnings: [{ nodeId, name, code }]` for two things that are easy to miss. Neither is refused, as both
+  can be meant. A step inside a block is named `<call>__<step>`.
+  - `OUTCOME_FOLLOWS_SUCCESS`: the step has a `success` line and no line leaves the outcome `name`, so a run that
+    gets it on exit 0 goes on as if the command had said yes. Outcomes exit 0 cannot take are not named: they go
+    to `failure`.
+  - `OUTCOME_OTHERS_END` (no `name`): the step has no `success` line, a line leaves an outcome of exit 0, and no
+    outcome without `match` that exit 0 can take has a line. Exit 0 that no outcome with a line takes then ends the
+    step as succeeded with nothing after it. Inside a repeat group, the group's `done` line counts as going on.
 - **Where it is allowed**: wherever `host.exec` is, so in the clean-up graph and in a repeat group, where a pass leaves by
   an outcome like any other branch.
 - **A dry run** (§5.6) runs the command for real, as it does for every `host.exec`, so the outcome is the one the real
@@ -2665,6 +2674,7 @@ The `probe` step takes `stale` on exit 2, `missing` when the first line starts w
 empty first line, and `success` or `failure` otherwise (those two have no line here, so a run that gets them ends there).
 `page` is reached by three lines; whichever came first, it reads the same `outcome` and `values` (a `values.title` the taken
 outcome did not set would be an unknown reference, so each outcome that leads to `page` sets it).
+Saved as it is, the answer warns with `OUTCOME_OTHERS_END` for `probe`: exit 0 with any other first line ends there.
 
 #### 3.16.1 A command that is tried again
 

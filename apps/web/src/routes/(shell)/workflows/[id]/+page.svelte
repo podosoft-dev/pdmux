@@ -16,7 +16,7 @@
   import { page, updated } from "$app/state";
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { aiWarnings, CLEANUP_ENTRY_TYPE, crowdedCards, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH, WORKFLOW_LAYOUT_AUTO } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, crowdedCards, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH, WORKFLOW_LAYOUT_AUTO } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
@@ -43,6 +43,7 @@
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { leftApprovers, namesApprovers, withoutApprovers } from "#lib/workflows/approval-facts.js";
+  import { editorWarnings, warningName } from "#lib/workflows/save-warnings.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "#lib/workflows/api.js";
   import JsonDialog from "#lib/workflows/components/json-dialog.svelte";
@@ -141,11 +142,8 @@
   }
 
   followAis(() => editor);
-  /**
-   * What the workflow can be saved with and will not get past (`aiWarnings`): of the draft where the AIs are known, else what the
-   * server said of the saved one.
-   */
-  const warnings = $derived(team ? [] : (editor.ais ? aiWarnings(editor.draft, editor.ais) : editor.dirty ? [] : (detail.warnings ?? [])));
+  /** What the draft can be saved with and may not do as meant (`editorWarnings`). */
+  const warnings = $derived(team ? [] : editorWarnings(editor.draft, editor.expanded, editor.ais, editor.dirty ? [] : (detail.warnings ?? [])));
   const warningsLabel = $derived(fmt(copy.editor.warningCount, { count: warnings.length }));
   let warningsOpen = $state(false);
   /** A team's reader is given the definition without the owner's places and people: what that leaves "missing" is no problem of theirs. */
@@ -682,7 +680,7 @@
     {@render findings("workflow-problems", "danger", problemsLabel, issues.map((issue) => ({ issue, words: issueText(issue, copy) })), { get: () => problemsOpen, set: (next) => (problemsOpen = next) })}
   {/if}
   {#if warnings.length > 0}
-    {@render findings("workflow-warnings", "warning", warningsLabel, warnings.map((one) => ({ issue: { path: "", code: one.code, message: "", nodeId: one.nodeId }, words: fmt(copy.editor.warningText[one.code], { name: one.name }) })), { get: () => warningsOpen, set: (next) => (warningsOpen = next) })}
+    {@render findings("workflow-warnings", "warning", warningsLabel, warnings.map((one) => ({ issue: { path: "", code: one.code, message: "", nodeId: one.nodeId }, words: fmt(copy.editor.warningText[one.code], { name: warningName(one, editor.expanded, i18n.locale) }) })), { get: () => warningsOpen, set: (next) => (warningsOpen = next) })}
   {/if}
   {#if editor.dirty}<StatusChip kind="warning"><span data-testid="workflow-dirty">{copy.editor.unsaved}</span></StatusChip>{/if}
   {#if !editable}<span title={copy.editor.readOnly} data-testid="workflow-readonly"><StatusChip kind="idle">{copy.editor.readOnlyChip}</StatusChip></span>{/if}

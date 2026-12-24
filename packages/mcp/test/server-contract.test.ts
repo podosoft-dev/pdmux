@@ -1021,6 +1021,16 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(said("workflow_approval_decide")).toMatch(/Past its time limit an approval takes no answer \(APPROVAL_TIMED_OUT\)/);
   });
 
+  it("[TC-PDAUTO-885] tells the model that a save answers with warnings, and what each one means", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const said = tools.find((tool) => tool.name === name)?.description ?? "";
+      expect(said).toContain("workflow.warnings");
+      for (const code of ["OUTCOME_FOLLOWS_SUCCESS", "OUTCOME_OTHERS_END", "AI_UNKNOWN", "AI_STEP_UNSUPPORTED"]) expect(said).toContain(code);
+    }
+  });
+
   it("[TC-PDMCP-143] tells the model how a run's session claims work, and that the claim blocks nothing", async () => {
     const { client } = await connectFleet("operate");
     const tools = (await client.listTools()).tools;

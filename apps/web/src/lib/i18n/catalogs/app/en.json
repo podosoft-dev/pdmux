@@ -2686,7 +2686,9 @@
       "warningCount": "{count} warnings",
       "warningText": {
         "AI_UNKNOWN": "There is no AI or list named {name} here. The step stops until one is added.",
-        "AI_STEP_UNSUPPORTED": "{name} has no AI that this step can use. The step stops until it has one."
+        "AI_STEP_UNSUPPORTED": "{name} has no AI that this step can use. The step stops until it has one.",
+        "OUTCOME_FOLLOWS_SUCCESS": "No line leaves the outcome {name}. When the command exits 0 with it, the run follows the success line.",
+        "OUTCOME_OTHERS_END": "There is no success line. When the command exits 0 and no outcome with a line takes it, nothing follows and the step counts as succeeded."
       },
       "unsaved": "Unsaved changes",
       "leaveTitle": "Leave without saving?",

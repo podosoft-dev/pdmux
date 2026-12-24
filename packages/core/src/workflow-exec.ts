@@ -83,6 +83,13 @@ export function execExitCodes(when: ExecOutcomeWhen): number[] {
 	return Array.isArray(when.exit) ? when.exit : [when.exit];
 }
 
+/** The outcomes exit 0 can take, in the order they are tried. One without `match` takes every exit 0 left, so it is the last. */
+export function execZeroOutcomes(config: Record<string, unknown>): ExecOutcome[] {
+	const onZero = execOutcomes(config).filter(({ when }) => when.exit === undefined || execExitCodes(when).includes(0));
+	const all = onZero.findIndex(({ when }) => when.match === undefined);
+	return all < 0 ? onZero : onZero.slice(0, all + 1);
+}
+
 /**
  * The first line of a command's output, cut to what a pattern is run on (`TASK_LINE_MAX` code
  * points, on whole characters). The line is what comes before the first line break; a carriage

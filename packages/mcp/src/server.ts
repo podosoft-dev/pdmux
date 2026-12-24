@@ -1557,11 +1557,16 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
 
   if (!allows(tier, "operate")) return;
 
+  // What a save keeps and still tells: the model reads it here, or it takes a saved document for one that does what it meant.
+  const SAVE_WARNINGS =
+    " workflow.warnings in the answer lists what was saved all the same, as { nodeId, code, name? }: tell the person. OUTCOME_FOLLOWS_SUCCESS: no line leaves the host.exec outcome `name`, so a run that gets it on exit 0 follows the success line. OUTCOME_OTHERS_END: the host.exec step has no success line, so exit 0 that no outcome with a line takes ends it as succeeded with nothing after it. AI_UNKNOWN or AI_STEP_UNSUPPORTED: no AI of the name `name` can be used by the step.";
+
   server.registerTool(
     "workflow_create",
     {
       description:
-        "Save a new workflow, owned by this token's person. A refused document returns its issues. Allowing a CLI that asks before nothing (allowBypass) or a webhook that starts without approval needs an admin token, as in the dashboard. A key without the workflow:approve scope saves it turned off, and a person turns it on. No key writes an approval option that grants a permission, or points one at another session (APPROVAL_NEEDS_PERSON): a person does that in the editor.",
+        "Save a new workflow, owned by this token's person. A refused document returns its issues. Allowing a CLI that asks before nothing (allowBypass) or a webhook that starts without approval needs an admin token, as in the dashboard. A key without the workflow:approve scope saves it turned off, and a person turns it on. No key writes an approval option that grants a permission, or points one at another session (APPROVAL_NEEDS_PERSON): a person does that in the editor." +
+        SAVE_WARNINGS,
       inputSchema: { definition: DEFINITION, schedule: SCHEDULE },
     },
     ({ definition, schedule }) => call(() => gateway.workflowCreate({ definition, ...(schedule ? { schedule } : {}) })),
@@ -1570,7 +1575,8 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_update",
     {
       description:
-        "Save a workflow's definition as its next version (an unchanged one saves nothing); runs already started keep theirs. Refused with APPROVAL_NEEDS_PERSON when the new version takes out, changes or routes around an approval the current one has, or stops asking before a start — adding approvals is fine.",
+        "Save a workflow's definition as its next version (an unchanged one saves nothing); runs already started keep theirs. Refused with APPROVAL_NEEDS_PERSON when the new version takes out, changes or routes around an approval the current one has, or stops asking before a start — adding approvals is fine." +
+        SAVE_WARNINGS,
       inputSchema: { workflowId: WORKFLOW_ID, definition: DEFINITION, schedule: SCHEDULE },
     },
     ({ workflowId, definition, schedule }) => call(() => gateway.workflowUpdate(workflowId, { definition, ...(schedule ? { schedule } : {}) })),

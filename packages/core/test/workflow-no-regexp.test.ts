@@ -46,6 +46,7 @@ describe('core builds no regular expression from a pattern it was given', () => 
 			'workflow-definition.ts:when.match': 'reads the outcome field named match; the check compiles nothing',
 			'workflow-exec.ts:item.when.match': 'reads the outcome field named match',
 			'workflow-exec.ts:when.match': 'reads the outcome field named match',
+			'workflow-runtime.ts:when.match': 'reads the outcome field named match, to see whether one is given',
 			'workflow-trace.ts:outcome.when.match': 'reads the outcome field named match, to see whether one is given',
 			// Built from constants, not from an author.
 			'workflow-definition.ts:new RegExp(`^(?:${WORKFLOW_ANSWER_KEYS.join(\'|\')})$`)': 'alternation of fixed key names',

@@ -2686,7 +2686,9 @@
       "warningCount": "경고 {count}개",
       "warningText": {
         "AI_UNKNOWN": "{name}이라는 AI나 목록이 여기에 없습니다. 추가하기 전에는 이 단계가 멈춥니다.",
-        "AI_STEP_UNSUPPORTED": "{name}에는 이 단계에서 쓸 수 있는 AI가 없습니다. 추가하기 전에는 이 단계가 멈춥니다."
+        "AI_STEP_UNSUPPORTED": "{name}에는 이 단계에서 쓸 수 있는 AI가 없습니다. 추가하기 전에는 이 단계가 멈춥니다.",
+        "OUTCOME_FOLLOWS_SUCCESS": "{name} 결과에서 나가는 선이 없습니다. 명령이 0으로 끝나며 이 결과가 나오면 성공 선을 따라갑니다.",
+        "OUTCOME_OTHERS_END": "성공 선이 없습니다. 명령이 0으로 끝났는데 선이 있는 결과에 해당하지 않으면, 이어지는 단계 없이 성공으로 끝납니다."
       },
       "unsaved": "저장 안 됨",
       "leaveTitle": "저장하지 않고 나갈까요?",
