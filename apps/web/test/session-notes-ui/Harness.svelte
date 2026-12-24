@@ -53,10 +53,13 @@
   const gates = { enabled: !query.has("serverOff"), paused: query.has("paused") };
   const none = (): void => undefined;
   const saved = async (): Promise<void> => undefined;
-  const sizeOffer = query.has("fit") ? { session: { cols: 180, rows: 48 }, own: { cols: 42, rows: 22 } } : null;
+  // "Fit to this screen": there from the start (`fit`), or once the spec says another screen sets the size (`size-offered`).
+  let offered = $state(query.has("fit"));
+  addEventListener("size-offered", () => (offered = true));
+  const sizeOffer = $derived(offered ? { session: { cols: 180, rows: 48 }, own: { cols: 42, rows: 22 } } : null);
   // The phone header's own line: a display name, tags (comma separated, one colour) and a connection notice.
   const headTags = (query.get("tags") ?? "").split(",").filter(Boolean).map((name) => ({ name, color: "#16a34a" }));
-  const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: query.has("unnamed") ? undefined : query.has("other") ? "$5" : "$3", session: query.has("other") ? "fix-42-coupon" : "checkout-api" }, index: 0, zoomed: false, sizeOffer, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
+  const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: query.has("unnamed") ? undefined : query.has("other") ? "$5" : "$3", session: query.has("other") ? "fix-42-coupon" : "checkout-api" }, index: 0, zoomed: false, get sizeOffer() { return sizeOffer; }, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
 </script>
 
 <Tooltip.Provider>

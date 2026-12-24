@@ -74,3 +74,53 @@ test("[TC-PDUI-349] a font that arrives after the header was measured is measure
   const after = await tagLine(page);
   for (const chip of after.chips) expect(chip.right, `chip ${chip.text} is whole inside its box`).toBeLessThanOrEqual(after.box + 0.5);
 });
+
+/** What the header draws for the run from now on: a new entry (the chip's text or "folded", then "+N") only when it changes. */
+async function recordRunChip(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __runChip: string[] }).__runChip = seen;
+    const tick = (): void => {
+      const tags = document.querySelector("[data-testid='phone-session-tags'][data-tags-ready]");
+      if (tags) {
+        const state = `${tags.querySelector("[data-pdmux-run-chip]")?.textContent ?? "folded"} ${tags.querySelector("[data-testid='phone-session-tags-more']")?.textContent ?? "-"}`;
+        if (seen[seen.length - 1] !== state) seen.push(state);
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  return () => page.evaluate(() => (window as unknown as { __runChip: string[] }).__runChip);
+}
+
+test("[TC-PDWEB-361] the phone header keeps the run's chip it drew first when \"fit to this screen\" comes, and draws it whole at once when the run comes later", async ({ page }) => {
+  // The chip "acme#412" as Linux Chromium draws it (81px; 77.5px on a Mac), whatever this machine's fonts are.
+  const chip = ".pdmux-pane-tag-run { width: 81px !important; }";
+  const held = { session: { automation: { lease: { run: { runId: RUN.runId, label: "acme#412", tags: [] } } } } };
+  const label = "pdmux-e2e-w0";
+  const size = page.getByTestId("phone-size-take");
+  const settle = (): Promise<void> => page.waitForTimeout(500);
+
+  await page.goto(head({ label, host: JSON.stringify(held) }));
+  await page.addStyleTag({ content: chip });
+  await expect(page.locator("[data-pdmux-run-chip]")).toBeVisible();
+  await expect(size).toHaveCount(0);
+  await settle();
+  const kept = await recordRunChip(page);
+  await page.evaluate(() => dispatchEvent(new Event("size-offered")));
+  await expect(size).toBeVisible();
+  await settle();
+  expect(await kept(), "the size button takes its room").toEqual(["acme#412 -"]);
+  expect((await page.getByTestId("phone-session-name").boundingBox())!.width, "the name keeps its floor").toBeGreaterThanOrEqual(63.5);
+  if (process.env.SHOTS) await page.getByTestId("phone-terminal-head").screenshot({ path: `${process.env.SHOTS}/run-390.png` });
+
+  await page.goto(head({ label, fit: "" }));
+  await page.addStyleTag({ content: chip });
+  await expect(size).toBeVisible();
+  await settle();
+  const drawn = await recordRunChip(page);
+  await page.evaluate((state) => dispatchEvent(new CustomEvent("host-state", { detail: state })), held);
+  await expect(page.locator("[data-pdmux-run-chip]")).toBeVisible();
+  await settle();
+  expect(await drawn(), "a run takes the session on screen").toEqual(["acme#412 -"]);
+});

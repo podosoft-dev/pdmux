@@ -119,10 +119,14 @@
   <div class="@container/phonebar flex min-w-0 flex-1 items-center">
   <!-- The name first and whole (2026-12 review, a). The host sits beside it on a line that wraps
        away (and is clipped) once both do not fit, so it goes before the name loses a letter; the
-       state is an icon here, its word in the button's name. -->
+       state is an icon here, its word in the button's name.
+       ⚠ NO PADDING WITH TAGS, A RUN OR A NOTICE, AND NEVER AN ANIMATED ONE. At 390px beside the chat link
+       and "fit to this screen" the line was 151px, and the name at its floor with an 8-character run's
+       chip needs 150px on a Mac and 153px on Linux: there the chip was drawn, then folded once the size
+       button came. A padding that moves also has the line measured, and its chips folded, half way. -->
   <Button
     variant="ghost"
-    class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal @max-[360px]/phonebar:px-1"
+    class={["h-11 min-w-0 flex-1 justify-start gap-2 font-normal transition-colors", detailed ? "px-0" : "px-2 @max-[360px]/phonebar:px-1"]}
     aria-label={current
       ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", heldRun ? fmt(heldRun.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: joinIsolated([heldRun.label], "") }) : "", heldRun?.tags.length ? fmt(i18n.t.pdmux.pane.runTags, { tags: joinIsolated(heldRun.tags, ", ") }) : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", notice ?? (phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : ""), copy.phone.sessions].filter(Boolean).join(" — ")
       : [pane ? fmt(copy.phone.current, { session: pane.name, host: pane.host }) : "", notice ?? "", copy.phone.sessions].filter(Boolean).join(" — ")}
