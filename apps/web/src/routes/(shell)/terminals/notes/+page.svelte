@@ -161,7 +161,7 @@
   }
 </script>
 
-<svelte:head><title>{copy.all} · PDMux</title></svelte:head>
+<svelte:head><title>{i18n.t.conversationNav.title} · PDMux</title></svelte:head>
 
 <div class="flex h-full min-h-0 min-w-0 flex-col" data-pdmux-region="page" data-testid="notes-page">
   <header class="flex h-11 shrink-0 items-center gap-2 border-b ps-2 min-[900px]:h-12 min-[900px]:pe-3" data-testid="notes-page-header">
@@ -180,7 +180,7 @@
     {:else}
       <Button href={TERMINALS_PATH} variant="ghost" size="icon" class="size-11 shrink-0 min-[900px]:size-8 min-[900px]:pointer-coarse:size-11" aria-label={copy.backToTerminals} title={copy.backToTerminals} data-testid="notes-back"><ChevronLeftIcon class="size-5 min-[900px]:size-4" aria-hidden="true" /></Button>
     {/if}
-    <h1 class="min-w-0 flex-1 truncate text-base font-semibold"><span class="max-[480px]:hidden">{copy.all}</span><span class="min-[481px]:hidden">{copy.title}</span></h1>
+    <h1 class="min-w-0 flex-1 truncate text-base font-semibold">{i18n.t.conversationNav.title}</h1>
     {#if !threadOpen || wide.current}
       <div class="flex pe-1">
         <Button variant={chronological ? "secondary" : "ghost"} size="sm" class="tap-target px-2" aria-pressed={chronological} onclick={() => switchView(true)} data-testid="notes-by-time">{copy.history.recent}</Button>

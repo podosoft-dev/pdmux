@@ -6940,7 +6940,6 @@
     "rateLimited": "You left many notes for this session in the last few minutes. Try again later.",
     "peopleFull": "This session already holds {max} notes from people. A note goes when it expires after a day, or when the person who left it leaves a newer one.",
     "sessionGone": "The session is not running. A note is left for a running session.",
-    "all": "Exchanged notes",
     "toggleList": "Show or hide the session list",
     "backToTerminals": "Back to the terminals",
     "backToPairs": "Back to the list of exchanged notes",

@@ -59,3 +59,32 @@ for (const [lang, copy] of [["en", en.conversationNav], ["ko", ko.conversationNa
     });
   }
 }
+
+// The row under the list, the notes page and the chat page are one place with one name.
+for (const [lang, copy] of [["en", en.conversationNav], ["ko", ko.conversationNav]] as const) {
+  test(`[TC-PDCOORD-232] the list's row and the phone sheet's row are named as the chat page ${lang}`, async ({ page }) => {
+    const row = page.getByTestId("all-notes-link");
+    for (const part of ["list", "head"]) {
+      await page.setViewportSize(part === "head" ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+      await page.goto(`/?part=${part}&lang=${lang}`);
+      if (part === "head") await page.getByTestId("phone-session-button").click();
+      await expect(row).toHaveText(copy.title);
+      await expect(row).toHaveAttribute("href", "/terminals/notes");
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/row-${part}-${lang}.png` });
+    }
+  });
+
+  for (const width of [1440, 390]) {
+    test(`[TC-PDCOORD-233] the notes page is headed and titled as chat at ${width}px ${lang}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      for (const [view, query] of [["pairs", ""], ["recent", "&view=history"]] as const) {
+        await page.goto(`/?part=page&lang=${lang}${query}`);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(copy.title, { useInnerText: true });
+        await expect(page).toHaveTitle(`${copy.title} · PDMux`);
+        await expect(page.getByRole("link", { name: copy.ai, exact: true })).toBeVisible();
+        await expect(page.getByRole("link", { name: copy.notes, exact: true })).toBeVisible();
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/page-${view}-${lang}-${width}.png` });
+      }
+    });
+  }
+}

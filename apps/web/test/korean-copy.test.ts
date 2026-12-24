@@ -150,11 +150,26 @@ describe("[TC-PDCOORD-140] a note left for a session has one Korean name", () =>
     expect(readme().filter((line) => /메모(?!리)/.test(line))).toEqual([]);
     const notes = entries.filter(([key]) => key.startsWith("notes."));
     expect(notes.length).toBeGreaterThan(60);
-    for (const key of ["notes.menu", "notes.title", "notes.all", "notes.write"]) expect(new Map(notes).get(key), key).toContain("쪽지");
+    for (const key of ["notes.menu", "notes.title", "notes.write"]) expect(new Map(notes).get(key), key).toContain("쪽지");
   });
 
   it("flags the old word and lets memory through", () => {
     expect(glossaryProblems([["a", "메모 남기기"], ["b", "CPU와 메모리"], ["c", "새 메모"]])).toEqual(['a: 메모 in "메모 남기기"', 'c: 메모 in "새 메모"']);
+  });
+});
+
+describe("[TC-PDCOORD-234] the page of chats and notes has no string left with its old name", () => {
+  it.each([
+    ["en", "Exchanged notes"],
+    ["ko", "주고받은 쪽지"],
+  ])("no %s catalogue has a string that is only that name", (lang, old) => {
+    const entries = readdirSync(CATALOGS, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(CATALOGS, entry.name, `${lang}.json`))
+      .filter((path) => existsSync(path))
+      .flatMap((path) => entriesOf(path));
+    expect(entries.length).toBeGreaterThan(1000);
+    expect(entries.filter(([, text]) => text === old)).toEqual([]);
   });
 });
 

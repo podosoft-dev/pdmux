@@ -105,14 +105,15 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
   some are unread, and a form to leave a note, fixed under the thread. When the session ends while its
   panel is open, the panel keeps that session's notes and says it ended; nothing can be left there any
   more, and the next session with its tmux id does not take its place.
-- **Recent notes** (`/terminals/notes?view=history`) opens from the Notes button above the terminals
-  on desktop and phone. Every card shows who sent it, who received it, the text, time and read
+- **Recent notes** (`/terminals/notes?view=history`) is the *Session notes* tab of **Chat**. The
+  *Chat* button above the terminals, on desktop and phone, opens [AI chat](CONVERSATIONS.md), and
+  the tab is beside it. Every card shows who sent it, who received it, the text, time and read
   status. Choose Filters to narrow either side by host and session. Combine these with a search
   by name or text and a read status. Unread covers notes still waiting for a session. All includes
   notes that expired or can no longer be delivered. The terminal button beside an online session
   checks that the same session is still running before opening it. Choose Pairs to read a conversation.
-- **Exchanged notes** (`/terminals/notes`) lists every pair of ends that exchanged notes, the last
-  to write first, and shows the thread of the one that is open. It is a page of the terminals: the
+- **Pairs** (`/terminals/notes`) lists every pair of ends that exchanged notes, the last to write
+  first, and shows the thread of the one that is open. It is a page of the terminals: the *Chat*
   row under the session list opens it, and so does the last row of the phone's session sheet. The
   row has no count. Choose Recent to switch to individual notes. A search finds a pair by a
   name or by what any of its notes says; when the row's last note is not the one found, the row says

@@ -18,5 +18,5 @@
   {onclick}
   data-testid="all-notes-link"
 >
-  <StickyNoteIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0 truncate">{i18n.t.notes.all}</span>
+  <StickyNoteIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0 truncate">{i18n.t.conversationNav.title}</span>
 </a>

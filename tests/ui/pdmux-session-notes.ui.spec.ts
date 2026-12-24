@@ -256,7 +256,7 @@ test.describe("[TC-PDCOORD-141] every exchange has one page under the terminals"
       await openSidebar(page);
       const entry = page.getByTestId("shell-sidebar").getByTestId("all-notes-link");
       // A fixed row, the width of the list, with its name and no count.
-      await expect(entry).toHaveText(text("en", "notes.all"));
+      await expect(entry).toHaveText(text("en", "conversationNav.title"));
       await expect(entry).toBeInViewport({ ratio: 1 });
       await entry.click();
       await expect(page).toHaveURL(/\/terminals\/notes$/);
@@ -391,7 +391,7 @@ test.describe("[TC-PDWEB-256] on a phone the notes are a fingertip away in the s
       await page.getByTestId("phone-session-button").click();
       const sheet = page.getByTestId("phone-session-sheet");
       const entry = sheet.getByTestId("all-notes-link");
-      await expect(entry).toHaveText(text("ko", "notes.all"));
+      await expect(entry).toHaveText(text("ko", "conversationNav.title"));
       // On screen whatever the list holds, after everything else in the sheet, a fingertip high.
       await expect(entry).toBeInViewport({ ratio: 1 });
       const row = await rect(entry);
