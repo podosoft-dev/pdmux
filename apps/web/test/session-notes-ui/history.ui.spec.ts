@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { API, CART, DOCS, HIDDEN, LONG, NIGHTLY, PAT, announce, ended, left, read, serve } from "./server";
 
 const recent = "/?part=page&view=history";
@@ -90,3 +90,55 @@ for (const [lang, width] of [["ko", 320], ["en", 390], ["ko", 1440], ["en", 1280
     });
   });
 }
+
+const SENTENCE = "Could not read the notes.";
+const sentence = (page: Page) => page.getByText(SENTENCE);
+const colour = (found: Locator) =>
+  found.evaluate((node) => getComputedStyle(node).color);
+
+test("[TC-PDCOORD-238] a failed read is said in the danger colour, as by pair, light and dark", async ({ page }) => {
+  await serve(page, [], { broken: true });
+  const seen: string[] = [];
+  for (const theme of ["", "&dark"]) {
+    await page.goto("/?part=page" + theme);
+    const danger = await colour(sentence(page));
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 820 });
+      await page.goto(recent + theme);
+      await expect(sentence(page)).toBeVisible();
+      expect(await colour(sentence(page))).toBe(danger);
+      expect(danger).not.toBe(await colour(page.locator("body")));
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `history-failed-${width}${theme.slice(1)}.png`) });
+    }
+    seen.push(danger);
+  }
+  expect(seen[0]).not.toBe(seen[1]);
+});
+
+test("[TC-PDCOORD-239] the retry button keeps the colour of a button and reads again", async ({ page }) => {
+  const server = await serve(page, letters(), { broken: true });
+  await page.goto(recent);
+  const retry = page.getByTestId("history-retry");
+  await expect(retry).toBeVisible();
+  expect(await colour(retry)).toBe(await colour(page.getByTestId("history-filters")));
+  expect(await colour(retry)).not.toBe(await colour(sentence(page)));
+  server.broken = false;
+  await retry.click();
+  await expect(rows(page)).toHaveCount(4);
+  await expect(sentence(page)).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+});
+
+test("[TC-PDCOORD-240] a failed reread keeps the list, under the same danger colour", async ({ page }) => {
+  const server = await serve(page, letters());
+  await page.goto(recent);
+  await expect(rows(page)).toHaveCount(4);
+  server.broken = true;
+  await announce(page);
+  await expect(sentence(page)).toBeVisible();
+  await expect(rows(page)).toHaveCount(4);
+  const said = await colour(sentence(page));
+  expect((await sentence(page).boundingBox())!.y).toBeLessThan((await rows(page).first().boundingBox())!.y);
+  await page.goto("/?part=page");
+  expect(said).toBe(await colour(sentence(page)));
+});

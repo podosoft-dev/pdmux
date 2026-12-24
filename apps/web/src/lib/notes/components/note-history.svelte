@@ -133,7 +133,7 @@
     </div>
     {#if gone}<p role="alert" class="text-status-danger text-ui">{copy.history.gone}</p>{/if}
     {#if list.failed}
-      <div role="alert" class="text-ui">{copy.readFailed} <Button variant="outline" size="sm" class="tap-target" onclick={() => void refresh()} data-testid="history-retry">{copy.retry}</Button></div>
+      <div role="alert" class="text-ui"><span class="text-status-danger">{copy.readFailed}</span> <Button variant="outline" size="sm" class="tap-target" onclick={() => void refresh()} data-testid="history-retry">{copy.retry}</Button></div>
     {/if}
     {#if list.page}
       <ul class="@container grid grid-cols-1 gap-2">
