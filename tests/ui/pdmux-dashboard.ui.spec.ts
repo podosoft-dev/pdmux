@@ -161,6 +161,15 @@ function resetDock(request: APIRequestContext): Promise<void> {
   return putLayout(request, { dockWidth: 420, dockDetailHeight: null });
 }
 
+// The layout is saved on the account, and this file leaves the dock open. An open dock folds the
+// split buttons into a menu, so a later run on the same stack starts from the empty layout.
+test.beforeAll(async ({ playwright, baseURL, e2eState }) => {
+  const request = await playwright.request.newContext({ baseURL, storageState: e2eState });
+  const payload = { mode: "split4", page: 0, slots: [], zoomId: null, focusId: null };
+  const response = await request.put("/api/prefs/layouts/default", { data: { payload, isDefault: true } });
+  expect(response.ok(), "reset the saved layout").toBeTruthy();
+  await request.dispose();
+});
 
 test.describe.serial("pdmux dashboard", () => {
   let created: string[] = [];
