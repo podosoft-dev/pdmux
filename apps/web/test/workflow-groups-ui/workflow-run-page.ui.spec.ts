@@ -52,11 +52,15 @@ async function open(page: Page, query: string, changed: Partial<typeof RUN> = {}
   await expect(page.getByTestId("workflow-run-page")).toBeVisible();
   return state;
 }
-const box = async (part: Locator) => {
-  const found = await part.boundingBox();
-  if (!found) throw new Error("Not drawn");
-  return found;
-};
+/** The boxes of these nodes, all read at one moment, once the graph has stopped moving (a click on a step pans it). */
+const restingBoxes = (page: Page, ids: string[]) => page.evaluate(async (wanted) => {
+  const graph = document.querySelector<HTMLElement>(".svelte-flow__viewport")!;
+  for (let still = 0, seen = ""; still < 10; seen = graph.style.transform) {
+    await new Promise((drawn) => requestAnimationFrame(drawn));
+    still = graph.style.transform === seen ? still + 1 : 0;
+  }
+  return wanted.map((id) => ({ id, box: document.querySelector(`.svelte-flow__node[data-id="${id}"]`)!.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number } }));
+}, ids);
 
 test("[TC-PDWEB-476] a step inside a repeat group is edited and saved on the run page, and stays inside the group's frame", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -72,9 +76,9 @@ test("[TC-PDWEB-476] a step inside a repeat group is edited and saved on the run
   expect(server.sent).toEqual([{ action: "update", nodeId: "nudge", node: { type: "host.exec", name: "Nudge harder", config: command("nudge") } }]);
   expect(server.run.definition?.nodes.find((found) => found.id === "nudge")?.group).toBe("review");
   // In the picture: the step's box is inside the group's, as its unedited neighbour's is.
-  const frame = await box(node("review"));
-  for (const id of ["cmd", "nudge"]) {
-    const inner = await box(node(id));
+  const [group, ...inside] = await restingBoxes(page, ["review", "cmd", "nudge"]);
+  const frame = group!.box;
+  for (const { id, box: inner } of inside) {
     expect(inner.x, id).toBeGreaterThanOrEqual(frame.x - 1);
     expect(inner.y, id).toBeGreaterThanOrEqual(frame.y - 1);
     expect(inner.x + inner.width, id).toBeLessThanOrEqual(frame.x + frame.width + 1);
