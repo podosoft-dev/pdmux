@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -71,6 +72,9 @@ type Options struct {
 	// (internal/mask). They are hidden before a long stream is cut, so no part of one is left
 	// at the cut. A watcher waits for text that may be the start of one, for mask.Pause.
 	Hide []string
+	// ExtraFiles are open files the command inherits, from descriptor 3 on. Not on Windows,
+	// where a command given one does not start.
+	ExtraFiles []*os.File
 }
 
 // hidden puts a writer before out that hides texts, and end tells it that nothing follows.
@@ -225,6 +229,7 @@ func Run(ctx context.Context, file string, args []string, options Options) Resul
 	cmd.Dir = options.Dir
 	cmd.Env = options.Env
 	cmd.Stdin = options.Stdin
+	cmd.ExtraFiles = options.ExtraFiles
 	cmd.WaitDelay = time.Second
 	// exec.CommandContext sends os.Kill by default; state it so a future edit that
 	// switches to SIGTERM has to argue with this comment first.

@@ -325,7 +325,9 @@ func TestHookReportUsesTheInstalledProgramsLook(t *testing.T) {
 		}
 		t.Setenv("PATH", "/usr/bin:/bin")
 		installed := activity.FindInstalled(t.Context(), activity.Builtin(), activity.InstallOptions{
-			Shell: "/bin/sh",
+			// Not this machine's: a look removes what killed ones left there.
+			StateDir: t.TempDir(),
+			Shell:    "/bin/sh",
 			LoginPath: func(context.Context, string, []string) (string, bool) {
 				return cliDir + ":/usr/bin:/bin", true
 			},

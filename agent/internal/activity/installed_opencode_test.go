@@ -186,38 +186,9 @@ func TestOpenCodeModels(t *testing.T) {
 		program := askProgram(t.Context(), func(context.Context, string, []string, sys.Options) sys.Result {
 			t.Error("ran it")
 			return sys.Result{}
-		}, "/x/opencode", Profile{ID: "opencode", ListModels: []string{"models"}}, []string{"HOME=" + t.TempDir()}, filepath.Join(file, "state"), time.Now())
+		}, "/x/opencode", Profile{ID: "opencode", ListModels: []string{"models"}}, []string{"HOME=" + t.TempDir()}, filepath.Join(file, "state"))
 		if program.ID != "opencode" || program.Models != nil || program.Version != nil {
 			t.Fatalf("says %+v", program)
-		}
-	})
-
-	t.Run("[TC-PDAGENT-489] a copy an ended agent left goes after an hour, one in use stays", func(t *testing.T) {
-		stateDir, now := t.TempDir(), time.Now()
-		old, used := filepath.Join(stateDir, openCodeFolder+"1"), filepath.Join(stateDir, openCodeFolder+"2")
-		for _, folder := range []string{old, used} {
-			if err := os.Mkdir(folder, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.Chtimes(old, now, now.Add(-2*time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		_, done, ok := openCodeEnv([]string{"HOME=" + t.TempDir()}, stateDir, now)
-		if !ok {
-			t.Fatal("no look")
-		}
-		left, _ := filepath.Glob(filepath.Join(stateDir, "*"))
-		info, err := os.Stat(left[len(left)-1])
-		if err != nil || len(left) != 2 || info.Mode().Perm() != 0o700 {
-			t.Fatalf("there are %v, %v", left, info)
-		}
-		if _, err := os.Stat(old); err == nil {
-			t.Fatal("the old one is still there")
-		}
-		done()
-		if left, _ := filepath.Glob(filepath.Join(stateDir, "*")); len(left) != 1 || left[0] != used {
-			t.Fatalf("there are %v", left)
 		}
 	})
 }

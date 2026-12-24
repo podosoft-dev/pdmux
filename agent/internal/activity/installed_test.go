@@ -48,8 +48,9 @@ func TestFindInstalled(t *testing.T) {
 	script(t, service, "gemini", `echo 0.9.0`)
 
 	env := []string{"PATH=" + service, "HOME=" + t.TempDir(), "TMUX=/tmp/tmux-1/default,1,0"}
+	// A folder of its own: a look also tidies the state folder, which is this host's otherwise.
 	options := InstallOptions{
-		Env: env,
+		Env: env, StateDir: t.TempDir(),
 		LoginPath: func(_ context.Context, _ string, got []string) (string, bool) {
 			for _, entry := range got {
 				if strings.HasPrefix(entry, "TMUX=") {
