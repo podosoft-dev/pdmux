@@ -2236,7 +2236,29 @@
         "mergesItself": "Merge by itself",
         "mergesItselfWhat": "Merges the reviewed commit once the repository's checks passed. If none succeeded, it leaves the merge to you."
       },
+      "release": {
+        "host": "Host the commands run on",
+        "hostChoose": "Choose a host",
+        "hostHelp": "It has the repository, and an account that can push to it.",
+        "hostWindows": "It runs Windows, where these scripts do not run",
+        "folder": "Folder of the repository on the host",
+        "folderHelp": "A full path, or one from the home such as ~/app.",
+        "folderAbout": "The checkout you already have. pdmux makes a new folder below it for each environment and leaves your branch and files as they are.",
+        "commands": "Commands",
+        "commandsHelp": "Each starts in a new folder that holds only what git has, for up to two hours. $PDMUX_RELEASE_COMMIT is the commit. Exit code 0 means that it went well.",
+        "deployTest": "Deploy to test",
+        "checkTest": "Check test",
+        "deployProduction": "Deploy to production",
+        "checkProduction": "Check production",
+        "approval": "Before production",
+        "approvalPerson": "Ask me",
+        "approvalPersonWhat": "Shows the commits and waits up to three days for your answer.",
+        "approvalNone": "Do not ask",
+        "approvalNoneWhat": "Whatever passes on test goes to production, starting with the newest commit within 30 minutes of Create."
+      },
       "problems": {
+        "hostRequired": "Choose a host.",
+        "commandRequired": "Enter the command.",
         "folderRequired": "Enter the folder.",
         "testsRequired": "Enter the test command.",
         "stageRequired": "Enter a label.",
@@ -2497,6 +2519,65 @@
           "stuckVerify": "{{ subject.key }}: {{ nodes.ship.output.value }} could not be confirmed as the change that was reviewed. The answer was: {{ nodes.verify.output.stdout }}\nLook at its commits and at the branch it goes into before you merge it.",
           "stuckOpened": "{{ subject.key }}: {{ nodes.ship.output.value }} is open and waits for a review, but the issue's label could not be changed. Review and merge it, and set the label yourself.",
           "stuckMerged": "{{ subject.key }}: {{ nodes.ship.output.value }} is merged, but the issue's label could not be changed. Set the label yourself."
+        }
+      },
+      "release": {
+        "name": "Release: test, then production",
+        "title": "Test, then production",
+        "description": "Every 30 minutes looks for a new commit on the default branch. It deploys that commit to your test environment, checks it, asks you with the list of commits, and deploys the same commit to production. Deploying and checking are your own commands.",
+        "about": "Takes the newest commit of the remote's default branch when it is newer than the one released last, and carries that one commit through: deploy to the test environment, check it, ask a person, deploy to production, check that. Commits that arrive meanwhile wait for the next release.\n\nThe four commands are yours. Each runs in a new folder that holds the commit, with its hash in PDMUX_RELEASE_COMMIT. After the check of production the commit is recorded on the remote as refs/pdmux/released.\n\nNothing is rolled back. After a release that failed, was cancelled or was stopped by a person, the workflow turns itself off until you turn it on.",
+        "aboutItself": "Takes the newest commit of the remote's default branch when it is newer than the one released last, and carries that one commit through without asking: deploy to the test environment, check it, deploy to production, check that. Commits that arrive meanwhile wait for the next release.\n\nThe four commands are yours. Each runs in a new folder that holds the commit, with its hash in PDMUX_RELEASE_COMMIT. After the check of production the commit is recorded on the remote as refs/pdmux/released.\n\nNothing is rolled back. After a release that failed or was cancelled, the workflow turns itself off until you turn it on.",
+        "firstRelease": "First release: no released commit is recorded yet, so these are simply the newest commits.",
+        "quiet": "Nothing to release",
+        "steps": {
+          "look": "Look for a new commit",
+          "commits": "List the commits",
+          "deployTest": "Deploy to test",
+          "checkTest": "Check test",
+          "deployProduction": "Deploy to production",
+          "checkProduction": "Check production",
+          "record": "Record the released commit",
+          "tidy": "Remove the release folders"
+        },
+        "outcomes": {
+          "new": "New commit",
+          "nothing": "Nothing new",
+          "moved": "Another commit"
+        },
+        "approve": {
+          "title": "Release to production?",
+          "message": "Commit {{ nodes.look.output.stdout }} is on the test environment and its check passed. Production gets exactly this commit.\n\n{{ nodes.commits.output.stdout }}",
+          "release": "Release",
+          "stop": "Do not release"
+        },
+        "tells": {
+          "tellReleased": {
+            "title": "A release is in production",
+            "message": "Commit {{ nodes.look.output.stdout }} was deployed to the test environment and to production, and both checks passed."
+          },
+          "tellLook": {
+            "title": "No release could start",
+            "message": "Nothing was deployed: a step before the first deployment failed. The run page says which one and why. The first step answered: {{ nodes.look.output.stdout }}\nTries go on every 30 minutes; this notice comes at most every six hours."
+          },
+          "tellPerson": {
+            "title": "A release needs a person",
+            "message": "{{ end.message }}"
+          },
+          "tellStopped": {
+            "title": "A release stopped",
+            "message": "The run ended as {{ end.status }}. {{ end.message }}\nCommit: {{ nodes.look.output.stdout }}\nHow far it got, as exit codes (0 is good, a dash means that no end is known):\nTest: deployed {{ nodes.deployTest.output.exitCode }}, checked {{ nodes.checkTest.output.exitCode }}\nProduction: deployed {{ nodes.deployProduction.output.exitCode }}, checked {{ nodes.checkProduction.output.exitCode }}\nNothing was rolled back. The workflow is off until you turn it on."
+          }
+        },
+        "people": {
+          "oddLook": "Looking for a new commit ended with an answer pdmux does not know, so nothing was deployed. The first step on the run page shows it. The workflow is off until you turn it on.",
+          "stuckTest": "Commit {{ nodes.look.output.stdout }} could not be deployed to the test environment, which may be half changed. Production was not touched. The step on the run page shows what the command printed. The workflow is off: turn it on when this is put right, and it releases the newest commit.",
+          "stuckTestCheck": "Commit {{ nodes.look.output.stdout }} is on the test environment, but its check did not pass. Production was not touched. The step on the run page shows what the command printed. The workflow is off: turn it on when this is put right, and it releases the newest commit.",
+          "stuckMoved": "Commit {{ nodes.look.output.stdout }} was deployed, and the deployment left its folder at another commit, so the check after it did not run.\nHow far it got (0 is good, moved is where it stopped, a dash means not reached): test: deployed {{ nodes.deployTest.output.exitCode }}, checked {{ nodes.checkTest.output.outcome }}. Production: deployed {{ nodes.deployProduction.output.exitCode }}, checked {{ nodes.checkProduction.output.outcome }}.\nThe commit is not recorded as released, and nothing was rolled back. Let the deploy command leave its folder at the commit: raise a version before the release, not in it. The workflow is off until you turn it on.",
+          "declined": "A person chose not to release commit {{ nodes.look.output.stdout }}. It is on the test environment; production was not touched. The workflow is off, so that it does not ask again: turn it on, and it releases the newest commit.",
+          "unanswered": "Nobody answered within three days whether to release commit {{ nodes.look.output.stdout }}. It is on the test environment; production was not touched. The workflow is off: turn it on, and it releases the newest commit.",
+          "stuckProduction": "Commit {{ nodes.look.output.stdout }} passed on the test environment, but deploying it to production failed. Production may be half changed, and pdmux rolled nothing back. The step on the run page shows what the command printed. Look at production first. The workflow is off until you turn it on.",
+          "stuckProductionCheck": "Commit {{ nodes.look.output.stdout }} is in production, but its check did not pass. pdmux rolled nothing back and did not record the commit as released. The step on the run page shows what the command printed. Look at production first. The workflow is off until you turn it on.",
+          "stuckRecord": "Commit {{ nodes.look.output.stdout }} is in production and its check passed, but the remote did not record it: the account on the host has to be able to push refs/pdmux/released. Continue the run from that step. The workflow is off; turned on before that, it would release the same commit again."
         }
       },
       "githubIssues": {

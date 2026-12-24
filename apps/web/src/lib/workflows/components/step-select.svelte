@@ -22,6 +22,7 @@
     lead,
     none,
     editable,
+    invalid = false,
     onChange,
     testid = "workflow-field-steps",
   }: {
@@ -36,6 +37,8 @@
     /** What stands in the list where the workflow has no such step: its name and the reason. Left out where `lead` alone says enough. */
     none?: { name: string; refused: string };
     editable: boolean;
+    /** A choice that is missing: said beside the select, by `describedBy`. */
+    invalid?: boolean;
     onChange: (next: string | null) => void;
     testid?: string;
   } = $props();
@@ -51,7 +54,7 @@
 {/snippet}
 
 <Select.Root type="single" value={value || (lead === undefined ? "" : LEAD)} disabled={!editable} onValueChange={(next) => onChange(next === LEAD || next === "" ? null : next)}>
-  <Select.Trigger {id} aria-describedby={describedBy} class="tap-target w-full min-w-0" title={shown} data-testid={testid}><SelectName text={shown} /></Select.Trigger>
+  <Select.Trigger {id} aria-describedby={describedBy} aria-invalid={invalid ? "true" : undefined} class="tap-target w-full min-w-0" title={shown} data-testid={testid}><SelectName text={shown} /></Select.Trigger>
   <!-- A name with no space in it would make the list wider than a phone. -->
   <Select.Content class="max-w-(--bits-select-content-available-width)">
     {#if lead !== undefined}<Select.Item value={LEAD} label={lead} class="pointer-coarse:min-h-11"><SelectName text={lead} wrap /></Select.Item>{/if}

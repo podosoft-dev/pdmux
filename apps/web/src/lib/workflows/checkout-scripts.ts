@@ -16,8 +16,20 @@
  */
 
 /** What every script starts with: git never asks for a name, and no variable of the caller's points it at another repository. */
-const QUIET = `export GIT_TERMINAL_PROMPT=0
+export const QUIET = `export GIT_TERMINAL_PROMPT=0
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE`;
+
+/** Goes to the checkout at the first value, `root` from then on. `no` is the script's own way to say why it cannot. */
+export const OPEN_CHECKOUT = `case $1 in "~") root=$HOME ;; "~/"*) root=$HOME/\${1#"~/"} ;; *) root=$1 ;; esac
+cd "$root" 2>/dev/null || no "there is no folder $1 on this host"
+root=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$root" || no "$1 is not a git checkout"
+url=$(git remote get-url origin 2>/dev/null) || no "$1 has no remote named origin"`;
+
+/** The remote's default branch, as `main`. */
+export const DEFAULT_BRANCH = `head=$(git ls-remote --symref origin HEAD 2>/dev/null) || no "the remote of $1 did not answer, or refused this account"
+case $head in "ref: refs/heads/"*) ;; *) no "the remote of $1 names no default branch" ;; esac
+main=\${head#"ref: refs/heads/"}
+main=\${main%%[[:space:]]*}`;
 
 /**
  * Makes the worktree on a new branch from the remote's default branch.
@@ -27,20 +39,14 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE`;
 export const PLACE = `${QUIET}
 no() { echo "NOT READY: $*"; exit 0; }
 number=$3 run=$4 issue=$HOME/$5
-case $1 in "~") root=$HOME ;; "~/"*) root=$HOME/\${1#"~/"} ;; *) root=$1 ;; esac
 case $number in ''|[.-]*|*[!0-9A-Za-z._-]*) no "the issue has no number" ;; esac
 case $run in ''|*[!0-9A-Za-z-]*) no "the run has no id" ;; esac
-cd "$root" 2>/dev/null || no "there is no folder $1 on this host"
-root=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$root" || no "$1 is not a git checkout"
-url=$(git remote get-url origin 2>/dev/null) || no "$1 has no remote named origin"
+${OPEN_CHECKOUT}
 url=\${url%/}
 have=$(printf %s "\${url%.git}" | tr '[:upper:]' '[:lower:]')
 want=$(printf %s "$2" | tr '[:upper:]' '[:lower:]')
 case $have in *"/$want"|*":$want") ;; *) no "$1 is a checkout of another repository than $2" ;; esac
-head=$(git ls-remote --symref origin HEAD 2>/dev/null) || no "the remote of $1 did not answer, or refused this account"
-case $head in "ref: refs/heads/"*) ;; *) no "the remote of $1 names no default branch" ;; esac
-main=\${head#"ref: refs/heads/"}
-main=\${main%%[[:space:]]*}
+${DEFAULT_BRANCH}
 git var GIT_AUTHOR_IDENT >/dev/null 2>&1 || no "git has no name and e-mail to commit with in $1"
 command -v gh >/dev/null 2>&1 || no "the GitHub command line tool (gh) is not installed"
 gh auth status --hostname "$7" >/dev/null 2>&1 || no "gh is not logged in to $7"

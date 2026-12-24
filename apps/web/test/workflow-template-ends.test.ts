@@ -105,7 +105,7 @@ function variants(): Array<{ name: string; definition: WorkflowDefinition }> {
       }
       for (const runs of TEMPLATE_RUNS) {
         for (const progress of questions.progress ? [null, { started: "doing", done: "done", blocked: "stuck" }] : [null]) {
-          const answers: TemplateAnswers = { ...ANSWERS[questions.tracker], runs, progress };
+          const answers: TemplateAnswers = { ...ANSWERS[questions.tracker ?? "github"], runs, progress };
           all.push({ name: `${id} ${runs}${progress ? " labels" : ""} ${locale}`, definition: workflowTemplate(id, catalog.workflows.templates, locale, answers) });
         }
       }

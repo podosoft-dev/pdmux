@@ -3271,6 +3271,91 @@ A dry run (§5.6) opens no session, so one has to be free. It reads the issue, c
 
 `issues` is the definition's own block, `find` is that step's `config`, and `place.number` is the value to put in the step's `args`.
 
+#### 3.22.2 A commit to test, then the same commit to production (*Test, then production*)
+
+```
+schedule ─▶ look ─(new)─▶ commits ─▶ deployTest ─▶ checkTest ─▶ [approve] ─▶ deployProduction ─▶ checkProduction ─▶ record ─▶ notice
+             └(nothing new)─▶ the run ends, and nobody is told
+```
+
+It starts no AI. Deploying and checking are four commands of your own, which the form asks for; the workflow keeps the order, waits,
+asks, tells and stops.
+
+1. **Look.** Every 30 minutes, or when you start it by hand, `look` compares the newest commit of the remote's default branch with the
+   one released last. If they are the same, the run ends. Otherwise **that one commit is what this run releases**: every later step takes it from `look`, and a
+   commit pushed a minute later waits for the next release.
+2. **Test environment.** `deployTest`, then `checkTest`.
+3. **Ask.** `approve` shows the commits the release brings, thirty at most, and waits three days for an answer. With *Do not ask*
+   the step is not there.
+4. **Production.** `deployProduction`, then `checkProduction`, with the same commit.
+5. **Record.** Only after that check, `record` pushes the commit to `refs/pdmux/released` on the remote. That is neither a branch nor a tag, so it
+   starts no job that watches those. See it with `git ls-remote origin refs/pdmux/released`.
+
+**Your commands.** Each is one line for `sh` and ends with exit code 0 when it went well.
+
+- It starts in a folder that holds exactly the commit, with the hash in `PDMUX_RELEASE_COMMIT`: a CI job, a script or an image tag
+  can be given it. The folder has only what git has: no installed packages, no ignored files such as `.env`, no submodules.
+- A deployment gets a new folder, `.pdmux-worktrees/release-<workflow>-test` or `…-production` below your checkout, and the check after it runs in
+  the same one. So nothing the test build left behind reaches production. A release that went well removes both. After one that did not they
+  stay for you to look at, and the next deployment replaces them: a workflow never leaves more than two.
+- ⚠ It leaves its folder at the commit. A deploy command that commits there, such as a version bump, stops the release with a notice
+  that says so, after that environment was changed: the check would speak of another commit. Raise the version before the release.
+- A deployment that only starts something (a CI job, a rollout) has to wait for its end, or the check has to: ask again in a loop until it is there.
+- It may take two hours (`timeLimitMinutes`, 240 at most). It runs apart from the agent (`detached`, §3.16.4), so an update of the agent does not
+  stop it.
+- What it prints is on the run's page, for whoever may read the run. Print no secrets.
+
+**Where it stops.** pdmux rolls nothing back: whether the old version still fits a changed database is not for a workflow to guess.
+
+| What happened | Test environment | Production | The workflow |
+|---|---|---|---|
+| nothing new | as it was | as it was | goes on |
+| the host is away or goes away before the first deployment, or its checkout is not ready | as it was | as it was | goes on; a notice at most every six hours |
+| the deployment to test failed | may be half changed | not touched | turns itself off |
+| the check of test failed | has the commit | not touched | turns itself off |
+| a deployment left its folder at another commit | has the commit | not touched, or has the commit, not recorded | turns itself off |
+| a person said no, or nobody answered in three days | has the commit | not touched | turns itself off, so that it does not ask again |
+| the deployment to production failed | has the commit | may be half changed | turns itself off |
+| the check of production failed | has the commit | has the commit, not recorded | turns itself off |
+| the commit could not be recorded | has the commit | has the commit | turns itself off; continue the run from `record` (§5.2) |
+| the run was cancelled | the notice says how each command ended | as before | turns itself off |
+
+Turned off means that no release starts by itself until a person turns the workflow on again (`pauseOn`, §5.9). The next one then takes the
+newest commit, with everything since the last recorded one.
+
+**A lost answer.** A deployment is never sent a second time by itself: the four commands have neither `retry` nor `retryLost`. When the host restarts while one
+runs, nobody knows how it ended. The run then stops at that step as *needs attention*, with `EXEC_UNCONFIRMED`, and you are notified (`workflow.run.needs-attention`). It keeps
+the workflow's only place (`maxRuns: 1`), so no other release starts meanwhile. Look at the environment, then on the run's page run the step again,
+skip it and choose the way on, or cancel the run. A command that was never sent, because the host was away, is sent when the host is back
+within a few tries; after that it is a failure, as in the table, and its step says that it did not start.
+
+**The first release.** Without `refs/pdmux/released` there is nothing to compare with, so the newest commit is new, and the question before production says that it is the first
+release. If that commit is in production already, record it before you make the workflow:
+`git push origin <commit>:refs/pdmux/released`. ⚠ The workflow is on as soon as it is made: with *Do not ask*, the newest commit goes to production within 30 minutes if test passes.
+
+**What must be ready.** On the one host you choose, which cannot run Windows: git, the checkout at the path you gave with a remote named `origin`, and an account that may
+read it, push `refs/pdmux/released` and do whatever your commands do.
+
+**With the issue example.** Make both. The first (§3.22.1) brings changes to the default branch and this one takes them on from there;
+neither waits for the other. A merge during a release is not mixed into it, an issue that waits for a person holds up no release, and both can use the
+same checkout, since each works in folders of its own. They need no lock group (§5.8). ⚠ With *Merge by itself* there and *Do not ask* here, a change reaches
+production with no person having read it. Keep one of the two for yourself.
+
+**Why was nothing released?** Look in this order.
+
+1. *The workflow's page*: is it off? Then the reason is there, in the words of the release that stopped.
+2. *Its open run*: one that waits for your answer, needs attention or still deploys keeps the next from starting.
+3. *The runs that only checked*, which the list hides until you ask for them (§3.15). The step `look` holds the answer: `NOTHING:` names the commit that is
+   released already; `NOT READY:` says what is wrong with the checkout or the remote. A step that began with `NOT STARTED:` never ran your command.
+
+A branch that was rewritten and no longer holds the released commit is `NOT READY:` too: a release could take work out of production.
+
+**What to change.** How often it looks (`schedule`; a working-hours schedule keeps releases out of the night). Another branch than the default one: the
+empty argument after the folder in `look`. Who else may answer: `approvers` on `approve` (§3.7). Two release workflows in one repository, for two products: give each a ref of its own, in
+`look`, `commits` and `record`. Two that deploy to one environment: put them in one lock group.
+
+A dry run (§5.6) looks, and the step `look` says which commit it would release. It fetches, deploys, checks and records nothing.
+
 ## 4. Choosing a session
 
 `session.pick` looks at the hosts in the workflow's `hostScope` and the node's own `hostIds`/`tags`,

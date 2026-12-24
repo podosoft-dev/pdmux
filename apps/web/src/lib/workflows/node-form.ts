@@ -347,6 +347,9 @@ export interface ScopedHost {
   os?: string | null;
 }
 
+/** Where no `sh` script of a template runs. */
+export const runsWindows = (host: ScopedHost): boolean => (host.os ?? "").toLowerCase().startsWith("windows");
+
 export interface ProgramChoices {
   programs: string[];
   /** No host in scope has reported its CLIs, so `programs` is every known one. */

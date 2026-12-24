@@ -11,7 +11,7 @@
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { MORE_BELOW, watchMoreBelow } from "#lib/dashboard/more-below.js";
   import { getI18n } from "#lib/i18n/index.js";
-  import type { ScopedHost } from "../node-form";
+  import { runsWindows, type ScopedHost } from "../node-form";
   import { HOST_DECIDERS, type HostChoiceAnswers, type HostDecider } from "../templates";
   import StepSelect from "./step-select.svelte";
 
@@ -27,8 +27,7 @@
   /** The error stands at the host once Create was pressed. */
   let tried = $state(false);
 
-  const windows = (host: ScopedHost): boolean => (host.os ?? "").toLowerCase().startsWith("windows");
-  const options = $derived(hosts.map((host) => ({ id: host.id, name: host.label, refused: decides === "script" && windows(host) ? words.hostWindows : null })));
+  const options = $derived(hosts.map((host) => ({ id: host.id, name: host.label, refused: decides === "script" && runsWindows(host) ? words.hostWindows : null })));
   const usable = $derived(options.filter((one) => one.refused === null));
   /** The one chosen while it can still be used; with one host there is nothing to choose. */
   const chosen = $derived(usable.find((one) => one.id === picked) ?? (usable.length === 1 ? usable[0] : undefined));

@@ -74,7 +74,7 @@ for (const [lang, copy] of [["en", en], ["ko", ko]] as const) {
     const { sent } = await open(page, lang);
     const finished = page.locator('label[for="template-finished"]');
     await expect(finished).toHaveText(words.delivery.finished.person);
-    await page.locator('[data-testid="template-merges-choice"][data-merges="itself"]').click();
+    await page.locator('[data-testid="template-merges-choice"][data-choice="itself"]').click();
     await expect(finished).toHaveText(words.delivery.finished.itself);
     for (const [name, value] of Object.entries({ project: "acme/app", folder: "/srv/app", tests: "make test", working: "a", finished: "b", person: "c" })) await field(page, name).fill(value);
     await page.getByTestId(CREATE).click();
@@ -89,7 +89,7 @@ for (const [lang, copy] of [["en", en], ["ko", ko]] as const) {
     await shot(page, `delivery-320-${lang}-top`);
     await page.getByTestId(CREATE).tap();
     const body = (await page.getByTestId("template-questions-body").boundingBox())!;
-    for (const target of [field(page, "connection"), field(page, "project"), field(page, "folder"), field(page, "tests"), field(page, "tag"), field(page, "atOnce"), page.locator('[data-merges="person"]'), page.locator('[data-merges="itself"]'), field(page, "working"), field(page, "finished"), field(page, "person")]) {
+    for (const target of [field(page, "connection"), field(page, "project"), field(page, "folder"), field(page, "tests"), field(page, "tag"), field(page, "atOnce"), page.locator('[data-choice="person"]'), page.locator('[data-choice="itself"]'), field(page, "working"), field(page, "finished"), field(page, "person")]) {
       await target.scrollIntoViewIfNeeded();
       const box = (await target.boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(43.5);
@@ -104,7 +104,7 @@ for (const [lang, copy] of [["en", en], ["ko", ko]] as const) {
     expect(await clipped(page, "[data-testid='template-questions-body']")).toEqual([]);
     await field(page, "folder").scrollIntoViewIfNeeded();
     await shot(page, `delivery-320-${lang}-middle`);
-    await page.locator('[data-merges="person"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-choice="person"]').scrollIntoViewIfNeeded();
     await shot(page, `delivery-320-${lang}-hosts`);
     await field(page, "person").scrollIntoViewIfNeeded();
     await shot(page, `delivery-320-${lang}-end`);

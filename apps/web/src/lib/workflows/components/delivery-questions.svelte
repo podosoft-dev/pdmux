@@ -5,8 +5,8 @@
    * by its own flag. The gallery draws the fields, so an error stands at its field here as everywhere in the dialog.
    */
   import type { Snippet } from "svelte";
-  import { RadioGroup } from "bits-ui";
   import { getI18n } from "#lib/i18n/index.js";
+  import ChoiceCards from "./choice-cards.svelte";
   import { DELIVERY_MERGES, type DeliveryAnswers, type DeliveryMerges, type TemplateAnswerField, type TemplateQuestions } from "../templates";
 
   let {
@@ -36,29 +36,7 @@
   </div>
 {/if}
 {#if asks.merges}
-  <div class="grid gap-1.5">
-    <span id="template-merges-title" class="text-sm font-medium">{words.merges}</span>
-    <RadioGroup.Root value={value.merges} onValueChange={(next) => (value.merges = next === "itself" ? "itself" : "person")} aria-labelledby="template-merges-title" class="grid gap-2 sm:grid-cols-2" data-testid="template-merges">
-      {#each DELIVERY_MERGES as merges (merges)}
-        <RadioGroup.Item
-          value={merges}
-          class="border-input hover:bg-accent/50 focus-visible:border-ring focus-visible:ring-ring/50 data-[state=checked]:border-foreground/50 flex min-h-11 items-start gap-3 rounded-md border p-3 text-left outline-none focus-visible:ring-3"
-          data-testid="template-merges-choice"
-          data-merges={merges}
-        >
-          {#snippet children({ checked })}
-            <span class="border-input mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border" aria-hidden="true">
-              {#if checked}<span class="bg-foreground size-2 rounded-full"></span>{/if}
-            </span>
-            <span class="grid gap-1">
-              <span class="text-sm font-medium">{choice[merges].title}</span>
-              <span class="text-muted-foreground text-xs">{choice[merges].what}</span>
-            </span>
-          {/snippet}
-        </RadioGroup.Item>
-      {/each}
-    </RadioGroup.Root>
-  </div>
+  <ChoiceCards id="template-merges-title" title={words.merges} bind:value={value.merges} choices={DELIVERY_MERGES.map((merges) => ({ value: merges, ...choice[merges] }))} testid="template-merges" />
 {/if}
 {#if asks.stages}
   <div class="grid gap-3" role="group" aria-labelledby="template-stages-title" aria-describedby="template-stages-help">

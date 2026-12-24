@@ -113,9 +113,9 @@ describe("[TC-PDFLOW-338] a graph whose labels were already clear is not moved",
     ],
   };
 
-  // ⚠ ONE LINE OF ONE TEMPLATE HAS A PLACE OF ITS OWN: a card's straight branch and its way past the next card, the shape of
+  // ⚠ A FEW LINES OF TWO TEMPLATES HAVE A PLACE OF THEIR OWN (in the release, the first step's two ways past the next card, and the ways of the second step and of the last check past theirs): a card's straight branch and its way past the next card, the shape of
   // [TC-PDFLOW-336]. Its "+" moves along its own line and is clear there; every other line keeps the rules' place.
-  const OWN_PLACE: Partial<Record<string, string[]>> = { chooseHost: ["e3"] };
+  const OWN_PLACE: Partial<Record<string, string[]>> = { chooseHost: ["e3"], release: ["e3", "e4", "e7", "e20"] };
 
   // Three outcomes of one card lead to one card in six places of this template, each for a reason a person reads. Their names stand
   // close to each other and to no other line's; in both languages and with both pointers this many times, and only to shrink.
@@ -142,7 +142,7 @@ describe("[TC-PDFLOW-338] a graph whose labels were already clear is not moved",
       }
       expect(labelProblems(definition), id).toEqual(known ?? []);
       if (known) continue;
-      for (const [edge, route] of routeEdges(definition)) if (route.kind !== "straight" && !OWN_PLACE[id]?.includes(edge)) expect(route.label, `${id} keeps the rules' own place`).toBeUndefined();
+      for (const [edge, route] of routeEdges(definition)) if (route.kind !== "straight" && !OWN_PLACE[id]?.includes(edge)) expect(route.label, `${id} ${edge} keeps the rules' own place`).toBeUndefined();
     }
   });
 });

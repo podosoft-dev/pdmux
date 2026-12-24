@@ -3,7 +3,7 @@
    * "New workflow": a card per template. A template that asks nothing is saved on the click
    * and opened in the editor, so there is no unsaved new workflow to lose. One that reads an
    * issue tracker asks first, in the same dialog: which connection, which repository or
-   * project, and which labels, if any (`TEMPLATE_QUESTIONS`). The answers' meaning is
+   * project, and which labels, if any (`TEMPLATE_QUESTIONS`). One that releases asks for its host and commands. The answers' meaning is
    * `workflowTemplate`'s; this only collects them.
    *
    * The questions step is a column: the title and the two buttons stay where they are and only
@@ -44,13 +44,14 @@
   import { workflowsApi } from "../api";
   import { connectionsApi, type HttpConnectionRow } from "../connections";
   import { isIssueTemplate, runWords } from "../run-words";
-  import type { ScopedHost } from "../node-form";
+  import { runsWindows, type ScopedHost } from "../node-form";
   import HostChoiceQuestions from "./host-choice-questions.svelte";
   import { aisApi, canChoose, programsOf } from "#lib/ais/ais.js";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import { installedPrograms } from "@pdmux/core";
   import { aiProgramsApi, catalogOf } from "../programs";
   import DeliveryQuestions from "./delivery-questions.svelte";
+  import ReleaseQuestions from "./release-questions.svelte";
   import CoderChoice, { type CoderChoices } from "./coder-choice.svelte";
   import HowItRuns from "./how-it-runs.svelte";
   import {
@@ -61,6 +62,7 @@
     workflowTemplate,
     type DeliveryAnswers,
     type HostChoiceAnswers,
+    type ReleaseAnswers,
     type TemplateAnswerField,
     type TemplateAnswerProblem,
     type TemplateAnswers,
@@ -99,7 +101,7 @@
   let coderMissing = $state(false);
   let choicesRead: Promise<void> = Promise.resolve();
   /** The templates that start no coding CLI, and so need no AI. */
-  const WITHOUT_CODER: ReadonlySet<WorkflowTemplateId> = new Set(["blank", "scheduledCheck", "approveThenCommand"]);
+  const WITHOUT_CODER: ReadonlySet<WorkflowTemplateId> = new Set(["blank", "release", "scheduledCheck", "approveThenCommand"]);
 
   /** Read each time the window opens: an AI may have been added from it a moment ago. */
   async function loadChoices(): Promise<void> {
@@ -145,8 +147,10 @@
   /** A run without a person and neither a label nor an author: Create stays off, and says why. */
   const needsFilter = $derived(asking ? templateNeedsFilter(given) : false);
   const alone = $derived(answers.runs !== "asks");
+  /** Whether the template whose questions are open starts a coding CLI. */
+  const withCoder = $derived(asking !== null && !WITHOUT_CODER.has(asking.id));
   /** Nobody is there to answer the CLI, and no program it can be has a mode that goes on without asking. */
-  const noAuto = $derived(asking !== null && alone && coder !== null && !coderPrograms.some(({ permissions }) => permissions.includes("auto")));
+  const noAuto = $derived(withCoder && alone && coder !== null && !coderPrograms.some(({ permissions }) => permissions.includes("auto")));
 
   function emptyAnswers(): TemplateAnswers {
     return { connection: "", project: "", label: "", author: "", runs: "alone", progress: { started: "", done: "", blocked: "" } };
@@ -156,10 +160,22 @@
     return { folder: "", tests: "", merges: "person", stages: { working: "", finished: "", person: "" }, tag: "", atOnce: "1" };
   }
 
+  function emptyRelease(): ReleaseAnswers {
+    const usable = hosts.filter((host) => !runsWindows(host));
+    // With one host there is nothing to choose.
+    return { hostId: usable.length === 1 ? (usable[0]?.id ?? "") : "", folder: "", deployTest: "", checkTest: "", deployProduction: "", checkProduction: "", approval: "person" };
+  }
+
   function problemText(field: TemplateAnswerField, problem: TemplateAnswerProblem): string {
-    if (problem === "required" && field !== "project") return field === "folder" ? words.problems.folderRequired : field === "tests" ? words.problems.testsRequired : words.problems.stageRequired;
+    if (problem === "required" && field !== "project") return requiredText(field);
     if (problem === "required") return asking?.questions.tracker === "jira" ? words.problems.keyRequired : words.problems.repositoryRequired;
     return words.problems[problem];
+  }
+
+  function requiredText(field: TemplateAnswerField): string {
+    if (field === "folder") return words.problems.folderRequired;
+    if (field === "tests") return words.problems.testsRequired;
+    return asking?.questions.release ? words.problems.commandRequired : words.problems.stageRequired;
   }
 
   async function choose(id: WorkflowTemplateId): Promise<void> {
@@ -176,13 +192,13 @@
     if (id === "chooseHost") return void (choosing = true);
     const questions = TEMPLATE_QUESTIONS[id];
     if (!questions) return create(id, undefined);
-    answers = { ...emptyAnswers(), ...(questions.delivery ? { delivery: emptyDelivery() } : {}) };
+    answers = { ...emptyAnswers(), ...(questions.delivery ? { delivery: emptyDelivery() } : {}), ...(questions.release ? { release: emptyRelease() } : {}) };
     progressOn = false;
     tried = false;
-    connections = null;
+    connections = questions.tracker === null ? [] : null;
     asking = { id, questions };
     // The first field is the connection when there is one to choose: wait for the list before focusing.
-    const read = loadConnections(questions.tracker);
+    const read = questions.tracker === null ? undefined : loadConnections(questions.tracker);
     await tick();
     // The pressed card is gone with its focus. Left to itself the window gives it to the first thing there is, the hint
     // beside the title, and opens its text over the questions: until the list is here the first field that is has it.
@@ -200,12 +216,12 @@
 
   /** ⚠ ON A TOUCH SCREEN NOT A FIELD SOMEBODY TYPES INTO: its focus opens the keyboard over questions nobody has read yet. */
   function focusFirst(): void {
-    const first = form?.querySelector<HTMLElement>("[data-template-field]");
+    const first = form?.querySelector<HTMLElement>("#template-host, [data-template-field]");
     const typed = first instanceof HTMLInputElement && window.matchMedia("(pointer: coarse)").matches;
     (typed ? form?.closest<HTMLElement>("[role='dialog']") : first)?.focus();
   }
 
-  async function loadConnections(tracker: TemplateQuestions["tracker"]): Promise<void> {
+  async function loadConnections(tracker: NonNullable<TemplateQuestions["tracker"]>): Promise<void> {
     try {
       const rows = (await connectionsApi.list()).connections.filter((row) => row.kind === tracker);
       if (asking?.questions.tracker !== tracker) return;
@@ -360,51 +376,56 @@
       <form bind:this={form} class="flex min-h-0 flex-1 flex-col {low ? 'gap-2' : 'gap-4'}" novalidate onsubmit={submit} data-testid="workflow-template-questions" data-template={asking.id}>
         <!-- Only this part scrolls; px-1 keeps the fields' focus rings inside it. -->
         <div bind:this={body} class="-mx-1 grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-1 pb-1 {MORE_BELOW}" data-testid="template-questions-body">
-        <div class="grid gap-1.5">
-          <Label for="template-connection">{words.connection}</Label>
-          {#if connections === null}
-            <div class="bg-track h-9 animate-pulse rounded-md" data-testid="template-connection-loading"></div>
-          {:else if connections === "unread"}
-            <p class="text-muted-foreground text-xs" data-testid="template-connection-unread">{words.connectionUnread}</p>
-          {:else if connections.length === 0}
-            <p class="text-muted-foreground text-xs" data-testid="template-connection-none">{words.connectionNone[questions.tracker]}</p>
-          {:else}
-            <Select.Root type="single" value={answers.connection} onValueChange={(next) => (answers.connection = next)}>
-              <Select.Trigger
-                id="template-connection"
-                class="tap-target w-full min-w-0"
-                title={answers.connection || words.connectionChoose}
-                aria-invalid={shown.connection ? "true" : undefined}
-                aria-describedby={shown.connection ? "template-connection-problem" : undefined}
-                data-template-field="connection"
-                data-testid="template-connection"
-              >
-                <SelectName text={answers.connection || words.connectionChoose} />
-              </Select.Trigger>
-              <Select.Content>
-                {#each connections as connection (connection.id)}
-                  <Select.Item value={connection.name} label={connection.name} class="pointer-coarse:min-h-11">
-                    <span class="flex min-w-0 flex-col">
-                      <span class="truncate">{connection.name}</span>
-                      <span class="text-muted-foreground truncate text-xs">{connection.baseUrl}</span>
-                    </span>
-                  </Select.Item>
-                {/each}
-              </Select.Content>
-            </Select.Root>
-            {#if shown.connection}<p id="template-connection-problem" class="text-status-danger text-xs" data-testid="template-problem" data-field="connection">{words.problems.connectionRequired}</p>{/if}
-          {/if}
-        </div>
-        {@render labelField("project", questions.tracker === "github" ? words.repository : words.projectKey, answers.project, (next) => (answers.project = next), questions.tracker === "github" ? words.repositoryHelp : words.projectKeyHelp)}
+        {#if questions.tracker !== null}
+          <div class="grid gap-1.5">
+            <Label for="template-connection">{words.connection}</Label>
+            {#if connections === null}
+              <div class="bg-track h-9 animate-pulse rounded-md" data-testid="template-connection-loading"></div>
+            {:else if connections === "unread"}
+              <p class="text-muted-foreground text-xs" data-testid="template-connection-unread">{words.connectionUnread}</p>
+            {:else if connections.length === 0}
+              <p class="text-muted-foreground text-xs" data-testid="template-connection-none">{words.connectionNone[questions.tracker]}</p>
+            {:else}
+              <Select.Root type="single" value={answers.connection} onValueChange={(next) => (answers.connection = next)}>
+                <Select.Trigger
+                  id="template-connection"
+                  class="tap-target w-full min-w-0"
+                  title={answers.connection || words.connectionChoose}
+                  aria-invalid={shown.connection ? "true" : undefined}
+                  aria-describedby={shown.connection ? "template-connection-problem" : undefined}
+                  data-template-field="connection"
+                  data-testid="template-connection"
+                >
+                  <SelectName text={answers.connection || words.connectionChoose} />
+                </Select.Trigger>
+                <Select.Content>
+                  {#each connections as connection (connection.id)}
+                    <Select.Item value={connection.name} label={connection.name} class="pointer-coarse:min-h-11">
+                      <span class="flex min-w-0 flex-col">
+                        <span class="truncate">{connection.name}</span>
+                        <span class="text-muted-foreground truncate text-xs">{connection.baseUrl}</span>
+                      </span>
+                    </Select.Item>
+                  {/each}
+                </Select.Content>
+              </Select.Root>
+              {#if shown.connection}<p id="template-connection-problem" class="text-status-danger text-xs" data-testid="template-problem" data-field="connection">{words.problems.connectionRequired}</p>{/if}
+            {/if}
+          </div>
+          {@render labelField("project", questions.tracker === "github" ? words.repository : words.projectKey, answers.project, (next) => (answers.project = next), questions.tracker === "github" ? words.repositoryHelp : words.projectKeyHelp)}
+        {/if}
         {#if questions.delivery && answers.delivery}
           <DeliveryQuestions asks={questions.delivery} value={answers.delivery} field={labelField} />
         {/if}
-        {#if isIssueTemplate(asking.id)}
+        {#if answers.release}
+          <ReleaseQuestions value={answers.release} {hosts} hostMissing={shown.host !== undefined} field={labelField} />
+        {/if}
+        {#if isIssueTemplate(asking.id) && questions.tracker !== null}
           <HowItRuns template={asking.id} bind:value={() => answers.runs ?? "alone", (next) => (answers.runs = next)} />
           {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), alone ? words.labelHelpAlone : words.labelEmpty, words.labelHelp)}
           {@render labelField("author", words.author, answers.author ?? "", (next) => (answers.author = next), (alone ? words.authorHelpAlone : words.authorHelp)[questions.tracker])}
         {/if}
-        {@render coderField()}
+        {#if withCoder}{@render coderField()}{/if}
         {#if questions.progress}
           <div class="grid gap-3">
             <label class="flex min-h-11 cursor-pointer items-center justify-between gap-3">
