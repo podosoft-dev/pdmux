@@ -734,10 +734,12 @@ func (k *Keeper) clear(serial uint64) time.Duration {
 		k.sayHeld(serial, id, here, held)
 	}
 	if len(k.ledger.Programs) == 0 && isFolder(k.options.Dir) {
-		// Each goes only when nothing is in it.
-		for _, path := range []string{k.ledgerPath(), filepath.Join(k.options.Dir, binDir), k.options.Dir} {
-			_ = os.Remove(path)
+		_ = os.Remove(k.ledgerPath())
+		// Remove only an empty launcher directory. Removing a link would hide it from makeFolder.
+		if k.holds(binDir) {
+			_ = os.Remove(filepath.Join(k.options.Dir, binDir))
 		}
+		_ = os.Remove(k.options.Dir)
 	}
 	return again
 }

@@ -114,6 +114,11 @@ func TestOwnFolder(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.keeper()
+			// Exercise startup cleanup before the first list, regardless of goroutine scheduling.
+			h.k.clear(0)
+			if to, err := os.Readlink(link); err != nil || to != dir {
+				t.Fatalf("startup cleanup changed the link: %q, %v", to, err)
+			}
 			h.start()
 			h.give("claude failed - "+CodeFailed+" -", h.program("2.1.200"))
 			h.give("")
