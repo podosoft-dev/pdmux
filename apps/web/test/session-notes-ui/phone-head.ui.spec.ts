@@ -147,6 +147,7 @@ function headState(page: Page): Promise<string> {
     return [
       element.querySelector("[data-pdmux-run-chip]")?.textContent ?? "folded",
       part("phone-session-tags-more")?.textContent ?? "-",
+      element.querySelector("[data-pdmux-phase]")?.getAttribute("data-pdmux-phase") ?? "no-state",
       `name ${Math.round(part("phone-session-name")!.getBoundingClientRect().width)}`,
       ...marks.filter((id) => (part(id)?.getClientRects().length ?? 0) > 0),
     ].join(" ");
@@ -166,10 +167,11 @@ test("[TC-PDUI-350] a held session's phone header is drawn the same before \"fit
 
     await drawHeld(page, { host }, chip);
     await expect(size, what).toHaveCount(0);
-    if (busy) await expect(page.locator("[data-pdmux-phase='working']"), what).toBeVisible();
+    // Only the short chip at 390px fits beside the button and the name's floor; a busy CLI's icon gives way to it.
+    const whole = width === 390 && chip === 81;
+    await expect(page.locator("[data-pdmux-phase='working']"), what).toHaveCount(busy && !whole ? 1 : 0);
     const first = await headState(page);
-    // Only the short chip at 390px, with no state icon, fits beside the button and the name's floor.
-    expect(first, what).toMatch(width === 390 && !busy && chip === 81 ? /^acme#412 - / : /^folded \+1 /);
+    expect(first, what).toMatch(whole ? /^acme#412 - / : /^folded \+1 /);
     expect(first, `${what}: from the start as with the button there`).toBe(withButton);
     const kept = await recordRunChip(page);
     await page.evaluate(() => dispatchEvent(new Event("size-offered")));
@@ -181,7 +183,93 @@ test("[TC-PDUI-350] a held session's phone header is drawn the same before \"fit
   }
 });
 
-test("[TC-PDUI-351] \"fit to this screen\" leaving, once this screen sets the size, moves nothing in a held session's phone header", async ({ page }) => {
+const cli = (state: string): { state: string; profile: string } => ({ state, profile: "claude" });
+
+test("[TC-PDUI-353] a CLI that works or has finished gives its icon up to a short run label on a 390px phone", async ({ page }) => {
+  const words = en.pdmux.pane.phase;
+  for (const [state, word] of [["busy", words.working], ["idle", words.done], ["draft", words.done]] as const) {
+    const host = JSON.stringify(heldHost(cli(state)));
+    for (const query of [{ host }, { host, fit: "" }] as Record<string, string>[]) {
+      const what = `${state}${"fit" in query ? " beside fit to this screen" : ""}`;
+      await drawHeld(page, query, 81);
+      await expect(page.locator("[data-pdmux-run-chip]"), what).toHaveText("acme#412");
+      await expect(page.getByTestId("phone-session-tags-more"), what).toHaveCount(0);
+      await expect(page.locator("[data-pdmux-phase]"), what).toHaveCount(0);
+      const line = await tagLine(page);
+      expect(line.chips[0]!.right, `${what}: the chip is whole`).toBeLessThanOrEqual(line.box + 0.5);
+      expect((await page.getByTestId("phone-session-name").boundingBox())!.width, `${what}: the name keeps its floor`).toBeGreaterThanOrEqual(63.5);
+      await expect(page.getByTestId("phone-session-button"), what).toHaveAccessibleName(new RegExp(`— ${word} —`));
+    }
+  }
+});
+
+test("[TC-PDUI-354] a session waiting for an answer keeps its icon at 390px and 320px, although the run's label folds", async ({ page }) => {
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await drawHeld(page, { host: JSON.stringify(heldHost(cli("waiting"))) }, 81);
+    const mark = page.locator("[data-pdmux-phase='needs']");
+    await expect(mark, `${width}px`).toBeVisible();
+    const icon = await mark.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hit = (x: number): boolean => element.contains(document.elementFromPoint(x, box.top + box.height / 2));
+      return { width: box.width, clear: hit(box.left + 1) && hit(box.right - 1) };
+    });
+    expect(icon.width, `${width}px: the icon is not squeezed`).toBeGreaterThanOrEqual(13.5);
+    expect(icon.clear, `${width}px: the icon is not clipped or covered`).toBe(true);
+    await expect(page.getByTestId("phone-session-tags-more"), `${width}px`).toHaveText("+1");
+  }
+});
+
+test("[TC-PDUI-355] the state icon stays where the run's chip is whole beside it, or would fold without it too", async ({ page }) => {
+  const held = JSON.stringify(heldHost(cli("busy")));
+  const noRun = JSON.stringify({ session: { activity: cli("busy") } });
+  const long = "a-session-name-far-too-long-for-a-phone";
+  const mark = page.locator("[data-pdmux-phase='working']");
+  const chip = page.locator("[data-pdmux-run-chip]");
+  const cases: { what: string; width: number; query: Record<string, string>; chip: number; whole: boolean }[] = [
+    { what: "a wider phone, a long name", width: 440, query: { host: held, label: long }, chip: 81, whole: true },
+    { what: "320px", width: 320, query: { host: held }, chip: 81, whole: false },
+    { what: "a longer run label", width: 390, query: { host: held }, chip: 111, whole: false },
+    { what: "a person's tags and no run", width: 390, query: { host: noRun, tags: "on-call,canary,staging,production" }, chip: 81, whole: false },
+  ];
+  for (const each of cases) {
+    await page.setViewportSize({ width: each.width, height: 844 });
+    await drawHeld(page, each.query, each.chip);
+    await expect(mark, each.what).toBeVisible();
+    await expect(chip, each.what).toHaveCount(each.whole ? 1 : 0);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(head({ label: long, host: noRun }));
+  await expect(mark, "a long name alone").toBeVisible();
+});
+
+test("[TC-PDUI-356] a state that changes on a drawn header folds the run's label only for a question", async ({ page }) => {
+  const say = async (state: string): Promise<void> => {
+    await page.evaluate((detail) => void dispatchEvent(new CustomEvent("host-state", { detail })), heldHost(cli(state)));
+    await page.waitForTimeout(300);
+  };
+  const chip = page.locator("[data-pdmux-run-chip]");
+  const mark = page.locator("[data-pdmux-phase]");
+  const height = async (): Promise<number> => (await page.getByTestId("phone-terminal-head").boundingBox())!.height;
+  await drawHeld(page, { host: JSON.stringify(heldHost()) }, 81);
+  const kept = await recordRunChip(page);
+  for (const state of ["busy", "idle"]) {
+    await say(state);
+    await expect(mark, state).toHaveCount(0);
+    expect(await height(), state).toBe(44);
+  }
+  expect(await kept(), "a CLI that starts and finishes never folds the chip").toEqual(["acme#412 -"]);
+  await say("waiting");
+  await expect(page.locator("[data-pdmux-phase='needs']")).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  expect(await height(), "waiting").toBe(44);
+  await say("busy");
+  await expect(mark).toHaveCount(0);
+  await expect(chip).toHaveText("acme#412");
+  expect(await height(), "at work again").toBe(44);
+});
+
+test("[TC-PDUI-351]\"fit to this screen\" leaving, once this screen sets the size, moves nothing in a held session's phone header", async ({ page }) => {
   const size = page.getByTestId("phone-size-take");
   for (const chip of [81, 111]) {
     await drawHeld(page, { host: JSON.stringify(heldHost()), fit: "" }, chip);

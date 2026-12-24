@@ -230,6 +230,34 @@ describe('[TC-PDUI-330] a run chip is the last chip to fold, and "+N" is what th
 	});
 });
 
+describe('[TC-PDUI-355] a mark that yields to the run chip goes only when that draws the chip', () => {
+	// The 390px phone head of a held session whose CLI is at work (Linux Chromium): the line with the 14px state icon
+	// and the chevron in it, a 12-character name, the run chip "acme#412" and "+1".
+	const phone: PaneHeadMeasure = { room: 159, gap: 8, labelGap: 8, fixed: 30, fixedCount: 2, name: 98, original: 0, host: 0, chips: [81], more: 28, tagGap: 4, activity: null, spare: [16], leadSpare: 14, hostAfterName: true, lead: true, chipBeforeSpares: true };
+
+	it('gives the mark up after the chevron, for the chip', () => {
+		expect(fitPaneHead(phone)).toMatchObject({ shown: 1, more: false, spared: 1, leadSpared: true });
+		expect(fitPaneHead(phone).nameMax).toBeCloseTo(70, 0);
+		// The chevron alone is enough from 175px: the mark stays.
+		const wider = fitPaneHead({ ...phone, room: 175 });
+		expect(wider).toMatchObject({ shown: 1, more: false, spared: 1 });
+		expect(wider.leadSpared).toBeUndefined();
+	});
+
+	it('keeps the mark where the chip folds without it too, for a name, and off a phone', () => {
+		const kept: readonly Partial<PaneHeadMeasure>[] = [
+			{ room: 133 }, // the 320px head
+			{ chips: [111] }, // a longer label
+			{ chips: [81, 48] }, // a run tag beside it: "+2" either way
+			{ room: 175, name: 80 }, // the name would be whole without the mark
+			{ room: 210, name: 220 }, // a long name beside a chip that fits
+			{ lead: false }, // a person's tag
+			{ chipBeforeSpares: false }, // a grid's pane
+		];
+		for (const change of kept) expect(fitPaneHead({ ...phone, ...change }).leadSpared, JSON.stringify(change)).toBeUndefined();
+	});
+});
+
 describe('[TC-PDUI-335] "+N" takes its tight form before it is dropped', () => {
 	// The 600px tablet on touch, four panes: a caption of 116px, a state icon of 18, a name of 79 with its floor of 64.
 	const tablet: PaneHeadMeasure = { room: 116, gap: 6, labelGap: 4, fixed: 0, fixedCount: 0, name: 78.9, original: 0, host: 0, chips: [60, 48, 70], more: 28.2, moreTight: 20.2, tagGap: 4, activity: { full: 237, word: 66, icon: 18 }, spare: [] };

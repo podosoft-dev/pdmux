@@ -100,6 +100,12 @@ export interface PaneHeadMeasure {
 	 * narrow pane draws no cut chip (`[TC-PDUI-320]`).
 	 */
 	chipBeforeSpares?: boolean;
+	/**
+	 * With `lead` and `chipBeforeSpares`: the width of a mark, counted in `fixed` and `fixedCount`, that says
+	 * something the head would rather keep (a CLI at work) but less than the run's chip. It goes after every
+	 * `spare`, and only when that draws the chip: never for the name, and never when the chip would still fold.
+	 */
+	leadSpare?: number;
 	/** The width of "+N" in its tight form (less padding), tried when the line has no room for the usual one. */
 	moreTight?: number;
 }
@@ -124,6 +130,8 @@ export interface PaneHeadFit {
 	tagsWidth: number;
 	/** How many of the `spare` items, from the first, are not drawn. */
 	spared: number;
+	/** The `leadSpare` mark is not drawn: its room draws the run's chip. */
+	leadSpared?: boolean;
 }
 
 /**
@@ -175,6 +183,12 @@ function fitHead(m: PaneHeadMeasure): { result: PaneHeadFit; keeps: boolean } {
 		const fit = fitLine({ ...m, room: lineRoom, fixed: m.fixed - dropped, fixedCount: m.fixedCount - spared }, form);
 		return { ...fit, result: { ...fit.result, control, spared } };
 	});
+	// The mark that yields to the run's chip alone goes last: only when no try with it draws the chip.
+	if (m.lead && m.chipBeforeSpares && m.leadSpare !== undefined && !tries.some((fit) => fit.keepsChip)) {
+		const fixed = m.fixed - spare.reduce((sum, width) => sum + width, 0) - m.leadSpare;
+		const fit = fitLine({ ...m, room: lineRoom, fixed, fixedCount: m.fixedCount - spare.length - 1 }, form);
+		if (fit.keepsChip) return { result: { ...fit.result, control, spared: spare.length, leadSpared: true }, keeps: fit.keeps };
+	}
 	// The fewest spares gone that keeps the name's floor and "+N"; failing that, the name's floor alone.
 	// ⚠ ON A PHONE A RUN'S CHIP OUTRANKS THE MARKS TOO (2026-12-15, 390px): "+N" alone kept the line, so the
 	// chevron stayed and the run's chip folded into "+1" once "fit to this screen" took its room, although

@@ -78,6 +78,8 @@
   const rowActions = new SessionRowActions(shell, () => i18n.t, () => true);
   const detailed = $derived(tags.length > 0 || Boolean(current?.run) || Boolean(notice));
   const phase = $derived<SessionPhase>(sessionPhase(current?.activity));
+  /** The state to draw beside the session: a notice says more, and there is nothing to draw for "idle". */
+  const mark = $derived(!notice && current && phase !== "idle" ? phase : null);
   /** The run as drawn: cleaned of what reorders or hides text; its sentence is what the button's name says (the head is too narrow to show it). */
   const heldRun = $derived(current?.run ? sessionRun({ run: current.run }) : null);
   // Hosts that never connected have no sessions to list: one row at the end says how many (j).
@@ -135,19 +137,18 @@
   >
     <span class="inline-flex size-4 shrink-0 @max-[376px]/phonebar:hidden" data-testid="phone-session-kind"><IdentityIcon icon={current?.icon ?? "terminal"} class="text-muted-foreground size-4" /></span>
     {#if detailed}
-      <!-- With tags or a notice the fit function shares the line: the name keeps its floor, the chips are
-           whole or "+N", the notice steps down to a word or its icon. With tags the host is left to the
-           accessible name and the session sheet. -->
-      <PhoneHeadLabel name={label || current?.name || pane?.name || copy.phone.noSession} {tags} run={current?.run ?? null} host={current?.hostName ?? pane?.host ?? ""} notice={notice ? { text: notice, word: noticeWord(notice) } : null} />
+      <!-- With tags, a run or a notice the fit function shares the line: the name keeps its floor, the chips
+           are whole or "+N", the notice steps down to a word or its icon, and the state icon gives way to the
+           run's chip unless it asks for a person. With tags the host is left to the accessible name and the
+           session sheet. -->
+      <PhoneHeadLabel name={label || current?.name || pane?.name || copy.phone.noSession} {tags} run={current?.run ?? null} host={current?.hostName ?? pane?.host ?? ""} notice={notice ? { text: notice, word: noticeWord(notice) } : null} phase={mark} />
     {:else}
       <span class="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden" data-testid="phone-session-label">
         <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || pane?.name || copy.phone.noSession}</span>
         {#if current || pane}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{#if current?.identity}<IdentityIcon {...current.identity} class="me-1 size-3 @max-[407px]/phonebar:hidden" />{/if}{current?.hostName ?? pane?.host}</span>{/if}
       </span>
       <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 @max-[248px]/phonebar:hidden" aria-hidden="true" />
-    {/if}
-    {#if !notice && current && phase !== "idle"}
-      <SessionPhaseMark {phase} iconOnly class="ms-auto" />
+      {#if mark}<SessionPhaseMark phase={mark} iconOnly class="ms-auto" />{/if}
     {/if}
   </Button>
   <NoteHistoryLink phone iconOnly={detailed} />
