@@ -79,6 +79,38 @@ const slowly = async (h: RunHarness): Promise<void> => {
   await h.versions().query(`CREATE TRIGGER slowly AFTER UPDATE ON "workflow_steps" FOR EACH ROW EXECUTE FUNCTION slowly()`);
 };
 
+/**
+ * From here on the write that puts a job on its step stays inside its transaction until `go`. `reached` returns once it is there, so a
+ * test acts on that state and not after a time, which a slow machine overruns.
+ */
+const heldWrite = async (h: RunHarness): Promise<{ reached(): Promise<void>; go(): Promise<void> }> => {
+  await h.versions().query(`CREATE FUNCTION held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END $$`);
+  await h.versions().query(`CREATE TRIGGER held AFTER UPDATE ON "workflow_steps" FOR EACH ROW WHEN (OLD."dispatchId" IS NULL AND NEW."dispatchId" IS NOT NULL) EXECUTE FUNCTION held()`);
+  const keeper = h.versions().manager.connection.createQueryRunner();
+  await keeper.query("SELECT pg_advisory_lock(1)");
+  const waiter = `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 1 AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+  let gone: Promise<void> | null = null;
+  const go = (): Promise<void> =>
+    (gone ??= (async () => {
+      clearTimeout(lastResort);
+      await keeper.query("SELECT pg_advisory_unlock(1)");
+      await keeper.release();
+    })());
+  // ⚠ NOT WHAT A PASSING TEST WAITS FOR. What writes to this step meanwhile waits for the held write, and `go` for it: after this
+  // long the write goes through, so that the assertion says what went wrong and not only that the test ran out of time.
+  const lastResort = setTimeout(() => void go(), 20_000);
+  return {
+    reached: async () => {
+      for (let tries = 0; tries < 5_000; tries++) {
+        if ((await h.versions().query(waiter)).length > 0) return;
+        await Bun.sleep(2);
+      }
+      throw new Error("No job was written onto its step");
+    },
+    go,
+  };
+};
+
 describe.each([...DEFAULTS])("two connections at once, with %s as the server's default", (level) => {
   const at = (): void => { isolation = level; };
 
@@ -174,14 +206,18 @@ describe.each([...DEFAULTS])("two connections at once, with %s as the server's d
     let removed: Promise<void> | null = null;
     deps.slots.claimOne = async (...asked) => {
       const place = await claim(...asked);
-      await slowly(h);
+      const write = await heldWrite(h);
       removed = (async () => {
-        // The job is being written down, and nobody else sees that yet.
-        await Bun.sleep(40);
-        await hosts.delete({ id: HOST });
-        h.host.ability = "away";
-        await h.engine.noteHostEvent({ type: "host.removed", hostId: HOST });
-        expect(await h.engine["deps"].slots.ofKind("job"), "its place is the step's to give back").toHaveLength(1);
+        try {
+          // The job is being written down, and nobody else sees that yet.
+          await write.reached();
+          await hosts.delete({ id: HOST });
+          h.host.ability = "away";
+          await h.engine.noteHostEvent({ type: "host.removed", hostId: HOST });
+          expect(await h.engine["deps"].slots.ofKind("job"), "its place is the step's to give back").toHaveLength(1);
+        } finally {
+          await write.go();
+        }
       })();
       return place;
     };
