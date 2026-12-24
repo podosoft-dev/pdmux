@@ -536,6 +536,36 @@ agent not reachable · `4` refused); [`CLAIMS.md`](CLAIMS.md) §8 lists them wit
 `lease can` has its own too (`0` held · `1` not held · `3` agent not reachable · `4` anything
 else, usage included), so a hook allows only on `0`; [`WORKFLOWS.md`](WORKFLOWS.md) §4.1.
 
+### Which config file is read
+
+`--config` names the file, else `PDMUX_CONFIG` does. A named file is **the only one read**.
+Without a name (an empty value is none) the agent reads `~/.config/pdmux/agent.json`, then
+`/etc/pdmux/agent.json`; there a broken file is a warning and the next one is tried.
+
+A named file that is missing, unreadable or not a JSON object is never replaced by another: the
+other one may belong to a second agent on the machine, and two agents with one credential replace
+each other at the server.
+
+| Command | With a named file it cannot use |
+|---|---|
+| `run`, `verify` | exit 2 with the path, without connecting; `PDMUX_SERVER` and `PDMUX_TOKEN` do not change that |
+| `doctor` | a failed `config file` line with the path |
+| `session`, except the engine's `serve` | exit 2 with the path |
+| `install` | a warning; it goes on with `--server` and `--code` or `--token`, and takes nothing from another file |
+
+A service restarts an agent that exits, so it connects once its file is back.
+
+An older agent went on past such a file, so a host may run on another one than its service names.
+An update does not take that host offline:
+
+- On Linux and macOS the `verify` that an update runs reads how the service started the agent
+  (its `--config`, else `PDMUX_CONFIG`). Where the new build would refuse that file, the update is
+  refused and the old agent goes on.
+- Where that is not known, as on Windows, or the service was changed since, the new build starts and
+  refuses. Each such start is an attempt of its trial, so after three the next one puts the old binary back
+  and exits, and `PROBATION_ATTEMPTS` is reported with the reason. This counts only starts of
+  the installed binary by a service, during a trial.
+
 ### The output of a command that still runs
 
 A command asked for with `stream: true` is copied as it prints (`internal/agent/live_output.go`,

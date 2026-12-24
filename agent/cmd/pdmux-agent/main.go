@@ -16,7 +16,9 @@ import (
 	"syscall"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/cli"
+	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
+	"github.com/podosoft-dev/pdmux/agent/internal/update"
 )
 
 func main() {
@@ -45,5 +47,9 @@ func run(args []string) int {
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
 		Daemon: runDaemon,
+		// A start that never reaches runDaemon is still one of a build on trial.
+		Refused: func(reason string, logger *log.Logger) bool {
+			return update.New(update.Options{Version: cli.AgentVersion, Logger: logger}).Refused(reason)
+		},
 	})
 }

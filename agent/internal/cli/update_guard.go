@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/jobs"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/update"
@@ -45,6 +47,41 @@ const (
 func isUpdateRun(wsURL string) bool {
 	parsed, err := url.Parse(wsURL)
 	return err == nil && parsed.Query().Get(update.VerifyModeParam) == update.VerifyMode
+}
+
+// serviceConfigRefusal is why the build that an update installs would not start as this host's
+// service starts it, "" when it would or when that is not known.
+//
+// ⚠ THE --config OF THIS RUN IS NOT THE SERVICE'S. An update passes the file the old agent read,
+// and an older one went on past a missing file to another. What the service gives is on the
+// command line of the agent that is updating, which started this process, and in the environment,
+// which it passed on. PDMUX_CONFIG alone says nothing: a --config beside it wins.
+//
+// Where that command line cannot be read, as on Windows, nothing is refused: a build that does
+// not start there is taken back after a few starts (update.Refused).
+func serviceConfigRefusal(deps Deps) string {
+	argv := deps.ParentArgs()
+	if len(argv) < 2 {
+		return ""
+	}
+	service := Parse(argv[1:])
+	if service.Command != CommandRun {
+		return ""
+	}
+	resolved := resolve(service, deps)
+	if resolved.NamedError == "" {
+		return ""
+	}
+	return fmt.Sprintf("Refusing to verify: this agent would not start, %s names a file it cannot use: %s",
+		pick(service.Config != "", "--config", config.EnvConfig), resolved.NamedError)
+}
+
+func parentArgs() []string {
+	table, ok := activity.Snapshot()
+	if !ok {
+		return nil
+	}
+	return table.Argv(os.Getppid())
 }
 
 // NewUpdateGuard is the repair of the service of the agent that started this process.

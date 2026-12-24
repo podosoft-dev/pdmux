@@ -133,8 +133,14 @@ type Deps struct {
 	WindowsSystem *WindowsSystem
 	// LinkSystem runs `link` commands; nil acts on this machine.
 	LinkSystem *LinkSystem
+	// ParentArgs is the command line of the process that started this one, nil when it cannot be
+	// read; a nil func asks the system.
+	ParentArgs func() []string
 	// Daemon runs the agent for `run`.
 	Daemon DaemonFunc
+	// Refused is told why `run` ends before Daemon. True when that ended an update's trial and
+	// the binary before it is back in place. nil is a build that has no updater.
+	Refused func(reason string, logger *log.Logger) bool
 	// LocalAsk asks the running agent for `claim`, `lease`, `note` and the hook's note
 	// count; nil uses its local socket.
 	LocalAsk LocalAsk
@@ -163,6 +169,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.Executable == "" {
 		d.Executable, _ = ExecutablePath()
+	}
+	if d.ParentArgs == nil {
+		d.ParentArgs = parentArgs
 	}
 	if d.UpdateGuard == nil {
 		d.UpdateGuard = NewUpdateGuard
@@ -289,18 +298,32 @@ func newLogger(resolved config.Resolved, deps Deps) *log.Logger {
 func commandRun(ctx context.Context, args Args, deps Deps) int {
 	resolved := resolve(args, deps)
 	logger := newLogger(resolved, deps)
+	// ⚠ EVERY CONFIG REFUSAL ENDS HERE. The daemon is what judges an update on trial, so a build
+	// that gets no further would be started again for ever and its host would stay offline.
+	// Exit 0 once the old binary is back, as the daemon ends then.
+	refused := func(reason string) int {
+		if deps.Refused != nil && deps.Refused(reason, logger) {
+			return exitOK
+		}
+		return exitRefused
+	}
+	if resolved.NamedError != "" {
+		// A service restarts this, so a file that is away for a moment is read again.
+		logger.Error("Refusing to start without the config file that was named", log.F("error", resolved.NamedError))
+		return refused(resolved.NamedError)
+	}
 	for _, warning := range resolved.Warnings {
 		logger.Warn("Ignoring unusable config file", log.F("warning", warning))
 	}
 	if resolved.Server == "" || resolved.Token == "" {
 		logger.Error("Refusing to start without a server and token",
 			log.F("hint", "pdmux-agent install --server <url> --token <key>"))
-		return exitRefused
+		return refused("the config has no server and token")
 	}
 	url, err := config.ToWebSocketURL(resolved.Server)
 	if err != nil {
 		logger.Error("Refusing to start with an unusable server address", log.F("error", err))
-		return exitRefused
+		return refused("the config has an unusable server address")
 	}
 	if deps.Daemon == nil {
 		logger.Error("This build has no agent runtime wired in")
@@ -353,6 +376,11 @@ func commandInstall(ctx context.Context, args Args, deps Deps) int {
 	// The code is a credential too, and the only one that can be on this command
 	// line. Registered before anything runs, so no log line can carry it.
 	logger.AddSecret(args.Code)
+	if resolved.NamedError != "" {
+		// Not refused: install writes ConfigPathFor, whatever was named. Nothing was
+		// taken from another file in its place.
+		logger.Warn("Cannot use the config file that was named", log.F("error", resolved.NamedError))
+	}
 
 	if args.Code != "" && args.Token != "" {
 		// Refused rather than resolved by a precedence rule. Whichever one silently
@@ -508,6 +536,9 @@ func redeemForInstall(
 func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 	resolved := resolve(args, deps)
 	warnings := resolved.Warnings
+	if resolved.NamedError != "" {
+		warnings = append(warnings, resolved.NamedError)
+	}
 	wsURL := ""
 	if resolved.Server != "" {
 		url, err := config.ToWebSocketURL(resolved.Server)
@@ -596,6 +627,12 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 // and `doctor` cannot be used because its exit code also covers tmux and git.
 func commandVerify(ctx context.Context, args Args, deps Deps) int {
 	resolved := resolve(args, deps)
+	// ⚠ EACH REFUSAL BELOW IS THE FIRST LINE PRINTED: an agent that is updating reports
+	// only that one.
+	if resolved.NamedError != "" {
+		fmt.Fprintf(deps.Stderr, "Refusing to verify without the config file that was named: %s\n", resolved.NamedError)
+		return exitRefused
+	}
 	if resolved.Server == "" || resolved.Token == "" {
 		fmt.Fprintln(deps.Stderr, "Refusing to verify without a server and token")
 		return exitRefused
@@ -604,6 +641,12 @@ func commandVerify(ctx context.Context, args Args, deps Deps) int {
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "Refusing to verify an unusable server address: %v\n", err)
 		return exitRefused
+	}
+	if isUpdateRun(url) {
+		if refusal := serviceConfigRefusal(deps); refusal != "" {
+			fmt.Fprintln(deps.Stderr, refusal)
+			return exitRefused
+		}
 	}
 	result := deps.Probe(ctx, url, resolved.Token)
 	if !result.OK {

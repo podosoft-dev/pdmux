@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -151,24 +152,11 @@ func TestConfigFileHandling(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-PDAGENT-002] puts an explicit --config ahead of every default path", func(t *testing.T) {
-		got := Candidates(Input{
-			Flags: Flags{Config: "/tmp/custom.json"},
-			Env:   map[string]string{"HOME": "/home/dev", EnvConfig: "/tmp/from-env.json"},
-		})
-		want := []string{
-			"/tmp/custom.json",
-			"/tmp/from-env.json",
-			"/home/dev/.config/pdmux/agent.json",
-			"/etc/pdmux/agent.json",
-		}
-		if len(got) != len(want) {
+	t.Run("[TC-PDAGENT-002] lists the user file before the system one", func(t *testing.T) {
+		got := Candidates(Input{Env: map[string]string{"HOME": "/home/dev"}})
+		want := []string{"/home/dev/.config/pdmux/agent.json", "/etc/pdmux/agent.json"}
+		if !slices.Equal(got, want) {
 			t.Fatalf("candidates = %v, want %v", got, want)
-		}
-		for i := range want {
-			if got[i] != want[i] {
-				t.Fatalf("candidates = %v, want %v", got, want)
-			}
 		}
 	})
 

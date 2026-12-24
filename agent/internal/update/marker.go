@@ -128,6 +128,32 @@ func (e *Engine) Startup() StartupOutcome {
 		return StartupOutcome{Action: StartupNormal}
 	}
 
+	return e.countStart(pending, "")
+}
+
+// Refused is for a start that ends before Startup, because the config it was told to use cannot
+// be used. True when the previous binary is back in place: this process ends so that it is
+// started.
+//
+// ⚠ WITHOUT IT SUCH A START IS NO ATTEMPT AT ALL. The service starts the new build again and
+// again, each start ends before anything reads the marker, and the binary that did run on this
+// host never comes back.
+//
+// Startup is not enough here, because it is not known whose start this is: somebody may have
+// typed a wrong path beside a service that is on trial, and a second agent of this host may share
+// the state directory. Only a start of the marker's own file, by something that starts it again,
+// counts.
+func (e *Engine) Refused(reason string) bool {
+	pending, ok := e.ownMarker()
+	if !ok || !sameFile(pending.ExePath, e.opt.ExePath) || !e.opt.Ability().CanRestart {
+		return false
+	}
+	return e.countStart(pending, reason).Exit
+}
+
+// countStart counts a start of the build on trial and ends the trial when it was one too many,
+// or too late. refused is why this start goes no further, "" when it does.
+func (e *Engine) countStart(pending Pending, refused string) StartupOutcome {
 	// Counted BEFORE the network, and persisted immediately: a binary that
 	// crashes during startup must still burn an attempt, or a crash loop would
 	// wait out the entire deadline restarting every second.
@@ -136,14 +162,26 @@ func (e *Engine) Startup() StartupOutcome {
 		e.opt.Logger.Warn("Cannot record a probation attempt", log.F("error", err))
 	}
 
+	why := ""
+	if refused != "" {
+		why = ": " + refused
+	}
 	deadline := time.Unix(pending.DeadlineUnix, 0)
 	now := e.opt.Now()
 	switch {
 	case pending.DeadlineUnix > 0 && now.After(deadline):
-		return e.rollback(pending, CodeProbationExpired, notConnected(pending))
+		return e.rollback(pending, CodeProbationExpired, notConnected(pending)+why)
 	case pending.Attempts > e.opt.MaxAttempts:
 		return e.rollback(pending, CodeProbationAttempts,
-			fmt.Sprintf("%s failed to complete a handshake in %d starts", pending.TargetVersion, e.opt.MaxAttempts))
+			fmt.Sprintf("%s failed to complete a handshake in %d starts", pending.TargetVersion, e.opt.MaxAttempts)+why)
+	}
+
+	if refused != "" {
+		e.opt.Logger.Warn("This start counts against the update",
+			log.F("version", pending.TargetVersion),
+			log.F("attempt", pending.Attempts),
+			log.F("deadline", deadline.UTC().Format(time.RFC3339)))
+		return StartupOutcome{Action: StartupProbation, Deadline: deadline, Attempts: pending.Attempts, Detail: refused}
 	}
 
 	e.opt.Logger.Info("Starting on probation",
