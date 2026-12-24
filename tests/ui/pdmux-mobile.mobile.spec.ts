@@ -3,6 +3,7 @@ import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { expectControlsInside, expectOnScreen, expectViewportBound } from "../helpers/geometry";
 import { ready } from "../helpers/pdmux-hydration";
 import { showPhoneView } from "../helpers/shell";
+import { showPhoneCommits } from "../helpers/git-host";
 import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
 import { ensureWorkerSession, workerSessionSlot, type SessionHost } from "../helpers/worker-session";
 
@@ -174,9 +175,10 @@ test.describe("pdmux on a phone", () => {
     await expectViewportBound(page);
   });
 
-  test("[TC-PDUI-157] the git tab stacks the repository panel and drops what does not fit", async ({ page }) => {
+  test("[TC-PDUI-157] the git tab stacks the repository panel and drops what does not fit", async ({ page, request }) => {
+    test.slow();
     await ready(page, "/terminals");
-    await showPhoneView(page, "git");
+    await showPhoneCommits(page, request);
 
     const refs = page.locator("[data-pdmux-refs]");
     const list = page.locator(".pdmux-graph-list");
@@ -297,7 +299,8 @@ test.describe("pdmux on a phone", () => {
     await expectViewportBound(page);
   });
 
-  test("[TC-PDUI-174] the lane graph is drawn to the bottom of the list, not just the first screen", async ({ page }) => {
+  test("[TC-PDUI-174] the lane graph is drawn to the bottom of the list, not just the first screen", async ({ page, request }) => {
+    test.slow();
     /**
      * REPORTED ON A PHONE: scrolling the commit graph down drew no lanes and no dots at
      * all. The SVG is an absolute overlay whose height came from a hard-coded 24px row,
@@ -306,7 +309,7 @@ test.describe("pdmux on a phone", () => {
      * commit within three rows. The row height is now measured and fed to the geometry.
      */
     await ready(page, "/terminals");
-    await showPhoneView(page, "git");
+    await showPhoneCommits(page, request);
     const list = page.locator(".pdmux-graph-list");
     await expect(list).toBeVisible();
     const rowCount = await page.locator(".pdmux-graph-row").count();

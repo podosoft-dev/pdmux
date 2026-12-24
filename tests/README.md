@@ -207,6 +207,17 @@ with that token, and skip without one. Each run's setup mints one more token for
 the host and revokes none, so an agent started with the first run's token stays
 connected through the exclusive run.
 
+The git specs need a repository on that host. Set `E2E_GIT_ROOT` for the setup
+to a path **on the host** that is a checkout or holds checkouts one level down;
+without it the setup uses this checkout's own path, which a host in a container
+or on another machine does not have. `[TC-PDUI-157]` and `[TC-PDUI-174]` skip
+when the host's own shell finds no repository there, and fail when it finds one
+that the product does not show. The agent collects every 30 seconds, so wait
+that long after it connects, and give the repository at least three commits.
+
+Run the agent as an ordinary user. `[TC-PDFILE-050]` locks a file and skips when
+the agent runs as root, which can read it anyway.
+
 Run a copy of the agent binary for this, with a config file, state directory,
 and tmux socket directory of its own, so it never touches an agent or a tmux
 server already running on the machine:

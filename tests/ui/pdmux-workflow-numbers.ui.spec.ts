@@ -2,6 +2,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
+import { startAfterEnabling } from "../helpers/workflows-switch";
 
 /**
  * The workflow list's period and typical time, and a run's AI decision cost line.
@@ -35,7 +36,7 @@ async function withWorkflows(request: APIRequestContext, body: (made: (name: str
 
 /** Starts a run and waits until it has ended. */
 async function ranOnce(request: APIRequestContext, workflowId: string): Promise<string> {
-  const response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+  const response = await startAfterEnabling(request, workflowId, { inputs: {} });
   expect(response.ok(), await response.text()).toBe(true);
   const runId = ((await response.json()) as { run: { id: string } }).run.id;
   await expect.poll(async () => ((await (await request.get(`/api/workflows/runs/${runId}`)).json()) as { run: { status: string } }).run.status, { timeout: 20_000 }).toBe("succeeded");
@@ -92,7 +93,8 @@ test("[TC-PDWEB-352] the period moves the counts and the typical time, is rememb
     await expect(ranCell).toContainText("5");
 
     // One day, unfaked: the server's own answer for the day.
-    await page.unroute("**/api/workflows?period=30");
+    // Wait for a read the route is still answering: it would put the 30-day numbers back after the click.
+    await page.unrouteAll({ behavior: "wait" });
     const day = ((await (await request.get("/api/workflows?period=1")).json()) as { workflows: Array<{ id: string; outcomes: { days: number; succeeded: number } }> }).workflows.find((workflow) => workflow.id === ran);
     expect(day?.outcomes).toMatchObject({ days: 1, succeeded: 1 });
     await page.getByTestId("workflows-period-1").click();

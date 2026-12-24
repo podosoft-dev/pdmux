@@ -3,7 +3,7 @@ import { writeLayout } from "../helpers/pdmux-layout";
 import { mockAppearance } from "../helpers/appearance";
 import { text } from "../helpers/catalogue";
 import { expectControlsInside } from "../helpers/geometry";
-import { PRINTED, breakFile, clickLink, closeViewer, filesHost, fixtureDir, mockResolve, printPaths, printPathsDetached, removeFixture, textPoint, underlined } from "../helpers/file-links";
+import { PRINTED, breakFile, clickLink, closeViewer, filesHost, fixtureDir, mockResolve, printPaths, printPathsDetached, removeFixture, shell, textPoint, underlined } from "../helpers/file-links";
 
 /**
  * A path a terminal printed opens the file in the viewer (the file-links contract, §5 and §6).
@@ -32,6 +32,10 @@ test("[TC-PDFILE-050] a printed path opens the file at its line, and the keyboar
   const asked = await mockResolve(page);
   const { saved, surface } = await printPaths(page, request, host);
   try {
+    // The host's own shell says who the agent runs as: root reads a file whatever its mode, so the locked
+    // file below would open.
+    await shell(page, surface, "echo agent-uid=$(id -u)");
+    test.skip(/agent-uid=0\b/.test(await surface.innerText()), "the host's agent runs as root, which can read a locked file: run it as another user");
     const viewer = page.getByTestId("file-viewer");
 
     // A relative path with a line: the code at that line, marked and scrolled into the middle.

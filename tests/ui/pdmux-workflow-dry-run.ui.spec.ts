@@ -2,6 +2,7 @@ import { type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { openStepLine } from "../helpers/workflow-step";
+import { startAfterEnabling } from "../helpers/workflows-switch";
 
 /**
  * A dry run (`docs/WORKFLOWS.md` §dry runs): the run dialog's switch says what still runs for
@@ -129,7 +130,7 @@ test("[TC-PDWEB-231] the run dialog's dry run switch says what still runs for re
 test("[TC-PDWEB-232] a step a dry run held back says so, and what it would have sent wraps inside the panel", { tag: "@exclusive" }, async ({ page, request }) => {
   test.setTimeout(120_000);
   await withWorkflow(request, async (workflowId) => {
-    const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {}, dryRun: true } });
+    const started = await startAfterEnabling(request, workflowId, { inputs: {}, dryRun: true });
     expect(started.status(), await started.text()).toBe(202);
     const runId = ((await started.json()) as { run: { id: string; dryRun?: boolean } }).run.id;
     await expect

@@ -5,6 +5,7 @@ import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
 import { mockAppearance } from "../helpers/appearance";
 import { LANGUAGES, text, type Language } from "../helpers/catalogue";
 import { openStepLine } from "../helpers/workflow-step";
+import { startAfterEnabling } from "../helpers/workflows-switch";
 
 /**
  * A `session.check` in the browser: the editor's rule list (a box per field the rule's kind
@@ -253,7 +254,7 @@ async function runScope(page: Page, request: APIRequestContext, baseURL: string,
   await withWorkflow(
     request,
     async (workflowId) => {
-      const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+      const started = await startAfterEnabling(request, workflowId, { inputs: {} });
       expect(started.status(), await started.text()).toBe(202);
       const runId = ((await started.json()) as { run: { id: string } }).run.id;
       await substituteCheck(page, runId, {

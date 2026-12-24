@@ -255,7 +255,7 @@ export async function closeViewer(page: Page): Promise<void> {
  * so nothing has to be waited for after it. Not Ctrl-C: it works through a signal, and the keys
  * sent right after it race the shell's handling of it (six lines in eight did not run as typed).
  */
-async function readyToType(page: Page, surface: Locator, phone: boolean): Promise<void> {
+export async function readyToType(page: Page, surface: Locator, phone: boolean): Promise<void> {
   const pane = surface.locator("xpath=ancestor::*[@data-pdmux-pane][1]");
   await expect
     .poll(async () => (await surface.innerText()).trim().length, { message: "the host's screen reached the pane", timeout: 30_000 })

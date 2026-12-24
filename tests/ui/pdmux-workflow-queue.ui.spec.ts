@@ -1,6 +1,7 @@
 import { devices, type APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import { startAfterEnabling } from "../helpers/workflows-switch";
 
 /**
  * The issue queue on screen: a run's subject, the run list's search by it, and the workflow
@@ -14,7 +15,7 @@ const SUBJECT_A = "ACME-101";
 const SUBJECT_B = "ACME-202";
 
 async function startAbout(request: APIRequestContext, workflowId: string, key: string): Promise<string> {
-  const response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {}, subject: key, subjectUrl: `https://tracker.example/browse/${key}` } });
+  const response = await startAfterEnabling(request, workflowId, { inputs: {}, subject: key, subjectUrl: `https://tracker.example/browse/${key}` });
   expect(response.ok(), await response.text()).toBe(true);
   return ((await response.json()) as { run: { id: string } }).run.id;
 }

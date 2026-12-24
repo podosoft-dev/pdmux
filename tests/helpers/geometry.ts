@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * Geometry assertions — "is it actually visible?" rather than "is it in the DOM?".
@@ -74,12 +74,34 @@ export async function expectOnScreen(locator: Locator, label = "element"): Promi
 }
 
 /**
+ * Whether a scrollbar takes no room in this browser at all: read from a box of our own, not from the product's.
+ *
+ * ⚠ THE PROBE NEEDS THE GUTTER. Under Playwright a plain or thin scrollbar measures 0 on Linux too, and the
+ * product's 10px there comes from `scrollbar-gutter: stable` (Chromium 151 headless, dpr 1: thin and stable
+ * 10px on Linux, 0px on macOS). A probe without it would excuse Linux from the check as well.
+ */
+async function drawsOverlayScrollbars(locator: Locator): Promise<boolean> {
+	return locator.evaluate((el: HTMLElement) => {
+		const probe = el.ownerDocument.createElement("div");
+		// Inline and important, so a page style that hides scrollbars cannot make the probe read 0.
+		probe.style.cssText = "all: initial !important; position: fixed !important; width: 100px !important; height: 100px !important; overflow: scroll !important; scrollbar-width: thin !important; scrollbar-gutter: stable !important";
+		el.ownerDocument.body.append(probe);
+		const width = probe.offsetWidth - probe.clientWidth;
+		probe.remove();
+		return width === 0;
+	});
+}
+
+/**
  * The element is a scroll container that can actually move, and its scrollbar
  * takes space.
  *
  * The width check is deliberate: overlay scrollbars (the macOS default) give no
  * hint that a 300-row list continues below the fold, which is why the layout
  * reserves the gutter.
+ *
+ * It is skipped, with a note in the test's report, only where the browser draws overlay scrollbars whatever
+ * the page asks for, as on macOS (`drawsOverlayScrollbars`).
  */
 export async function expectScrollable(locator: Locator, label = "list"): Promise<void> {
 	const facts = await boxFacts(locator);
@@ -87,7 +109,11 @@ export async function expectScrollable(locator: Locator, label = "list"): Promis
 		facts.scrollHeight,
 		`${label}: content (${facts.scrollHeight}px) does not exceed the box (${facts.clientHeight}px) — the fixture is too short to prove scrolling`,
 	).toBeGreaterThan(facts.clientHeight + 1);
-	expect(facts.scrollbarWidth, `${label}: scrollbar takes no space`).toBeGreaterThan(0);
+	if (facts.scrollbarWidth === 0 && (await drawsOverlayScrollbars(locator))) {
+		test.info().annotations.push({ type: "skipped check", description: `${label}: scrollbar width, this browser draws overlay scrollbars` });
+	} else {
+		expect(facts.scrollbarWidth, `${label}: scrollbar takes no space`).toBeGreaterThan(0);
+	}
 
 	const moved = await locator.evaluate((el: HTMLElement) => {
 		const before = el.scrollTop;

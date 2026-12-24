@@ -4,6 +4,7 @@ import { ready } from "../helpers/pdmux-hydration";
 import { mockAppearance } from "../helpers/appearance";
 import { text, type Language } from "../helpers/catalogue";
 import { openStepLine } from "../helpers/workflow-step";
+import { startAfterEnabling } from "../helpers/workflows-switch";
 
 /**
  * A command that chooses a branch by its result (`host.exec` with `outcomes`), in the browser:
@@ -246,7 +247,7 @@ test("[TC-PDWEB-279] a real command on a real host takes three different branche
     const workflowId = await create(request, body);
     try {
       const run = async (script: string): Promise<{ runId: string; branch: string | null; output: Record<string, unknown> | null; ran: string[] }> => {
-        const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: { script } } });
+        const started = await startAfterEnabling(request, workflowId, { inputs: { script } });
         expect(started.status(), await started.text()).toBe(202);
         const runId = ((await started.json()) as { run: { id: string } }).run.id;
         const done = await finished(request, runId);

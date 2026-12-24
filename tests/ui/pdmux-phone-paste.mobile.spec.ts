@@ -75,19 +75,21 @@ test.describe("pasting into a terminal on a phone", () => {
     await page.getByTestId("terminal-keys-cycle").tap();
     await page.getByTestId("terminal-key-paste").tap();
 
-    // A long working directory can wrap the first expression across two xterm rows.
-    // Compare the visible characters in order. The input frame below checks the exact line breaks.
-    const visibleText = async (): Promise<string> => (await screen()).replaceAll("\n", "");
-    await expect.poll(visibleText, { timeout: 15_000 }).toContain(lines.join(""));
+    // A long working directory can wrap the first expression across two xterm rows, and a prompt and first
+    // line that fill the row exactly leave a space at its end that nobody typed (a 26-character prompt here).
+    // A row can also wrap at a space that was typed, so compare the visible characters in order without any
+    // spaces. The input frame below checks the exact text and line breaks.
+    const visibleText = async (): Promise<string> => (await screen()).replace(/\s+/g, "");
+    await expect.poll(visibleText, { timeout: 15_000 }).toContain(lines.join("").replaceAll(" ", ""));
     expect((await inputs()).slice(before), "one paste, its line ends inside it and no Enter after it").toEqual([`\u001b[200~${lines.join("\r")}\u001b[201~`]);
     await page.waitForTimeout(1500);
-    for (const at of [1, 2, 3]) expect(await visibleText(), `line ${at} ran`).not.toContain(`line${at} ${stamp + at}`);
+    for (const at of [1, 2, 3]) expect(await visibleText(), `line ${at} ran`).not.toContain(`line${at}${stamp + at}`);
     if (process.env.PDMUX_SHOTS) await page.screenshot({ path: `${process.env.PDMUX_SHOTS}/real-pasted.png` });
 
     // It was the shell's input all along: one Enter by the person runs the three.
     await page.getByTestId("terminal-keys-cycle").tap();
     await page.getByTestId("terminal-keys-cycle").tap();
     await page.getByTestId("terminal-key-enter").tap();
-    for (const at of [1, 2, 3]) await expect.poll(visibleText, { timeout: 15_000 }).toContain(`line${at} ${stamp + at}`);
+    for (const at of [1, 2, 3]) await expect.poll(visibleText, { timeout: 15_000 }).toContain(`line${at}${stamp + at}`);
   });
 });
