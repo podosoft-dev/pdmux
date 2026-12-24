@@ -7,4 +7,5 @@ const app = korean ? appKo : appEn;
 const admin = korean ? adminKo : adminEn;
 // The app catalog adds keys inside module namespaces, as the message loader merges them.
 const settings = { ...admin.settings, ...app.settings };
-export const page = { url: new URL(location.href), state: {}, params: {}, data: { locale: korean ? "ko" : "en", messages: { ...admin, ...app, settings } } };
+const apiKeys = { ...admin.apiKeys, ...app.apiKeys };
+export const page = { url: new URL(location.href), state: {}, params: {}, data: { locale: korean ? "ko" : "en", messages: { ...admin, ...app, settings, apiKeys } } };

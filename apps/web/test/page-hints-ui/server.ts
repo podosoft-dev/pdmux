@@ -11,6 +11,7 @@ const ANSWERS: Record<string, unknown> = {
   "GET /hosts": [],
   "GET /account/mcp-tokens": [],
   "GET /account/mcp-tokens/policy": { ceiling: "operate", tiers: ["read", "operate"], expiryDays: [30, 90] },
+  "GET /account/api-key-permissions": { enabled: true, mayGive: true, days: [1, 7, 30, 90], permissions: [], keys: [] },
   "GET /ai-programs": { programs: [], catalog: [] },
   "GET /ais": { ais: [] },
   "GET /ai-cli-installs": { installs: [], removing: [] },

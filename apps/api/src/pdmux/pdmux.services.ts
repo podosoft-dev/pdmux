@@ -118,6 +118,7 @@ import { PodokitKeyIdentities } from "../mcp/podokit-key-identity";
 import { McpAuthorityService } from "../mcp/mcp-authority.service";
 import { UserMcpKey } from "../mcp/user-mcp-key.entity";
 import { UserMcpKeysService } from "../mcp/user-mcp-keys.service";
+import { KeyPermissionsService, startKeyPermissionsSweep } from "../key-permissions/key-permissions.service";
 import { HostMetricSample } from "../metrics/host-metric-sample.entity";
 import { MetricsRetentionService } from "../metrics/metrics-retention.service";
 import {
@@ -198,6 +199,8 @@ export interface PdmuxServices {
   prefs: PrefsService;
   hostMcpKeys: HostMcpKeysService;
   userMcpKeys: UserMcpKeysService;
+  /** What an administrator allowed single API keys for a time, and the one check that asks it. */
+  keyPermissions: KeyPermissionsService;
   mcpAuth: McpAuthService;
   mcp: McpController;
   agentKit: AgentKitController;
@@ -424,6 +427,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   agentIngest.setChecks(agentChecks);
 
   const authority = new McpAuthorityService(dataSource);
+  const keyPermissions = new KeyPermissionsService(dataSource, (userId) => authority.isServerAdmin(userId));
   const hostMcpKeys = new HostMcpKeysService(dataSource.getRepository(HostMcpKey), hosts);
   const userMcpKeys = new UserMcpKeysService(dataSource.getRepository(UserMcpKey), authority);
   // The desktop shell turns personal API keys off and has no account page to make one.
@@ -439,6 +443,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentExec,
     agentUpdates,
   );
+  mcp.setKeyPermissions(keyPermissions);
   mcp.setSessionTools(sessionDispatch, aiPrograms);
   // As `actorOf` names a signed-in person: the name, else the email. Read only.
   const personName = async (userId: string): Promise<string | null> => {
@@ -600,6 +605,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     void queue.schedule(CLAIMS_SWEEP_JOB, CLAIMS_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
     void queue.process(NOTES_SWEEP_JOB, async () => { await notes.sweep(); });
     void queue.schedule(NOTES_SWEEP_JOB, NOTES_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
+    startKeyPermissionsSweep(queue, keyPermissions);
     void startMaintenance(queue, [
       { id: CONVERSATION_SWEEP, name: CONVERSATION_SWEEP, cron: "0 * * * *", intervalMs: 60 * 60_000, run: () => conversations.sweep() },
       { id: STALE_HOSTS_JOB, name: STALE_HOSTS_QUEUE, cron: STALE_HOSTS_CRON, intervalMs: 24 * 60 * 60_000, run: () => staleHosts.runOnce() },
@@ -658,6 +664,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     prefs,
     hostMcpKeys,
     userMcpKeys,
+    keyPermissions,
     mcpAuth,
     mcp,
     agentKit,

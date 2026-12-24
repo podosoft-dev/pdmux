@@ -147,6 +147,45 @@ in fifteen minutes, is scoped to one host the caller already controls, and redee
 a credential **for a machine**. An MCP token redeems into this entire surface. Different
 objects.
 
+### Extra permissions of one API key
+
+Some routes ask for a signed-in person whatever a key's tier. A server administrator can let
+**one of their own** personal API keys (`pdk_`) use one group of them, for a limited time, under
+**Settings ▸ Coding CLI access ▸ Extra permissions of API keys**. No other credential can have one.
+
+| Permission | Key tier it needs | What somebody who has the key can do with it |
+|---|---|---|
+| `hosts:credentials` | admin | add a machine of theirs as a host and send every stored value to it |
+| `hosts:ai-sign-in` | admin | sign a host in to somebody else's AI account |
+| `hosts:ai-cli` | admin | change the CLI versions of many hosts, or remove the install settings |
+| `runs:override` | write | let automation type into a session a person is using, and start runs out of turn |
+| `conversations:use` | write | read every conversation the person can see, and write in their name |
+| `teams:share` | write | open the person's hosts and sessions to their teams |
+
+⚠ **No route is open to a key through one of these yet.** They can be given, listed and taken
+back; each group is opened by a change of its own, and until then its routes answer a key that has
+the permission as they answer any other.
+
+- **It always ends**: after 1, 7, 30 or 90 days. Giving it again starts the time anew and ends
+  the earlier giving. A record that ended is deleted 90 days later.
+- **It is given only signed in**, by a server administrator as themselves: not with a key, not
+  through the phone app, not by an administrator who opened somebody else's account.
+- **It works only while the person is a server administrator.** That is read at every call. It
+  works again for the rest of its time when they are one again.
+- **It replaces only the refusal of a key.** The key's tier, its organization, the host's owner
+  and every other check stay. When the permissions cannot be read, the key is refused.
+- **It never reaches** making keys or tokens, these permissions themselves, roles and logins,
+  approving a run the key started, skipping an approval, stored secrets, or confirming a VM
+  provider.
+- Taking one back, or deleting the key, ends it from the next call. A credential value that
+  already reached a host does not come back: after a leak, change the value too.
+
+`GET`, `POST` and `DELETE /account/api-key-permissions` are the screen's own routes. The audit
+records `key.permission.give` and `key.permission.revoke` with the key's name and the permission,
+and `key.permission.refused` when a route asked for one the key did not have. `pdmux_whoami`
+lists the permissions the key has and when each ends (`extraPermissions`).
+`KeyPermissionsService` in `apps/api/src/key-permissions/` is the one check, for REST and here.
+
 ---
 
 ## 2. Why the surface is enumerated rather than proxied

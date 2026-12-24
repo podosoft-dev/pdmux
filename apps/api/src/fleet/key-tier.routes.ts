@@ -52,6 +52,8 @@ const OWN = lines(`
   GET /account/api-keys
   POST /account/api-keys
   DELETE /account/api-keys/:id
+  GET /account/api-key-permissions
+  DELETE /account/api-key-permissions/:id
   GET /account/capabilities
   GET /account/locale
   PUT /account/locale

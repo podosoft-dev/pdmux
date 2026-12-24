@@ -42,6 +42,7 @@ const FIXED_VOCABULARY: Record<string, number> = {
   "lib/settings/ai-editor.svelte": 4, // effort, when busy, when none, "add an AI to the list"
   "lib/settings/general-settings.svelte": 2, // language, theme
   "lib/settings/http-connection-dialog.svelte": 2, // kinds
+  "lib/settings/key-permissions.svelte": 1, // days
   "lib/settings/panels/access.svelte": 2, // days, tier
   "lib/team-shares/team-shares.svelte": 1, // share levels
   "lib/workflows/components/approvers-field.svelte": 1, // a fixed prompt

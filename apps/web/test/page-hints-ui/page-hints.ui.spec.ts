@@ -53,7 +53,7 @@ const SETTINGS: Place[] = [
     read: [["checkbox", "dash.fleet.field.automatedInputDefault.label", "dash.fleet.field.automatedInputDefault.warning"], ["checkbox", "dash.fleet.field.wakeOnNotesDefault.label", "dash.fleet.field.wakeOnNotesDefault.hint"]] },
   { name: "fleet-sweep", query: "part=settings&tab=fleet", open: press("fleet-tab-sweep"), hints: [["dash.fleet.title", "dash.fleet.subtitle"]], stays: ["dash.fleet.field.staleHostRetentionDays.why", "dash.fleet.sweep.offNote"],
     read: [["textbox", "dash.fleet.field.staleHostRetentionDays.label", "dash.fleet.field.staleHostRetentionDays.why"]] },
-  { name: "access", query: "part=settings&tab=access", hints: [["dash.mcpTokens.title", "dash.mcpTokens.blurb"]] },
+  { name: "access", query: "part=settings&tab=access", hints: [["dash.mcpTokens.title", "dash.mcpTokens.blurb"], ["keyPermissions.title", "keyPermissions.about", "keyPermissions.ends"]], stays: ["keyPermissions.noKey"] },
   { name: "ai-programs", query: "part=settings&tab=aiPrograms", hints: [["ais.title", "ais.description"], ["ais.lists.heading", "ais.lists.help"], ["aiPrograms.title", "aiPrograms.description"]] },
   { name: "http-connections", query: "part=settings&tab=httpConnections", hints: [["httpConnections.title", "httpConnections.description"]] },
   { name: "host-credentials", query: "part=settings&tab=hostCredentials", hints: [["hostCredentials.title", "hostCredentials.description"]], stays: ["hostCredentials.empty"] },

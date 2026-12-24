@@ -40,6 +40,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
+  import KeyPermissions from "../key-permissions.svelte";
 
   const i18n = getI18n();
   const ENV_VAR = "PDMUX_MCP_TOKEN";
@@ -350,6 +351,8 @@
       {/if}
     </Card.Content>
   </Card.Root>
+
+  <KeyPermissions />
 </div>
 
 

@@ -21,6 +21,7 @@ import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { FileTransfer, FileTransferEntry } from "../file-transfers/file-transfer.entity";
 import { FleetSetting } from "../fleet/fleet-setting.entity";
 import { ResourceShare } from "../fleet/resource-share.entity";
+import { ApiKeyPermission } from "../key-permissions/key-permission.entity";
 import { RepoCommit } from "../git/repo-commit.entity";
 import { RepoRef } from "../git/repo-ref.entity";
 import { Repo } from "../git/repo.entity";
@@ -103,4 +104,5 @@ export const APP_ENTITIES = [
   ConversationRetention,
   ConversationRequest,
   ResourceShare,
+  ApiKeyPermission,
 ] satisfies AppEntities;

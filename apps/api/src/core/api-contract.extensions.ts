@@ -1,6 +1,7 @@
 import { AUTOMATION_DOCUMENTED_HTTP_ROUTES } from "../automation/automation.contract";
 import { CLAIMS_DOCUMENTED_HTTP_ROUTES } from "../claims/claims.contract";
 import { NOTES_DOCUMENTED_HTTP_ROUTES } from "../notes/notes.contract";
+import { KEY_PERMISSION_HTTP_ROUTES } from "../key-permissions/key-permissions.http";
 import { DESKTOP_HTTP_ROUTES } from "../desktop/desktop.module";
 import { PDMUX_DOCUMENTED_HTTP_ROUTES } from "../pdmux/pdmux.contract";
 import { VM_DOCUMENTED_HTTP_ROUTES } from "../vm/vm.contract";
@@ -16,6 +17,7 @@ export const APP_DOCUMENTED_ROUTES: readonly string[] = [
   ...AUTOMATION_DOCUMENTED_HTTP_ROUTES,
   ...CLAIMS_DOCUMENTED_HTTP_ROUTES,
   ...NOTES_DOCUMENTED_HTTP_ROUTES,
+  ...KEY_PERMISSION_HTTP_ROUTES,
   "GET /conversations",
   "GET /conversations/:id",
   "POST /conversations",

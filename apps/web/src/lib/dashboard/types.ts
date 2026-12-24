@@ -542,6 +542,28 @@ export interface McpTokenView {
   createdAt: string;
 }
 
+export type KeyTier = "read" | "write" | "admin";
+export type KeyPermissionName = "hosts:credentials" | "hosts:ai-sign-in" | "hosts:ai-cli" | "runs:override" | "conversations:use" | "teams:share";
+
+export interface HeldKeyPermission {
+  id: string;
+  name: KeyPermissionName;
+  grantedAt: string;
+  /** One whose time ran out stays in the list until it is taken back, given again or swept. */
+  expiresAt: string;
+}
+
+/** `GET /account/api-key-permissions`: the person's own keys and what each may do beyond its access level. */
+export interface KeyPermissionList {
+  /** False when the server has API keys turned off. */
+  enabled: boolean;
+  mayGive: boolean;
+  days: readonly number[];
+  /** Every permission there is, with the access level a key needs for it. */
+  permissions: readonly { name: KeyPermissionName; tier: KeyTier }[];
+  keys: readonly { id: string; name: string; start: string | null; tier: KeyTier | null; usable: boolean; permissions: readonly HeldKeyPermission[] }[];
+}
+
 /** `POST /account/mcp-tokens` — the one and only render of the plaintext. */
 export interface MintedMcpToken extends McpTokenView {
   token: string;

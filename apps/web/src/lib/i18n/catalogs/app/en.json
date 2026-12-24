@@ -6472,6 +6472,9 @@
     "host_service_exposure_delete": "Stopped publishing a service",
     "integration_cloudflare_connect": "Connected Cloudflare",
     "integration_cloudflare_disconnect": "Disconnected Cloudflare",
+    "key_permission_give": "Gave an API key an extra permission",
+    "key_permission_revoke": "Took back an API key's extra permission",
+    "key_permission_refused": "Refused an API key without the extra permission",
     "mcp_key_create": "Created a host MCP key",
     "mcp_key_revoke": "Revoked a host MCP key",
     "mcp_token_create": "Created an MCP token",
@@ -6594,6 +6597,8 @@
     "mcp_tool_workflow_run_edit": "MCP changed a running workflow",
     "mcp_tool_workflow_run_pause": "MCP paused a workflow run",
     "mcp_tool_workflow_run_resume": "MCP resumed a workflow run",
+    "mcp_tool_workflow_run_start_now": "MCP started a waiting workflow run at once",
+    "mcp_tool_workflow_lease_acknowledge": "MCP let a run type into a session a person used",
     "mcp_tool_workflow_run_cancel": "MCP cancelled a workflow run",
     "mcp_tool_workflow_step_retry": "MCP retried a workflow step",
     "mcp_tool_workflow_step_skip": "MCP skipped a workflow step",
@@ -7188,6 +7193,62 @@
       "TEXT_NOT_STORABLE": "The name has a character that cannot be stored. Type it again.",
       "FORBIDDEN": "Only administrators can change this.",
       "other": "That did not work. Nothing was changed."
+    }
+  },
+  "keyPermissions": {
+    "title": "Extra permissions of API keys",
+    "about": "Lets one of your API keys do chosen things that otherwise only you can do after signing in.",
+    "ends": "Giving a permission again starts its period anew. All of them work only while you are a server administrator.",
+    "loading": "Loading…",
+    "unread": "The permissions could not be read.",
+    "again": "Try again",
+    "keysOff": "API keys are turned off on this server, so no extra permission works.",
+    "notAdmin": "Only a server administrator who signed in themselves, not through the phone app, can give these. Permissions given earlier work only while you are one.",
+    "noKey": "You have no working API key. Create one under API keys on your account page.",
+    "key": "API key",
+    "keyOption": "{name} ({tier})",
+    "keyEnded": "Key ended",
+    "which": "What the key may also do",
+    "needs": "The key needs the access level \"{tier}\".",
+    "period": "How long",
+    "days": "{days, plural, =1 {# day} other {# days}}",
+    "give": "Give permissions",
+    "given": "Permissions given to {name}.",
+    "taken": "Permission of {name} taken back.",
+    "until": "Until {time}",
+    "endedAt": "Ended {time}",
+    "ended": "Expired",
+    "takeBack": "Take back",
+    "takeBackOne": "Take back \"{permission}\" from {name}",
+    "name": {
+      "hosts:credentials": "Manage host credentials",
+      "hosts:ai-sign-in": "Sign hosts in to AI accounts",
+      "hosts:ai-cli": "Manage AI CLI installs",
+      "runs:override": "Go on typing into sessions people are using, and start waiting runs at once",
+      "conversations:use": "Use conversations",
+      "teams:share": "Share with teams"
+    },
+    "risk": {
+      "hosts:credentials": "Whoever has the key can add their own machine as a host and send every stored value to it.",
+      "hosts:ai-sign-in": "Whoever has the key can sign a host in to another person's AI account, and later work is kept there.",
+      "hosts:ai-cli": "Whoever has the key can change the CLI versions of many hosts or remove the install settings.",
+      "runs:override": "Whoever has the key can let a run go on typing into a session a person is using right now, and start runs out of turn.",
+      "conversations:use": "Whoever has the key can read every conversation you can see, your colleagues' included, and write in your name.",
+      "teams:share": "Whoever has the key can open your hosts and sessions to your teams."
+    },
+    "confirm": {
+      "title": "Take back \"{permission}\"?",
+      "what": "The key {name} can no longer do this from its next request.",
+      "leaked": "If the key has leaked, change the stored values too. A value that reached a host does not come back."
+    },
+    "errors": {
+      "KEY_PERMISSION_PERSON_REQUIRED": "Sign in yourself in a browser to give extra permissions.",
+      "ADMIN_REQUIRED": "You are no longer a server administrator, so nothing was given.",
+      "API_KEYS_DISABLED": "API keys are turned off on this server.",
+      "API_KEY_NOT_FOUND": "That key no longer exists.",
+      "KEY_PERMISSION_KEY_ENDED": "That key has ended or is turned off. Choose another one.",
+      "KEY_PERMISSION_TIER_TOO_LOW": "The key's access level is too low for a chosen permission.",
+      "KEY_PERMISSION_NOT_FOUND": "That permission has already ended."
     }
   }
 }
