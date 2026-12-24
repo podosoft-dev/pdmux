@@ -8,7 +8,7 @@ to accept** — but a speed-up must never drop something the release proves.
 
 | Workflow | Trigger | Runners | What it proves |
 |---|---|---|---|
-| `ci.yml` | push to `main`, every pull request (superseded runs cancelled) | Linux plus the native terminal matrix when required | build, lint, unit tests, the web app's component suites in a browser, migrations, database recovery, native migration images, agent version bump, reproducible agent binaries against the committed `SHA256SUMS` |
+| `ci.yml` | push to `main`, every pull request (superseded runs cancelled) | Linux plus the native terminal matrix when required | build, lint, unit tests, the whole Go suite, the web app's component suites in a browser, migrations, database recovery, native migration images, agent version bump, reproducible agent binaries against the committed `SHA256SUMS`. The checks run side by side, and `verify` is their verdict ([Checks side by side](#checks-side-by-side-2026-12-24)) |
 | `native-terminal.yml` | called by `ci.yml` and `desktop.yml` | Linux, macOS, Windows | real PTYs and persistent sessions without installer packaging |
 | `readiness.yml` | pull request, manual | `ubuntu-24.04` | the production runtime with a real agent on SQLite and PostgreSQL |
 | `desktop.yml` | explicit manual run or called by `release.yml` | one shared agent job, four native installer runners, four clean verification runners (Apple Silicon in jobs of its own) | installers for macOS Intel and Apple Silicon, Windows x64, Linux x64, verified on fresh machines |
@@ -246,6 +246,55 @@ release faster: the next speed-up has to shorten both the macOS Intel path and t
 - **Never trade a release proof for time**: signing, clean-runner verification, checksums, image and
   asset equality, the asset list, and the `verify` gate before `publish`.
 
+## Checks side by side (2026-12-24)
+
+Until this date one job, `verify`, ran nearly every check in a row, and `component screens` ran every browser suite
+on one machine. Run 51602416829, a pull request that changed one test:
+
+| Job | Minutes | Largest steps |
+|---|---:|---|
+| `verify` | 17.1 | API unit tests 10.8 (6,781 tests in 586 files, one process), migration upgrade 2.5, web unit tests 1.6, lint 1.1, package `ui` 0.5, app builds 0.4, release workflow 0.4, package `core` 0.3 |
+| `component screens` | 12.8 | `workflow-groups-ui` 12.2 with two other suites beside it (591 of 1,230 tests) |
+| `agent binaries` | 3.3 | `go vet` for every release target 1.8, build 1.1 |
+| migration images | 2.1 | the API image 1.2 |
+
+Runners came within ten seconds. The whole Go suite ran in no job at all: only the hook's long form and the few
+native terminal tests covered it.
+
+| Job | What it runs | Expected minutes |
+|---|---|---:|
+| `API unit tests (1)` to `(4)` | the API's test files, divided by `bun test --shard` | 3 to 5 |
+| `lint and unit tests` | lint of everything, the unit tests of every other workspace | 4.5 |
+| `app builds and repository checks` | app builds, production smoke, release workflow, generated artifacts, audit, tools tests | 2.5 |
+| `migrations and recovery` | migration upgrades, database and Redis outage recovery | 4 |
+| `agent go suite` | `go build`, `go vet` and `go test` over the whole agent (**new**) | 5 to 6 |
+| `component screens (1)` to `(3)` | the browser suites, divided by `tools/test-web-ui.mjs --shard` | 5 |
+| `agent binaries`, migration images, `agent version bump` | as before | up to 3.5 |
+| `verify` | the verdict on all of these but `agent binaries` and `agent version bump` | 0.3 |
+
+The minutes are added up from the steps measured above and are not a measurement: put the first run's in their place.
+
+- **Nothing is lost between two shards.** The number of shards is the length of the list in the matrix
+  (`strategy.job-total`), so adding a number is all it takes to add one. `tools/ci-workflow.test.mjs` lets `bun` divide the
+  names of the real test files and expects each once; `apps/web/test/component-suites.test.ts` does it for the browser
+  suites. A suite that is more than one machine's share is cut with Playwright's own `--shard`; the others stay whole.
+- **`verify` cannot pass over a part.** It runs whatever happened to the others and fails for one that failed, was
+  cancelled, was skipped, or is missing from its `needs`. A new job has to be in them, or in the short list in
+  `tools/ci-parts.mjs` with the reason. The two agent jobs are on that list because a pull request that leaves
+  the agent's version to a person fails exactly these two; the native terminal matrix, because there is not
+  always an Apple Silicon machine.
+- **`main` does not repeat a pull request's run.** A tested commit is pushed to `main` unchanged, so the job
+  `already tested` looks for a pull request run of `ci.yml` that passed on this commit. Such a run tests the commit
+  merged into its base, so `verify` leaves an artifact named after the tree it saw, and only the same tree counts. Then the
+  parts and the agent binaries are skipped. The native terminal matrix, which a pull request may omit, and `agent version bump`
+  always run. Any doubt runs everything: no run, another tree, a record older than 14 days, a forced push, an API error.
+- **A push that changes what a cache is made from runs everything too**: `bun.lock`, the Go module files, the API's
+  Dockerfile, `ci.yml`. Pull requests can read only their own caches and those of `main`, so `main` has to save them.
+- **Go's cache has one writer.** All jobs with `cache-dependency-path: agent/go.sum` share one key, and the first to finish
+  saves it. The jobs that need Go for a moment set `cache: false`, so that they do not save a nearly empty one.
+- **Twenty jobs run at once** on this plan, five of them macOS. One pull request now takes nearly all of
+  them for a few minutes; a second one waits for some. Look at the queue time before adding a shard.
+
 ## Local preflight
 
 `tools/preflight.sh`, which the `pre-push` hook runs, takes the steps of `ci.yml`'s `verify` and
@@ -254,7 +303,7 @@ apps, web production smoke, lint, unit tests, release workflow, migration upgrad
 database outage recovery, redis outage recovery, generated artifacts, generalization audit, agent
 version bump, agent go suite. `--quick` skips the last one and the step below.
 
-**Agent go vet per release target** (`tools/vet-agent-targets.sh`). CI's Go job vets the runner's
+**Agent go vet per release target** (`tools/vet-agent-targets.sh`). `go vet ./...` covers the runner's
 target only, and on 2026-12-14 a test file calling `syscall.Mkfifo` vetted clean on Linux and failed
 `GOOS=windows go vet`. The script vets every target that `tools/build-agent-binaries.mjs` releases,
 read from that script (`--targets`), so the two lists cannot drift. Preflight runs it after the go
@@ -269,7 +318,7 @@ whose Go cache has none of the other four targets yet.
 
 The folders `apps/web/test/*-ui` mount the web app's components in Chromium with a made-up server behind them:
 positions, contrast, touch and the words in both languages. Until this date they ran only by hand. The
-job `component screens` of `ci.yml` runs every one of them with `bun tools/test-web-ui.mjs --jobs 3`;
+job `component screens` of `ci.yml` runs every one of them with `bun tools/test-web-ui.mjs --jobs 3`, since 2026-12-24 on three machines;
 `bun tools/test-web-ui.mjs page-hints-ui` runs one. The script finds the folders by itself, so a new one
 needs no line in the workflow, and `apps/web/test/component-suites.test.ts` fails for a folder that brings
 no config or shares a port.

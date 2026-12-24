@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { componentSuites } from "./component-suites.ts";
+import { componentSuites, shardSuites, suiteSize } from "./component-suites.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const made: string[] = [];
@@ -39,10 +39,40 @@ describe("the component suites in a browser", () => {
     const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
     const job = /\n {2}component-screens:\n([\s\S]*?)(?=\n {2}[a-z][a-z-]*:\n|$)/.exec(workflow)?.[1] ?? "";
     // No names after it: a list of names is a list to forget one in.
-    expect(job).toMatch(/^ +run: bun tools\/test-web-ui\.mjs(?: --jobs \d+)?$/m);
-    expect(job).not.toMatch(/continue-on-error|^ {4}if:/m);
+    expect(job).toMatch(/^ +run: bun tools\/test-web-ui\.mjs --jobs \d+ --shard \$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/m);
+    expect(job).not.toMatch(/continue-on-error/);
+    // The one condition: `main` does not repeat what the pull request's run did (`tools/ci-parts.mjs`).
+    expect(job.match(/^ {4}if:.*$/gm)).toEqual(["    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}"]);
     expect(workflow).toMatch(/\n {2}pull_request:\n/);
     expect(readFileSync(join(root, "tools/test-web-ui.mjs"), "utf8")).toContain("componentSuites()");
+  });
+
+  it("[TC-PDCI-002] the shares CI runs hold every suite once, whole or in all of its parts", () => {
+    const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+    const job = /\n {2}component-screens:\n([\s\S]*?)(?=\n {2}[a-z][a-z-]*:\n|$)/.exec(workflow)?.[1] ?? "";
+    const matrix = (/^ {8}shard: \[([\d, ]+)\]$/m.exec(job)?.[1] ?? "").split(",").map(Number);
+    // The matrix has no other axis, so `strategy.job-total` is its length.
+    expect(job.match(/^ {6}matrix:\n((?: {8}.*\n)+)/m)?.[1]?.trim().split("\n")).toHaveLength(1);
+    expect(matrix).toEqual(matrix.map((_, at) => at + 1));
+    expect(matrix.length).toBeGreaterThan(1);
+    const suites = componentSuites().map(({ name }) => ({ name, size: suiteSize(name) }));
+    const shards = shardSuites(suites, matrix.length);
+    expect(shards).toHaveLength(matrix.length);
+    for (const { name, size } of suites) {
+      expect(size, name).toBeGreaterThan(0);
+      const parts = shards.flat().filter((run) => run.name === name).map((run) => run.part);
+      expect(parts, name).toEqual(parts.length === 1 ? [undefined] : matrix.map((at) => `${at}/${matrix.length}`));
+    }
+    // One run of a suite at a time on a machine: they share its port.
+    for (const shard of shards) expect(new Set(shard.map((run) => run.name)).size).toBe(shard.length);
+  });
+
+  it("[TC-PDCI-002] a suite is cut only when it is more than one machine's share", () => {
+    expect(shardSuites([{ name: "big", size: 60 }, { name: "a", size: 20 }, { name: "b", size: 15 }, { name: "c", size: 5 }], 2)).toEqual([
+      [{ name: "big", size: 30, part: "1/2" }, { name: "a", size: 20 }],
+      [{ name: "big", size: 30, part: "2/2" }, { name: "b", size: 15 }, { name: "c", size: 5 }],
+    ]);
+    expect(shardSuites([{ name: "big", size: 60 }, { name: "a", size: 1 }], 1)).toEqual([[{ name: "big", size: 60 }, { name: "a", size: 1 }]]);
   });
 
   it("[TC-PDWEB-520] a folder that cannot run says so instead of being passed over", () => {

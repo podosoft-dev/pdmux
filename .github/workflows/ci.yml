@@ -9,6 +9,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -57,8 +60,115 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.native-inputs.result != 'success' || needs.native-inputs.outputs.unchanged != 'true') }}
     uses: ./.github/workflows/native-terminal.yml
 
-  verify:
+  # On `main` only: did a pull request's run already pass on this very commit and tree? Then the parts below are
+  # not run a second time. The decision and every doubt that runs them all: `tools/ci-parts.mjs`.
+  already-tested:
+    name: already tested
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Look for a pull request run of this commit
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
+        run: bun tools/ci-parts.mjs already-tested
+
+  # ---------------------------------------------------------------------------
+  # The parts of `verify`. They run side by side; the job `verify` at the end is their verdict.
+  # A new job belongs in its `needs`: `tools/ci-workflow.test.mjs` fails until it is there.
+
+  # One process took 11 minutes for these. Bun gives every file to exactly one shard, and the number of
+  # shards is the length of the list: to add one, add its number.
+  api-tests:
+    name: API unit tests (${{ matrix.shard }})
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
     runs-on: ${{ fromJSON(vars.PODOKIT_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      # `real-agent.live.spec.ts` builds the agent, and skips itself without Go.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+
+      - run: bun ci
+
+      - name: build packages
+        run: |
+          bun run --filter @pdmux/desktop-protocol build
+          bun run --filter @pdmux/protocol build
+          bun run --filter @pdmux/core build
+          bun run --filter @pdmux/ui build
+          bun run --filter @pdmux/mcp build
+
+      - name: unit tests
+        run: bun run --cwd apps/api test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  workspaces:
+    name: lint and unit tests
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
+    runs-on: ${{ fromJSON(vars.PODOKIT_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - run: bun ci
+
+      # The packages are built first because the apps consume their compiled
+      # output — a type error here should fail as itself, not as a confusing
+      # module-resolution error later.
+      - name: build packages
+        run: |
+          bun run --filter @pdmux/desktop-protocol build
+          bun run --filter @pdmux/protocol build
+          bun run --filter @pdmux/core build
+          bun run --filter @pdmux/ui build
+          bun run --filter @pdmux/mcp build
+
+      - name: lint
+        run: |
+          bun run --workspaces --if-present lint
+          # The API's lint covers `src` only.
+          bunx --bun tsc -p apps/api/integration/tsconfig.json
+
+      # Every workspace but the one `api-tests` runs, and not a list of names: a new workspace is in it.
+      - name: unit tests
+        run: bun run --filter '!pdmux-api' test
+
+  repository:
+    name: app builds and repository checks
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
+    runs-on: ${{ fromJSON(vars.PODOKIT_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -68,16 +178,15 @@ jobs:
 
       # `tools tests` below checks the selector's Go package graph against `go list`.
       # Without Go that test fails by design: it is not skipped to make this job green.
+      # Without the cache: the first job to finish saves it under a key all Go jobs share, and
+      # this one would save it nearly empty.
       - uses: actions/setup-go@v5
         with:
           go-version-file: agent/go.mod
-          cache-dependency-path: agent/go.sum
+          cache: false
 
       - run: bun ci
 
-      # The packages are built first because the apps consume their compiled
-      # output — a type error here should fail as itself, not as a confusing
-      # module-resolution error three jobs later.
       - name: build packages
         run: |
           bun run --filter @pdmux/desktop-protocol build
@@ -86,9 +195,6 @@ jobs:
           bun run --filter @pdmux/ui build
           bun run --filter @pdmux/mcp build
 
-      # The host agent is NOT here: it is a Go module (agent/), not a Bun
-      # workspace, and this job has no Go toolchain. It is built and checked by
-      # the `agent-binaries` job below.
       - name: build apps
         run: |
           bun run --filter pdmux-api build
@@ -99,30 +205,8 @@ jobs:
       - name: web production smoke
         run: bun run test:web-build
 
-      - name: lint
-        run: |
-          bun run --workspaces --if-present lint
-          # The API's lint covers `src` only.
-          bunx --bun tsc -p apps/api/integration/tsconfig.json
-
-      - name: unit tests
-        run: bun run --workspaces --if-present test
-
       - name: release workflow
         run: bun run test:release-workflow
-
-      - name: migration upgrade compatibility
-        run: bun run test:migrations
-
-      # Starts the API from source against a disposable PostgreSQL that the spec
-      # stops, pauses and starts again.
-      - name: database outage recovery
-        run: bun run test:database-recovery
-
-      # Starts the API and the worker from source against a disposable PostgreSQL
-      # and a disposable Redis that the spec starts late and then replaces.
-      - name: redis outage recovery
-        run: bun run test:redis-recovery
 
       # ⚠ A COMMITTED GENERATED FILE GOING STALE IS SILENT, AND THIS JOB IS WHERE IT
       # STOPS. `AGENT_GO.md` used to say these two ran here; they did not, and the
@@ -137,7 +221,7 @@ jobs:
       # module, where a stale copy simply serves the previous set and nothing looks
       # broken.
       #
-      # The Go half of the contract pipeline is checked in the `agent` job instead,
+      # The Go half of the contract pipeline is checked in the `agent-tests` job instead,
       # where a toolchain exists: `schema_hash.go` pins the JSON artifacts and a Go
       # test compares it.
       - name: generated artifacts
@@ -162,13 +246,79 @@ jobs:
       - name: tools tests
         run: bun run test:tools
 
+  database:
+    name: migrations and recovery
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
+    runs-on: ${{ fromJSON(vars.PODOKIT_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - run: bun ci
+
+      - name: build packages
+        run: |
+          bun run --filter @pdmux/desktop-protocol build
+          bun run --filter @pdmux/protocol build
+          bun run --filter @pdmux/core build
+          bun run --filter @pdmux/ui build
+          bun run --filter @pdmux/mcp build
+
+      - name: migration upgrade compatibility
+        run: bun run test:migrations
+
+      # Starts the API from source against a disposable PostgreSQL that the spec
+      # stops, pauses and starts again.
+      - name: database outage recovery
+        run: bun run test:database-recovery
+
+      # Starts the API and the worker from source against a disposable PostgreSQL
+      # and a disposable Redis that the spec starts late and then replaces.
+      - name: redis outage recovery
+        run: bun run test:redis-recovery
+
+  # Every Go test of the host agent, on Linux. `native-terminal` runs a few of them on three systems, and
+  # until 2026-12-24 the rest ran only in the hook of whoever pushed.
+  agent-tests:
+    name: agent go suite
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
+    runs-on: ${{ fromJSON(vars.PODOKIT_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      # The tests that need tmux skip themselves without it.
+      - name: Install tmux
+        timeout-minutes: 5
+        run: command -v tmux || (sudo apt-get update -q && sudo apt-get install -y -q tmux)
+      - name: agent go suite
+        working-directory: agent
+        # `-count=1`: Go's test cache does not see that a file outside `agent/` changed, such as the contract
+        # that three packages read, and would repeat an old pass.
+        run: go build ./... && go vet ./... && go test -count=1 ./...
+
   # The web app's components, each mounted in a real browser with nothing behind it: every folder
-  # `apps/web/test/*-ui`. Beside `verify`, not in it: that is the longest job as it is.
+  # `apps/web/test/*-ui`, split over as many machines as the list has numbers.
   # `apps/web/test/component-suites.test.ts` fails when a folder is not run here.
   component-screens:
-    name: component screens
+    name: component screens (${{ matrix.shard }})
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -203,7 +353,7 @@ jobs:
         run: bunx playwright install --with-deps --only-shell chromium
 
       - name: component screens
-        run: bun tools/test-web-ui.mjs --jobs 3
+        run: bun tools/test-web-ui.mjs --jobs 3 --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Let the cache step read the apt packages
         if: always()
@@ -211,13 +361,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: component-screens
+          name: component-screens-${{ matrix.shard }}
           path: apps/web/test-results/
           if-no-files-found: ignore
           retention-days: 3
 
   migration-images:
     name: migration image (${{ matrix.arch }})
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
     permissions:
       contents: read
     timeout-minutes: 30
@@ -269,7 +421,9 @@ jobs:
           tags: ${{ env.API_IMAGE }}
           provenance: false
           cache-from: type=gha,scope=migration-api-${{ matrix.arch }}
-          cache-to: type=gha,scope=migration-api-${{ matrix.arch }},mode=max
+          # Only `main` saves it: nothing but the same pull request could read what a pull request saves, and
+          # one of them waited 16 minutes for a single layer to be taken.
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,scope=migration-api-{0},mode=max', matrix.arch) || '' }}
 
       - name: Verify migrations in the final API image
         run: bun tools/check-api-image-migrations.mjs "$API_IMAGE"
@@ -375,6 +529,8 @@ jobs:
 
   agent-binaries:
     name: agent binaries
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
     runs-on: ${{ fromJSON(vars.PODOKIT_RUNNER || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
@@ -413,7 +569,7 @@ jobs:
       - name: build release artifacts
         run: bun run build:agent
 
-      # The Go job vets the runner's target only, and a test file calling
+      # `agent go suite` vets the runner's target only, and a test file calling
       # syscall.Mkfifo vetted clean on Linux and failed for Windows. Every target is
       # vetted here, where the build above has just compiled each of them.
       - name: go vet for every release target
@@ -464,3 +620,38 @@ jobs:
             echo "::error file=${dir}/manifest.json::Committed agent manifest differs from this source. Run bun run build:agent with Go from agent/go.mod and commit the generated metadata."
             exit 1
           fi
+
+  # The verdict on the parts above, under the name others wait for. It runs whatever happened to them, and a
+  # part that failed, was cancelled, was skipped or is missing from `needs` fails it.
+  # Not in `needs`: `agent version bump` and `agent binaries`, which a pull request that leaves the version to
+  # a person may fail, and the native terminal matrix, which has a verdict of its own.
+  verify:
+    if: always()
+    needs: [already-tested, api-tests, workspaces, repository, database, agent-tests, component-screens, migration-images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: every part succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: bun tools/ci-parts.mjs verdict
+      # A run is listed under the pull request's commit, but it tested that commit merged into its base. The
+      # name of this artifact says which tree that was, for `already-tested` to compare on `main`.
+      - name: Record the tested tree
+        id: tree
+        if: github.event_name == 'pull_request'
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "$tree" > tested-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree.txt
+          overwrite: true
+          retention-days: 14

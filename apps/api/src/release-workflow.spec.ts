@@ -128,14 +128,14 @@ describe("release workflow", () => {
   });
 
   test("[TC-PDDESKTOP-068] only a proven web-only merge can omit native terminals", () => {
-    type Job = { if?: string; needs?: string; steps?: { id?: string; run?: string; if?: string }[] };
+    type Job = { if?: string; needs?: string | string[]; steps?: { id?: string; run?: string; if?: string }[] };
     const jobs = (text: string) => (YAML.parse(text) as { jobs: Record<string, Job> }).jobs;
     const ci = jobs(ciWorkflow);
     const inputs = ci["native-inputs"]!;
     expect(inputs.if).toBe("github.event_name == 'pull_request'");
     expect(ci["native-terminal"]?.needs).toBe("native-inputs");
     expect(ci["native-terminal"]?.if).toBe("${{ !cancelled() && (github.event_name != 'pull_request' || needs.native-inputs.result != 'success' || needs.native-inputs.outputs.unchanged != 'true') }}");
-    expect(ci.verify?.needs).toBeUndefined();
+    expect(ci.verify?.needs).not.toContain("native-terminal");
     expect(jobs(desktopWorkflow)["native-terminal"]?.if).toBeUndefined();
     const compare = inputs.steps?.find((step) => step.id === "compare");
     expect(compare?.if).toBe("steps.source.outcome == 'success'");

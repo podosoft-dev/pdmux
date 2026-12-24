@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,4 +28,28 @@ export function componentSuites(root = ROOT): ComponentSuite[] {
     byPort.set(port, name);
   }
   return suites;
+}
+
+/** How much there is to read in a suite's specs: what it takes, well enough to order and divide the suites by. */
+export function suiteSize(name: string, root = ROOT): number {
+  const folder = join(root, TESTS, name);
+  return readdirSync(folder).filter((file) => file.endsWith(".spec.ts")).reduce((sum, file) => sum + statSync(join(folder, file)).size, 0);
+}
+
+/** A whole suite, or with `part` ("2/3") the files Playwright's own `--shard` gives to that part. */
+export interface SuiteRun { name: string; size: number; part?: string }
+
+/**
+ * Divides the suites over `count` machines. A suite bigger than one machine's share is cut into `count` parts, one
+ * for each; the others go whole, the biggest first, to the machine with the least on it.
+ */
+export function shardSuites(suites: { name: string; size: number }[], count: number): SuiteRun[][] {
+  const share = suites.reduce((sum, suite) => sum + suite.size, 0) / count;
+  const shards = Array.from({ length: count }, (): SuiteRun[] => []);
+  const load = (shard: SuiteRun[]) => shard.reduce((sum, run) => sum + run.size, 0);
+  for (const { name, size } of [...suites].sort((a, b) => b.size - a.size || a.name.localeCompare(b.name))) {
+    if (count > 1 && size > share) shards.forEach((shard, at) => shard.push({ name, size: size / count, part: `${at + 1}/${count}` }));
+    else shards.reduce((least, shard) => (load(shard) < load(least) ? shard : least)).push({ name, size });
+  }
+  return shards;
 }

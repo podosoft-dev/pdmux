@@ -91,7 +91,7 @@ generated() {
 # a separate job. Same commands.
 go_suite() {
 	command -v go >/dev/null || { echo "  (no Go toolchain here — CI still checks this)"; return 0; }
-	(cd agent && go build ./... && go vet ./... && go test ./...)
+	(cd agent && go build ./... && go vet ./... && go test -count=1 ./...)
 }
 
 # `go vet` above sees this machine's GOOS only; the release builds five. CI's
