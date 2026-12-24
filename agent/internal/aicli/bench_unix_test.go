@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // TestMain makes this binary an agent's process as well: one that installs what it is given and
@@ -138,10 +139,40 @@ func newHost(t *testing.T) *host { return newHostIn(t, t.TempDir()) }
 func newHostIn(t *testing.T, home string) *host {
 	h := &host{T: t, home: home, vendor: newVendor(t)}
 	h.dir = filepath.Join(h.home, ".local", "share", "pdmux", "ai-cli-spec")
-	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("PATH", toolsOnly(t))
 	h.keeper()
 	t.Cleanup(func() { h.stop() })
 	return h
+}
+
+// toolsOnly is a folder with nothing but the commands the scripts of these tests use. The
+// keeper takes a CLI on PATH for a person's own, so no folder of the machine's may be on it.
+func toolsOnly(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	// Not looked up on PATH: a second host of one test has replaced it. Without touch, the
+	// spec of a home with signs of the shell in its name could not fail.
+	for _, name := range []string{"sleep", "mkdir", "touch"} {
+		at := filepath.Join("/usr/bin", name)
+		if _, err := os.Stat(at); err != nil {
+			at = filepath.Join("/bin", name)
+		}
+		if _, err := os.Stat(at); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(at, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// underHome is what the keeper of a spec host looks in besides PATH: of the folders an agent
+// looks in, those below the home. The others are the machine's.
+func underHome(home string) []string {
+	return slices.DeleteFunc(sys.PersonalBinDirs(home), func(dir string) bool {
+		return !strings.HasPrefix(dir, home+string(filepath.Separator))
+	})
 }
 
 // keeper is the agent started again: nothing in memory, the disk as it is. start runs it.
@@ -157,6 +188,7 @@ func (h *host) keeper() {
 			return true
 		},
 	})
+	h.k.personal = underHome
 }
 
 func (h *host) start() {

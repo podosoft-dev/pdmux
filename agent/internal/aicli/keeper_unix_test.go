@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 func TestInstall(t *testing.T) {
@@ -672,6 +673,47 @@ func TestPersonsOwn(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-606] an agent looks in the folders that all accounts share, besides PATH", func(t *testing.T) {
+		home := t.TempDir()
+		got := New(Options{Dir: t.TempDir(), Home: home}).personal(home)
+		if !slices.Equal(got, sys.PersonalBinDirs(home)) || !slices.Contains(got, "/usr/local/bin") || !slices.Contains(got, "/opt/homebrew/bin") {
+			t.Errorf("it looks in %q", got)
+		}
+	})
+
+	for where, add := range map[string]func(h *host, dir string){
+		"on PATH": func(h *host, dir string) { h.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+dir) },
+		"in a folder that all accounts share": func(h *host, dir string) {
+			h.k.personal = func(home string) []string { return append(underHome(home), dir) }
+		},
+	} {
+		t.Run("[TC-PDAGENT-606] a CLI that is "+where+" already gets no link", func(t *testing.T) {
+			h, dir := newHost(t), t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			add(h, dir)
+			h.start()
+			// The second list is answered after the first was done with, links included.
+			h.give("claude installed 2.1.200 - -", h.program("2.1.200"))
+			h.give("claude installed 2.1.201 - -", h.program("2.1.201"))
+			if to, err := os.Readlink(filepath.Join(h.home, link)); !os.IsNotExist(err) {
+				t.Errorf("a link leads to %q, %v", to, err)
+			}
+		})
+	}
+
+	t.Run("[TC-PDAGENT-607] the keeper of a spec host looks in no folder of the machine's", func(t *testing.T) {
+		h := newHost(t)
+		own := filepath.Dir(t.TempDir()) + string(filepath.Separator)
+		search := append(filepath.SplitList(os.Getenv("PATH")), h.k.personal(h.home)...)
+		search = append(search, filepath.SplitList(h.k.options.LoginPath(t.Context()))...)
+		for _, dir := range search {
+			if !strings.HasPrefix(dir, own) {
+				t.Errorf("it looks in %q", dir)
+			}
+		}
+	})
 }
 
 func TestStaysAtItsVersion(t *testing.T) {
