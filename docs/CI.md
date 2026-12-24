@@ -63,7 +63,8 @@ A cancelled job is never evidence that the inputs were unchanged.
 
 After a tag, publishing the web and API images requires `verify`, the canonical signed agent
 and both architecture builds. Installer builds and their clean-machine checks can finish later.
-The signed agent still requires macOS even when its published files can be reused. The final
+The signed agent still requires macOS even when its published files can be reused; it is signed on an
+Intel machine, because Apple Silicon ones are often not to be had. The final
 GitHub Release waits for both the images and desktop artifacts. Retry missing artifacts on the
 same tag. Never move a tag whose images may already be in service.
 
