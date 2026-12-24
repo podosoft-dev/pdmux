@@ -5,6 +5,7 @@ package activity
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +14,29 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
+
+// tryLockFile takes file's exclusive lock without waiting; false with no error when
+// somebody holds it. The lock lasts while any process has this opening of the file.
+func tryLockFile(file *os.File) (bool, error) {
+	err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// inheritedLock hands held's lock to a child, so that a child still running after the
+// agent was killed keeps it.
+func inheritedLock(held *os.File) []*os.File {
+	if held == nil {
+		return nil
+	}
+	return []*os.File{held}
+}
 
 // LoginShell is the shell a person on this host logs in with: $SHELL when it
 // is an absolute path, else this user's entry in /etc/passwd, else /bin/sh.

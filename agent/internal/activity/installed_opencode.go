@@ -5,12 +5,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"time"
 
-	"github.com/podosoft-dev/pdmux/agent/internal/config"
-	"github.com/podosoft-dev/pdmux/agent/internal/state"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
@@ -33,34 +32,95 @@ var (
 // openCodeLock says that the one package it looks for is there, in npm's own form.
 const openCodeLock = `{"lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode-ai/plugin":"*"}}}}`
 
-// openCodeFolder is how a copy's folder is called in the state directory. One that an agent left
-// behind when it was ended goes after an hour.
+// openCodeFolder is how a copy's folder is called in the state directory. An agent that is
+// ended during a look leaves it behind, and a later look removes it (sweepOpenCodeLooks).
 const openCodeFolder = "opencode-look-"
 
-// openCodeEnv is env for asking opencode something, and done removes its folders. settings is
-// false when what the person set is not in them, so that the models are not known. lookEnv is nil
-// when there are no folders at all: then nothing is run.
-func openCodeEnv(env []string, stateDir string, now time.Time) (lookEnv []string, done func(), settings bool) {
+// openCodeLockName is the file in a copy's folder whose lock says that it is in use.
+const openCodeLockName = "lock"
+
+// openCodeLookName is a name that os.MkdirTemp makes from openCodeFolder.
+var openCodeLookName = regexp.MustCompile(`^` + openCodeFolder + `[0-9]+$`)
+
+// sweepOpenCodeLooks removes the folders in stateDir that looks of ended agents left. Only a
+// folder with a name of ours: not a link, not a file. One whose lock is held stays. One that
+// says nothing of who uses it, as an older agent made them, stays for an hour.
+func sweepOpenCodeLooks(stateDir string, now time.Time) {
+	// A folder that cannot be read has nothing to remove.
+	entries, _ := os.ReadDir(stateDir)
+	for _, entry := range entries {
+		// An entry is what is there itself: a link to a folder is not a folder.
+		if !entry.IsDir() || !openCodeLookName.MatchString(entry.Name()) {
+			continue
+		}
+		folder := filepath.Join(stateDir, entry.Name())
+		held, marked := openCodeLockOf(folder)
+		if held {
+			continue
+		}
+		if !marked {
+			info, err := entry.Info()
+			if err != nil || now.Sub(info.ModTime()) <= time.Hour {
+				continue
+			}
+		}
+		_ = os.RemoveAll(folder)
+	}
+}
+
+// openCodeLockOf says whether somebody holds folder's lock, and, when nobody does, whether
+// the one who made it had taken it.
+func openCodeLockOf(folder string) (held, marked bool) {
+	file, err := os.OpenFile(filepath.Join(folder, openCodeLockName), os.O_RDWR, 0)
+	if err != nil {
+		return false, false
+	}
+	defer file.Close()
+	locked, err := tryLockFile(file)
+	if err != nil {
+		return false, false
+	}
+	if !locked {
+		return true, false
+	}
+	info, err := file.Stat()
+	return false, err == nil && info.Size() > 0
+}
+
+// openCodeHold marks look as in use for as long as the file it gives is open. nil when the
+// system does not lock it: the folder then goes by its age.
+func openCodeHold(look string) *os.File {
+	file, err := os.OpenFile(filepath.Join(look, openCodeLockName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil
+	}
+	// The byte is written only under the lock: an empty file says nothing yet.
+	if locked, _ := tryLockFile(file); locked {
+		if _, err := file.Write([]byte{'1'}); err == nil {
+			return file
+		}
+	}
+	_ = file.Close()
+	return nil
+}
+
+// openCodeEnv is env for asking opencode something, and done removes its folders. held is the
+// file whose lock keeps them, for what is run with env to inherit. settings is false when what
+// the person set is not in them, so that the models are not known. lookEnv is nil when there are
+// no folders at all: then nothing is run.
+func openCodeEnv(env []string, stateDir string) (lookEnv []string, held *os.File, done func(), settings bool) {
 	home := sys.EnvValue(env, "HOME")
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	if stateDir == "" {
-		stateDir = state.ResolveDir(state.DirInput{Env: config.OSEnv()})
-	}
 	if home == "" || os.MkdirAll(stateDir, 0o700) != nil {
-		return nil, nil, false
-	}
-	left, _ := filepath.Glob(filepath.Join(stateDir, openCodeFolder+"*"))
-	for _, folder := range left {
-		if info, err := os.Lstat(folder); err == nil && now.Sub(info.ModTime()) > time.Hour {
-			_ = os.RemoveAll(folder)
-		}
+		return nil, nil, nil, false
 	}
 	look, err := os.MkdirTemp(stateDir, openCodeFolder)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
+	held = openCodeHold(look)
 	from := sys.EnvValue(env, "XDG_CONFIG_HOME")
 	if from == "" {
 		from = filepath.Join(home, ".config")
@@ -86,7 +146,14 @@ func openCodeEnv(env []string, stateDir string, now time.Time) (lookEnv []string
 	} {
 		env = sys.EnvWith(env, name, value)
 	}
-	return env, func() { _ = os.RemoveAll(look) }, settings
+	// The lock's file is closed first: Windows does not remove an open one.
+	done = func() {
+		if held != nil {
+			_ = held.Close()
+		}
+		_ = os.RemoveAll(look)
+	}
+	return env, held, done, settings
 }
 
 // openCodeManaged is where an administrator puts settings for every account.

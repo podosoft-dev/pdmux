@@ -17,12 +17,15 @@ package activity
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+	"github.com/podosoft-dev/pdmux/agent/internal/state"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
@@ -89,6 +92,12 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 	if now == nil {
 		now = time.Now
 	}
+	stateDir := options.StateDir
+	if stateDir == "" {
+		stateDir = state.ResolveDir(state.DirInput{Env: config.OSEnv()})
+	}
+	// Every look, the one at the agent's start too, whether or not opencode is still here.
+	sweepOpenCodeLooks(stateDir, now())
 	loginPath := options.LoginPath
 	if loginPath == nil {
 		loginPath = LoginShellPath
@@ -135,7 +144,7 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 		if binary == "" {
 			continue
 		}
-		out.Programs = append(out.Programs, askProgram(ctx, run, binary, profile, childEnv, options.StateDir, now()))
+		out.Programs = append(out.Programs, askProgram(ctx, run, binary, profile, childEnv, stateDir))
 	}
 	return out
 }
@@ -143,24 +152,25 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 // askProgram asks a CLI for its version and, where the profile says how, its models. opencode is
 // asked with settings folders of its own (installed_opencode.go). What cannot be asked without a
 // change to the person's is left out: a start takes any model then, and is offered none.
-func askProgram(ctx context.Context, run func(context.Context, string, []string, sys.Options) sys.Result, binary string, profile Profile, env []string, stateDir string, now time.Time) protocol.AiProgram {
+func askProgram(ctx context.Context, run func(context.Context, string, []string, sys.Options) sys.Result, binary string, profile Profile, env []string, stateDir string) protocol.AiProgram {
 	program := protocol.NewAiProgram()
 	program.ID = profile.ID
 	settings := true
+	var inherited []*os.File
 	if profile.ID == "opencode" {
-		lookEnv, done, read := openCodeEnv(env, stateDir, now)
+		lookEnv, held, done, read := openCodeEnv(env, stateDir)
 		if lookEnv == nil {
 			return program
 		}
 		defer done()
-		env, settings = lookEnv, read
+		env, settings, inherited = lookEnv, read, inheritedLock(held)
 	}
-	result := run(ctx, binary, []string{"--version"}, sys.Options{TimeoutMs: int(VersionTimeout / time.Millisecond), Env: env, MaxOutput: 4096})
+	result := run(ctx, binary, []string{"--version"}, sys.Options{TimeoutMs: int(VersionTimeout / time.Millisecond), Env: env, MaxOutput: 4096, ExtraFiles: inherited})
 	if version := ParseVersion(result); version != "" {
 		program.Version = &version
 	}
 	if len(profile.ListModels) > 0 && settings {
-		listed := run(ctx, binary, profile.ListModels, sys.Options{TimeoutMs: int(ModelsTimeout / time.Millisecond), Env: env, MaxOutput: 64 * 1024})
+		listed := run(ctx, binary, profile.ListModels, sys.Options{TimeoutMs: int(ModelsTimeout / time.Millisecond), Env: env, MaxOutput: 64 * 1024, ExtraFiles: inherited})
 		if listed.Code == 0 && !listed.TimedOut {
 			models := parseModels(listed.Stdout)
 			program.Models = &models
