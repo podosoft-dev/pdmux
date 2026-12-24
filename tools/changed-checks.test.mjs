@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildContext, loadRules, ROOT, select } from "./affected-tests.mjs";
+import { buildContext, loadContext, loadRules, ROOT, select } from "./affected-tests.mjs";
 import { choose, distances, LONGEST_GATE, NEAREST, runAll, WHOLE } from "./changed-checks.mjs";
 import { YAML } from "bun";
 
@@ -125,12 +125,40 @@ describe("what is chosen for a change", () => {
   });
 });
 
+describe("tests that walk the tree", () => {
+  // The real tree of this repository, so that a test which finds its files by walking is really found.
+  const real = loadContext();
+  // `deleted: []`: the component that failed CI is one the change adds.
+  const checks = (changed) => choose(select([changed], real, { deleted: [] }), real);
+  const files = (plan, workspace) => plan.run.find((step) => step.name.startsWith(`unit tests of ${workspace},`))?.cmd ?? [];
+  const component = "apps/web/src/lib/settings/key-permissions.svelte";
+
+  test("[TC-PDCI-011] they run for a change in what they walk, though they import nothing of it", () => {
+    const engine = "apps/api/src/workflows/cli-output.ts";
+    expect(existsSync(join(ROOT, engine)), engine).toBe(true);
+    expect(files(checks(component), "pdmux-web")).toContain("test/select-names.test.ts");
+    // The web test that reads the API's sources, with no web file changed.
+    expect(files(checks(engine), "pdmux-web")).toContain("test/workflow-engine-keys.test.ts");
+    expect(files(checks(engine), "pdmux-api")).toContain("./src/common/audit-text-guard.spec.ts");
+    // And for an API spec, from a change outside the API.
+    expect(files(checks(component), "pdmux-api")).toContain("./src/common/outside-text-guard.spec.ts");
+  });
+
+  test("[TC-PDCI-011] a slow one is left to CI by name, unless it changed itself", () => {
+    const slow = "apps/api/src/workflows/workflow-engine.spec.ts";
+    const other = checks(component);
+    expect(files(other, "pdmux-api")).not.toContain("./src/workflows/workflow-engine.spec.ts");
+    expect(other.left.find((line) => line.startsWith("tests that walk the tree and are slow"))).toContain(slow);
+    expect(files(checks(slow), "pdmux-api")).toContain("./src/workflows/workflow-engine.spec.ts");
+  });
+});
+
 describe("what is not run is said", () => {
   test("[TC-PDCI-007] a category widened to everything is left to CI by name, with the file that did it", () => {
     const { run, left } = chosen(["bun.lock"]);
     expect(names({ run }).filter((name) => /^(unit|go|web|release|migration|database|redis)/.test(name))).toEqual([]);
     expect(names({ run })).toEqual(expect.arrayContaining(["generalization audit", "lint pdmux-api", "lint pdmux-web", "lint @pdmux/core", "generated artifacts"]));
-    expect(left).toContain(`the unit tests of every workspace, because of bun.lock: CI's "API unit tests" and "lint and unit tests"`);
+    expect(left).toContain(`the unit tests of every workspace, because of bun.lock, other than the ones that walk the tree: CI's "API unit tests" and "lint and unit tests"`);
     expect(left.some((line) => line.startsWith("the gates of preflight") && line.includes("because of bun.lock"))).toBe(true);
     // One that no CI job runs is named by itself, or the line above would credit CI with it.
     expect(left.find((line) => line.startsWith("ui geometry"))).toContain("CI does not run it either");

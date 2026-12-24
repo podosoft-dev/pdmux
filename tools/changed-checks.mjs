@@ -8,7 +8,8 @@
  *   tools/preflight.sh --changed --base <rev>    against the merge base with <rev>
  *   tools/preflight.sh --changed --list          says what it would run and runs nothing
  *
- * `tools/affected-tests.mjs` chooses. Two rules keep a choice from reading as more than it is: a category the chooser
+ * `tools/affected-tests.mjs` chooses. A test that walks the source tree imports nothing of what it reads, so those run
+ * for any change. Two rules keep a choice from reading as more than it is: a category the chooser
  * widens to everything is not run here at all but named, and when the chooser fails, so does this.
  */
 import { spawnSync } from "node:child_process";
@@ -31,6 +32,12 @@ export function testFiles(workspace, ctx) {
   const vitest = own.scripts.test.includes("vitest");
   return ctx.files.filter((file) => file.startsWith(`${own.dir}/${vitest ? "" : "src/"}`) && (vitest ? /\.test\.ts$/ : /\.(test|spec)\.ts$/).test(file));
 }
+
+// A call that lists a folder. Which folder is often put together at run time, so none is guessed from the text.
+const WALKS = /\b(readdir|opendir|glob)(Sync)?\s*(<[^()]*>)?\(|\bBun\.Glob\b|import\.meta\.glob|ls-files/;
+
+/** The test files of a workspace that find what they read by walking a folder, so no import leads to them. */
+export const walkers = (workspace, ctx) => testFiles(workspace, ctx).filter((file) => WALKS.test(ctx.read(file) ?? ""));
 
 /**
  * How many imports lie between a change and each file that depends on it; a changed file is 0. An import of a package
@@ -72,26 +79,33 @@ const shell = (command, cwd) => ({ cmd: ["bash", "-c", command], ...(cwd ? { cwd
 const some = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 function chooseUnit(plan, ctx, run, left) {
-  if (plan.unit.full) {
-    left.push(`the unit tests of every workspace, because of ${plan.unit.full}: CI's "API unit tests" and "lint and unit tests"`);
-    return;
-  }
-  const far = distances(plan.changed, ctx);
-  for (const workspace of plan.unit.workspaces) {
+  const { full } = plan.unit;
+  if (full) left.push(`the unit tests of every workspace, because of ${full}, other than the ones that walk the tree: CI's "API unit tests" and "lint and unit tests"`);
+  if (plan.changed.length === 0) return;
+  const chosen = new Set(full ? [] : plan.unit.workspaces.map((workspace) => workspace.name));
+  const far = chosen.size > 0 ? distances(plan.changed, ctx) : new Map();
+  for (const workspace of ctx.workspaces.filter((w) => w.scripts.test)) {
     const all = testFiles(workspace, ctx);
-    if (all.length <= WHOLE) {
+    if (chosen.has(workspace.name) && all.length <= WHOLE) {
       run.push({ name: `unit tests of ${workspace.name}`, cmd: ["bun", "run", "--cwd", workspace.dir, "test"] });
       continue;
     }
-    const reached = all.filter((file) => far.has(file)).sort((a, b) => far.get(a) - far.get(b) || a.localeCompare(b));
-    const near = reached.filter((file) => far.get(file) === 0 || !ctx.rules.slowTests.includes(file)).slice(0, NEAREST);
+    const slow = (file) => ctx.rules.slowTests.includes(file) && !plan.changed.includes(file);
+    const reached = chosen.has(workspace.name) ? all.filter((file) => far.has(file)).sort((a, b) => far.get(a) - far.get(b) || a.localeCompare(b)) : [];
+    const near = reached.filter((file) => !slow(file)).slice(0, NEAREST);
+    const walking = walkers(workspace, ctx);
+    const files = [...near, ...walking.filter((file) => !slow(file) && !near.includes(file))];
     const job = workspace.name === "pdmux-api" ? "API unit tests" : "lint and unit tests";
-    if (near.length > 0) {
-      const runner = ctx.workspaces.find((w) => w.name === workspace.name).scripts.test.includes("vitest") ? ["bunx", "--bun", "vitest", "run"] : ["bun", "test"];
-      run.push({ name: `unit tests of ${workspace.name}, ${near.length} of ${all.length} files`, cmd: [...runner, ...near.map((file) => (runner[0] === "bun" ? "./" : "") + file.slice(workspace.dir.length + 1))], cwd: workspace.dir });
+    if (files.length > 0) {
+      const runner = workspace.scripts.test.includes("vitest") ? ["bunx", "--bun", "vitest", "run"] : ["bun", "test"];
+      run.push({ name: `unit tests of ${workspace.name}, ${files.length} of ${all.length} files`, cmd: [...runner, ...files.map((file) => (runner[0] === "bun" ? "./" : "") + file.slice(workspace.dir.length + 1))], cwd: workspace.dir });
     }
-    const cut = reached.length > near.length ? `, ${reached.length - near.length} of which can reach the change` : "";
-    if (all.length > near.length) left.push(`unit tests of ${workspace.name}: ${all.length - near.length} of ${all.length} files${cut}: CI's "${job}"`);
+    const skipped = walking.filter(slow);
+    if (skipped.length > 0) left.push(`tests that walk the tree and are slow, ${skipped.join(", ")}: CI's "${job}"`);
+    if (!chosen.has(workspace.name) || all.length === files.length) continue;
+    const missed = reached.filter((file) => !files.includes(file)).length;
+    const cut = missed > 0 ? `, ${missed} of which can reach the change` : "";
+    left.push(`unit tests of ${workspace.name}: ${all.length - files.length} of ${all.length} files${cut}: CI's "${job}"`);
   }
 }
 

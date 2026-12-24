@@ -307,11 +307,14 @@ what of it takes minutes, not more:
 - lint of the changed workspaces and of those that depend on them;
 - their unit tests. A workspace with more than 120 test files (the API, the web app) runs the 40 nearest to the change,
   counted in imports, without the nine API files that take 9 to 47 seconds each unless they changed themselves;
+- for any change, the unit tests that walk a folder (`readdirSync`, a glob, `git ls-files`), in every workspace. They
+  import nothing of what they read, and which folder that is is not guessed. The slow ones among them are left to CI
+  and named;
 - the Go packages that import the change. `internal/agent` takes minutes, so of it only the tests of the changed files run;
 - the gates that take under a minute on a hosted runner (`seconds` in `tools/affected-tests.rules.json`).
 
 What it leaves out it names, with the CI job that runs it. When the chooser widens a category to everything, none of that
-category runs here. When the chooser fails, the check fails. It never says that everything passed.
+category runs here, apart from the unit tests that walk the tree. When the chooser fails, the check fails. It never says that everything passed.
 `--list` prints the choice and runs nothing.
 
 The hook ran nearly all of CI's checks until 2026-12-24, because three pushes in a row had failed on `main` for a
