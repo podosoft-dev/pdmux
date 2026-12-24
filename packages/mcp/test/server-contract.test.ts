@@ -259,6 +259,10 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     aiCliInstallRemove: (programId) => note(`aiCliInstallRemove:${JSON.stringify({ programId })}`, {}),
     aiCliInstallApplyPlan: (programId, hostId) => note("aiCliInstallApplyPlan", { willDestroy: [{ type: "ai-cli", id: "h-1" }], reversible: true, retryWith: { programId, hostId, confirm: true } }),
     aiCliInstallApply: (programId, hostId) => note(`aiCliInstallApply:${JSON.stringify({ programId, hostId })}`, {}),
+    aiSignInStartPlan: (input) => note("aiSignInStartPlan", { willDestroy: [{ type: "ai-account", id: input.hostId }], reversible: false, retryWith: { ...input, confirm: true } }),
+    aiSignInStart: (input) => note(`aiSignInStart:${JSON.stringify(input)}`, {}),
+    aiSignInGet: (hostId, signInId) => note(`aiSignInGet:${hostId}:${signInId}`, {}),
+    aiSignInCancel: (hostId, signInId) => note(`aiSignInCancel:${hostId}:${signInId}`, {}),
     appFlags: () => note("appFlags", { flags: { mcpEnabled: true, automationEnabled: false }, settable: ["automationEnabled"], locked: [{ name: "mcpEnabled", why: "x" }] }),
     appFlagsSet: (update) => note(`appFlagsSet:${JSON.stringify(update)}`, { flags: {}, settable: [], locked: [] }),
     workflowDrain: () => note("workflowDrain", DRAIN),
@@ -635,6 +639,9 @@ const FLEET_ADMIN_ADDS = [
   "ai_cli_install_set",
   "ai_cli_install_remove",
   "ai_cli_install_apply",
+  "host_ai_sign_in_start",
+  "host_ai_sign_in_get",
+  "host_ai_sign_in_cancel",
   "app_flags_get",
   "app_flags_set",
   "workflow_drain_get",
@@ -1470,6 +1477,39 @@ describe("what a key does to hosts only with an extra permission", () => {
       const { tools } = await client.listTools();
       expect(tools.find((tool) => tool.name === name)?.description).toContain("hosts:ai-cli");
     }
+  });
+});
+
+describe("signing an AI program in on a host, with the extra permission hosts:ai-sign-in", () => {
+  const args = { hostId: "11111111-1111-4111-8111-111111111111", program: "codex" };
+  const signInId = "22222222-2222-4222-8222-222222222222";
+
+  it("[TC-PDMCP-410] a start does nothing until it is confirmed, then what was asked; reading and giving up need no confirm", async () => {
+    const { client, gateway } = await connectFleet("admin");
+    for (const more of [{}, { confirm: false }]) {
+      expect(body(await client.callTool({ name: "host_ai_sign_in_start", arguments: { ...args, ...more } }))).toMatchObject({ pdmux: "dry-run", confirmed: false, reversible: false, retryWith: { ...args, confirm: true } });
+    }
+    expect(gateway.calls).toEqual(["aiSignInStartPlan", "aiSignInStartPlan"]);
+    expect(body(await client.callTool({ name: "host_ai_sign_in_start", arguments: { ...args, confirm: true } }))).toMatchObject({ pdmux: "done", confirmed: true });
+    for (const name of ["host_ai_sign_in_get", "host_ai_sign_in_cancel"]) await client.callTool({ name, arguments: { hostId: args.hostId, signInId } });
+    expect(gateway.calls.slice(2)).toEqual([`aiSignInStart:${JSON.stringify(args)}`, `aiSignInGet:${args.hostId}:${signInId}`, `aiSignInCancel:${args.hostId}:${signInId}`]);
+  });
+
+  it("[TC-PDMCP-411] no tool of these takes a secret, each names its permission, and gh is none of them", async () => {
+    const { client, gateway } = await connectFleet("admin");
+    const { tools } = await client.listTools();
+    const mine = tools.filter(({ name }) => name.startsWith("host_ai_sign_in_"));
+    expect(mine.map(({ name, inputSchema }) => [name, Object.keys(inputSchema.properties ?? {}).sort()])).toEqual([
+      ["host_ai_sign_in_start", ["confirm", "hostId", "program"]], ["host_ai_sign_in_get", ["hostId", "signInId"]], ["host_ai_sign_in_cancel", ["hostId", "signInId"]],
+    ]);
+    for (const { description } of mine) expect(description).toContain("hosts:ai-sign-in");
+    expect((await client.callTool({ name: "host_ai_sign_in_start", arguments: { ...args, program: "gh", confirm: true } })).isError).toBe(true);
+    expect(gateway.calls).toEqual([]);
+  });
+
+  it("[TC-PDMCP-409] a key below the admin tier has none of the three", async () => {
+    const { client } = await connectFleet("operate");
+    expect((await client.listTools()).tools.filter(({ name }) => name.startsWith("host_ai_sign_in_"))).toEqual([]);
   });
 });
 

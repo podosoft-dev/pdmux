@@ -18,7 +18,7 @@
   import { errorCode } from "#lib/dashboard/api.js";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
-  import { DEVICE_SIGN_IN_PROGRAMS, signInLink, signInsApi, type DeviceSignInProgram, type DeviceSignInView } from "#lib/host-credentials/delivery.js";
+  import { DEVICE_SIGN_IN_PROGRAMS, signInLink, signInOfKey, signInsApi, type DeviceSignInProgram, type DeviceSignInView } from "#lib/host-credentials/delivery.js";
   import { credentialWords } from "#lib/host-credentials/words.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { FOOTER_BUTTON } from "#lib/popups/popup-classes.js";
@@ -40,11 +40,13 @@
   let starting = $state(false);
   let failure = $state<string | null>(null);
   let unreachable = $state(false);
+  /** One of the person's API keys is signing the chosen host in: it goes on until the person stops it. */
+  let ofKey = $state<{ id: string; key: string } | null>(null);
   let now = $state(Date.now());
   /** The host's name as it was chosen: the fleet may lose the host while the sign-in runs. */
   let hostLabel = $state("");
 
-  const phase = $derived(failure ? "failed" : starting ? "preparing" : (current?.state ?? "choose"));
+  const phase = $derived(ofKey ? "of-key" : failure ? "failed" : starting ? "preparing" : (current?.state ?? "choose"));
   const live = $derived(current !== null && failure === null && (current.state === "preparing" || current.state === "waiting"));
   const link = $derived(signInLink(current?.url ?? null));
   const minutes = $derived(current?.expiresAt ? Math.floor((Date.parse(current.expiresAt) - now) / 60_000) : null);
@@ -62,18 +64,34 @@
   async function start(): Promise<void> {
     const host = hosts.find(({ id }) => id === hostId);
     if (!host || starting) return;
-    [starting, failure, current, unreachable, hostLabel] = [true, null, null, false, host.label];
+    [starting, failure, current, unreachable, hostLabel, ofKey] = [true, null, null, false, host.label, null];
     try {
       const started = await signInsApi.start(host.id, program);
       // Left while the answer was on its way.
       if (gone) stop(started);
       else current = started;
     } catch (cause) {
-      failure = credentialWords(errorCode(cause), i18n.t);
+      ofKey = signInOfKey(cause);
+      if (!ofKey) failure = credentialWords(errorCode(cause), i18n.t);
     } finally {
       starting = false;
       now = Date.now();
     }
+  }
+
+  async function takeOver(): Promise<void> {
+    if (!ofKey || starting) return;
+    const { id } = ofKey;
+    starting = true;
+    try {
+      await signInsApi.stop(hostId, id);
+    } catch (cause) {
+      // Over meanwhile: then the host is free.
+      if (errorCode(cause) !== "SIGN_IN_NOT_FOUND") [ofKey, failure] = [null, credentialWords(errorCode(cause), i18n.t)];
+    } finally {
+      starting = false;
+    }
+    if (!failure && !gone) await start();
   }
 
   async function ask(asked: DeviceSignInView): Promise<void> {
@@ -142,6 +160,8 @@
         <div class="flex flex-col gap-4" aria-live="polite">
           {#if phase === "preparing"}
             <p class="text-muted-foreground text-sm" data-testid="device-sign-in-preparing">{copy.preparing}</p>
+          {:else if phase === "of-key" && ofKey}
+            <p class="text-sm wrap-anywhere" data-testid="device-sign-in-of-key">{fmt(copy.ofKey, { key: ofKey.key })}</p>
           {:else if phase === "waiting" && current}
             <p class="text-sm">{copy.enter}</p>
             <!-- One line for the code whatever its length: a code broken over two lines is typed wrong. -->
@@ -178,6 +198,9 @@
     {#if phase === "choose"}
       <Button variant="outline" class={FOOTER_BUTTON} onclick={onClose}>{i18n.t.hostCredentials.form.cancel}</Button>
       <Button class={FOOTER_BUTTON} disabled={!hosts.some(({ id }) => id === hostId)} onclick={() => void start()} data-testid="device-sign-in-start">{copy.start}</Button>
+    {:else if phase === "of-key"}
+      <Button variant="outline" class={FOOTER_BUTTON} onclick={onClose}>{copy.close}</Button>
+      <Button class={FOOTER_BUTTON} disabled={starting} onclick={() => void takeOver()} data-testid="device-sign-in-take-over">{copy.takeOver}</Button>
     {:else if phase === "preparing" || phase === "waiting"}
       <Button variant="outline" class={FOOTER_BUTTON} onclick={onClose} data-testid="device-sign-in-stop">{copy.stop}</Button>
     {:else}

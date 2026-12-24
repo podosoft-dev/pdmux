@@ -725,6 +725,12 @@ export interface AiCliInstallInput {
   targets: Array<{ tag: string } | { hostId: string }>;
 }
 
+/** Which AI CLI to sign in, and where. */
+export interface AiSignInInput {
+  hostId: string;
+  program: "codex";
+}
+
 export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
   readonly hostSetup: PdmuxHostSetupGateway;
@@ -845,6 +851,12 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   aiCliInstallRemove(programId: string): Promise<unknown>;
   aiCliInstallApplyPlan(programId: string, hostId?: string): Promise<DestroyPlan>;
   aiCliInstallApply(programId: string, hostId?: string): Promise<unknown>;
+
+  /** All four need the `hosts:ai-sign-in` permission, and reach only sign-ins the same key started. The plan starts nothing. */
+  aiSignInStartPlan(input: AiSignInInput): Promise<DestroyPlan>;
+  aiSignInStart(input: AiSignInInput): Promise<unknown>;
+  aiSignInGet(hostId: string, signInId: string): Promise<unknown>;
+  aiSignInCancel(hostId: string, signInId: string): Promise<unknown>;
   workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown>;
   /** `branch`: the way the run goes on by, one of the step's own; left out, its `success` edges. */
   workflowStepSkip(runId: string, stepId: string, revision: number, branch?: string): Promise<unknown>;

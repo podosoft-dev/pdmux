@@ -3,6 +3,7 @@
  * the sessions still on a value, what a host keeps, and signing in with a device code. Every field of theirs the pages
  * read is named here and nowhere else.
  */
+import { ApiError } from "@podosoft/podokit-api-client";
 import type { HostCredentialHostView, HostCredentialWithdrawal } from "@pdmux/core";
 import { api } from "#lib/api.js";
 
@@ -39,6 +40,8 @@ export interface DeviceSignInView {
   expiresAt: string | null;
   /** Why it failed, as an error code. */
   code: string | null;
+  /** The API key that started it; null when a person did. */
+  apiKey: { id: string; name: string | null } | null;
 }
 
 const signIns = (hostId: string): string => `/hosts/${encodeURIComponent(hostId)}/sign-ins`;
@@ -47,6 +50,13 @@ export const signInsApi = {
   get: (hostId: string, id: string): Promise<DeviceSignInView> => api.get<DeviceSignInView>(`${signIns(hostId)}/${encodeURIComponent(id)}`),
   stop: (hostId: string, id: string): Promise<unknown> => api.del<unknown>(`${signIns(hostId)}/${encodeURIComponent(id)}`),
 };
+
+/** The sign-in one of the person's own API keys has under way there, when that is why a start was refused. */
+export function signInOfKey(cause: unknown): { id: string; key: string } | null {
+  if (!(cause instanceof ApiError) || cause.code !== "SIGN_IN_BUSY") return null;
+  const { signInId, apiKey } = (cause.details ?? {}) as { signInId?: string; apiKey?: DeviceSignInView["apiKey"] };
+  return signInId && apiKey ? { id: signInId, key: apiKey.name ?? apiKey.id } : null;
+}
 
 /** The address as a link, or null: a host printed it, so only a plain https address is one. */
 export function signInLink(url: string | null): string | null {

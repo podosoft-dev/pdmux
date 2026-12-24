@@ -5,7 +5,7 @@ import { isDesktopRuntime } from "../desktop/local-auth";
 import type { AccessDecision } from "../fleet/access";
 import { ROUTE_LEVELS } from "../fleet/access-levels";
 import { permissionAudit, type HeldPermission } from "../key-permissions/key-permissions.service";
-import { assertMayManageAiClis, assertMayManageCredentials, granterOf } from "../fleet/credential-grant";
+import { assertMayManageAiClis, assertMayManageCredentials, assertMayManageSignIns, granterOf, type SignInCaller } from "../fleet/credential-grant";
 import { MEMBERSHIPS } from "../auth/memberships";
 import type { MemberCheck } from "../fleet/member-scope";
 import { actorOf as shareActorOf, sharesFor, sharesHttpPlugin } from "../shares/shares.http";
@@ -176,11 +176,11 @@ async function credentialScope(services: PdmuxServices, request: Request): Promi
   return { session, scope: resolveScopeId(session) };
 }
 
-/** Signing a host's CLI in is as good as giving it a credential, and needs the same person. */
-async function signInScope(services: PdmuxServices, request: Request): Promise<{ session: AuthSession; signIns: DeviceSignIns }> {
-  const { session } = await credentialScope(services, request);
+/** The sign-ins of hosts and who asks for them: the person who manages credentials, or a key of theirs that may. */
+async function signInScope(services: PdmuxServices, request: Request): Promise<{ session: AuthSession; signIns: DeviceSignIns; by: SignInCaller }> {
   if (!services.deviceSignIns) throw new AppException("CREDENTIALS_UNAVAILABLE", "The desktop app has no host credentials", 404);
-  return { session, signIns: services.deviceSignIns };
+  const session = await sessionFor(services, request);
+  return { session, signIns: services.deviceSignIns, by: await assertMayManageSignIns(session, services.keyPermissions) };
 }
 
 /** A credential's audit entry: names, places and ids. ⚠ NEVER THE VALUE, or anything about it such as its length. */
@@ -718,25 +718,28 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/credentials");
       return services.hostCredentials.onHost(access.homeScope, params.hostId.toLowerCase());
     })
-    // ⚠ THE CODE IS WHO STARTED IT'S ALONE: whoever types it in signs the host in to their own account.
+    // ⚠ THE CODE IS FOR WHO STARTED IT, and the person whose key did: whoever types it in signs the host in to their account.
     .post("/hosts/:hostId/sign-ins", async ({ request, params, body, set }) => {
-      const { session, signIns } = await signInScope(services, request);
+      const { session, signIns, by } = await signInScope(services, request);
       const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/sign-ins");
       const { program } = dto(StartSignInDto, body);
-      const view = await audit(services, request, session, "host.sign-in.start", () => signIns.start(access.homeScope, params.hostId, program, userId(session)),
-        (made) => ({ type: "host", id: made.hostId, metadata: { program: made.program, signInId: made.id } }));
+      const view = await audit(services, request, session, "host.sign-in.start", () => signIns.start(access.homeScope, params.hostId, program, by).catch((error: unknown) => {
+        if (error instanceof AppException && error.statusCode === 429) set.headers["retry-after"] = String((error.details as { retryAfterSeconds: number }).retryAfterSeconds);
+        throw error;
+      }),
+        (made) => ({ type: "host", id: made.hostId, metadata: { program: made.program, signInId: made.id, ...usedAudit(by.key?.used ?? null) } }));
       set.status = 201;
       return view;
     })
     .get("/hosts/:hostId/sign-ins/:id", async ({ request, params }) => {
-      const { session, signIns } = await signInScope(services, request);
+      const { session, signIns, by } = await signInScope(services, request);
       const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/sign-ins/:id");
-      return signIns.get(access.homeScope, params.hostId, params.id, userId(session));
+      return signIns.get(access.homeScope, params.hostId, params.id, by);
     })
     .delete("/hosts/:hostId/sign-ins/:id", async ({ request, params }) => {
-      const { session, signIns } = await signInScope(services, request);
+      const { session, signIns, by } = await signInScope(services, request);
       const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/sign-ins/:id");
-      return signIns.cancel(access.homeScope, params.hostId, params.id, userId(session));
+      return signIns.cancel(access.homeScope, params.hostId, params.id, by);
     })
     .post("/hosts", async ({ request, body, set }) => {
       const session = await sessionFor(services, request);

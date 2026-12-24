@@ -111,8 +111,8 @@ export class Credentials {
     const at = /^(\w+) \/hosts\/([^/]+)\/sign-ins(?:\/(.+))?$/.exec(key);
     if (!at) return null;
     const refusal = this.refuse[`${at[1]} sign-in`];
-    if (refusal) return { status: refusal.status, json: { success: false, error: { code: refusal.code, message: "refused", statusCode: refusal.status } } };
-    if (at[1] === "POST") this.signIn = { id: "s1", hostId: at[2]!, program: (body as { program: string }).program, state: "preparing", userCode: null, url: null, expiresAt: null, code: null };
+    if (refusal) return { status: refusal.status, json: { success: false, error: { code: refusal.code, message: "refused", statusCode: refusal.status, details: refusal.details } } };
+    if (at[1] === "POST") this.signIn = { id: "s1", hostId: at[2]!, program: (body as { program: string }).program, state: "preparing", userCode: null, url: null, expiresAt: null, code: null, apiKey: null };
     if (at[1] === "DELETE") return { json: {} };
     return { json: this.signIn };
   }

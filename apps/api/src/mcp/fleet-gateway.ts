@@ -50,6 +50,7 @@ import type {
   WorkflowRunStarted,
   WorkflowScheduleInput,
   AiCliInstallInput,
+  AiSignInInput,
   WorkflowNodeRunInput,
   WorkflowTraceInput,
   AiProgramInput,
@@ -129,7 +130,9 @@ import { readsHostPaths } from "../hosts/host-view";
 import type { WorkflowDrain } from "../workflows/workflow-drain";
 import { assertNodeRunHost, TRIGGER_WITHHELD, type NodeRunInput } from "../workflows/node-run";
 import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
-import { AI_CLI_NEEDS_PERSON } from "../fleet/credential-grant";
+import { AI_CLI_NEEDS_PERSON, SIGN_IN_NEEDS_PERSON, type SignInCaller } from "../fleet/credential-grant";
+import type { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
+import type { DeviceSignIns, SignInView } from "../host-credentials/device-sign-ins";
 import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
 import type { McpAuthorityService } from "./mcp-authority.service";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, sessionSwitches, usageReport } from "./host-reports";
@@ -274,8 +277,10 @@ export interface FleetAccountTools {
   feed: Pick<PersonalFeed, "page">;
 }
 
-/** What the tools behind `hosts:ai-cli` change: the service the REST routes call. */
+/** What the tools behind `hosts:ai-cli` and `hosts:ai-sign-in` use: the services the REST routes call. */
 export interface FleetAiHostTools {
+  signIns: Pick<DeviceSignIns, "plan" | "start" | "get" | "cancel">;
+  readiness: Pick<AiCliReadiness, "lastSaid">;
   installs: Pick<AiCliInstallsService, "list" | "preview" | "set" | "remove" | "apply">;
 }
 
@@ -2029,6 +2034,60 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const now = list.installs.find((install) => install.programId === programId);
     const hosts = now?.hosts ?? list.removing.find((entry) => entry.programId === programId)?.hosts ?? [];
     return { now, on: new Map(hosts.map((host) => [host.hostId, host])) };
+  }
+
+  // ---------------------------------------------------------------- behind an extra permission: AI sign-ins
+
+  private async signInsOfKey(): Promise<{ aiHosts: FleetAiHostTools; by: SignInCaller; used: HeldPermission }> {
+    const used = await this.permitted("hosts:ai-sign-in", SIGN_IN_NEEDS_PERSON);
+    if (!this.deps.aiHosts) throw new AppException("CREDENTIALS_UNAVAILABLE", "The desktop app has no host credentials", 404);
+    const { userId, keyId, keyName } = this.identity;
+    return { aiHosts: this.deps.aiHosts, used, by: { userId, key: { id: keyId, name: keyName, used } } };
+  }
+
+  async aiSignInStartPlan({ hostId, program }: AiSignInInput): Promise<DestroyPlan> {
+    const { aiHosts, by } = await this.signInsOfKey();
+    const plan = await aiHosts.signIns.plan(this.scope, hostId, program, by);
+    const signedIn = aiHosts.readiness.lastSaid(plan.hostId, program);
+    const account = "the account of whoever enters the code, and that account sees the work done there afterwards";
+    const note = signedIn === null
+      ? `pdmux does not know whether ${program} is signed in there. If it is, its account would change to ${account}`
+      : signedIn
+        ? `${program} is already signed in there: its account would change to ${account}`
+        : `${program} was not signed in there when it was last asked: it would be signed in to ${account}`;
+    this.deps.audit({ tool: "host_ai_sign_in_start", target: { type: "host", id: plan.hostId, label: plan.label }, metadata: { program, dryRun: true, confirmed: false } });
+    return {
+      willDestroy: [
+        { type: "ai-account", id: plan.hostId, label: plan.label, note },
+        ...(plan.replaces === null ? [] : [{ type: "sign-in", id: plan.replaces, note: "this key's own sign-in under way there is given up" }]),
+      ],
+      // Only the owner of the account it had can sign the host in to it again.
+      reversible: false,
+      retryWith: { hostId, program, confirm: true },
+    };
+  }
+
+  /** ⚠ THE CODE IS IN THE ANSWER ALONE: the audit rows of these three have the sign-in's id and how it stands. */
+  async aiSignInStart({ hostId, program }: AiSignInInput): Promise<SignInView> {
+    const { aiHosts, by, used } = await this.signInsOfKey();
+    const view = await aiHosts.signIns.start(this.scope, hostId, program, by);
+    this.deps.audit({ tool: "host_ai_sign_in_start", target: { type: "host", id: view.hostId }, metadata: { program, signInId: view.id, confirmed: true, ...permissionAudit(used) } });
+    return view;
+  }
+
+  async aiSignInGet(hostId: string, signInId: string): Promise<SignInView> {
+    const { aiHosts, by } = await this.signInsOfKey();
+    // ⚠ THE HOST FIRST: what the sign-ins say of a host is only for whoever has it in their scope.
+    const host = await this.deps.hosts.get(this.scope, hostId);
+    return aiHosts.signIns.get(this.scope, host.id, signInId, by);
+  }
+
+  async aiSignInCancel(hostId: string, signInId: string): Promise<SignInView> {
+    const { aiHosts, by, used } = await this.signInsOfKey();
+    const host = await this.deps.hosts.get(this.scope, hostId);
+    const view = aiHosts.signIns.cancel(this.scope, host.id, signInId, by);
+    this.deps.audit({ tool: "host_ai_sign_in_cancel", target: { type: "host", id: host.id, label: host.label }, metadata: { program: view.program, signInId: view.id, state: view.state, ...permissionAudit(used) } });
+    return view;
   }
 
   async ais(): Promise<unknown> {

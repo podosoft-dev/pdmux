@@ -45,7 +45,10 @@ import { AgentUpdateService } from "../agents/agent-update.service";
 import { AUDIT } from "../audit/audit.module";
 import type { AuditService } from "../audit/audit.service";
 import type { AuthService } from "../auth/auth.service";
+import { betterAuthApiKeys } from "../auth/api-keys";
+import { featureFlags } from "../auth/auth-config-store";
 import { AUTH, SETTINGS } from "../auth/auth.module";
+import { readFeatureFlags } from "../auth/feature-gate";
 import { getAuth } from "../auth/auth-provider";
 import { EVENTS, JOBS, OBJECT_STORAGE } from "@podosoft/podokit-runtime";
 import { guardedAudit, recordAudit } from "../common/audit-text";
@@ -88,6 +91,7 @@ import { AiProgramsService } from "../ai-programs/ai-programs.service";
 import { HttpConnection } from "../http-connections/http-connection.entity";
 import { credentialsLeftOn } from "../host-credentials/held-credentials";
 import { DeviceSignIns } from "../host-credentials/device-sign-ins";
+import { signInKeyGone } from "../key-permissions/sign-in-key";
 import { HostCredentialDeliveries } from "../host-credentials/host-credential-delivery";
 import { HostCredentialLogins } from "../host-credentials/host-credential-logins";
 import { HostTurns } from "../host-credentials/host-turns";
@@ -343,7 +347,10 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const hostCredentialDeliveries = credentialLogins ? new HostCredentialDeliveries({ dataSource, credentials: hostCredentials, registry: agentRegistry, ...credentialNews, logins: credentialLogins }) : null;
   const aiClisChanged = (hostId: string): void => { events.publish({ type: "host.ai-clis-changed", hostId }); };
   const aiCliReadiness = credentialLogins ? new AiCliReadiness({ dataSource, registry: agentRegistry, exec: agentExec, turns: hostTurns, logins: credentialLogins, changed: aiClisChanged }) : null;
-  const deviceSignIns = isDesktopRuntime() ? null : new DeviceSignIns({ hosts, jobs: agentJobs, turns: hostTurns, audit: credentialNews.audit });
+  const deviceSignIns = isDesktopRuntime() ? null : new DeviceSignIns({
+    hosts, jobs: agentJobs, turns: hostTurns, audit: credentialNews.audit,
+    keyGone: (by) => signInKeyGone(by, { keysOn: async () => (await readFeatureFlags(featureFlags)).apiKey, find: (keyId) => betterAuthApiKeys().find(keyId), permissions: keyPermissions }),
+  });
   if (deviceSignIns) {
     agentJobs.keptBy(deviceSignIns);
     // ⚠ BEFORE ANY CONNECTION'S OWN: a host whose socket is closed cannot be told to stop anything.
@@ -430,6 +437,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
 
   const authority = new McpAuthorityService(dataSource);
   const keyPermissions = new KeyPermissionsService(dataSource, (userId) => authority.isServerAdmin(userId));
+  keyPermissions.onTakenBack(({ keyId, permission }) => { if (permission === "hosts:ai-sign-in") deviceSignIns?.takenBack(keyId); });
   const hostMcpKeys = new HostMcpKeysService(dataSource.getRepository(HostMcpKey), hosts);
   const userMcpKeys = new UserMcpKeysService(dataSource.getRepository(UserMcpKey), authority);
   // The desktop shell turns personal API keys off and has no account page to make one.
@@ -446,7 +454,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentUpdates,
   );
   mcp.setKeyPermissions(keyPermissions);
-  mcp.setAiHostTools(isDesktopRuntime() ? null : { installs: aiCliInstalls });
+  mcp.setAiHostTools(deviceSignIns && aiCliReadiness ? { installs: aiCliInstalls, signIns: deviceSignIns, readiness: aiCliReadiness } : null);
   mcp.setSessionTools(sessionDispatch, aiPrograms);
   mcp.setHostSetupTools({
     gitRoots: hostGitRoots,

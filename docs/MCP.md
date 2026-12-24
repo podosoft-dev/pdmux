@@ -156,7 +156,7 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 | Permission | Key tier it needs | What somebody who has the key can do with it |
 |---|---|---|
 | `hosts:credentials` | admin | add a machine of theirs as a host and send every stored value to it |
-| `hosts:ai-sign-in` | admin | sign a host in to somebody else's AI account |
+| `hosts:ai-sign-in` (**open**) | admin | sign any host in to an AI account of their choice, in place of the one it has; its owner then sees the work done there |
 | `hosts:ai-cli` (**open**) | admin | change or remove the AI CLIs of every host at once, to an old version too; the files are still verified |
 | `runs:override` (**open**) | write | let a run go on typing into a session a person is using, start runs out of turn, ask an AI anything on a host of the person's, at their cost, and have that AI read files on that host |
 | `conversations:use` | write | read every conversation the person can see, and write in their name |
@@ -209,6 +209,31 @@ The last three need `confirm: true`; without it they list each host with the ver
 has ended or was taken back: what is set stays set until somebody changes or removes it.
 Without the permission a key is refused with `AI_CLI_PERSON_REQUIRED`.
 
+What `hosts:ai-sign-in` opens, for a key of the admin tier ([CONTRACTS.md](CONTRACTS.md) C8-3):
+
+| REST | Tool | |
+|---|---|---|
+| `POST /hosts/:hostId/sign-ins` | `host_ai_sign_in_start` | the CLI on the host asks for a device code |
+| `GET /hosts/:hostId/sign-ins/:id` | `host_ai_sign_in_get` | how it stands; the code and the page while it waits |
+| `DELETE /hosts/:hostId/sign-ins/:id` | `host_ai_sign_in_cancel` | gives it up |
+
+- **`codex` only.** `gh` signs a host in to GitHub, which is no AI account, and stays a person's.
+- `host_ai_sign_in_start` needs `confirm: true`; without it nothing runs, and it says that the host's account would
+  change, or that pdmux does not know whether the CLI is signed in there. It knows that only of a CLI it installed.
+- **A key reaches only sign-ins that this same key started.** While a person's or another key's is under way on the
+  host, all three answer `SIGN_IN_NOT_OWN` (409), without the code, the page or who started it. The person whose key it
+  is sees and ends what their keys started, and is told which key did.
+- The code and the page are in the answer to the caller only: in no audit row, log or error. No tool takes a password,
+  a key or a code: a person enters the code on the program's own page.
+- **At most 10 starts in 10 minutes for one person** and all their keys, over REST and here together. Over it the answer is
+  `RATE_LIMIT_EXCEEDED` (429) with `details.retryAfterSeconds`, and nothing is sent to the host.
+- **A sign-in that is under way ends with the permission**: at once when it is taken back, and within about 10 seconds when
+  its time runs out, its giver is no administrator any more, or the key is deleted or turned off. The CLI on the host is
+  stopped, so the code signs nothing in any more, and the audit row `host.sign-in.end` says `KEY_PERMISSION_GONE` or
+  `KEY_GONE`. A host that was signed in before that stays signed in: sign it out there.
+
+Without the permission a key is refused with `CREDENTIAL_PERSON_REQUIRED`.
+
 - **It always ends**: after 1, 7, 30 or 90 days. Giving it again starts the time anew and ends
   the earlier giving. A record that ended is deleted 90 days later.
 - **It is given only signed in**, by a server administrator as themselves: not with a key, not
@@ -220,7 +245,7 @@ Without the permission a key is refused with `AI_CLI_PERSON_REQUIRED`.
 - **It never reaches** making keys or tokens, these permissions themselves, roles and logins,
   approving a run the key started, skipping an approval, stored secrets, or confirming a VM
   provider.
-- Taking one back, or deleting the key, ends it from the next call. A credential value that
+- Taking one back, or deleting the key, ends it from the next call, and a sign-in under way as said above. A credential value that
   already reached a host does not come back: after a leak, change the value too.
 
 `GET`, `POST` and `DELETE /account/api-key-permissions` are the screen's own routes. The audit

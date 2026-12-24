@@ -34,6 +34,7 @@ describe("the sign-ins in the list", () => {
     const calls = h.clis.calls.length;
     expect([said("claude", host, other), said("codex", host), said("opencode", host)]).toEqual([[true, null], [false], [null]]);
     expect(leaksOf(JSON.stringify(h.readiness.withSignIns(listOf("claude", host))))).toEqual([]);
+    expect([h.readiness.lastSaid(host, "claude"), h.readiness.lastSaid(host, "codex"), h.readiness.lastSaid(host, "opencode"), h.readiness.lastSaid(other, "claude")]).toEqual([true, false, null, null]);
     await h.settle();
     // Reading runs nothing on a host.
     expect(h.clis.calls.length).toBe(calls);

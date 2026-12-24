@@ -124,6 +124,11 @@ export class AiCliReadiness {
     };
   }
 
+  /** What a CLI last said there; null when it is not known. Asks nobody either. */
+  lastSaid(hostId: string, programId: AiCliId): boolean | null {
+    return this.hosts.get(hostId)?.get(programId)?.signedIn ?? null;
+  }
+
   /** An install ended well on this host. */
   installed(hostId: string, programId: AiCliId): void {
     const said = this.hosts.get(hostId);

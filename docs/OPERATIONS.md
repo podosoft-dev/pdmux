@@ -727,7 +727,8 @@ other when it connects; what became of it is shown for each host (`docs/CONTRACT
   the sign-in is stored all the same, and in a session that has the variable `gh` uses the variable. A host whose `gh` has two accounts cannot be signed out by itself
   (`CREDENTIAL_LOGOUT_FAILED`): run `gh auth logout` there.
 - **Signing in with a device code** is one person's own account on one host. Everybody who can open a
-  session there then works as that person, so it needs an administrator and is in the audit log. To
+  session there then works as that person, so it needs an administrator, or a key of theirs with the extra
+  permission `hosts:ai-sign-in` (`docs/MCP.md` §1), and is in the audit log. To
   take it back, sign out on the host (`codex logout`, `gh auth logout`) or at the provider.
 - **Open sessions keep the value they were started with.** After replacing one, the count of sessions
   with an earlier value says how many to end.

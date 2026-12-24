@@ -64,6 +64,26 @@ async function personOrPermission(
   return permissions.require({ keyId: apiKey.keyId, name: apiKey.name ?? null, userId: user?.id ?? "", tier: apiKey.tier }, permission, refusal);
 }
 
+/** Who asks for a sign-in: a person, or a key of theirs and the permission it used. */
+export interface SignInCaller {
+  userId: string;
+  key: { id: string; name: string | null; used: HeldPermission } | null;
+}
+
+/** How a key without `hosts:ai-sign-in` is refused, over REST and MCP alike. */
+export const SIGN_IN_NEEDS_PERSON: PermissionRefusal = { code: "CREDENTIAL_PERSON_REQUIRED", message: "Signing a host in needs a signed-in person, not an API key", status: 403 };
+
+/**
+ * Who may sign a host's CLIs in: the person who may manage its credentials, because it is as good as giving it one, or a
+ * key of theirs with `hosts:ai-sign-in`. What a key then reaches is judged by `DeviceSignIns`.
+ */
+export async function assertMayManageSignIns(session: ScopedSession, permissions: Pick<KeyPermissionsService, "require">): Promise<SignInCaller> {
+  const used = await personOrPermission(session, permissions, "hosts:ai-sign-in", SIGN_IN_NEEDS_PERSON);
+  assertCanManageFleet(session);
+  const { apiKey, user } = session;
+  return { userId: user?.id ?? "", key: apiKey && used ? { id: apiKey.keyId, name: apiKey.name ?? null, used } : null };
+}
+
 /** How a key without `hosts:ai-cli` is refused, over REST and MCP alike. */
 export const AI_CLI_NEEDS_PERSON: PermissionRefusal = { code: "AI_CLI_PERSON_REQUIRED", message: "Installing AI programs needs a signed-in person, not an API key", status: 403 };
 

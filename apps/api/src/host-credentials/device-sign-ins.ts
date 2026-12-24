@@ -3,8 +3,10 @@ import type { AgentJobState, ExecOutput } from "@pdmux/protocol";
 import type { AgentJobsService } from "../agents/agent-jobs.service";
 import type { AuditEntry } from "../audit/audit-events";
 import { AppException } from "../common/app-exception";
+import { SIGN_IN_NEEDS_PERSON, type SignInCaller } from "../fleet/credential-grant";
 import type { HostsService } from "../hosts/hosts.service";
-import { DEVICE_SIGN_INS, type SignInProgram } from "./cli-commands";
+import { permissionAudit } from "../key-permissions/key-permissions.service";
+import { DEVICE_SIGN_INS, KEY_SIGN_IN_PROGRAMS, type SignInProgram } from "./cli-commands";
 import { SYSTEM_CLOCK, type DeliveryClock } from "./host-credential-delivery";
 import type { HostTurns } from "./host-turns";
 import { deviceCodeIn, SignInOutput } from "./sign-in-output";
@@ -15,6 +17,13 @@ export const SIGN_IN_MS = 15 * 60_000;
 export const SIGN_IN_KEPT_MS = 5 * 60_000;
 /** How often a host is asked again to stop a command it has not said is over. */
 export const SIGN_IN_STOP_MS = 10_000;
+/** How often it is looked at whether a key that has one running may still sign hosts in. */
+export const SIGN_IN_KEY_CHECK_MS = 10_000;
+/**
+ * How many one person and all their keys start in this time, REST and MCP together: each has the vendor make a code. A
+ * person enters each code by hand, so they do not come to one a minute for long.
+ */
+export const SIGN_IN_STARTS = { limit: 10, windowMs: 10 * 60_000 };
 
 export interface SignInView {
   id: string;
@@ -28,14 +37,26 @@ export interface SignInView {
   expiresAt: string;
   /** Why it failed. */
   code: string | null;
+  /** The API key that started it; null when a person did. */
+  apiKey: { id: string; name: string | null } | null;
+}
+
+/** What a start would do, for whoever asks first. */
+export interface SignInPlan {
+  hostId: string;
+  label: string;
+  /** The caller's own sign-in there, which this one would take the place of. */
+  replaces: string | null;
 }
 
 interface SignIn {
   view: SignInView;
   organizationId: string;
-  userId: string;
+  by: SignInCaller;
   output: SignInOutput | null;
   timer: () => void;
+  /** Takes back the next look at its key. */
+  unwatch: () => void;
 }
 
 /** A command on a host that is not known to be over. */
@@ -51,11 +72,16 @@ interface Job {
   until: number;
 }
 
+/** Why a key's sign-in was ended for it: the permission is gone, or the key itself. */
+export type SignInKeyGone = "KEY_PERMISSION_GONE" | "KEY_GONE";
+
 export interface SignInDeps {
   hosts: Pick<HostsService, "get" | "desktopShared">;
   jobs: Pick<AgentJobsService, "ability" | "streams" | "start" | "stop" | "check">;
   turns: HostTurns;
   audit(entry: AuditEntry): void;
+  /** Why this caller's key may no longer sign hosts in, looked up now; null while it may. Throws when that cannot be read. */
+  keyGone(by: SignInCaller): Promise<SignInKeyGone | null>;
   clock?: DeliveryClock;
 }
 
@@ -66,29 +92,70 @@ export interface SignInDeps {
  * account, so it is not in the database, a log, the audit trail or an event, and not in the clear in the host's files
  * (`sign-in-output.ts`).
  *
+ * ⚠ A KEY REACHES ONLY WHAT THIS SAME KEY STARTED: of any other sign-in it hears that there is one, and no more. A person
+ * also reaches what their own keys started, and is told which key did (`reaches`).
+ *
+ * ⚠ A KEY'S SIGN-IN ENDS WITH WHAT LET THE KEY START IT: at once when the permission is taken back here, and at the next
+ * look (`SIGN_IN_KEY_CHECK_MS`) when its time ran out, the key is gone, or another server process took it back.
+ *
  * ⚠ A COMMAND IS OVER WHEN ITS HOST SAYS SO. Until then the host is asked again to stop it, also after it was away.
  */
 export class DeviceSignIns {
   private readonly signIns = new Map<string, SignIn>();
   private readonly jobs = new Map<string, Job>();
   private readonly turnsHeld = new Map<string, () => void>();
+  /** The starts of the last `SIGN_IN_STARTS.windowMs` that reached a host, oldest first. In this process's memory. */
+  private starts: { userId: string; at: number }[] = [];
   private readonly clock: DeliveryClock;
 
   constructor(private readonly deps: SignInDeps) {
     this.clock = deps.clock ?? SYSTEM_CLOCK;
   }
 
-  async start(organizationId: string, asked: string, program: SignInProgram, userId: string): Promise<SignInView> {
-    const { id: hostId, enabled } = await this.deps.hosts.get(organizationId, asked);
+  /** What `start` would do, refused as that would be. Starts nothing and asks the host nothing. */
+  async plan(organizationId: string, asked: string, program: SignInProgram, by: SignInCaller): Promise<SignInPlan> {
+    const { id: hostId, label } = await this.hostFor(organizationId, asked, program, by);
+    const replaces = this.replacedBy(by, hostId)?.view.id ?? null;
+    this.judgeStarts(by.userId);
+    return { hostId, label, replaces };
+  }
+
+  /** The host, when a sign-in can run on it. */
+  private async hostFor(organizationId: string, asked: string, program: SignInProgram, by: SignInCaller): Promise<{ id: string; label: string }> {
+    // gh is no AI program: what the key was given does not say that it signs a host in to GitHub.
+    if (by.key && !KEY_SIGN_IN_PROGRAMS.some((name) => name === program)) {
+      throw new AppException(SIGN_IN_NEEDS_PERSON.code, `Signing ${program} in needs a signed-in person: an API key signs in AI programs only`, SIGN_IN_NEEDS_PERSON.status);
+    }
+    const { id: hostId, label, enabled } = await this.deps.hosts.get(organizationId, asked);
     if (!enabled) throw new AppException("HOST_DISABLED", "This host is disabled", 409);
     // The person's own computer, as for every other credential.
     if ((await this.deps.hosts.desktopShared([hostId])).has(hostId)) throw new AppException("CREDENTIAL_HOST_DESKTOP", "A computer shared by a desktop app signs in on its own", 409);
     const ability = this.deps.jobs.ability(hostId);
     if (ability === "away") throw new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);
     if (ability === "none" || !this.deps.jobs.streams(hostId)) throw new AppException("AGENT_UPDATE_REQUIRED", "This host's agent is too old for this, or its system cannot do it", 409);
+    return { id: hostId, label };
+  }
+
+  /** The caller's own sign-in on this host that a new one takes the place of. Throws when there is one that it may not. */
+  private replacedBy(by: SignInCaller, hostId: string): SignIn | undefined {
+    const running = this.runningOn(hostId);
+    if (!running) return undefined;
+    if (!reaches(by, running)) throw by.key ? notOwn() : busy();
+    const { id, apiKey } = running.view;
+    // The person is told, and decides: theirs does not silently take the place of what their key is doing.
+    if (apiKey && !by.key) throw busy({ signInId: id, apiKey });
+    return running;
+  }
+
+  private runningOn(hostId: string): SignIn | undefined {
+    return [...this.signIns.values()].find(({ view, output }) => view.hostId === hostId && output !== null);
+  }
+
+  async start(organizationId: string, asked: string, program: SignInProgram, by: SignInCaller): Promise<SignInView> {
+    const { id: hostId } = await this.hostFor(organizationId, asked, program, by);
     // Nothing waits from here to the start, so two requests cannot both find the host free.
-    const running = [...this.signIns.values()].find(({ view, output }) => view.hostId === hostId && output !== null);
-    if (running && running.userId !== userId) throw busy();
+    const running = this.replacedBy(by, hostId);
+    this.judgeStarts(by.userId);
     if (!this.turnsHeld.has(hostId)) {
       const release = this.deps.turns.take(hostId);
       if (!release) throw busy();
@@ -107,29 +174,44 @@ export class DeviceSignIns {
       this.over(job);
       throw new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);
     }
+    this.starts.push({ userId: by.userId, at: this.clock.now() });
     const signIn: SignIn = {
-      view: { id, hostId, program, state: "preparing", userCode: null, url: null, expiresAt: new Date(until).toISOString(), code: null },
-      organizationId, userId, output, timer: this.clock.after(SIGN_IN_MS, () => this.end(signIn, "expired", "SIGN_IN_EXPIRED")),
+      view: { id, hostId, program, state: "preparing", userCode: null, url: null, expiresAt: new Date(until).toISOString(), code: null, apiKey: by.key && { id: by.key.id, name: by.key.name } },
+      organizationId, by, output, timer: this.clock.after(SIGN_IN_MS, () => this.end(signIn, "expired", "SIGN_IN_EXPIRED")), unwatch: () => undefined,
     };
     this.signIns.set(id, signIn);
+    if (by.key) this.watch(signIn);
     return { ...signIn.view };
   }
 
-  /** ⚠ TO WHO STARTED IT ONLY. For anybody else there is none. */
-  get(organizationId: string, hostId: string, id: string, userId: string): SignInView {
-    return { ...this.find(organizationId, hostId, id, userId).view };
+  /** ⚠ BEFORE ANYTHING IS SENT, HELD OR ENDED: over the limit the host hears nothing and what runs goes on. */
+  private judgeStarts(userId: string): void {
+    const now = this.clock.now();
+    this.starts = this.starts.filter(({ at }) => now - at < SIGN_IN_STARTS.windowMs);
+    const own = this.starts.filter((start) => start.userId === userId);
+    const oldest = own[own.length - SIGN_IN_STARTS.limit];
+    if (oldest) throw tooMany(Math.ceil((oldest.at + SIGN_IN_STARTS.windowMs - now) / 1000));
+  }
+
+  /** ⚠ TO WHO STARTED IT ONLY, and to the person whose key did. For any other person there is none. */
+  get(organizationId: string, hostId: string, id: string, by: SignInCaller): SignInView {
+    return { ...this.find(organizationId, hostId, id, by).view };
   }
 
   /** Gives it up. One that is over already is as it was. */
-  cancel(organizationId: string, hostId: string, id: string, userId: string): SignInView {
-    const signIn = this.find(organizationId, hostId, id, userId);
-    this.end(signIn, "failed", "SIGN_IN_CANCELLED");
+  cancel(organizationId: string, hostId: string, id: string, by: SignInCaller): SignInView {
+    const signIn = this.find(organizationId, hostId, id, by);
+    this.end(signIn, "failed", "SIGN_IN_CANCELLED", by);
     return { ...signIn.view };
   }
 
-  private find(organizationId: string, hostId: string, id: string, userId: string): SignIn {
+  /** ⚠ THE CALLER HAS JUDGED THE HOST: a key is told that somebody else's sign-in is under way on it. */
+  private find(organizationId: string, hostId: string, id: string, by: SignInCaller): SignIn {
     const found = this.signIns.get(id.toLowerCase());
-    if (!found || found.userId !== userId || found.organizationId !== organizationId || found.view.hostId !== hostId.toLowerCase()) {
+    if (!found || !reaches(by, found) || found.organizationId !== organizationId || found.view.hostId !== hostId.toLowerCase()) {
+      const running = this.runningOn(hostId.toLowerCase());
+      // Whatever id it asked for, so that the answer does not say whether it guessed one.
+      if (by.key && running && !reaches(by, running)) throw notOwn();
       throw new AppException("SIGN_IN_NOT_FOUND", "Sign-in not found", 404);
     }
     return found;
@@ -183,6 +265,25 @@ export class DeviceSignIns {
     }
   }
 
+  // ---------------------------------------------------------------- the key that started it
+
+  /** The permission of this key was taken back. */
+  takenBack(keyId: string): void {
+    for (const signIn of [...this.signIns.values()]) if (signIn.by.key?.id === keyId) this.end(signIn, "failed", "KEY_PERMISSION_GONE");
+  }
+
+  private watch(signIn: SignIn): void {
+    signIn.unwatch = this.clock.after(SIGN_IN_KEY_CHECK_MS, () => void this.lookAtKey(signIn));
+  }
+
+  private async lookAtKey(signIn: SignIn): Promise<void> {
+    // What cannot be read now is read at the next look; the sign-in's own end is the bound.
+    const gone = await this.deps.keyGone(signIn.by).catch(() => null);
+    if (signIn.output === null) return;
+    if (gone) this.end(signIn, "failed", gone);
+    else this.watch(signIn);
+  }
+
   /** The host is about to be deleted. */
   leave(hostId: string): void {
     for (const signIn of [...this.signIns.values()]) if (signIn.view.hostId === hostId) this.end(signIn, "failed", "SIGN_IN_CANCELLED");
@@ -199,14 +300,22 @@ export class DeviceSignIns {
 
   // ---------------------------------------------------------------- the end
 
-  private end(signIn: SignIn, state: SignInView["state"], code: string | null): void {
+  private end(signIn: SignIn, state: SignInView["state"], code: string | null, cancelledBy?: SignInCaller): void {
     if (signIn.output === null) return;
-    const { id, hostId, program } = signIn.view;
+    const { id, hostId, program, apiKey } = signIn.view;
     signIn.output = null;
     signIn.view = { ...signIn.view, state, code, userCode: null, url: null };
+    signIn.unwatch();
     signIn.timer();
     signIn.timer = this.clock.after(SIGN_IN_KEPT_MS, () => this.signIns.delete(id));
-    this.deps.audit({ action: "host.sign-in.end", actorId: signIn.userId, targetType: "host", targetId: hostId, metadata: { program, signInId: id, state, code } });
+    const { userId, key } = signIn.by;
+    this.deps.audit({
+      action: "host.sign-in.end", actorId: userId, targetType: "host", targetId: hostId,
+      metadata: {
+        program, signInId: id, state, code,
+        ...(key ? { apiKey, ...permissionAudit(key.used), ...(cancelledBy ? { cancelledBy: cancelledBy.key ? "key" : "person" } : {}) } : {}),
+      },
+    });
     const job = this.jobs.get(id);
     if (job) this.stop(job);
   }
@@ -234,4 +343,14 @@ export class DeviceSignIns {
   }
 }
 
-const busy = (): AppException => new AppException("SIGN_IN_BUSY", "Something else is signing in or out on this host", 409);
+/** ⚠ THE ONE RULE OF WHOSE A SIGN-IN IS: the same person's, and for a key the same key's. */
+function reaches(by: SignInCaller, { by: starter }: SignIn): boolean {
+  return starter.userId === by.userId && (by.key === null || starter.key?.id === by.key.id);
+}
+
+const busy = (details?: { signInId: string; apiKey: SignInView["apiKey"] }): AppException =>
+  new AppException("SIGN_IN_BUSY", details ? "One of your API keys is signing this host in" : "Something else is signing in or out on this host", 409, details);
+const tooMany = (retryAfterSeconds: number): AppException =>
+  new AppException("RATE_LIMIT_EXCEEDED", `Too many sign-ins: one person and their API keys start at most ${SIGN_IN_STARTS.limit} in ${SIGN_IN_STARTS.windowMs / 60_000} minutes. Try again in ${retryAfterSeconds} seconds`, 429, { retryAfterSeconds });
+/** ⚠ NOT WHO, NOT WHAT: a key learns only that it has to wait. */
+const notOwn = (): AppException => new AppException("SIGN_IN_NOT_OWN", "A sign-in is under way on this host, and this API key did not start it", 409);

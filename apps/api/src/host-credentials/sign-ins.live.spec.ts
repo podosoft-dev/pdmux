@@ -1,12 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { dirname } from "node:path";
 import { LIVE_ADMIN, startLiveApi, until, type LiveApi, type Who } from "../testing/live-api";
-import { FakeAgent } from "./host-credential-delivery.fixture";
 import { databaseBytes, leaksOf, SENTINEL } from "./host-credentials.fixture";
+import { CODE, signInHost } from "./sign-in-host.fixture";
 
 /** Signing a host's CLIs in through the running API, with a real `sh` on the host's side. */
 
-const CODE = "QWER-7Z9XK";
 let api: LiveApi;
 let admin: Who;
 let second: Who;
@@ -19,42 +18,7 @@ async function ok(who: Who, method: string, path: string, body?: unknown): Promi
   return answer.body;
 }
 
-type Job = { jobId: string; command: string; args: string[]; stdin: string };
-/** A host whose `codex` prints a code and then waits, and whose commands say back what they are given. */
-async function host(label: string) {
-  const id = String((await ok(admin, "POST", "/hosts", { label })).id);
-  const token = String((await ok(admin, "POST", `/hosts/${id}/tokens`, { name: "test" })).token);
-  const jobs = new Map<string, ReturnType<typeof Bun.spawn>>();
-  const execs: { command: string; args: string[]; stdin?: string }[] = [];
-  const agent = new FakeAgent(id, { env: true, file: true });
-  const runs = (frame: Record<string, unknown>, answer: (frame: Record<string, unknown>) => void): void => {
-    if (frame.type === "exec") {
-      const exec = frame.exec as { commandId: string; command: string; args: string[]; stdin?: string };
-      execs.push(exec);
-      answer({ type: "execResult", result: { commandId: exec.commandId, exitCode: 0, stdout: exec.stdin ?? "", stderr: exec.stdin ?? "" } });
-    }
-    if (frame.type === "jobStart") {
-      const job = frame.job as Job;
-      // The CLI in place of codex: the last three arguments are the command.
-      const child = Bun.spawn([job.command, ...job.args.slice(0, -3), "sh", "-c", `echo 'https://auth.openai.com/codex/device'; echo '${CODE}'; exec sleep 60`], { stdin: new Blob([job.stdin]), stdout: "pipe", stderr: "ignore", detached: true });
-      jobs.set(job.jobId, child);
-      answer({ type: "jobState", job: { jobId: job.jobId, state: "running" } });
-      void (async () => {
-        let seq = 0;
-        for await (const chunk of child.stdout) answer({ type: "execOutput", output: { commandId: job.jobId, seq: seq++, stdout: new TextDecoder().decode(chunk) } });
-      })();
-    }
-    if (frame.type === "jobStop") {
-      const jobId = String(frame.jobId);
-      const child = jobs.get(jobId);
-      if (child) process.kill(-child.pid, "SIGKILL");
-      jobs.delete(jobId);
-      answer({ type: "jobState", job: { jobId, state: child ? "stopped" : "unknown" } });
-    }
-  };
-  const socket = await api.connectAgent(token, { ability: agent.ability!, take: (list) => agent.take(list), runs });
-  return { id, jobs, execs, close: () => socket.close() };
-}
+const host = (label: string) => signInHost(api, admin, label);
 
 beforeAll(async () => {
   api = await startLiveApi({ LOG_LEVEL: "debug", SHUTDOWN_TIMEOUT: "2" });
@@ -117,7 +81,7 @@ describe("signing in over a real connection", () => {
     const at = await host("two");
     const path = `/hosts/${at.id}/sign-ins`;
     const started = await api.ask(admin, "POST", path, { program: "codex" });
-    expect([started.status, started.body]).toEqual([201, { id: started.body.id, hostId: at.id, program: "codex", state: "preparing", userCode: null, url: null, expiresAt: started.body.expiresAt, code: null }]);
+    expect([started.status, started.body]).toEqual([201, { id: started.body.id, hostId: at.id, program: "codex", state: "preparing", userCode: null, url: null, expiresAt: started.body.expiresAt, code: null, apiKey: null }]);
     const mine = `${path}/${String(started.body.id)}`;
     let now = await ok(admin, "GET", mine);
     for (let i = 0; i < 150 && now.state !== "waiting"; i += 1) { await Bun.sleep(20); now = await ok(admin, "GET", mine); }

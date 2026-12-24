@@ -81,6 +81,8 @@ export const SIGN_IN_QUESTIONS: Readonly<Partial<Record<AiCliId, SignInQuestion>
 /** The CLIs that can be signed in with a device code, as `POST /hosts/:hostId/sign-ins` names them. */
 export const SIGN_IN_PROGRAMS = ["codex", "gh"] as const;
 export type SignInProgram = (typeof SIGN_IN_PROGRAMS)[number];
+/** Those of them that `hosts:ai-sign-in` lets an API key sign in: the AI programs. */
+export const KEY_SIGN_IN_PROGRAMS = ["codex"] as const satisfies readonly SignInProgram[];
 
 export interface DeviceSignIn {
   command: readonly string[];

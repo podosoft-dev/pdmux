@@ -105,11 +105,14 @@ describe("server administration tools", () => {
     expect(calls).toEqual(['notifierConfigSet:{"pushover":{"enabled":true,"token":null,"userKey":"k"},"webhook":{"url":null}}']);
   });
 
+  /** They sign an AI CLI of a host in, not anybody in to this server. By name: another tool like them is to be looked at. */
+  const HOST_AI_SIGN_IN = ["host_ai_sign_in_start", "host_ai_sign_in_get", "host_ai_sign_in_cancel"];
+
   it("[TC-PDMCP-332] include none that changes the sign-in configuration, at any tier", async () => {
     for (const tier of ["read", "operate", "admin"] as const) {
       const { client } = await connect(tier);
       const names = (await client.listTools()).tools.map((tool) => tool.name);
-      expect(names.filter((name) => /auth|oauth|smtp|sign_?in|sign_?up|social|provider/i.test(name) && !["agent_auth_failures_list", "vm_provider_catalog"].includes(name))).toEqual(
+      expect(names.filter((name) => /auth|oauth|smtp|sign_?in|sign_?up|social|provider/i.test(name) && !["agent_auth_failures_list", "vm_provider_catalog", ...HOST_AI_SIGN_IN].includes(name))).toEqual(
         tier === "admin" ? ["auth_config_get"] : [],
       );
     }

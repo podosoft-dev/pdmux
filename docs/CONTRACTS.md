@@ -1509,30 +1509,43 @@ assignment and no withdrawal, and signing out is done on the host.
 | GET | `/hosts/:hostId/sign-ins/:id` | how it stands |
 | DELETE | `/hosts/:hostId/sign-ins/:id` | gives it up |
 
-Each answers `{ id, hostId, program, state, userCode, url, expiresAt, code }`. `state` is `preparing`,
+Each answers `{ id, hostId, program, state, userCode, url, expiresAt, code, apiKey }`. `state` is `preparing`,
 `waiting` (there is a `userCode`), `signed-in`, `expired` or `failed`; `code` says why it ended, else
-null. `url` is null unless the CLI printed an https address on the program's own site
+null. `apiKey` is `{ id, name }` of the API key that started it, null when a person did. `url` is null unless the CLI printed an https address on the program's own site
 (`auth.openai.com`, `github.com`).
 
-- **A signed-in fleet administrator only**, in the host's own scope, and the sign-in is there **only for
-  who started it**: whoever types the code in signs the host in to their account.
+- **A signed-in fleet administrator**, in the host's own scope, or an API key of theirs with the extra permission
+  `hosts:ai-sign-in` ([MCP.md](MCP.md) §1), which signs in `codex` only. The sign-in is there **only for
+  who started it**: whoever types the code in signs the host in to their account. A person also sees and ends
+  what their own keys started. A key reaches only what this same key started.
 - The code is in the server's memory until the sign-in is over. It is in no table, log, event or audit
   entry. The host keeps what a job prints in a file (C6-9), so the CLI runs behind a small shell script
   that prints its output encoded with random numbers of that sign-in, which reach it by standard input.
 - One at a time on a host, together with the commands of `login` credentials. A second start by the
-  same person replaces the first.
+  same person, or by the same key, replaces the first. A person's start does not replace their key's: it is refused
+  with `SIGN_IN_BUSY` and `details` `{ signInId, apiKey }`, and the person decides.
 - It is over after 15 minutes. Its command is stopped then, when it is given up, when the host is
   deleted and when the server stops; a host that does not confirm is asked again every 10 seconds and
   at its next connection. The outcome can be read for 5 minutes.
+- One person and all their keys start at most 10 in 10 minutes, on all hosts together. The next start is refused
+  before the host hears of it.
+- One that a key started also ends when the key may no longer do it: at once when the permission is taken back, and
+  within about 10 seconds when its time ran out or the key is gone.
+- One that fails, is given up or runs out leaves nothing here but its audit rows. After a restart its id is not found.
+  A server that ended without stopping it leaves the command on the host until its 15 minutes are over: a code that is
+  entered in that time still signs the host in, and no `host.sign-in.end` is written.
 
 | Code | Status | |
 |---|---|---|
 | `SIGN_IN_NOT_FOUND` | 404 | also for somebody else's |
-| `SIGN_IN_BUSY` | 409 | another person's sign-in, or a `login` credential's command, is under way there |
+| `SIGN_IN_BUSY` | 409 | another person's sign-in, one of the caller's own keys' (then with `details`), or a `login` credential's command, is under way there |
+| `SIGN_IN_NOT_OWN` | 409 | to an API key: a sign-in that this key did not start is under way there; for a start, a read and an end alike |
+| `CREDENTIAL_PERSON_REQUIRED` | 403 | an API key without `hosts:ai-sign-in` (`details.permission` names it), or one that asks for `gh` |
+| `RATE_LIMIT_EXCEEDED` | 429 | more than 10 starts in 10 minutes; `details.retryAfterSeconds` and `Retry-After` say when the next one is taken |
 | `HOST_OFFLINE`, `HOST_DISABLED` | 409 | |
 | `AGENT_UPDATE_REQUIRED` | 409 | the agent cannot run jobs or show what they print |
 | `CREDENTIAL_HOST_DESKTOP` | 409 | a computer that a desktop app shares |
-| `SIGN_IN_EXPIRED`, `SIGN_IN_CANCELLED`, `SIGN_IN_FAILED`, `COMMAND_NOT_FOUND` | | not errors of a request: the `code` of a sign-in that is over. An agent's own code, such as `JOB_LIMIT`, can stand there too |
+| `SIGN_IN_EXPIRED`, `SIGN_IN_CANCELLED`, `SIGN_IN_FAILED`, `COMMAND_NOT_FOUND`, `KEY_PERMISSION_GONE`, `KEY_GONE` | | not errors of a request: the `code` of a sign-in that is over. An agent's own code, such as `JOB_LIMIT`, can stand there too |
 
 ### C8-4. Codes and audit
 
@@ -1547,7 +1560,8 @@ null. `url` is null unless the CLI printed an https address on the program's own
 Audit actions: `host-credential.create`, `.update`, `.replace` (a new value) and `.delete`, with the
 name, kind, target, assignments, hosts and revision; `.apply` with the hosts; `.state` for each change
 of a state on a host, without an actor; and `.left` (above). `host.sign-in.start` and `host.sign-in.end` have the program and
-the outcome, never the code.
+the outcome, never the code; of a key's sign-in also the key, the permission it used and, when it was given up,
+`cancelledBy` (`key` or `person`).
 
 ## C9. The AIs of a scope
 

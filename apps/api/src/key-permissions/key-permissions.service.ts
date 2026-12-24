@@ -29,7 +29,7 @@ export const KEY_PERMISSION_NAMES = Object.keys(KEY_PERMISSIONS) as KeyPermissio
  * ⚠ THE ONE LIST OF THE PERMISSIONS THAT OPEN SOMETHING. Only these are shown, given and counted. A name joins it in the
  * change that opens its routes, never before: one given while it did nothing would start to work with an upgrade.
  */
-export const OPEN_KEY_PERMISSIONS: readonly KeyPermission[] = ["hosts:ai-cli", "runs:override"];
+export const OPEN_KEY_PERMISSIONS: readonly KeyPermission[] = ["hosts:ai-sign-in", "hosts:ai-cli", "runs:override"];
 
 /** For how many days one is given. ⚠ A CLOSED LIST: there is no permission without an end, and none beyond 90 days. */
 export const KEY_PERMISSION_DAYS = [1, 7, 30, 90] as const;
@@ -91,6 +91,7 @@ export function startKeyPermissionsSweep(queue: Pick<JobQueue, "process" | "sche
 export class KeyPermissionsService {
   /** When each refusal was last recorded, by key, permission and cause; what is older than the period is dropped. */
   private readonly recorded = new Map<string, number>();
+  private readonly takenBack: ((row: Pick<ApiKeyPermission, "keyId" | "permission">) => void)[] = [];
 
   constructor(
     private readonly dataSource: DataSource,
@@ -184,7 +185,12 @@ export class KeyPermissionsService {
     return all;
   }
 
-  /** Ends one of the person's permissions. The next call no longer has it. */
+  /** Told of each permission that was taken back, before whoever took it back is answered: to end what goes on with it. */
+  onTakenBack(listener: (row: Pick<ApiKeyPermission, "keyId" | "permission">) => void): void {
+    this.takenBack.push(listener);
+  }
+
+  /** Ends one of the person's permissions. The next call no longer has it, and what runs with it is ended (`onTakenBack`). */
   async takeBack(userId: string, id: string): Promise<ApiKeyPermission> {
     const rows = this.dataSource.getRepository(ApiKeyPermission);
     const open = { id, grantedBy: userId, endedAt: IsNull() };
@@ -194,6 +200,7 @@ export class KeyPermissionsService {
     const { affected } = await rows.update(open, { endedAt: new Date(this.now()), endedBy: userId });
     if (!affected) throw notFound();
     this.recordsAnew(row.keyId, row.permission);
+    for (const tell of this.takenBack) tell(row);
     return row;
   }
 

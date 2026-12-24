@@ -635,6 +635,26 @@ test.describe("signing in with a device code", () => {
     await expect.poll(() => server.bodies("DELETE /hosts/:id/sign-ins/s1").length).toBe(1);
   });
 
+  for (const [width, height, lang] of [[390, 844, "en"], [390, 844, "ko"], [1440, 900, "en"], [1440, 900, "ko"]] as const) {
+    test(`[TC-PDMCP-408] a person whose own API key is signing the host in is told which key, and stops it or leaves it (${width}, ${lang})`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const server = new Credentials();
+      const name = "nightly-deployment-and-release-coordination-key-of-the-platform-t";
+      server.refuse["POST sign-in"] = { status: 409, code: "SIGN_IN_BUSY", details: { signInId: "k9", apiKey: { id: "key-1", name } } };
+      const view = await start(page, server, lang);
+      await expect(page.getByTestId("device-sign-in-of-key")).toHaveText(say(lang, "signIn.ofKey", { key: name }));
+      expect(await view.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await shot(page, `device-of-key-${width}-${lang}`);
+      expect(server.asked.some(({ key }) => key.startsWith("DELETE"))).toBe(false);
+      // The key's ended by itself meanwhile: the person's starts all the same.
+      if (lang === "ko") server.refuse["DELETE sign-in"] = { status: 404, code: "SIGN_IN_NOT_FOUND" };
+      delete server.refuse["POST sign-in"];
+      await page.getByTestId("device-sign-in-take-over").click();
+      await expect(view).toHaveAttribute("data-phase", "preparing");
+      expect(server.asked.map(({ key }) => key).filter((key) => key.includes("/sign-ins")).slice(0, 3)).toEqual(["POST /hosts/:id/sign-ins", "DELETE /hosts/:id/sign-ins/k9", "POST /hosts/:id/sign-ins"]);
+    });
+  }
+
   test("[TC-PDWEB-591] an address that is not plain https is no link", async ({ page }) => {
     const server = new Credentials();
     const view = await start(page, server);

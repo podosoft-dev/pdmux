@@ -2244,7 +2244,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     ({ workflowId, confirm, ...input }) =>
       guard(() => destructive("workflow_node_run", { confirm }, () => gateway.workflowNodeRunPlan(workflowId, input), () => gateway.workflowNodeRun(workflowId, input))),
   );
-  // What the extra permission hosts:ai-cli opens. Offered to the admin tier only, and refused without the permission.
+  // What the extra permissions hosts:ai-cli and hosts:ai-sign-in open. Offered to the admin tier only, and refused without them.
   if (tier === "admin") {
     const needsAiCli = needsPermission("hosts:ai-cli", "AI_CLI_PERSON_REQUIRED");
     const PROGRAM = z.string().min(1).max(64).describe("claude, codex or opencode");
@@ -2281,6 +2281,33 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
         inputSchema: { programId: PROGRAM, hostId: HOST_ID.optional(), confirm: z.boolean().optional() },
       },
       ({ confirm, programId, hostId }) => guard(() => destructive("ai_cli_install_apply", { confirm }, () => gateway.aiCliInstallApplyPlan(programId, hostId), () => gateway.aiCliInstallApply(programId, hostId))),
+    );
+    const needsSignIn = needsPermission("hosts:ai-sign-in", "CREDENTIAL_PERSON_REQUIRED");
+    const OWN = "Only for sign-ins that this same key started: while anybody else's is under way on the host the answer is SIGN_IN_NOT_OWN, and you wait or tell the person.";
+    const signIn = { hostId: HOST_ID, signInId: z.string().uuid().describe("The id that host_ai_sign_in_start answered") };
+    server.registerTool(
+      "host_ai_sign_in_start",
+      {
+        description: `Sign an AI CLI in on a host with a device code. Whoever enters the code signs the host in to THEIR account, in place of the one it has now, and that account sees the work done there afterwards. Ask host_ai_sign_in_get until state is waiting, then give url and userCode to the person whose account it is to be: they enter the code themselves, within 15 minutes. Never enter it yourself, and never ask for a password or a key. A sign-in this key already has under way there is given up. One person and all their keys start at most 10 in 10 minutes; then the answer is RATE_LIMIT_EXCEEDED, nothing is sent to the host, and it says when to try again. ${OWN} ${needsSignIn} Needs confirm — without it you get what would change on the host.`,
+        inputSchema: { hostId: HOST_ID, program: z.enum(["codex"]).describe("The AI CLI; only codex signs in this way"), confirm: z.boolean().optional() },
+      },
+      ({ confirm, ...input }) => guard(() => destructive("host_ai_sign_in_start", { confirm }, () => gateway.aiSignInStartPlan(input), () => gateway.aiSignInStart(input))),
+    );
+    server.registerTool(
+      "host_ai_sign_in_get",
+      {
+        description: `How a sign-in stands: preparing, waiting (userCode and url are there), signed-in, expired or failed (code says why). It also ends when the key loses the permission. Give the code only to the person it is for, and write it nowhere. It can be read for 5 minutes after it is over. Changes nothing. ${OWN} ${needsSignIn}`,
+        inputSchema: signIn,
+      },
+      ({ hostId, signInId }) => call(() => gateway.aiSignInGet(hostId, signInId)),
+    );
+    server.registerTool(
+      "host_ai_sign_in_cancel",
+      {
+        description: `Give up a sign-in that is under way: the CLI on the host is stopped, so its code signs nothing in any more. One that is over stays as it was: a host that is signed in stays signed in. ${OWN} ${needsSignIn}`,
+        inputSchema: signIn,
+      },
+      ({ hostId, signInId }) => call(() => gateway.aiSignInCancel(hostId, signInId)),
     );
   }
   server.registerTool(
@@ -2386,6 +2413,9 @@ const ADMIN_TOOLS = [
   "ai_cli_install_set",
   "ai_cli_install_remove",
   "ai_cli_install_apply",
+  "host_ai_sign_in_start",
+  "host_ai_sign_in_get",
+  "host_ai_sign_in_cancel",
   "automation_defaults_set",
   "app_flags_get",
   "app_flags_set",

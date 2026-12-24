@@ -104,7 +104,8 @@ describe("the words for error codes", () => {
     AGENT_SILENT: "the server says CREDENTIAL_NO_ANSWER", EXEC_BUSY: "the credential stays waiting", HOST_EXEC_UNSUPPORTED: "the server says AGENT_UPDATE_REQUIRED",
     VM_PROVIDER_UNCONFIRMED: "said where a machine is made", VM_PROVIDER_CHANGED: "said where a provider is saved",
     BASH_ENV: "a variable", NODE_OPTIONS: "a variable", GH_TOKEN: "a variable", GITHUB_TOKEN: "a variable",
-    CODEX_API_KEY: "a variable", OPENAI_API_KEY: "a variable", AI_CLI_PERSON_REQUIRED: "said where AI programs are installed",
+    CODEX_API_KEY: "a variable", OPENAI_API_KEY: "a variable", AI_CLI_PERSON_REQUIRED: "said where AI programs are installed", SIGN_IN_NOT_OWN: "said to API keys only",
+    KEY_PERMISSION_GONE: "the end of a key's sign-in, which this page does not follow", KEY_GONE: "the same",
   };
 
   it.each([["en", en], ["ko", ko]] as const)("[TC-PDWEB-586] every code has its own sentence (%s)", (_, catalogue) => {
