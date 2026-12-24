@@ -62,8 +62,8 @@ func TestProgramsOnTheWire(t *testing.T) {
 			defer h.agent.programs.mu.Unlock()
 			return h.agent.programs.current != nil
 		})
-		h.agent.runHeartbeat(context.Background())
-		h.agent.runHeartbeat(context.Background())
+		beatNow(t, h)
+		beatNow(t, h)
 		waitUntil(t, "two more heartbeats", func() bool { _, total := heartbeatsCarrying(h); return total == 3 })
 		carrying, _ := heartbeatsCarrying(h)
 		if carrying != 1 {

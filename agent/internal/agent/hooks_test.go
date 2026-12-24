@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/collect"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
@@ -34,6 +35,16 @@ func hookBeats(h *harness) (carrying, total int, last *protocol.HookState) {
 		}
 	}
 	return carrying, total, last
+}
+
+// beatNow builds one heartbeat on the caller. runHeartbeat does nothing while
+// another one is being built, and the welcome starts one of its own, so a test
+// that counts its beats has to call until its own call ran.
+func beatNow(t *testing.T, h *harness) {
+	t.Helper()
+	waitUntil(t, "a heartbeat of the test's own", func() bool {
+		return h.agent.runHeartbeat(context.Background())
+	})
 }
 
 func TestHookStateReport(t *testing.T) {
@@ -83,7 +94,7 @@ func TestHookStateReport(t *testing.T) {
 			return h.agent.hooks.current != nil
 		})
 		for range 3 {
-			h.agent.runHeartbeat(context.Background())
+			beatNow(t, h)
 		}
 		waitUntil(t, "the heartbeats", func() bool { _, total, _ := hookBeats(h); return total >= 3 })
 		carrying, _, last := hookBeats(h)
@@ -92,6 +103,53 @@ func TestHookStateReport(t *testing.T) {
 		}
 		if last.Programs[0].State != "partial" || *last.Programs[0].Found != 6 || *last.Programs[0].Expected != 8 {
 			t.Fatalf("the heartbeat carried %+v", last.Programs[0])
+		}
+	})
+
+	t.Run("[TC-PDAGENT-621] beats skipped behind one still being built lose no reading, and it goes out once", func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		var first atomic.Bool
+		h := start(t, func(options *Options) {
+			// The first beat of this agent is held while it reads the sessions,
+			// which is before it takes the hook state.
+			deps := *options.HeartbeatDeps
+			sessions := deps.Sessions
+			deps.Sessions = func(ctx context.Context) collect.SessionReading {
+				if first.CompareAndSwap(false, true) {
+					close(entered)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+				}
+				return sessions(ctx)
+			}
+			options.HeartbeatDeps = &deps
+			options.Hooks = func(context.Context, *protocol.AiPrograms) protocol.HookState {
+				return hookLook(1, "absent")
+			}
+		})
+		h.welcome(func(config *protocol.AgentConfig) { config.HeartbeatSec = 3600 })
+		select {
+		case <-entered:
+		case <-time.After(waitFor):
+			t.Fatal("no heartbeat started")
+		}
+		waitUntil(t, "the reading", func() bool {
+			h.agent.hooks.mu.Lock()
+			defer h.agent.hooks.mu.Unlock()
+			return h.agent.hooks.current != nil
+		})
+		if h.agent.runHeartbeat(context.Background()) {
+			t.Fatal("a heartbeat ran beside the one being built")
+		}
+		time.AfterFunc(200*time.Millisecond, func() { close(release) })
+		for range 3 {
+			beatNow(t, h)
+		}
+		waitUntil(t, "the heartbeats", func() bool { _, total, _ := hookBeats(h); return total >= 4 })
+		if carrying, total, _ := hookBeats(h); carrying != 1 {
+			t.Fatalf("%d of %d heartbeats carried the hook state, want 1", carrying, total)
 		}
 	})
 
@@ -132,7 +190,7 @@ func TestHookStateReport(t *testing.T) {
 		h.agent.hooks.mu.Lock()
 		h.agent.hooks.current, h.agent.hooks.generation = &refused, 1
 		h.agent.hooks.mu.Unlock()
-		h.agent.runHeartbeat(context.Background())
+		beatNow(t, h)
 		h.agent.hooks.mu.Lock()
 		told := h.agent.hooks.told
 		h.agent.hooks.mu.Unlock()
@@ -146,7 +204,7 @@ func TestHookStateReport(t *testing.T) {
 		if !h.agent.hooks.store(hookLook(2, "partial")) {
 			t.Fatal("the new reading was not news")
 		}
-		h.agent.runHeartbeat(context.Background())
+		beatNow(t, h)
 		waitUntil(t, "the owed reading", func() bool { carrying, _, _ := hookBeats(h); return carrying == 1 })
 	})
 
@@ -222,7 +280,7 @@ func TestHookStateReport(t *testing.T) {
 	t.Run("[TC-PDAGENT-199] an agent given no reader sends no hook state", func(t *testing.T) {
 		h := start(t, nil)
 		h.welcome(func(config *protocol.AgentConfig) { config.HeartbeatSec = 3600 })
-		h.agent.runHeartbeat(context.Background())
+		beatNow(t, h)
 		waitUntil(t, "a heartbeat", func() bool { _, total, _ := hookBeats(h); return total >= 1 })
 		if carrying, _, _ := hookBeats(h); carrying != 0 {
 			t.Fatal("a heartbeat carried hook state with no reader")
