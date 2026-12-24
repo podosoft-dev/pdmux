@@ -14,6 +14,7 @@ import {
   type PdmuxTier,
 } from "./gateway.js";
 import { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS, registerHostSetupTools } from "./host-setup.js";
+import { PDMUX_SERVER_ADMIN_TOOL_NAMES, registerServerAdminTools } from "./server-admin.js";
 
 /**
  * The pdmux tool surface — two of them, for two credentials.
@@ -318,7 +319,7 @@ async function whoami(options: FleetToolOptions): Promise<FleetIdentity> {
       extraPermissions === null
         ? "This key's extra permissions could not be read just now. Until they can, none of them counts."
         : "extraPermissions are what a server administrator allowed this one key until expiresAt. No tool gives or extends one: when one is missing or has ended, ask the person to give it under Settings, Coding CLI access.",
-      "app_flags_set, workflow_drain_set and the notify_* tools change the whole server, not only this fleet: they also need the token's person to be a server administrator (ADMIN_REQUIRED otherwise). No tool takes or returns a secret — header values, bot tokens and webhook URLs are set by a person.",
+      "app_flags_set, workflow_drain_set, the notify_* and notifier_* tools, the admin_* and audit_* lists, agent_auth_failures_list, site_settings_* and auth_config_get reach the whole server, not only this fleet: they also need the token's person to be a server administrator (ADMIN_REQUIRED otherwise). No tool takes or returns a secret — header values, bot tokens and webhook URLs are set by a person.",
       CLAIM_NOTE,
       NOTE_NOTE,
     ],
@@ -781,6 +782,7 @@ function registerFleetTools(
   );
 
   registerAdminTools(server, gateway);
+  registerServerAdminTools(server, gateway, call);
 }
 
 /**
@@ -2014,6 +2016,7 @@ const ADMIN_TOOLS = [
   "notify_rules_create",
   "notify_rules_update",
   "notify_rules_delete",
+  ...PDMUX_SERVER_ADMIN_TOOL_NAMES,
 ] as const;
 
 /**

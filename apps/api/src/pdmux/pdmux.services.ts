@@ -136,7 +136,7 @@ import { IntegrationConnection } from "../integrations/integration-connection.en
 import { ExposureNames } from "../integrations/exposure-names";
 import { ServiceExposure } from "../integrations/service-exposure.entity";
 import { PrefsService } from "../prefs/prefs.service";
-import { notifyAdminTools } from "../mcp/notify-admin";
+import { notifyAdminTools, serverAdminTools } from "../mcp/notify-admin";
 import { HeadlessTerminal } from "../terminal/headless-terminal";
 import { TerminalRelayService } from "../terminal/terminal-relay.service";
 import { hostListChanged } from "./host-change";
@@ -478,6 +478,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     flags: services.tryResolve(SETTINGS) ?? null,
     notify: notifyAdminTools(services),
   });
+  mcp.setServerAdminTools(serverAdminTools(services, { audit, agentAuthFailures }));
   const agentKit = new AgentKitController();
   const prefs = new PrefsService(
     dataSource.getRepository(UserLayout),

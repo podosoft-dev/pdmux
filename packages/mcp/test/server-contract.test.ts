@@ -13,6 +13,7 @@ import {
   type PdmuxHostGateway,
   type PdmuxTier,
 } from "../src/index.js";
+import { fakeServerAdminGateway } from "./server-admin-fake.js";
 
 /**
  * What a client actually sees.
@@ -266,6 +267,8 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     notifyRuleCreate: (input) => note(`notifyRuleCreate:${input.event ?? ""}`, { id: "r1", event: input.event ?? "", targetId: input.targetId ?? "", minSeverity: "info", throttleSeconds: 0, enabled: true, createdAt: "", updatedAt: "" }),
     notifyRuleUpdate: (ruleId) => note(`notifyRuleUpdate:${ruleId}`, { id: ruleId, event: "", targetId: "", minSeverity: "info", throttleSeconds: 0, enabled: true, createdAt: "", updatedAt: "" }),
     notifyRuleDelete: (ruleId) => note(`notifyRuleDelete:${ruleId}`, { id: ruleId }),
+    // The server administration tools; their own contract is in server-admin-contract.test.ts.
+    ...fakeServerAdminGateway(note),
     sessionAutomationSet: (ref, change) =>
       note(`sessionAutomationSet:${ref.hostId}:${ref.sessionId ?? ref.tmuxId ?? ""}:${JSON.stringify(change)}`, { enabled: change.enabled ?? true, enabledFrom: "session" as const, wakeOnNotes: change.wakeOnNotes ?? true, wakeOnNotesFrom: "organization" as const }),
     automationDefaults: () => note("automationDefaults", { automatedInput: true, wakeOnNotes: true }),
@@ -624,6 +627,19 @@ const FLEET_ADMIN_ADDS = [
   "vm_link",
   "vm_unlink",
   "vm_enroll",
+  "admin_users_list",
+  "admin_sessions_list",
+  "audit_logs_list",
+  "audit_actions_list",
+  "agent_auth_failures_list",
+  "site_settings_get",
+  "site_settings_set",
+  "notifier_config_get",
+  "notifier_config_set",
+  "notifier_test",
+  "notifier_deliveries_list",
+  "notify_targets_test",
+  "auth_config_get",
 ];
 const FLEET_SURFACE: Record<PdmuxTier, string[]> = {
   read: FLEET_READ_TOOLS,

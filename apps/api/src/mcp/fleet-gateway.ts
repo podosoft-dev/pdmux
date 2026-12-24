@@ -1,4 +1,9 @@
 import type {
+  AdminSessionsQuery,
+  AdminUsersQuery,
+  AuditLogsQuery,
+  NotifierConfigChange,
+  NotifierDeliveriesQuery,
   AutomationDefaults,
   AgentPermissionMode,
   AppFlagsReport,
@@ -48,6 +53,21 @@ import type {
 import type { MuxSession } from "@pdmux/protocol";
 import { assertStorable } from "../common/text-cut";
 import { hooksForTier, hostHooksReport } from "./host-hooks-report";
+import {
+  changeNotifierConfig,
+  changeSiteSettings,
+  type FleetServerAdminTools,
+  listAgentAuthFailures,
+  listAuditLogs,
+  listDeliveries,
+  listSessions,
+  listUsers,
+  readAuthConfig,
+  readNotifierConfig,
+  readSiteSettings,
+  sendNotifierTest,
+  testNotifyTarget,
+} from "./server-admin-tools";
 import { cutText, historyText, isTimeZone, parseAnsiLines, startAsksNothing, storeSchedule, textLength, withoutPositions } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
@@ -302,6 +322,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       workflows?: FleetWorkflowTools | null;
       /** `null` until the composition root provides it; the admin tools then answer ADMIN_TOOLS_UNAVAILABLE. */
       admin?: FleetAdminTools | null;
+      /** `null` on the desktop; the server administration tools then answer ADMIN_TOOLS_UNAVAILABLE. */
+      serverAdmin?: FleetServerAdminTools | null;
       /** `null` until the composition root provides it; session_create and session_send_keys then answer TERMINAL_UNAVAILABLE. */
       terminal?: FleetTerminalTools | null;
       /** `null` until the composition root provides it; the claim tools then answer CLAIMS_UNAVAILABLE. */
@@ -1765,6 +1787,77 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     await notify.service.deleteRule(ruleId, this.identity.userId);
     this.deps.audit({ tool: "notify_rules_delete", target: { type: "notify-rule", id: ruleId } });
     return { id: ruleId };
+  }
+
+  // ---------------------------------------------------------------- server administration
+
+  /** The routes' services, for an admin key whose person is a server administrator now. */
+  private async serverAdmin(what: string): Promise<FleetServerAdminTools> {
+    await this.assertServerAdmin(what);
+    if (!this.deps.serverAdmin) throw Object.assign(new Error("This server's MCP endpoint has no administration tools"), { code: "ADMIN_TOOLS_UNAVAILABLE" });
+    return this.deps.serverAdmin;
+  }
+
+  async adminUsers(query: AdminUsersQuery): ReturnType<PdmuxFleetGateway["adminUsers"]> {
+    return listUsers(await this.serverAdmin("list the users"), query);
+  }
+
+  async adminSessions(query: AdminSessionsQuery): ReturnType<PdmuxFleetGateway["adminSessions"]> {
+    return listSessions(await this.serverAdmin("list who is signed in"), query);
+  }
+
+  async auditLogs(query: AuditLogsQuery): ReturnType<PdmuxFleetGateway["auditLogs"]> {
+    return listAuditLogs(await this.serverAdmin("read the audit log"), query);
+  }
+
+  async auditActions(): Promise<string[]> {
+    return (await this.serverAdmin("read the audit log")).audit.actions();
+  }
+
+  async agentAuthFailures(): ReturnType<PdmuxFleetGateway["agentAuthFailures"]> {
+    return listAgentAuthFailures(await this.serverAdmin("read refused agent connections"));
+  }
+
+  async siteSettings(): ReturnType<PdmuxFleetGateway["siteSettings"]> {
+    return readSiteSettings(await this.serverAdmin("read the site settings"));
+  }
+
+  async siteSettingsSet(settings: Record<string, string>): ReturnType<PdmuxFleetGateway["siteSettingsSet"]> {
+    const tools = await this.serverAdmin("change the site settings");
+    const keys = await changeSiteSettings(tools, settings);
+    this.deps.audit({ tool: "site_settings_set", target: { type: "site-settings", id: "site", label: "Site settings" }, metadata: { keys } });
+    return readSiteSettings(tools);
+  }
+
+  async notifierConfig(): ReturnType<PdmuxFleetGateway["notifierConfig"]> {
+    return readNotifierConfig(await this.serverAdmin("read the notification settings"));
+  }
+
+  async notifierConfigSet(change: NotifierConfigChange): ReturnType<PdmuxFleetGateway["notifierConfigSet"]> {
+    const { config, fields } = await changeNotifierConfig(await this.serverAdmin("change the notification settings"), change);
+    this.deps.audit({ tool: "notifier_config_set", target: { type: "notifier-config", id: "operators", label: "Operator notifications" }, metadata: { changed: fields } });
+    return config;
+  }
+
+  async notifierTest(): ReturnType<PdmuxFleetGateway["notifierTest"]> {
+    const result = await sendNotifierTest(await this.serverAdmin("send a test notification"));
+    const channels = result.channels.filter((channel) => !channel.skipped).map((channel) => channel.channel);
+    this.deps.audit({ tool: "notifier_test", target: { type: "notifier-config", id: "operators", label: "Operator notifications" }, metadata: { ok: result.ok, channels } });
+    return result;
+  }
+
+  async notifierDeliveries(query: NotifierDeliveriesQuery): ReturnType<PdmuxFleetGateway["notifierDeliveries"]> {
+    return listDeliveries(await this.serverAdmin("read the notification deliveries"), query);
+  }
+
+  async notifyTargetTest(targetId: string): Promise<{ ok: boolean; error?: string }> {
+    const result = await testNotifyTarget(await this.serverAdmin("test a notification target"), targetId);
+    this.deps.audit({ tool: "notify_targets_test", target: { type: "notify-target", id: targetId }, metadata: { ok: result.ok } });
+    return result;
+  }
+
+  async authConfig(): ReturnType<PdmuxFleetGateway["authConfig"]> {
+    return readAuthConfig(await this.serverAdmin("read the sign-in configuration"));
   }
 
   private offer(

@@ -28,6 +28,7 @@
  */
 
 import type { PdmuxHostSetupGateway } from "./host-setup.js";
+import type { PdmuxServerAdminGateway } from "./server-admin.js";
 
 export interface HostSummary {
   id: string;
@@ -703,7 +704,7 @@ export interface WorkflowTraceInput {
   evaluatePatterns?: boolean;
 }
 
-export interface PdmuxFleetGateway {
+export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
   readonly hostSetup: PdmuxHostSetupGateway;
 

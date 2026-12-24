@@ -317,6 +317,9 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `app_flags_set` | no | reversible by calling again; the one switch that is not (`mcpEnabled`) is refused (§12) |
 | `workflow_drain_set` | no | reversible by calling again: new runs wait meanwhile and none is lost (§12) |
 | `host_update` | no | reversible by calling again, including `enabled: false` |
+| `site_settings_set` | no | reversible by calling again; the one setting that opens the server to new people (`allowSignup`) is refused (§17) |
+| `notifier_config_set` | no | reversible by calling again: it takes and drops no secret (§17) |
+| `notifier_test`, `notify_targets_test` | no | a fixed test message that changes nothing; the page's buttons send at once too |
 | `run_command` | no | arbitrary, so it cannot be pre-classified — and a confirmation on every call is a rubber stamp the model learns to pass |
 | `session_terminate` | always | the session's shell and the program in it stop. The plan's `retryWith` carries the session's name and creation time and the server compares them: a tmux id names another session once its server restarted (`SESSION_MAY_BE_ANOTHER`) |
 | `session_rename` | no | reversible by calling again |
@@ -494,7 +497,8 @@ and a refused one its code (`APPROVAL_KEY_NOT_ALLOWED`, `APPROVAL_STARTED_BY_THI
 
 The settings tools (§12) record names, never secrets: a switch's name and value, a
 connection's origin and how many headers it has, the names of a target's settings that
-changed.
+changed. The server administration tools (§17) record the site setting keys and the
+notification fields they changed and the channels a test went to, never a value or an address.
 
 ---
 
@@ -973,3 +977,36 @@ Cloudflare's API token and a tunnel's token are never answered.
 
 Every change, and every plan of one that asks for `confirm`, is audited as `mcp.tool.<name>`
 (§10). Reading is not.
+
+---
+
+## 17. Server administration: users, records and server settings
+
+These tools do what the admin pages do, through the service each route calls. Every one needs
+an admin key whose person is a server administrator (`ADMIN_REQUIRED`), for reading too. A
+server without the admin routes, the desktop app among them, answers `ADMIN_TOOLS_UNAVAILABLE`.
+
+| Tool | Does |
+|---|---|
+| `admin_users_list` | the users, with the Users page's search, status, role, order and page |
+| `admin_sessions_list` | the active sign-in sessions of every user, without their tokens |
+| `audit_logs_list`, `audit_actions_list` | the audit log, filtered and paged, and the action codes it holds |
+| `agent_auth_failures_list` | agent connections the server refused, by reason, host and address |
+| `site_settings_get`, `site_settings_set` | the site settings, and changing them by key |
+| `notifier_config_get`, `notifier_config_set` | the operator notification channels: on or off and the email recipients |
+| `notifier_test`, `notify_targets_test` | send a test to the operator channels, or to one target |
+| `notifier_deliveries_list` | recent deliveries: event, target, status and error, without the message |
+| `auth_config_get` | social providers, the mail server and the sign-in switches |
+
+**No answer holds a session token, a password or a stored secret.** Each answer is built field
+by field, so a field a service gains later stays behind until a tool names it. A stored secret
+is reported as `true` or `false`. In audit metadata, a value kept under a name that ends in
+`token`, `secret`, `password`, `cookie`, `authorization` or `userKey` is left out.
+
+**What stays a person's.** `site_settings_set` refuses `allowSignup`
+(`SITE_SETTING_PERSON_ONLY`). `notifier_config_set` refuses a token, a user key or a webhook
+URL, `null` included (`NOTIFY_SECRET_NOT_ACCEPTED`). Nothing changes the sign-in
+configuration, and nothing uploads a favicon.
+
+The changes and the test sends are audited (§10); the reads are not. Managing users,
+organizations, invitations and teams is not part of these tools.

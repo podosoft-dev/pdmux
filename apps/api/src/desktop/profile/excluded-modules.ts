@@ -14,3 +14,5 @@ export const loggingModule: PodokitModule = { name: "desktop-excluded-server-log
 export const notifierModule: PodokitModule = { name: "desktop-excluded-notifier" };
 // `mcp/notify-admin.ts`: with no notifier, the MCP admin tools answer NOTIFY_UNAVAILABLE.
 export const notifyAdminTools = (): null => null;
+// The same file's other export: the desktop has none of those admin routes either.
+export const serverAdminTools = (): null => null;

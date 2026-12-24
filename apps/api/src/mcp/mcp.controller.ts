@@ -22,6 +22,7 @@ import {
   type FleetWorkflowTools,
 } from "./fleet-gateway";
 import { ApiHostGateway } from "./host-gateway";
+import type { FleetServerAdminTools } from "./server-admin-tools";
 import { recordAudit } from "../common/audit-text";
 import { clientAddressOf } from "../core/client-address";
 import type { KeyPermissionsService, PermissionKey } from "../key-permissions/key-permissions.service";
@@ -181,6 +182,13 @@ export class McpController {
     this.adminTools = tools;
   }
 
+  private serverAdminTools: FleetServerAdminTools | null = null;
+
+  /** Users, sessions, records and server settings, for the server administration tools. */
+  setServerAdminTools(tools: FleetServerAdminTools | null): void {
+    this.serverAdminTools = tools;
+  }
+
   async handle(request: Request): Promise<Response> {
     this.assertOrigin(request);
 
@@ -287,6 +295,7 @@ export class McpController {
             programs: this.programs,
             workflows: this.workflowTools,
             admin: this.adminTools,
+            serverAdmin: this.serverAdminTools,
             terminal: this.terminalTools,
             claims: this.claimTools,
             notes: this.noteTools,
