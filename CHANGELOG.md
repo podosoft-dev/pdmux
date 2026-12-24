@@ -1,10 +1,53 @@
 # CHANGELOG
 
-## Unreleased
+## 0.31.0
 
-- The host agent becomes **0.1.57**. It can be given a host's credentials: variables for new
-  native sessions, commands and jobs, and files that only the agent's account can read. It
-  installs the AI CLI versions that are set for a host, and workflows run those.
+### Upgrade notes
+
+- The host agent becomes **0.1.58**. Connected hosts update their agent by themselves after
+  the server is updated. Open tmux and native sessions stay.
+- Five database migrations add tables and columns. Take a backup first.
+- VM providers start unconfirmed: an administrator confirms a provider once before the
+  machines it creates are given credentials.
+- A workflow that names an AI from the settings does not run on an older server. Workflows
+  that name their program run as before.
+
+### Hosts
+
+- Give credentials to the hosts of a tag or to one host: as a variable, a file, or the
+  sign-in of a CLI. Values are kept encrypted and are never shown again. The page says how
+  each host stands, and a credential can be replaced or withdrawn.
+- Set one version of Claude Code, Codex or opencode for tags or hosts. The host installs it
+  below the agent's own folder and leaves a CLI that a person installed alone.
+- Set the tags of a host when creating its VM.
+
+### Workflows
+
+- Keep AIs in the settings: a program with its model, its effort and how many runs may use
+  it at once, and ordered lists of them. A step names one by itself, by a label of the issue
+  or by an earlier answer. One that is off, used up, full or failing is passed over.
+- Find issues across several repositories, each with its own settings.
+- Let a pick open a session when none is free, and let a schedule start as many runs as
+  there are free places.
+- Set how many runs one owner may have at the same time.
+- Keep an unsaved workflow draft when the web app is updated.
+
+### Conversations
+
+- Connect a Claude Code, Codex or OpenCode session to a chat, by consent and from that moment
+  on: read and answer it in the browser, reply to its questions and allow or refuse what it
+  wants to run. Only people who may use the terminal see it. An organization sets how long
+  the text is kept.
+
+### Terminals
+
+- Open a session's notes from its pane, with history and filters.
+- Empty a pane when its session ends.
+- Show both tags again in the header of a narrow phone.
+
+### Security
+
+- Refuse to expose a service under a name that pdmux or another exposure already uses.
 
 ## 0.30.0
 
