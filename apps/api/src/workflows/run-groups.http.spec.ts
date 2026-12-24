@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { setAuditRecorder, type AuditEntry } from "../audit/audit-events";
 
 import { holding, ORG, OWNER } from "./run-places.fixture";
 import { cleanFixtures, fixture, withKey, type Fixture } from "./workflow-http.fixture";
@@ -19,16 +20,21 @@ async function waiting(f: Fixture): Promise<WorkflowRun> {
 }
 
 describe("the lock group routes", () => {
-  it("[TC-PDFLOW-929] start-now refuses an API key and a key over MCP's scope, records the try, and changes nothing", async () => {
+  it("[TC-PDFLOW-929] start-now refuses an API key and a key over MCP's scope, records that it asked, and changes nothing", async () => {
     const f = await fixture();
     const run = await waiting(f);
     const person = f.state.session;
+    const recorded: AuditEntry[] = [];
+    const restore = setAuditRecorder({ record: async (entry) => { recorded.push(entry); }, recordLater: (entry) => { recorded.push(entry); } });
     for (const scopes of [[], ["workflow:approve"]]) {
       withKey(f, "key-w", "deploy script", scopes);
       const refused = await f.handle(`/workflows/runs/${run.id}/start-now`, JSON.stringify({ revision: run.revision }));
       expect([refused.status, await refused.json()]).toMatchObject([403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
     }
-    expect(f.audited.filter((entry) => entry.action === "workflow.run.group-skip").map((entry) => (entry.target as { metadata: unknown }).metadata)).toEqual([{ refused: "APPROVAL_NEEDS_PERSON" }, { refused: "APPROVAL_NEEDS_PERSON" }]);
+    restore();
+    // One row for the key and the permission, not one a try.
+    expect(recorded).toMatchObject([{ action: "key.permission.refused", targetLabel: "deploy script", metadata: { permission: { name: "runs:override" }, about: { type: "workflow-run", id: run.id } } }]);
+    expect(f.audited).toEqual([]);
     expect((await f.db.getRepository(WorkflowRun).findOneOrFail({ where: { id: run.id } })).status).toBe("queued");
 
     f.state.session = person;

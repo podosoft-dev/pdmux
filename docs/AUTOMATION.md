@@ -905,7 +905,7 @@ question (a permission prompt, a choice) are not typing: the agent reports them 
 `humanAnswerAt`, not `humanInputAt`, and they stop no lease (WORKFLOWS.md §4). The pane shows this, and its menu
 can release the hold. A lease a workflow run holds is another matter: released, the session is gone for that
 run. There the pane and the refusal point to the run's page, where the workflow's owner or a fleet
-administrator, signed in, can let the run go on (WORKFLOWS.md §4). The agent reports the last time a person typed in whole seconds, so a key
+administrator, signed in, can let the run go on (WORKFLOWS.md §4), as an API key with `runs:override` can (MCP.md §1). The agent reports the last time a person typed in whole seconds, so a key
 pressed in the same second the lease was taken counts as an intervention: a false one pauses a
 workflow until somebody releases it, while a missed one would let it type over a person.
 

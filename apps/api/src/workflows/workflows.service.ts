@@ -7,6 +7,7 @@ import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { agentStartIssues, aiNamings, aiWarnings, type AiWarning, applyRunEdit, execRouteWarnings, type ExecRouteWarning, approvalApprovers, approvalGrants, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, REPEAT_TYPE, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
+import type { HeldPermission, KeyPermission, PermissionRefusal } from "../key-permissions/key-permissions.service";
 import { AppException } from "../common/app-exception";
 import type { AiDirectory } from "./pick-ai";
 import { savedGraph } from "./saved-graph";
@@ -72,6 +73,21 @@ export interface WorkflowActor {
    * and cancels one they started, and never manages anything of the owner's (`canManage` is false).
    */
   viaTeam?: { teamId: string };
+  /**
+   * Asks whether the key this came through holds an extra permission (`KeyPermissionsService.require`): which giving of it, or the
+   * refusal thrown. Set only by the doors of `startNow` and `acknowledgeLease`; absent, a key is refused there.
+   */
+  allowed?: (permission: KeyPermission, refusal: PermissionRefusal) => Promise<HeldPermission>;
+}
+
+/**
+ * ⚠ WHAT IS A SIGNED-IN PERSON'S, OR A KEY'S WITH `runs:override`, for REST and MCP alike. Null for a person; for a key, the
+ * permission that let it through, which its door puts in the audit row. ⚠ Skipping an approval never comes here.
+ */
+async function personOrOverride(actor: WorkflowActor, message: string, runId: string): Promise<HeldPermission | null> {
+  if (actor.person === true && !actor.viaKey) return null;
+  if (!actor.viaKey || !actor.allowed) throw new AppException("APPROVAL_NEEDS_PERSON", message, 403);
+  return actor.allowed("runs:override", { code: "APPROVAL_NEEDS_PERSON", message, status: 403, about: { type: "workflow-run", id: runId } });
 }
 
 export interface WorkflowRepositories {
@@ -500,7 +516,8 @@ function readBy(actor: WorkflowActor, typed: readonly SeenTyping[]): readonly Se
 }
 
 /** Why a key is refused where a person lets a run type into a session again. */
-export const LEASE_NEEDS_PERSON = "Only a person signed in on the run's page may let it type into a session somebody typed into";
+const LEASE_NEEDS_PERSON = "Only a person signed in on the run's page may let it type into a session somebody typed into";
+const GROUP_NEEDS_PERSON = "Only a person signed in on the run's page may start it without waiting for its lock group";
 
 export class WorkflowsService {
   private readonly groups: RunGroupViews;
@@ -792,26 +809,38 @@ export class WorkflowsService {
   }
 
   /**
-   * Starts a run that waits for its lock group without waiting any longer. ⚠ ONLY A SIGNED-IN PERSON, the workflow's
-   * owner or a fleet administrator: it runs beside what the group was there to keep it from.
+   * Starts a run that waits for its lock group without waiting any longer. ⚠ ONLY A SIGNED-IN PERSON OR A KEY WITH
+   * `runs:override`, the workflow's owner or a fleet administrator: it runs beside what the group was there to keep it from.
    */
-  async startNow(organizationId: string, runId: string, actor: WorkflowActor, revision: number): Promise<{ run: RunDetail; ahead: string[] }> {
-    const run = await this.mayChange(organizationId, runId, actor);
-    if (actor.person !== true || actor.viaKey) throw new AppException("APPROVAL_NEEDS_PERSON", "Only a person signed in on the run's page may start it without waiting for its lock group", 403);
+  async startNow(organizationId: string, runId: string, actor: WorkflowActor, revision: number): Promise<{ run: RunDetail; ahead: string[]; used: HeldPermission | null }> {
+    const { run, used } = await this.mayOverride(organizationId, runId, actor, GROUP_NEEDS_PERSON);
     const { ahead } = await this.engine.startNow(run, revision, actor);
-    return { run: await this.getRun(organizationId, runId, actor), ahead };
+    return { run: await this.getRun(organizationId, runId, actor), ahead, used };
+  }
+
+  /** The permission first, so a key without it learns nothing of the run; then who may change the run, as for anything else. */
+  private async mayOverride(organizationId: string, runId: string, actor: WorkflowActor, message: string): Promise<{ run: WorkflowRun; used: HeldPermission | null }> {
+    const used = await personOrOverride(actor, message, runId);
+    return { run: await this.mayChange(organizationId, runId, actor), used };
+  }
+
+  /** The run as `startNow` (`leaseId` null) or `acknowledgeLease` would find it, refused to whoever may do neither. Changes nothing. */
+  async overridePreview(organizationId: string, runId: string, leaseId: string | null, actor: WorkflowActor): Promise<RunDetail> {
+    await this.mayOverride(organizationId, runId, actor, leaseId === null ? GROUP_NEEDS_PERSON : LEASE_NEEDS_PERSON);
+    return this.getRun(organizationId, runId, actor);
   }
 
   /**
    * Lets a run type again into a session a person typed into, up to the typing the reader saw (`seen`). `acknowledged` is
-   * what stood, null when nothing did. ⚠ ONLY A SIGNED-IN PERSON, the workflow's owner or a fleet administrator, and
-   * asked before anything else: a key that could do this would end "the run stops when a person steps in".
+   * what stood, null when nothing did. ⚠ ONLY A SIGNED-IN PERSON OR A KEY WITH `runs:override`, the workflow's owner or a
+   * fleet administrator, and asked before anything else: any key doing this would end "the run stops when a person steps in".
+   * ⚠ A KEY NAMES THE TYPING IT READ, NOT A LATER TIME: with one it would also let go what a person typed after it looked.
+   * The engine refuses it (`exact`), on the read of the lease that it acts on.
    */
-  async acknowledgeLease(organizationId: string, runId: string, leaseId: string, actor: WorkflowActor, seen: Date): Promise<{ run: RunDetail; acknowledged: StoppedLease | null }> {
-    if (actor.person !== true || actor.viaKey) throw new AppException("APPROVAL_NEEDS_PERSON", LEASE_NEEDS_PERSON, 403);
-    const run = await this.mayChange(organizationId, runId, actor);
-    const acknowledged = await this.engine.acknowledgeLease(run, leaseId, seen, actor);
-    return { run: await this.getRun(organizationId, runId, actor), acknowledged };
+  async acknowledgeLease(organizationId: string, runId: string, leaseId: string, actor: WorkflowActor, seen: Date): Promise<{ run: RunDetail; acknowledged: StoppedLease | null; used: HeldPermission | null }> {
+    const { run, used } = await this.mayOverride(organizationId, runId, actor, LEASE_NEEDS_PERSON);
+    const acknowledged = await this.engine.acknowledgeLease(run, leaseId, seen, actor, { exact: used !== null });
+    return { run: await this.getRun(organizationId, runId, actor), acknowledged, used };
   }
 
   /**

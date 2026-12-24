@@ -18,6 +18,7 @@ import { approvalForReadKey, definitionForReadKey, definitionForSharedReader, is
 import { actorOf as shareActorOf, sharesFor } from "../shares/shares.http";
 import { asMember, assertHomeReach, listApprovals, listWorkflows, ownWorkflowScope, reachRun, reachRunList, reachStep, reachWorkflow, sharedVia, type WorkflowReach } from "./team-access";
 import { workflowAisRoutes } from "../ais/workflow-ais.http";
+import { permissionAudit, type HeldPermission, type KeyPermissionsService } from "../key-permissions/key-permissions.service";
 import { audit, fileSessionFor, hostAccess, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { liveStepView } from "./live-step";
@@ -27,7 +28,7 @@ import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, subjectGiven, traceGivenOf } from "./trace-input";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
-import { LEASE_NEEDS_PERSON, runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
+import { runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
 
 const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled", "handed-over"];
 
@@ -45,6 +46,16 @@ export function actorOf(session: AuthSession): WorkflowActor {
   const viaKey = key ? { viaKey: { id: key.id, name: cutText(key.name ?? key.id, 255), over: "api" as const } } : {};
   return { ...approvalReaderOf(session), name: cutText(name, 255), person: key === null, ...viaKey };
 }
+
+/** The actor of what a key does only with an extra permission: the service asks for it. A key named without its tier holds none. */
+function askingActor(permissions: Pick<KeyPermissionsService, "require">, session: AuthSession): WorkflowActor {
+  const key = keyOf(session);
+  if (!key) return actorOf(session);
+  const asking = { keyId: key.id, name: key.name, userId: session.user.id, tier: session.apiKey?.tier ?? null };
+  return { ...actorOf(session), allowed: (permission, refusal) => permissions.require(asking, permission, refusal) };
+}
+
+const usedAudit = (used: HeldPermission | null): Record<string, unknown> => (used ? permissionAudit(used) : {});
 
 /**
  * ⚠ A KEY ANSWERS AN APPROVAL ONLY WITH THE APPROVAL RIGHT, BY THE RULE MCP ASKS
@@ -305,37 +316,32 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         async () => ({ run: shown(session, await service.resumeRun(resolveScopeId(session), params.runId, actorOf(session), input.revision)) }),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, revision: result.run.revision } }));
     })
-    // A person starts a run that waits for its lock group now. No key does, as no key skips an approval.
+    // A person, or a key with `runs:override`, starts a run that waits for its lock group now.
     .post("/workflows/runs/:runId/start-now", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       await assertEnabled(enabled);
       const input = dto(WorkflowRunRevisionDto, body);
-      if (keyOf(session) !== null) {
-        await pdmux.audit.recordRequest("workflow.run.group-skip", request, session, { type: "workflow-run", id: params.runId, metadata: { refused: "APPROVAL_NEEDS_PERSON" } });
-        throw new AppException("APPROVAL_NEEDS_PERSON", "Only a person signed in on the run's page may start it without waiting for its lock group", 403);
-      }
+      let used: HeldPermission | null = null;
       return audit(pdmux, request, session, "workflow.run.group-skip",
         async () => {
-          const { run, ahead } = await service.startNow(resolveScopeId(session), params.runId, actorOf(session), input.revision);
-          return { run: shown(session, run), ahead };
+          const started = await service.startNow(resolveScopeId(session), params.runId, askingActor(pdmux.keyPermissions, session), input.revision);
+          used = started.used;
+          return { run: shown(session, started.run), ahead: started.ahead };
         },
-        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, group: result.run.group?.name ?? null, aheadRunIds: result.ahead, revision: result.run.revision } }));
+        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, group: result.run.group?.name ?? null, aheadRunIds: result.ahead, revision: result.run.revision, ...usedAudit(used) } }));
     })
-    // A person lets a run type again into a session somebody typed into. No key does, at any tier. Like a resume it needs no switch.
+    // A person, or a key with `runs:override`, lets a run type again into a session somebody typed into. Like a resume it needs no switch.
     .post("/workflows/runs/:runId/leases/:leaseId/acknowledge", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowLeaseAcknowledgeDto, body);
-      const record = (metadata: Record<string, unknown>): Promise<void> =>
-        pdmux.audit.recordRequest("workflow.lease.acknowledge", request, session, { type: "workflow-run", id: params.runId, metadata });
-      if (keyOf(session) !== null) {
-        await record({ refused: "APPROVAL_NEEDS_PERSON" });
-        throw new AppException("APPROVAL_NEEDS_PERSON", LEASE_NEEDS_PERSON, 403);
-      }
-      const { run, acknowledged } = await service.acknowledgeLease(resolveScopeId(session), params.runId, params.leaseId, actorOf(session), new Date(input.seen));
+      const { run, acknowledged, used } = await service.acknowledgeLease(resolveScopeId(session), params.runId, params.leaseId, askingActor(pdmux.keyPermissions, session), new Date(input.seen));
       // Nothing stood, or somebody else let it go on first: nobody did anything here.
       if (acknowledged) {
         const { nodeId, hostId, backend, sessionKey, intervenedAt, intervenedBy } = acknowledged;
-        await record({ workflowId: run.workflowId, nodeId, hostId, backend, sessionKey, intervenedAt, source: intervenedBy?.source ?? null, tag: intervenedBy?.tag ?? null });
+        await pdmux.audit.recordRequest("workflow.lease.acknowledge", request, session, {
+          type: "workflow-run", id: params.runId,
+          metadata: { workflowId: run.workflowId, nodeId, hostId, backend, sessionKey, intervenedAt, source: intervenedBy?.source ?? null, tag: intervenedBy?.tag ?? null, ...usedAudit(used) },
+        });
       }
       return { run: shown(session, run) };
     })

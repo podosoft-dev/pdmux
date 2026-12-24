@@ -24,7 +24,7 @@ import {
 import { ApiHostGateway } from "./host-gateway";
 import { recordAudit } from "../common/audit-text";
 import { clientAddressOf } from "../core/client-address";
-import type { KeyPermissionsService } from "../key-permissions/key-permissions.service";
+import type { KeyPermissionsService, PermissionKey } from "../key-permissions/key-permissions.service";
 import type { McpIdentity } from "./host-mcp-keys.service";
 import { McpAuthService } from "./mcp-auth.service";
 import { withPublicToolErrors } from "./tool-errors";
@@ -32,6 +32,11 @@ import { mcpEnabled } from "./mcp-enabled";
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
 export type McpEnabled = () => Promise<boolean>;
+
+/** A fleet credential as the check of extra permissions knows it. ⚠ Only a personal API key has a tier there: a token holds none. */
+function permissionKeyOf({ credential, keyId, keyName, userId, tier }: McpUserIdentity): PermissionKey {
+  return { keyId, name: keyName, userId, tier: credential !== "api-key" ? null : tier === "operate" ? "write" : tier };
+}
 
 /** Set by the web routes from the origin the caller reached; see publicOrigin. */
 export const CALLER_ORIGIN_HEADER = "x-pdmux-caller-origin";
@@ -148,18 +153,16 @@ export class McpController {
     this.noteTools = tools;
   }
 
-  private keyPermissions: Pick<KeyPermissionsService, "held"> | null = null;
+  private keyPermissions: Pick<KeyPermissionsService, "held" | "require"> | null = null;
 
-  /** What an administrator allowed single API keys, for pdmux_whoami. Set once by the composition root. */
-  setKeyPermissions(permissions: Pick<KeyPermissionsService, "held">): void {
+  /** What an administrator allowed single API keys, for pdmux_whoami and the tools that ask for one. Set once by the composition root. */
+  setKeyPermissions(permissions: Pick<KeyPermissionsService, "held" | "require">): void {
     this.keyPermissions = permissions;
   }
 
   /** The extra permissions of this credential. Only a personal API key can have any. */
   private async extraPermissions(identity: McpUserIdentity): Promise<{ name: string; expiresAt: string }[]> {
-    if (identity.credential !== "api-key" || !this.keyPermissions) return [];
-    const { keyId, keyName, userId, tier } = identity;
-    const held = await this.keyPermissions.held({ keyId, name: keyName, userId, tier: tier === "operate" ? "write" : tier });
+    const held = (await this.keyPermissions?.held(permissionKeyOf(identity))) ?? [];
     return held.map(({ name, expiresAt }) => ({ name, expiresAt: expiresAt.toISOString() }));
   }
 
@@ -260,6 +263,7 @@ export class McpController {
       });
     } else {
       const identity = caller.identity;
+      const permissions = this.keyPermissions;
       server = createPdmuxMcpServer({
         mode: "fleet",
         gateway: withPublicToolErrors(
@@ -277,6 +281,7 @@ export class McpController {
             terminal: this.terminalTools,
             claims: this.claimTools,
             notes: this.noteTools,
+            ...(permissions ? { allowed: (permission, refusal) => permissions.require(permissionKeyOf(identity), permission, refusal) } : {}),
           }),
         ),
         scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,

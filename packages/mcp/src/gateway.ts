@@ -796,6 +796,13 @@ export interface PdmuxFleetGateway {
   workflowRunCancel(runId: string, revision?: number, interrupt?: boolean): Promise<unknown>;
   workflowRunPause(runId: string, revision: number): Promise<unknown>;
   workflowRunResume(runId: string, revision: number): Promise<unknown>;
+  /** Refused as the start would be for want of the `runs:override` permission. Read-only, and so is the next plan. */
+  workflowRunStartNowPlan(runId: string, revision: number): Promise<DestroyPlan>;
+  /** Starts a run that waits for its lock group without waiting any longer. */
+  workflowRunStartNow(runId: string, revision: number): Promise<unknown>;
+  workflowLeaseAcknowledgePlan(runId: string, leaseId: string, seen: string): Promise<DestroyPlan>;
+  /** Lets a run type again into a session a person typed into, up to the typing that was read (`seen`). */
+  workflowLeaseAcknowledge(runId: string, leaseId: string, seen: string): Promise<unknown>;
   workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown>;
   /** `branch`: the way the run goes on by, one of the step's own; left out, its `success` edges. */
   workflowStepSkip(runId: string, stepId: string, revision: number, branch?: string): Promise<unknown>;

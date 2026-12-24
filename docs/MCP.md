@@ -158,13 +158,26 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 | `hosts:credentials` | admin | add a machine of theirs as a host and send every stored value to it |
 | `hosts:ai-sign-in` | admin | sign a host in to somebody else's AI account |
 | `hosts:ai-cli` | admin | change the CLI versions of many hosts, or remove the install settings |
-| `runs:override` | write | let automation type into a session a person is using, and start runs out of turn |
+| `runs:override` (**open**) | write | let a run go on typing into a session a person is using, and start runs out of turn |
 | `conversations:use` | write | read every conversation the person can see, and write in their name |
 | `teams:share` | write | open the person's hosts and sessions to their teams |
 
-⚠ **No route is open to a key through one of these yet.** They can be given, listed and taken
-back; each group is opened by a change of its own, and until then its routes answer a key that has
-the permission as they answer any other.
+⚠ **Only `runs:override` is open.** The others are neither shown nor accepted (400) until the change
+that opens their routes, so nothing given today starts to do more with an upgrade.
+`OPEN_KEY_PERMISSIONS` in `apps/api/src/key-permissions/key-permissions.service.ts` is the one list.
+
+What `runs:override` opens, over REST and here with the same check and the same answer:
+
+| REST | Tool | |
+|---|---|---|
+| `POST /workflows/runs/:runId/start-now` | `workflow_run_start_now` | a run that waits for its lock group starts now |
+| `POST /workflows/runs/:runId/leases/:leaseId/acknowledge` | `workflow_lease_acknowledge` | a run types again into a session a person typed into |
+
+Both tools need `confirm: true`; without it they say what would happen and change nothing. That guards
+against a mistake, not against a program that was misled, which can confirm by itself. `seen` is the
+`intervenedAt` the key read: typing after it is refused (`LEASE_INTERVENED`), and a key that sends a later
+time than the one on record gets 400. Typing is compared in whole seconds, as the agent reports it: more
+typing in the same second as `seen` is let go with it. Running one node by itself (`node-runs`) stays a person's.
 
 - **It always ends**: after 1, 7, 30 or 90 days. Giving it again starts the time anew and ends
   the earlier giving. A record that ended is deleted 90 days later.
@@ -182,8 +195,10 @@ the permission as they answer any other.
 
 `GET`, `POST` and `DELETE /account/api-key-permissions` are the screen's own routes. The audit
 records `key.permission.give` and `key.permission.revoke` with the key's name and the permission,
-and `key.permission.refused` when a route asked for one the key did not have. `pdmux_whoami`
-lists the permissions the key has and when each ends (`extraPermissions`).
+and `key.permission.refused` when a route asked for one the key did not have: one row an hour for a
+key and a permission, however often it asks, and anew once the permission is given or taken back, with
+`unread` when the server could not read the permissions. What was done with one is in that action's own
+row, with the permission. `pdmux_whoami` lists the permissions the key has and when each ends (`extraPermissions`).
 `KeyPermissionsService` in `apps/api/src/key-permissions/` is the one check, for REST and here.
 
 ---
@@ -524,11 +539,10 @@ audit row as it does over MCP. Skipping an approval step decides it, so no key s
 either way (`APPROVAL_NEEDS_PERSON`, 403): `workflow_step_skip` refused it already, and
 `POST /workflows/runs/:runId/steps/:stepId/skip` now does too. Trying an approval again asks
 again and stays open to a key. A person signed in is not asked any of this. Starting a run without
-waiting for its lock group ([WORKFLOWS.md](WORKFLOWS.md) §5.8) is a signed-in person's too: there is no tool for
-it, and `POST /workflows/runs/:runId/start-now` answers a key with the same `APPROVAL_NEEDS_PERSON`.
-So is letting a run type again into a session a person typed into ([WORKFLOWS.md](WORKFLOWS.md) §4):
-`workflow_run_get` lists those sessions in `stopped`, no tool lets the run go on, and
-`POST /workflows/runs/:runId/leases/:leaseId/acknowledge` refuses a key of any tier.
+waiting for its lock group ([WORKFLOWS.md](WORKFLOWS.md) §5.8) is a signed-in person's too, and so is letting a
+run type again into a session a person typed into ([WORKFLOWS.md](WORKFLOWS.md) §4; `workflow_run_get` lists
+those sessions in `stopped`). A key of any tier is refused both with the same `APPROVAL_NEEDS_PERSON`, over
+REST and by the tools, unless a server administrator gave it `runs:override` (§1, extra permissions).
 Running one judge by itself ([WORKFLOWS.md](WORKFLOWS.md) §5.10) is too: no tool, and `NODE_RUN_NEEDS_PERSON` (403) for a key.
 
 ⚠ **A personal-fleet owner who is not a server administrator cannot approve with a key.**

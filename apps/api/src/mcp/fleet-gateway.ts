@@ -86,6 +86,7 @@ import { runForReader, type WorkflowActor, type WorkflowsService } from "../work
 import { readsHostPaths } from "../hosts/host-view";
 import type { WorkflowDrain } from "../workflows/workflow-drain";
 import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
+import { permissionAudit } from "../key-permissions/key-permissions.service";
 import type { McpAuthorityService } from "./mcp-authority.service";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, sessionSwitches, usageReport } from "./host-reports";
 
@@ -221,7 +222,7 @@ export interface FleetWorkflowTools {
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
     | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "listRunsPage" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
-    | "decide" | "issues" | "forgetIssue"
+    | "decide" | "issues" | "forgetIssue" | "startNow" | "acknowledgeLease" | "overridePreview"
   >;
   /** Holding new runs back on the whole server (`workflow-drain.ts`); absent where nothing drains it. */
   drain?: Pick<WorkflowDrain, "view" | "turn">;
@@ -294,6 +295,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       terminal?: FleetTerminalTools | null;
       /** `null` until the composition root provides it; the claim tools then answer CLAIMS_UNAVAILABLE. */
       claims?: FleetClaimTools | null;
+      /** The extra permissions of this credential (`KeyPermissionsService.require`); absent, it has none. */
+      allowed?: WorkflowActor["allowed"];
       /** `null` until the composition root provides it; the note tools then answer NOTES_UNAVAILABLE. */
       notes?: FleetNoteTools | null;
     },
@@ -1359,6 +1362,55 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowRunResume(runId: string, revision: number): Promise<unknown> {
     const run = await this.workflows.service.resumeRun(this.scope, runId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_run_resume", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, revision: run.revision } });
+    return { run: runForReader(run, readsHostPaths(this.tier)) };
+  }
+
+  /** Who asks for what is a signed-in person's or a key's with `runs:override`; the service asks for the permission. */
+  private async overridingActor(): Promise<WorkflowActor> {
+    return { ...(await this.workflowActor()), ...(this.deps.allowed ? { allowed: this.deps.allowed } : {}) };
+  }
+
+  async workflowRunStartNowPlan(runId: string, revision: number): Promise<DestroyPlan> {
+    const { group, workflowId } = await this.workflows.service.overridePreview(this.scope, runId, null, await this.overridingActor());
+    this.deps.audit({ tool: "workflow_run_start_now", target: { type: "workflow-run", id: runId }, metadata: { workflowId, dryRun: true, confirmed: false } });
+    const waits = group?.state === "waiting";
+    return {
+      willDestroy: [
+        { type: "lock-group-turn", ...(group ? { label: group.name } : {}), note: waits ? "the run starts now, while the runs ahead of it keep what they have: both may change the same thing at once" : "this run is not waiting for a lock group, so the call would be refused (GROUP_NOT_WAITING)" },
+        ...(waits ? [{ type: "run-ahead", count: group.blockedBy.length, note: `passed over: ${group.blockedBy.map(({ runId: ahead }) => ahead).join(", ") || "none"}` }] : []),
+      ],
+      reversible: false,
+      retryWith: { runId, revision, confirm: true },
+    };
+  }
+
+  async workflowRunStartNow(runId: string, revision: number): Promise<unknown> {
+    const { service, enabled } = this.workflows;
+    if (!(await enabled())) throw Object.assign(new Error("Workflows are turned off on this server"), { code: "WORKFLOWS_DISABLED" });
+    const { run, ahead, used } = await service.startNow(this.scope, runId, await this.overridingActor(), revision);
+    this.deps.audit({ tool: "workflow_run_start_now", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, group: run.group?.name ?? null, aheadRunIds: ahead, revision: run.revision, confirmed: true, ...(used ? permissionAudit(used) : {}) } });
+    return { run: runForReader(run, readsHostPaths(this.tier)), ahead };
+  }
+
+  async workflowLeaseAcknowledgePlan(runId: string, leaseId: string, seen: string): Promise<DestroyPlan> {
+    const run = await this.workflows.service.overridePreview(this.scope, runId, leaseId, await this.overridingActor());
+    this.deps.audit({ tool: "workflow_lease_acknowledge", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, leaseId, dryRun: true, confirmed: false } });
+    const stood = run.stopped.find((lease) => lease.leaseId === leaseId);
+    return {
+      willDestroy: [stood
+        ? { type: "session-input", id: leaseId, label: `${stood.hostLabel ?? "?"} / ${stood.sessionName}`, note: `a person typed here at ${stood.intervenedAt} and may still be using it; the run (step ${stood.nodeId}) would type into it again` }
+        : { type: "session-input", id: leaseId, note: "nothing a person typed holds the run back in this session" }],
+      reversible: false,
+      retryWith: { runId, leaseId, seen, confirm: true },
+    };
+  }
+
+  async workflowLeaseAcknowledge(runId: string, leaseId: string, seen: string): Promise<unknown> {
+    const { run, acknowledged, used } = await this.workflows.service.acknowledgeLease(this.scope, runId, leaseId, await this.overridingActor(), new Date(seen));
+    if (acknowledged) {
+      const { nodeId, hostId, backend, sessionKey, intervenedAt } = acknowledged;
+      this.deps.audit({ tool: "workflow_lease_acknowledge", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, nodeId, hostId, backend, sessionKey, intervenedAt, confirmed: true, ...(used ? permissionAudit(used) : {}) } });
+    }
     return { run: runForReader(run, readsHostPaths(this.tier)) };
   }
 

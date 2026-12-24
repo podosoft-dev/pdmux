@@ -79,7 +79,7 @@ export const workflowsApi = {
   resumeRun: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/resume`, { revision })).run,
   /** Lets the run type again into a session a person typed into, up to the typing `seen` names. */
   letGoOn: async (runId: string, leaseId: string, seen: string): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/leases/${encodeURIComponent(leaseId)}/acknowledge`, { seen })).run,
-  /** Starts a run that waits for its lock group now: only a signed-in person, at the revision they saw. */
+  /** Starts a run that waits for its lock group now, at the revision they saw. */
   startNow: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/start-now`, { revision })).run,
   /** The lock groups of the organization: who holds each, who waits, and which workflows name it. */
   lockGroups: async (): Promise<LockGroupView[]> => (await api.get<{ groups: LockGroupView[] }>("/workflows/groups")).groups,
