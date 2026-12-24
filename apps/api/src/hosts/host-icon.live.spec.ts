@@ -1,7 +1,10 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { crc32, deflateSync } from "node:zlib";
 import { LIVE_ADMIN, startLiveApi, type LiveApi, type Who } from "../testing/live-api";
+
+// It starts a server and signs two people in: more than Bun's 5 seconds on a busy machine.
+setDefaultTimeout(20_000);
 
 function chunk(type: string, bytes: Buffer): Buffer {
   const block = Buffer.alloc(bytes.length + 12);

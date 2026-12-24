@@ -1,9 +1,12 @@
 import type { ExecResult } from "@pdmux/protocol";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 
 import { refusing, runHarnesses, type RunHarness } from "./agent-run.fixture";
 import { engineFlow, HOST, ORG, OWNER } from "./engine.fixture";
 import { runForReadKey, runForSharedReader } from "./run-redaction";
+
+// A dozen workflows run to their end in one test: more than Bun's 5 seconds on a busy machine.
+setDefaultTimeout(20_000);
 
 /** A `host.exec` that runs as a job of its host (`detached`): its end means what any command's end means, whatever restarts meanwhile. */
 const made = runHarnesses();

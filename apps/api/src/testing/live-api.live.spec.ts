@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { join } from "node:path";
 import { startLiveApi, type LiveApi } from "./live-api";
 
 setDefaultTimeout(20_000);
@@ -28,5 +29,22 @@ describe("a sign-up the live test API refuses", () => {
     expect(message).toContain("SQLITE_CONSTRAINT_TRIGGER");
     // The refusal left nothing behind: the same address signs up once the trigger is gone.
     expect((await api.signIn("refused@example.com")).id).not.toBe("");
+  });
+});
+
+describe("the limit of a spec that starts the live API", () => {
+  it("[TC-PDCI-010] is one of its own: Bun's 5 seconds are too few on a busy machine", async () => {
+    const src = join(__dirname, "..");
+    const without: string[] = [];
+    let seen = 0;
+    for await (const file of new Bun.Glob("**/*.spec.ts").scan(src)) {
+      const text = await Bun.file(join(src, file)).text();
+      if (!/\bstartLiveApi\(/.test(text)) continue;
+      seen += 1;
+      // For the whole file, or for the hook that starts it.
+      if (!/^setDefaultTimeout\(\d{2,}_000\);$/m.test(text) && !/^\s*\}, \d{2,}_000\);$/m.test(text)) without.push(file);
+    }
+    expect(seen).toBeGreaterThan(10);
+    expect(without).toEqual([]);
   });
 });
