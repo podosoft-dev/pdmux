@@ -67,10 +67,17 @@
   const NEAR = 40;
   /** The end is on screen, so the box follows it. A press on "older" is about the start, not the end. */
   let follows = true;
-  /** Where `toEnd` left the box. */
+  /** Where the box was when it was last moved or looked at. */
   let placed = -1;
 
   const atEnd = (): boolean => !box || box.scrollHeight - box.scrollTop - box.clientHeight < NEAR;
+
+  /** Takes where the box is for where the person wants to be. */
+  function judge(): void {
+    if (!box) return;
+    placed = box.scrollTop;
+    follows = atEnd();
+  }
 
   /** Goes to the newest note, as after leaving one. */
   export function toEnd(): void {
@@ -97,13 +104,15 @@
     void thread.notes;
     void thread.hasOlder;
     untrack(() => {
+      // A scroll event comes a frame late, and a note can be first.
+      if (box?.clientHeight && placed >= 0 && box.scrollTop !== placed) judge();
       const place = follows ? null : placeOf();
       void tick().then(() => {
         if (!box) return;
         if (follows) return toEnd();
         const same = place && box.querySelector(`[data-pdmux-note="${CSS.escape(place.id)}"]`);
         if (same) box.scrollTop += same.getBoundingClientRect().top - place.top;
-        follows = atEnd();
+        judge();
         if (follows) thread.seen();
       });
     });
@@ -123,7 +132,7 @@
   function scrolled(): void {
     // The event of `toEnd` comes a frame late. What grew under the notes since is not a person who scrolled away.
     if (follows && box?.scrollTop === placed) return;
-    follows = atEnd();
+    judge();
     if (follows) thread.seen();
   }
 

@@ -183,6 +183,57 @@ test("[TC-PDCOORD-132] a new note comes without opening again: at the end it sho
   await expect(page.getByTestId("session-notes-fresh")).toHaveCount(0);
 });
 
+/** Moves the thread and keeps its scroll event from it, as a note faster than that event does. */
+const scrollUntold = (page: Page, top: number): Promise<void> =>
+  thread(page).evaluate((box, to) => {
+    addEventListener("scroll", (e) => e.stopPropagation(), { capture: true, once: true });
+    box.scrollTop = to;
+  }, top);
+
+test("[TC-PDCOORD-235] a late scroll keeps the place", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const server = await serve(page, everyKind());
+  await openPanel(page, server);
+  await scrollUntold(page, 150);
+  const reading = cardOf(page, "Issue 42");
+  const before = await topOf(reading);
+  server.notes = [...server.notes, left("02:02", CART, API, "Thanks. I start now.")];
+  await announce(page);
+  await expect(page.getByTestId("session-notes-fresh")).toHaveText("1 new note");
+  expect(Math.abs((await topOf(reading)) - before)).toBeLessThan(2);
+  await shot(page, "panel-late-scroll");
+});
+
+test("[TC-PDCOORD-236] a late scroll to the end follows", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const server = await serve(page, everyKind());
+  await openPanel(page, server);
+  await thread(page).evaluate((box) => (box.scrollTop = 150));
+  // Two frames: the thread has heard of this scroll.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await scrollUntold(page, 100_000);
+  server.notes = [...server.notes, left("02:02", CART, API, "Thanks. I start now.")];
+  await announce(page);
+  await expect(cardOf(page, "I start now")).toBeInViewport();
+  await expect(page.getByTestId("session-notes-fresh")).toHaveCount(0);
+});
+
+test("[TC-PDCOORD-237] a shorter box still follows", async ({ page }) => {
+  // Without an observer nothing moves a box that shrinks, so the note finds the end out of sight.
+  await page.addInitScript(() => {
+    window.ResizeObserver = class { observe(): void {} unobserve(): void {} disconnect(): void {} };
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const server = await serve(page, everyKind());
+  await openPanel(page, server);
+  await thread(page).evaluate((box) => Object.assign(box.style, { flex: "none", height: "200px" }));
+  expect(await fromEnd(page)).toBeGreaterThan(40);
+  server.notes = [...server.notes, left("02:02", CART, API, "Thanks. I start now.")];
+  await announce(page);
+  await expect(cardOf(page, "I start now")).toBeInViewport();
+  expect(await fromEnd(page)).toBeLessThan(2);
+});
+
 test("[TC-PDCOORD-133] a session that ended keeps its name and its notes, and says it ended", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const server = await serve(page, everyKind());
