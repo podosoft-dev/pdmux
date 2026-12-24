@@ -131,6 +131,8 @@ type Keeper struct {
 	total   time.Duration
 	// at is told how far an install is.
 	at func(stage string)
+	// personal are the folders besides PATH in which a person may have a CLI of their own.
+	personal func(home string) []string
 
 	wake chan struct{}
 	news chan struct{}
@@ -168,20 +170,21 @@ func New(options Options) *Keeper {
 		options.Dir = ""
 	}
 	k := &Keeper{
-		options: options,
-		client:  options.Client,
-		machine: thisMachine(),
-		free:    freeBytes,
-		running: running,
-		now:     time.Now,
-		stall:   stallFor,
-		total:   fetchMax,
-		at:      func(string) {},
-		wake:    make(chan struct{}, 1),
-		news:    make(chan struct{}, 1),
-		ledger:  ledger{Programs: map[string]*installed{}},
-		states:  map[string]protocol.AgentAiCliItemState{},
-		current: map[string]placed{},
+		options:  options,
+		client:   options.Client,
+		machine:  thisMachine(),
+		free:     freeBytes,
+		running:  running,
+		now:      time.Now,
+		stall:    stallFor,
+		total:    fetchMax,
+		at:       func(string) {},
+		personal: sys.PersonalBinDirs,
+		wake:     make(chan struct{}, 1),
+		news:     make(chan struct{}, 1),
+		ledger:   ledger{Programs: map[string]*installed{}},
+		states:   map[string]protocol.AgentAiCliItemState{},
+		current:  map[string]placed{},
 	}
 	if k.client == nil {
 		k.client = newClient()
@@ -838,7 +841,7 @@ func (k *Keeper) links(ctx context.Context) bool {
 	changed := false
 	for id, one := range k.ledger.Programs {
 		if one.Current != nil {
-			changed = k.link(table[id].command, append(slices.Clone(search), sys.PersonalBinDirs(k.options.Home)...)) || changed
+			changed = k.link(table[id].command, append(slices.Clone(search), k.personal(k.options.Home)...)) || changed
 		}
 	}
 	return changed
