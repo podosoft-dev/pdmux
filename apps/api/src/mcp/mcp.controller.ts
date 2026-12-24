@@ -27,6 +27,7 @@ import { recordAudit } from "../common/audit-text";
 import { clientAddressOf } from "../core/client-address";
 import type { KeyPermissionsService, PermissionKey } from "../key-permissions/key-permissions.service";
 import type { FleetHostSetupDeps } from "./host-setup-tools";
+import type { FleetRepoFileDeps } from "./repo-file-tools";
 import type { McpIdentity } from "./host-mcp-keys.service";
 import { McpAuthService } from "./mcp-auth.service";
 import { withPublicToolErrors } from "./tool-errors";
@@ -122,6 +123,13 @@ export class McpController {
   /** The repository folders, public hostnames and collection, for the host_* tools. Set once by the composition root. */
   setHostSetupTools(tools: FleetHostSetupDeps): void {
     this.hostSetup = tools;
+  }
+
+  private fileTools: FleetRepoFileDeps | null = null;
+
+  /** The host's files and whether its agent is connected, for the repository and file tools. Set once by the composition root. */
+  setFileTools(tools: FleetRepoFileDeps): void {
+    this.fileTools = tools;
   }
 
   private workflowTools: FleetWorkflowTools | null = null;
@@ -291,6 +299,7 @@ export class McpController {
             audit: (entry) => this.recordToolAudit(request, identity, entry),
             vm: this.vmTools,
             setup: this.hostSetup,
+            files: this.fileTools,
             sessions: this.sessionTools,
             programs: this.programs,
             workflows: this.workflowTools,

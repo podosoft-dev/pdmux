@@ -542,8 +542,17 @@ const FLEET_READ_TOOLS = [
   "claim_check",
   "host_exposures",
   "host_git_roots",
+  "host_repo_graph",
+  "host_repo_tree",
 ];
 const FLEET_OPERATE_ADDS = [
+  "host_repo_commit",
+  "host_repo_diff",
+  "host_repo_file",
+  "host_files_list",
+  "host_file_read",
+  "host_file_write",
+  "host_file_delete",
   "host_create",
   "host_update",
   "host_install_command",

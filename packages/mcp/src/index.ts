@@ -8,3 +8,5 @@ export { APPROVAL_GATE_NOTE, CLAIM_STAGE_NAMES, SESSION_KEYS, SESSION_KEYS_MAX, 
 export type { PdmuxMcpServerOptions } from "./server.js";
 export type * from "./server-admin.js";
 export { PDMUX_SERVER_ADMIN_TOOL_NAMES } from "./server-admin.js";
+export type * from "./repo-files.js";
+export { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS } from "./repo-files.js";

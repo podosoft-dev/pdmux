@@ -28,6 +28,7 @@
  */
 
 import type { PdmuxHostSetupGateway } from "./host-setup.js";
+import type { PdmuxRepoFileGateway } from "./repo-files.js";
 import type { PdmuxServerAdminGateway } from "./server-admin.js";
 
 export interface HostSummary {
@@ -707,6 +708,8 @@ export interface WorkflowTraceInput {
 export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
   readonly hostSetup: PdmuxHostSetupGateway;
+  /** The repositories and the files of a host (`repo-files.ts`). */
+  readonly repoFiles: PdmuxRepoFileGateway;
 
   listHosts(filter: { onlineOnly?: boolean; tag?: string; query?: string }): Promise<HostBrief[]>;
 

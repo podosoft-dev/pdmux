@@ -273,6 +273,12 @@ Every endpoint requires a dashboard session and validates user, organization, en
 capability. Other users' jobs are inaccessible, even within the same organization. MCP credentials
 do not gain access. Audit records contain operation metadata, never file bytes or local source paths.
 
+File transfers are not MCP tools. An MCP call and its answer are text that passes through the model's
+conversation: a large or binary file would have to travel there encoded, piece by piece, where it costs
+context, is kept in the conversation's record and can be changed on the way. MCP instead reads and writes
+bounded UTF-8 text with `host_file_read` and `host_file_write` (`docs/MCP.md` §18). To move a file, use
+the explorer, or a command on the host.
+
 Endpoints below are relative to `/hosts/:hostId/file-transfers` (the browser adds `/api`):
 
 | Method / suffix | Purpose |

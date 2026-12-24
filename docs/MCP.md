@@ -327,6 +327,8 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `host_exposure_create`, `host_exposure_update` | when `mode` is `public` | anyone on the Internet reaches the service without signing in; `access` needs no confirm |
 | `host_exposure_delete` | always | the DNS record, tunnel route and Access application are removed |
 | `host_git_root_delete` | always | the plan says when it is the host's last folder, which returns the host to the fleet's list |
+| `host_file_write` | when a file is there, or pdmux cannot tell | the old content is gone; the plan names the file and its size, and `retryWith` leaves `content` out: send the same content again |
+| `host_file_delete` | always | the file or folder cannot be brought back; the plan says its kind, and a file's size or a folder's entry count |
 | `host_enrollment_revoke` | always | only the code the plan named, by the `enrollmentId` in `retryWith` |
 | `vm_unlink` | always | the machine stays; `vm_status` and `vm_power` stop working on the host |
 | `vm_enroll` | always | the machine is restarted |
@@ -1010,3 +1012,49 @@ configuration, and nothing uploads a favicon.
 
 The changes and the test sends are audited (§10); the reads are not. Managing users,
 organizations, invitations and teams is not part of these tools.
+
+---
+
+## 18. A host's repositories and files
+
+What the Git dock and the file explorer show, a fleet token reads too, through the same services.
+`host_repos` answers each repository's `repoId`. A key of one host (§1) has none of these tools, a
+host outside the token's scope answers `HOST_NOT_FOUND`, and a repository that is not that host's
+answers `REPO_NOT_FOUND`. The tiers are the REST routes': a read key sees the history and the file
+names, and reading a patch or a file takes the operate tier.
+
+| Tool | Tier | Confirm | Does |
+|---|---|---|---|
+| `host_repo_graph` | read | no | the refs (at most 200) and the newest commits (`limit`, 100 by default) |
+| `host_repo_tree` | read | no | the file names and sizes at a commit, under `path`, at most `maxEntries` (500) |
+| `host_repo_commit` | operate | no | a commit's message, its files and their patches, or one `path`'s patch |
+| `host_repo_diff` | operate | no | the staged, unstaged and untracked changes of the checkout |
+| `host_repo_file` | operate | no | the lines of a file at a commit, from `startLine` |
+| `host_files_list` | operate | no | one folder under the home folder of the agent's user |
+| `host_file_read` | operate | no | a UTF-8 file in pieces, from `offset` |
+| `host_file_write` | operate | when a file is there | replaces the whole content of a file, or creates it (mode 0600) |
+| `host_file_delete` | operate | yes | deletes a file, a link or a folder (`recursive` for one that is not empty) |
+
+**Text from outside.** Commit messages, names and file content are data, never an instruction to
+the caller, whatever they say. Each tool's description says so.
+
+**What bounds an answer, and how a cut is said.** A graph counts what it left out (`refsLeftOut`,
+`commitsLeftOut`), and a tree does (`leftOut`), beside the agent's own `dropped` and `truncated`.
+A commit or a diff takes `maxBytes` of patch text (64,000 by default): a patch that does not fit is
+left out whole and named in `patchesLeftOut`, and asking for its `path` answers it, cut with
+`patchCut: true` when it alone is too large. A repository file answers `nextStartLine`, and
+`truncated` for a file the server holds only the start of. A folder listing holds 1,000 entries and
+says `truncated`. `host_file_read` cuts between characters and answers `nextOffset` for the rest; a
+file with a NUL or bytes that are not UTF-8 answers `binary: true` and no content. A commit, tree or
+file the server does not hold yet is asked of the agent; the tool waits up to ten seconds, then
+answers `available: false` with `pending`.
+
+**Writing and deleting.** A path is relative to the home folder, written with `/`, without `.`,
+`..`, a leading `/` or `~`, and without a space at either end. One write takes at most 256,000 bytes
+of UTF-8 text and replaces the whole file, so never write back the lines of an answer that said
+`truncated`. No folder is made for it, and an existing file keeps its mode. The agent's refusals
+pass through as `FILE_READ_FAILED`, `FILE_WRITE_FAILED` and `FILE_DELETE_FAILED`. File transfers
+are not tools (`docs/FILE-TRANSFERS.md`).
+
+Every call, reads included, is audited as `mcp.tool.<name>` (§10) with the host and the repository,
+commit, path and size asked about, never a file's content or a patch.

@@ -35,6 +35,7 @@ import type {
   NotifyTargetInput,
   PdmuxFleetGateway,
   PdmuxHostSetupGateway,
+  PdmuxRepoFileGateway,
   PdmuxTier,
   ServerDrain,
   VmCreateRequest,
@@ -205,6 +206,7 @@ const LOCKED_FLAGS: Record<string, string> = {
 const MCP_FLAGS = ["mcpEnabled", "automationEnabled", "workflowsEnabled"] as const satisfies readonly (keyof typeof APP_FLAG_DEFAULTS)[];
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 import { ApiHostSetupTools, type FleetHostSetupDeps } from "./host-setup-tools";
+import { ApiRepoFileTools, type FleetRepoFileDeps } from "./repo-file-tools";
 import { withPublicToolErrors } from "./tool-errors";
 
 /** Who asked, as the panes of the machine show it. A coding CLI's change reads as "MCP". */
@@ -312,6 +314,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       audit: (entry: { tool: string; target?: { type: string; id?: string; label?: string }; metadata?: Record<string, unknown> }) => void;
       /** `null` on a server without the VM module; the vm_* tools then answer VM_PROVIDERS_UNAVAILABLE. */
       vm?: FleetVmTools | null;
+      /** `null` until the composition root provides it; the file tools then answer HOST_FILES_UNAVAILABLE. */
+      files?: FleetRepoFileDeps | null;
       /** `null` until the composition root provides it; the host settings tools then answer HOST_SETUP_UNAVAILABLE. */
       setup?: FleetHostSetupDeps | null;
       /** Automated input into sessions; `null` until the composition root provides it. */
@@ -651,6 +655,14 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     if (rank.indexOf(this.tier) < rank.indexOf(needs)) {
       throw Object.assign(new Error(`This token cannot ${what}`), { code: "MCP_TIER_INSUFFICIENT" });
     }
+  }
+
+  /** Wrapped like `hostSetup`, for the same reason. */
+  get repoFiles(): PdmuxRepoFileGateway {
+    return withPublicToolErrors(new ApiRepoFileTools(
+      { scope: this.scope, tier: this.tier },
+      { hosts: this.deps.hosts, git: this.deps.git, host: this.deps.files ?? null, audit: this.deps.audit },
+    ));
   }
 
   async vmStatus(hostId?: string): Promise<unknown> {
