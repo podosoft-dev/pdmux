@@ -25,7 +25,7 @@ const judged = flow(
   [["start", "read"], ["read", "judge"]],
 );
 async function alone(e: SaveFlow, from: WorkflowRun, input: Partial<NodeRunInput>): Promise<WorkflowRun> {
-  const { id } = await e.service.runNode(ORG, from.workflowId, PERSON, { nodeId: "judge", ...input }, { hostPaths: true, readKey: false });
+  const { run: { id } } = await e.service.runNode(ORG, from.workflowId, PERSON, { nodeId: "judge", ...input }, { hostPaths: true, readKey: false });
   await e.settle();
   return e.run(id);
 }

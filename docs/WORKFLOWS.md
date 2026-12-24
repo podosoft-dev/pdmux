@@ -4969,10 +4969,13 @@ in the editor, saved or not, and shows the choice, the reason, the time and the 
   it, whatever it answers; no clean-up; no notice.
 - **Only an `agent.judge`**, and not one that names a `command` of its own, which is a command on a host under another name.
   Any other type is refused (`VALIDATION_ERROR`). A dry run (§5.6) and a trace (§5.7) are the ways to try those.
-- **Only a person signed in**, who may start the workflow: its owner or a fleet administrator. No API key of any tier may
-  (`NODE_RUN_NEEDS_PERSON`, 403), also not to try the node of such a run again, and there is no MCP tool: the prompt need not
-  have been saved, so no one else may have seen it. It works while the workflow is turned off. A draft is checked as a save
+- **Only a person signed in**, who may start the workflow: its owner or a fleet administrator. An API key of any tier may not
+  (`NODE_RUN_NEEDS_PERSON`, 403): the prompt need not have been saved, so no one else may have seen it. The one exception is a
+  key that a server administrator gave `runs:override` for a time ([MCP.md](MCP.md) §1), over REST or with the tool
+  `workflow_node_run`; trying the node of such a run again stays a person's. It works while the workflow is turned off. A draft is checked as a save
   checks it, the settings only an administrator saves included, and no version is saved.
+- **A key gets less from a past run**: no trigger payload, and nothing an approval of that run still holds back; and its
+  permission is asked again when the AI is about to be asked ([MCP.md](MCP.md) §1).
 - **The values.** `fromRunId` takes them from a past run of this workflow: the latest finished output of each step the prompt
   reads, the run's inputs, its trigger's payload and its issue. `outputs`, `inputs`, `trigger` and `subject` win over them,
   and an item of `outputs` replaces all of that step's output. They are kept as finished steps and read by the template as
@@ -4986,7 +4989,7 @@ in the editor, saved or not, and shows the choice, the reason, the time and the 
   owner's runs, so a schedule starts on time beside it. It is no try at an issue (§3.10) and is in no count and not the
   workflow's last run. A step whose value was put in says where it came from in `carriedFromRunId`: the past run, or this run
   itself for a value given by hand.
-- **One at a time for a workflow** (`NODE_RUN_BUSY`, 409, with the open run in `details.runId`) and ten a minute for a person.
+- **One at a time for a workflow** (`NODE_RUN_BUSY`, 409, with the open run in `details.runId`) and ten a minute for a person, their keys included.
 - Afterwards the node can be tried again, and no other step; the run cannot be continued (`CONTINUE_NOT_ALLOWED`, 409), changed or skipped past.
 
 ### 5.11 Holding new runs back before an upgrade: the drain
@@ -5165,7 +5168,7 @@ audit row with `refused`. A person signed in is not asked.
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file. `positions=omit` on the last two, and on `GET /workflows/:workflowId`, leaves out where the cards stand (§2.1) |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
 | `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, subjectState?, maxVisits?, evaluatePatterns? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
-| `POST /workflows/:workflowId/node-runs` `{ nodeId, definition?, fromRunId?, outputs?, inputs?, trigger?, subject?, subjectUrl?, hostId? }` | run one `agent.judge` by itself (202, `{ run }`); asks the AI for real (§5.10). A signed-in person only: an API key gets `NODE_RUN_NEEDS_PERSON` (403). Ten a minute; no MCP tool |
+| `POST /workflows/:workflowId/node-runs` `{ nodeId, definition?, fromRunId?, outputs?, inputs?, trigger?, subject?, subjectUrl?, hostId? }` | run one `agent.judge` by itself (202, `{ run }`); asks the AI for real (§5.10); with `triggerWithheld: true` when a key was not given the past run's payload. A signed-in person, or an API key that holds `runs:override` (docs/MCP.md §1); any other key gets `NODE_RUN_NEEDS_PERSON` (403). Ten a minute; `workflow_node_run` over MCP |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, dryRunFiles?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run, and `dryRunFiles: true` with it lets it save its issue files to a temporary folder (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. `status` is one status, or `open`: every run that has not ended, and every run whose clean-up still runs; the answer then has `total`, how many there are in all, also when `limit` cuts the list. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
 | `GET /workflows/runs/:runId/steps/:stepId/output?since=` | what a running `host.exec` step has printed so far (§3.19): `state` (`live`, `unsupported`, `ended`), `connected`, `version`, and each stream in pieces, `missing` where text before a piece is not there. Not for a read-tier key |
@@ -5225,7 +5228,7 @@ A dry run's start records no such row: it accepts nothing. A run a
 hand-over ended is `workflow.run.handed-over`. A dry run's start carries `dryRun: true`, and each
 write it held back is `workflow.not-sent` (the run, the step, the kind and an HTTP method), not
 `workflow.http`. One node run by itself is `workflow.node-run` (the run, the node, whether it was a draft, the past run the
-values came from). A `lease can` check is not audited.
+values came from, and the permission a key used). A `lease can` check is not audited.
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 

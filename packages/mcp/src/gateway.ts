@@ -705,6 +705,19 @@ export interface WorkflowTraceInput {
   evaluatePatterns?: boolean;
 }
 
+/** One judge node to run by itself, with values for the steps before it (docs/WORKFLOWS.md §5.10). */
+export interface WorkflowNodeRunInput {
+  nodeId: string;
+  definition?: Record<string, unknown>;
+  fromRunId?: string;
+  outputs?: Array<{ nodeId: string; output: Record<string, unknown> }>;
+  inputs?: Record<string, unknown>;
+  trigger?: Record<string, unknown>;
+  subject?: string;
+  subjectUrl?: string;
+  hostId?: string;
+}
+
 export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
   readonly hostSetup: PdmuxHostSetupGateway;
@@ -812,6 +825,10 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   workflowLeaseAcknowledgePlan(runId: string, leaseId: string, seen: string): Promise<DestroyPlan>;
   /** Lets a run type again into a session a person typed into, up to the typing that was read (`seen`). */
   workflowLeaseAcknowledge(runId: string, leaseId: string, seen: string): Promise<unknown>;
+  /** Which AI question would be asked and on which host, refused as the run would be. Asks no AI. */
+  workflowNodeRunPlan(workflowId: string, input: WorkflowNodeRunInput): Promise<DestroyPlan>;
+  /** Runs one judge node by itself. Needs the `runs:override` permission too. */
+  workflowNodeRun(workflowId: string, input: WorkflowNodeRunInput): Promise<unknown>;
   workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown>;
   /** `branch`: the way the run goes on by, one of the step's own; left out, its `success` edges. */
   workflowStepSkip(runId: string, stepId: string, revision: number, branch?: string): Promise<unknown>;

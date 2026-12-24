@@ -32,7 +32,7 @@ const flow = (extra: Json = {}): Json => engineFlow(
 );
 const given: NodeRunInput["given"] = [{ nodeId: "read", output: { stdout: "x" } }];
 const saved = async (h: EngineHarness, raw: Json = flow()): Promise<string> => (await h.service.create(ORG, OWNER, raw)).id;
-const runNode = (h: EngineHarness, workflowId: string, input: Partial<NodeRunInput>): Promise<RunView> => h.service.runNode(ORG, workflowId, PERSON, { nodeId: "judge", ...input }, { hostPaths: true, readKey: false });
+const runNode = (h: EngineHarness, workflowId: string, input: Partial<NodeRunInput>): Promise<RunView> => h.service.runNode(ORG, workflowId, PERSON, { nodeId: "judge", ...input }, { hostPaths: true, readKey: false }).then(({ run }) => run);
 const commands = (h: EngineHarness): string[] => h.execs.map((one) => one.command);
 
 describe("a judge run by itself leaves alone", () => {

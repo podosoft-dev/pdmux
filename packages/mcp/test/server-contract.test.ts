@@ -236,6 +236,8 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     workflowRunStartNow: (runId, revision) => note(`workflowRunStartNow:${runId}:${revision}`, {}),
     workflowLeaseAcknowledgePlan: (runId, leaseId, seen) => note(`workflowLeaseAcknowledgePlan:${runId}`, { willDestroy: [{ type: "session-input", id: leaseId }], reversible: false, retryWith: { runId, leaseId, seen, confirm: true } }),
     workflowLeaseAcknowledge: (runId, leaseId, seen) => note(`workflowLeaseAcknowledge:${runId}:${leaseId}:${seen}`, {}),
+    workflowNodeRunPlan: (workflowId, input) => note(`workflowNodeRunPlan:${workflowId}`, { willDestroy: [{ type: "ai-question", id: input.nodeId }], reversible: false, retryWith: { workflowId, ...input, confirm: true } }),
+    workflowNodeRun: (workflowId, input) => note(`workflowNodeRun:${workflowId}:${JSON.stringify(input)}`, {}),
     workflowStepRetry: (runId, stepId) => note(`workflowStepRetry:${runId}:${stepId}`, {}),
     workflowStepSkip: (runId, stepId, _revision, branch) => note(`workflowStepSkip:${runId}:${stepId}${branch === undefined ? "" : `:${branch}`}`, {}),
     workflowRunEdit: (runId, edit) => {
@@ -588,6 +590,7 @@ const FLEET_OPERATE_ADDS = [
   "workflow_run_resume",
   "workflow_run_start_now",
   "workflow_lease_acknowledge",
+  "workflow_node_run",
   "workflow_step_retry",
   "workflow_step_skip",
   "workflow_run_edit",
@@ -1011,6 +1014,7 @@ const WORKFLOW_OPERATE = [
   "workflow_run_resume",
   "workflow_run_start_now",
   "workflow_lease_acknowledge",
+  "workflow_node_run",
   "workflow_step_retry",
   "workflow_step_skip",
   "workflow_run_edit",
@@ -1319,13 +1323,13 @@ describe("[TC-PDFLOW-905] a judge that asks more than once, in the tools' words"
   });
 });
 
-describe("[TC-PDMCP-176] no tool runs one node by itself", () => {
-  it("[TC-PDMCP-176] offers none in any tier, and names the door in no text", async () => {
+describe("[TC-PDMCP-176] one tool runs one node by itself, and says what it needs", () => {
+  it("[TC-PDMCP-176] a read token has none, and the one of the other tiers names runs:override and the refusal without it", async () => {
     for (const tier of ["read", "operate", "admin"] as const) {
       const { client } = await connectFleet(tier);
       const tools = (await client.listTools()).tools;
-      expect(tools.map((tool) => tool.name).filter((name) => /node_run|run_node|judge/.test(name)), tier).toEqual([]);
-      expect(JSON.stringify(tools), tier).not.toContain("node-runs");
+      expect(tools.map((tool) => tool.name).filter((name) => /node_run|run_node|judge/.test(name)), tier).toEqual(tier === "read" ? [] : ["workflow_node_run"]);
+      if (tier !== "read") expect(tools.find((tool) => tool.name === "workflow_node_run")?.description).toMatch(/runs:override .*NODE_RUN_NEEDS_PERSON/);
     }
   });
 });
@@ -1438,6 +1442,20 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
 });
 
 describe("what a key does only with the extra permission runs:override", () => {
+  it("[TC-PDMCP-403] workflow_node_run asks nothing until it is confirmed, then with the same values", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const input = { nodeId: "judge", outputs: [{ nodeId: "read", output: { stdout: "x" } }] };
+    for (const confirm of [undefined, false]) {
+      const planned = body(await client.callTool({ name: "workflow_node_run", arguments: { workflowId: "w-1", ...input, ...(confirm === undefined ? {} : { confirm }) } }));
+      expect(planned).toMatchObject({ pdmux: "dry-run", confirmed: false, retryWith: { workflowId: "w-1", ...input, confirm: true } });
+    }
+    expect(gateway.calls).toEqual(["workflowNodeRunPlan:w-1", "workflowNodeRunPlan:w-1"]);
+    expect(body(await client.callTool({ name: "workflow_node_run", arguments: { workflowId: "w-1", ...input, confirm: true } }))).toMatchObject({ pdmux: "done", confirmed: true });
+    expect(gateway.calls.slice(2)).toEqual([`workflowNodeRun:w-1:${JSON.stringify(input)}`]);
+    const { tools } = await client.listTools();
+    expect(tools.find((tool) => tool.name === "workflow_node_run")?.description).toContain("runs:override");
+  });
+
   it("[TC-PDMCP-210] says what would happen until it is confirmed, and does nothing before", async () => {
     const lease = { runId: "run-1", leaseId: "11111111-1111-4111-8111-111111111111", seen: "2026-12-24T00:00:00.000Z" };
     for (const [name, method, args, done] of [

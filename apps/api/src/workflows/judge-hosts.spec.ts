@@ -216,7 +216,7 @@ describe("[TC-PDAUTO-612] the judge of a workflow run by itself", () => {
   );
   const hosts = [{ hostId: H1, hostLabel: "one" }, { hostId: H2, hostLabel: "two" }];
   const start = async (h: Awaited<ReturnType<typeof harness>>, given: Json): Promise<string> =>
-    (await h.service.runNode(ORG, (await h.service.create(ORG, OWNER, raw)).id, PERSON, { nodeId: "decide", given: [{ nodeId: "look", output: given }] }, { hostPaths: true, readKey: false })).id;
+    (await h.service.runNode(ORG, (await h.service.create(ORG, OWNER, raw)).id, PERSON, { nodeId: "decide", given: [{ nodeId: "look", output: given }] }, { hostPaths: true, readKey: false })).run.id;
 
   it("[TC-PDAUTO-612] its answer is held to the hosts it was asked about across a restart of the server", async () => {
     const h = await harness();

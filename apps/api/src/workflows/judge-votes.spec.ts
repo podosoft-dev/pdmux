@@ -259,7 +259,7 @@ describe("[TC-PDFLOW-900] how it asks", () => {
   it("[TC-PDFLOW-900] run by itself from its settings it asks the same way, and that run costs the sum", async () => {
     const h = await harness();
     const { id } = await h.service.create(ORG, OWNER, flow(all));
-    const run = await h.service.runNode(ORG, id, { ...OWNER, person: true }, { nodeId: "judge" }, { hostPaths: true, readKey: false });
+    const { run } = await h.service.runNode(ORG, id, { ...OWNER, person: true }, { nodeId: "judge" }, { hostPaths: true, readKey: false });
     await h.drain();
     for (const [index, choice] of ["ready", "ready", "hold"].entries()) {
       expect(asked(h)).toBe(index + 1);

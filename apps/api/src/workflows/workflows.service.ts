@@ -11,7 +11,7 @@ import type { HeldPermission, KeyPermission, PermissionRefusal } from "../key-pe
 import { AppException } from "../common/app-exception";
 import type { AiDirectory } from "./pick-ai";
 import { savedGraph } from "./saved-graph";
-import { assertTraceCaller, checkedSubjectState } from "./trace-input";
+import { assertTraceCaller, checkedSubjectState, nodeRunMeter, type TraceMeter } from "./trace-input";
 import { checkIssueKey, IssueLedger, type Forgotten, type ForgetIssue, type IssueFilter, type IssuesPage } from "./issue-ledger";
 import { giveBackView, type GiveBackView } from "./issue-give-back";
 import { WorkflowIssueRecord } from "./workflow.entity";
@@ -21,7 +21,7 @@ import { ANSWERING_STEPS, answersCost, attemptCosts } from "./judge-attempts";
 import type { JudgeApiKey } from "./judge-login";
 import { agentRunCost, commandCost, judgeApiKey } from "./run-costs";
 import type { DryRunFiles } from "./dry-run-files";
-import { assertFilled, assertNodeRunPerson, onlyNode, putIn, type NodeRunInput } from "./node-run";
+import { assertFilled, assertNodeRunPerson, NODE_RUN_NEEDS_PERSON, onlyNode, putIn, readsOfPast, type NodeRunInput } from "./node-run";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
 import { runForReadKey, traceForReadKey, withoutStateValues, type Unsaid } from "./run-redaction";
@@ -35,6 +35,7 @@ import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
 import { heldBack, heldRuns, pausedOf, switchOff, switchOn, type PausedView } from "./workflow-pause";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { grantRefused, mayAnswerApproval, runNotFinished, startedThroughShare } from "./approval-access";
+import { assertNodeRunKeepsGate } from "../mcp/approval-doors";
 import { approvalWeakening, assertGrantsKept, NO_WORKFLOW, settledAnswer, skipsAround, startNotGiven, type Asked } from "../mcp/approval-gate";
 import { APPROVAL, approvalsIn } from "../mcp/approval-groups";
 
@@ -75,7 +76,7 @@ export interface WorkflowActor {
   viaTeam?: { teamId: string };
   /**
    * Asks whether the key this came through holds an extra permission (`KeyPermissionsService.require`): which giving of it, or the
-   * refusal thrown. Set only by the doors of `startNow` and `acknowledgeLease`; absent, a key is refused there.
+   * refusal thrown. Set only by the doors of `startNow`, `acknowledgeLease` and `runNode`; absent, a key is refused there.
    */
   allowed?: (permission: KeyPermission, refusal: PermissionRefusal) => Promise<HeldPermission>;
 }
@@ -84,10 +85,10 @@ export interface WorkflowActor {
  * ⚠ WHAT IS A SIGNED-IN PERSON'S, OR A KEY'S WITH `runs:override`, for REST and MCP alike. Null for a person; for a key, the
  * permission that let it through, which its door puts in the audit row. ⚠ Skipping an approval never comes here.
  */
-async function personOrOverride(actor: WorkflowActor, message: string, runId: string): Promise<HeldPermission | null> {
+async function personOrOverride(actor: WorkflowActor, refusal: { code: string; message: string }, about: { type: string; id: string }): Promise<HeldPermission | null> {
   if (actor.person === true && !actor.viaKey) return null;
-  if (!actor.viaKey || !actor.allowed) throw new AppException("APPROVAL_NEEDS_PERSON", message, 403);
-  return actor.allowed("runs:override", { code: "APPROVAL_NEEDS_PERSON", message, status: 403, about: { type: "workflow-run", id: runId } });
+  if (!actor.viaKey || !actor.allowed) throw new AppException(refusal.code, refusal.message, 403);
+  return actor.allowed("runs:override", { ...refusal, status: 403, about });
 }
 
 export interface WorkflowRepositories {
@@ -521,6 +522,7 @@ const GROUP_NEEDS_PERSON = "Only a person signed in on the run's page may start 
 
 export class WorkflowsService {
   private readonly groups: RunGroupViews;
+  private readonly nodeRuns: TraceMeter;
 
   constructor(
     private readonly repos: WorkflowRepositories,
@@ -533,6 +535,7 @@ export class WorkflowsService {
     /** The AIs and lists the scope names; absent, no name is told to be unknown. */
     private readonly ais?: AiDirectory,
   ) {
+    this.nodeRuns = nodeRunMeter(now);
     this.groups = new RunGroupViews(repos, () => engine.drainEnd());
   }
 
@@ -740,15 +743,30 @@ export class WorkflowsService {
   /**
    * Runs one judge node by itself, with values from a past run or given by hand for the steps before it (`node-run.ts`).
    *
-   * ⚠ WHO MAY is who may start the workflow (its owner, a fleet administrator), signed in: never a key. A draft is held to what a
-   * save holds it to, its administrator-only settings included, so nothing runs here that the same person could not save and start.
+   * ⚠ WHO MAY is who may start the workflow (its owner, a fleet administrator), signed in or with a key that holds
+   * `runs:override`; the permission is asked first, so a key without it learns nothing. A draft is held to what a save holds it to, its administrator-only settings included, so nothing runs here that the same person could not save and start.
    * Nothing is recorded until the node, the host and every value hold.
    */
-  async runNode(organizationId: string, id: string, actor: WorkflowActor, input: NodeRunInput, reader: RunReader): Promise<RunView> {
+  async runNode(organizationId: string, id: string, actor: WorkflowActor, input: NodeRunInput, reader: RunReader): Promise<{ run: RunView; used: HeldPermission | null; triggerWithheld: boolean }> {
+    const { asked, used, triggerWithheld } = await this.askedNodeRun(organizationId, id, actor, input, reader);
+    const made = await this.engine.createNodeRun({ ...asked, startedBy: { id: actor.id, name: actor.name }, startedViaKeyId: actor.viaKey?.id ?? null });
+    return { run: runView(made, new Map([[asked.workflow.id, asked.workflow.name]])), used, triggerWithheld };
+  }
+
+  /** Where `runNode` would ask, refused as it would be. Records nothing and asks no AI. */
+  async nodeRunPreview(organizationId: string, id: string, actor: WorkflowActor, input: NodeRunInput, reader: RunReader): Promise<{ hostId: string; definition: WorkflowDefinition; triggerWithheld: boolean }> {
+    const { asked, triggerWithheld } = await this.askedNodeRun(organizationId, id, actor, input, reader, true);
+    return { hostId: asked.hostId, definition: asked.definition, triggerWithheld };
+  }
+
+  private async askedNodeRun(
+    organizationId: string, id: string, actor: WorkflowActor, input: NodeRunInput, reader: RunReader, preview = false,
+  ): Promise<{ asked: Omit<Parameters<WorkflowEngine["createNodeRun"]>[0], "startedBy" | "startedViaKeyId">; used: HeldPermission | null; triggerWithheld: boolean }> {
+    const used = await personOrOverride(actor, { code: "NODE_RUN_NEEDS_PERSON", message: NODE_RUN_NEEDS_PERSON }, { type: "workflow", id });
+    if (!preview) this.nodeRuns.take(actor.id);
     assertTraceCaller(input, "A request to run one node");
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
-    assertNodeRunPerson(actor);
     assertStorable({ outputs: input.given, inputs: input.inputs, trigger: input.trigger, subject: input.subject });
     let drafted: WorkflowDefinition;
     if (input.definition === undefined) {
@@ -762,6 +780,9 @@ export class WorkflowsService {
     const run = input.fromRunId === undefined ? null : await this.findRun(organizationId, input.fromRunId);
     // ⚠ A RUN OF THIS WORKFLOW ONLY, as for a trace.
     if (run && run.workflowId !== workflow.id) throw new AppException("RUN_NOT_FOUND", "Run not found", 404);
+    if (run && actor.viaKey) await assertNodeRunKeepsGate(this, organizationId, run.id, node.id, readsOfPast(node, input));
+    // ⚠ NOT FOR A KEY: whoever called the webhook wrote it, and no page shows it, so the key could not know what it has the AI read.
+    const triggerWithheld = Boolean(actor.viaKey && run?.triggerData && !input.trigger);
     const read = run ? readFor(reader, await this.readRun(run)) : null;
     // What is given is checked as a start checks it; what is left out is the run's or the default, and refused only if the node reads it.
     const given = resolveInputs(definition.inputs.filter((declared) => Object.hasOwn(input.inputs ?? {}, declared.key)), input.inputs ?? {});
@@ -771,16 +792,12 @@ export class WorkflowsService {
     const values = {
       inputs: resolved.traced.inputs as WorkflowRun["inputs"],
       // The run's own payload, which its page does not show: it is filled in on the server and shown nowhere, as when a run is continued.
-      trigger: input.trigger ?? run?.triggerData ?? null,
+      trigger: input.trigger ?? (actor.viaKey ? null : run?.triggerData) ?? null,
       subject: input.subject ?? read?.subject ?? null,
       steps: putIn(definition, node, run && read ? { runId: run.id, steps: read.steps } : null, input.given ?? []),
     };
-    assertFilled(workflow, node, values);
-    const made = await this.engine.createNodeRun({
-      workflow, definition, nodeId: node.id, hostId, inputs: values.inputs, triggerData: values.trigger, subject: values.subject, steps: values.steps,
-      startedBy: { id: actor.id, name: actor.name },
-    });
-    return runView(made, new Map([[workflow.id, workflow.name]]));
+    assertFilled(workflow, node, values, triggerWithheld);
+    return { used, triggerWithheld, asked: { workflow, definition, nodeId: node.id, hostId, inputs: values.inputs, triggerData: values.trigger, subject: values.subject, steps: values.steps } };
   }
 
   /**
@@ -820,7 +837,7 @@ export class WorkflowsService {
 
   /** The permission first, so a key without it learns nothing of the run; then who may change the run, as for anything else. */
   private async mayOverride(organizationId: string, runId: string, actor: WorkflowActor, message: string): Promise<{ run: WorkflowRun; used: HeldPermission | null }> {
-    const used = await personOrOverride(actor, message, runId);
+    const used = await personOrOverride(actor, { code: "APPROVAL_NEEDS_PERSON", message }, { type: "workflow-run", id: runId });
     return { run: await this.mayChange(organizationId, runId, actor), used };
   }
 

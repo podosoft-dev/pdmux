@@ -146,8 +146,9 @@ const READS = lines(`
  * Everyday work on the hosts. Four of these also hold something a member is refused, judged inside the
  * route by the same `canManageFleet`: a forced power change, a forced release of a claim, a CLI that
  * asks nobody (`[TC-PDAUTO-213]`), and a workflow that starts one or somebody else's (`[TC-PDAUTO-214]`).
- * Three are a signed-in person's only, and refuse a key of every tier inside the route: starting a run past
- * its lock group, letting a run type again after a person did, and running one step by itself (the last test).
+ * Three are a signed-in person's, and refuse inside the route a key of every tier that a server administrator has not given
+ * `runs:override`: starting a run past its lock group, letting a run type again after a person did, and running one step by itself
+ * (the last test).
  */
 const WORK = lines(`
   GET /claims

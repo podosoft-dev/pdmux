@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { hostInWorkflowScope, nodeRunProblem, nodeRunSteps, readableOutput, renderNodeFields, type TraceGiven, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
+import { hostInWorkflowScope, nodeRunProblem, nodeRunReads, nodeRunSteps, readableOutput, renderNodeFields, type TraceGiven, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import { In, IsNull, Not, type EntityManager, type QueryDeepPartialEntity } from "typeorm";
 
 import { AppException } from "../common/app-exception";
@@ -38,12 +38,18 @@ export interface NodeRunInput {
 /** The statuses of a run that has not ended, as the index `IDX_workflow_runs_only_node` names them. */
 const OPEN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 
+export const NODE_RUN_NEEDS_PERSON = "Only a person signed in to the web app may run one node by itself; an API key may not";
+
+/** What a key is told whose past run had a payload: an outsider may have sent it, so it is not put before an AI unseen. */
+export const TRIGGER_WITHHELD = "The past run's trigger payload was left out: an API key sends what the prompt needs of it as trigger";
+
 /**
- * ⚠ ONLY A PERSON SIGNED IN, NEVER A KEY OF ANY TIER. The definition it runs need not be saved, so a key could otherwise run what
+ * ⚠ A PERSON SIGNED IN, NOT A KEY OF ANY TIER. The definition it runs need not be saved, so a key could otherwise run what
  * no person has looked at. A key signed in as its person is told from that person by `viaKey` (`actorOf`), not by any role.
+ * Starting such a run is open to a key with `runs:override` too (`WorkflowsService.runNode`); trying its node again, asked here, is not.
  */
 export function assertNodeRunPerson(actor: WorkflowActor): void {
-  if (actor.person !== true || actor.viaKey) throw new AppException("NODE_RUN_NEEDS_PERSON", "Only a person signed in to the web app may run one node by itself; an API key may not", 403);
+  if (actor.person !== true || actor.viaKey) throw new AppException("NODE_RUN_NEEDS_PERSON", NODE_RUN_NEEDS_PERSON, 403);
 }
 
 function refused(message: string): AppException {
@@ -115,8 +121,20 @@ export interface NodeRunValues {
   steps: PutIn[];
 }
 
-/** Refuses a run whose node would ask with a hole in its text, and names every hole, so nothing is sent and all are filled at once. */
-export function assertFilled(workflow: Pick<Workflow, "id">, node: WorkflowNode, values: NodeRunValues): void {
+/** The paths the node would take from the past run: what it reads of its steps, inputs and issue that the caller did not give. */
+export function readsOfPast(node: WorkflowNode, input: Pick<NodeRunInput, "given" | "inputs" | "subject">): string[][] {
+  return nodeRunReads(node).filter(([root, name = ""]) => {
+    if (root === "nodes") return !input.given?.some((item) => item.nodeId === name);
+    if (root === "inputs") return !Object.hasOwn(input.inputs ?? {}, name);
+    return root === "subject" && !input.subject;
+  });
+}
+
+/**
+ * Refuses a run whose node would ask with a hole in its text, and names every hole, so nothing is sent and all are filled at once.
+ * `withheld`: the past run had a trigger payload, which a key is not given.
+ */
+export function assertFilled(workflow: Pick<Workflow, "id">, node: WorkflowNode, values: NodeRunValues, withheld = false): void {
   const { problems } = renderNodeFields(node, {
     run: { id: "", workflowId: workflow.id, dryRun: true, continuedFromRunId: null },
     inputs: values.inputs,
@@ -128,7 +146,7 @@ export function assertFilled(workflow: Pick<Workflow, "id">, node: WorkflowNode,
   const noHosts = look !== null && offerOf(values.steps.find((step) => step.nodeId === look)?.output).hosts.length === 0;
   if (problems.length === 0 && !noHosts) return;
   const expressions = [...new Set([...problems.map((problem) => problem.expression), ...(noHosts ? [`nodes.${look}.output.hosts`] : [])])];
-  throw new AppException("NODE_RUN_VALUES_MISSING", `Nothing was sent: no value for ${expressions.slice(0, 10).join(", ")}`, 400, { expressions: expressions.slice(0, 50) });
+  throw new AppException("NODE_RUN_VALUES_MISSING", `Nothing was sent: no value for ${expressions.slice(0, 10).join(", ")}${withheld ? `. ${TRIGGER_WITHHELD}` : ""}`, 400, { expressions: expressions.slice(0, 50) });
 }
 
 /** Refuses a host outside the workflow's, by id and by tag. The host is read in the workflow's organization, so another's is not found. */

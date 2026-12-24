@@ -1,5 +1,8 @@
 import { JOBS, RATE_LIMIT_ROUTES, type Unsubscribe } from "@podosoft/podokit-runtime";
 import { SqlWorkflowMembers, TeamWorkflowMembers } from "./approval-named";
+import { betterAuthApiKeys } from "../auth/api-keys";
+import { featureFlags } from "../auth/auth-config-store";
+import { readFeatureFlags } from "../auth/feature-gate";
 import { MEMBERSHIPS } from "../auth/memberships";
 import { teamSharingEnabled } from "../fleet/team-sharing-enabled";
 import { exitTextOf } from "@pdmux/core";
@@ -20,6 +23,7 @@ import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { DrainSwitch } from "./drain-switch";
 import { registerFlowJobs } from "./flow-jobs";
+import { nodeRunKeyRefusal } from "./node-run-key";
 import { createPatternEvaluator } from "./pattern-evaluator";
 import { runSessions } from "./run-sessions";
 import { WorkflowDrain } from "./workflow-drain";
@@ -92,6 +96,7 @@ export const workflowModule: PodokitModule = {
       ...(readiness ? { aiClisNotReady: (organizationId, programId, hostIds, programsOf) => readiness.notReady(organizationId, programId, hostIds, programsOf) } : {}),
       programs: (organizationId) => pdmux.aiPrograms.catalog(organizationId),
       ais,
+      nodeRunKeyRefusal: (run) => nodeRunKeyRefusal(run, { keysOn: async () => (await readFeatureFlags(featureFlags)).apiKey, find: (keyId) => betterAuthApiKeys().find(keyId), permissions: pdmux.keyPermissions }),
       exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
     });
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));

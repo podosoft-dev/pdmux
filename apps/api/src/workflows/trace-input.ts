@@ -70,6 +70,7 @@ export class TraceMeter {
     private readonly limit = 20,
     private readonly windowMs = 60_000,
     private readonly now: () => number = Date.now,
+    private readonly refusal = "Too many traces: at most twenty a minute",
   ) {}
 
   take(key: string): void {
@@ -77,7 +78,7 @@ export class TraceMeter {
     const recent = (this.stamps.get(key) ?? []).filter((stamp) => now - stamp < this.windowMs);
     if (recent.length >= this.limit) {
       this.stamps.set(key, recent);
-      throw new AppException("RATE_LIMIT_EXCEEDED", "Too many traces: at most twenty a minute", 429);
+      throw new AppException("RATE_LIMIT_EXCEEDED", this.refusal, 429);
     }
     recent.push(now);
     this.stamps.set(key, recent);
@@ -87,6 +88,11 @@ export class TraceMeter {
 
 /** One meter for the process: every gateway made for a call shares it. */
 export const MCP_TRACE_METER = new TraceMeter();
+/**
+ * Runs of one node, for one person whichever way they or their keys ask, REST and MCP together. The route's own budget
+ * (`WORKFLOW_NODE_RUN_BUDGET`) sees no call to `/mcp`.
+ */
+export const nodeRunMeter = (now: () => number): TraceMeter => new TraceMeter(10, 60_000, now, "Too many runs of one node: at most ten a minute");
 
 /** A trace takes only the values supplied by its caller. It never reads the live memory. */
 export function checkedSubjectState(state: unknown, definition: WorkflowDefinition): Record<string, string> {

@@ -671,6 +671,8 @@ export interface EngineDependencies {
   exitTextOf?(organizationId: string, programId: string): Promise<string | null>;
   /** The programs of the scope, for one whose definition skips approvals in a mode that says it asks; absent, only a mode's name is read. */
   programs?(organizationId: string): Promise<readonly ProgramCaps[]>;
+  /** Why the key that asked for a run of one node may not have the AI asked any more (`node-run-key.ts`); absent, none may. */
+  nodeRunKeyRefusal?(run: WorkflowRun): Promise<{ code: string; message: string } | null>;
   /** How long a notice may take to be handed over, in ms (`NOTICE_WAIT_MS`); a test says less. */
   noticeWaitMs?: number;
   /** How long a late cost waits between two looks at a step that is being worked on (`addLateCost`). */
@@ -1672,6 +1674,8 @@ export class WorkflowEngine {
     subject: RunSubject | null;
     steps: readonly PutIn[];
     startedBy: { id: string; name: string };
+    /** The key it was asked with, as for any run; null for a person signed in. */
+    startedViaKeyId: string | null;
   }): Promise<WorkflowRun> {
     const { workflow } = input;
     await assertNodeRunHost(this.deps.hosts, workflow.organizationId, input.hostId, input.definition);
@@ -1680,7 +1684,7 @@ export class WorkflowEngine {
       id: randomUUID(), organizationId: workflow.organizationId, workflowId: workflow.id, versionId: version.id, version: version.version,
       ownerId: workflow.ownerId, ownerName: workflow.ownerName, ownerTier: null, trigger: "manual", deliveryId: null, status: "queued", revision: 0,
       inputs: input.inputs, triggerData: input.triggerData, definition: JSON.stringify(input.definition), onlyNodeId: input.nodeId, dryRun: true,
-      startedById: input.startedBy.id, startedByName: cutText(input.startedBy.name, 255), startedViaKeyId: null,
+      startedById: input.startedBy.id, startedByName: cutText(input.startedBy.name, 255), startedViaKeyId: input.startedViaKeyId,
       subjectKey: input.subject?.key ?? null, subjectUrl: input.subject?.url ?? null, createdAt: this.date(), updatedAt: this.date(),
     }, input.steps, this.date());
     await this.enqueue(FLOW_START_JOB, { runId: run.id }, { deduplicationKey: `start:${run.workflowId}:${run.id}` });
@@ -3459,6 +3463,15 @@ export class WorkflowEngine {
       }
       await this.finishRun(run, "failed", "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority while it ran");
       return;
+    }
+    // ⚠ SO IS THE PERMISSION OF THE KEY THAT ASKED FOR ONE NODE, before every question it sends. A person who tried the node
+    // again asked for it themselves.
+    if (run.onlyNodeId && run.startedViaKeyId && !step.dispatchId && !run.changes?.some(({ action }) => action === "retry")) {
+      const refused = this.deps.nodeRunKeyRefusal ? await this.deps.nodeRunKeyRefusal(run) : { code: "KEY_PERMISSION_GONE", message: "This server cannot tell whether the API key that asked may still do so" };
+      if (refused) {
+        await this.finishRun(run, "failed", refused.code, refused.message);
+        return;
+      }
     }
     // Whoever woke this step may not be the one that made it: that one had still to say that the run began.
     if (!cleanup) await this.tellLateStart(run);

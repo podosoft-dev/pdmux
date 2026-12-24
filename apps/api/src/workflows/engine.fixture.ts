@@ -84,7 +84,7 @@ export function engineFlow(nodes: Json[], edges: Array<[string, string, string?]
   };
 }
 
-export async function engineHarness(options: { agentVersion?: string; tags?: string[]; jobs?: EngineDependencies["jobs"]; view?: () => Partial<HostView>; fleetPaused?: () => boolean; onChange?: () => void; moving?: boolean; db?: DataSource } = {}): Promise<EngineHarness> {
+export async function engineHarness(options: { agentVersion?: string; tags?: string[]; jobs?: EngineDependencies["jobs"]; view?: () => Partial<HostView>; fleetPaused?: () => boolean; nodeRunKeyRefusal?: EngineDependencies["nodeRunKeyRefusal"]; onChange?: () => void; moving?: boolean; db?: DataSource } = {}): Promise<EngineHarness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-engine-"));
   const db = options.db ?? await createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true }).initialize();
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
@@ -164,6 +164,7 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
     },
     live,
     ...(options.jobs ? { jobs: options.jobs } : {}),
+    ...(options.nodeRunKeyRefusal ? { nodeRunKeyRefusal: options.nodeRunKeyRefusal } : {}),
     exec: { run: (_organizationId, _hostId, input) => new Promise<ExecResult>((resolve) => { execs.push(input); execAnswers.push(resolve); }) },
     settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: options.fleetPaused?.() ?? false }) },
     authority: { ceilingFor: async () => "admin" },

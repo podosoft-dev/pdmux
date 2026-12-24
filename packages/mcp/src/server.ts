@@ -1760,8 +1760,9 @@ export const PDMUX_TOOL_NAMES = [
 ] as const;
 
 const WORKFLOW_ID = z.string().min(1).max(64).describe("Which workflow, from workflow_list");
-const NEEDS_OVERRIDE =
-  "Only with a key a server administrator gave the extra permission runs:override (pdmux_whoami: extraPermissions); any other is refused with APPROVAL_NEEDS_PERSON, which names the missing permission: tell the person.";
+const needsPermission = (permission: string, code: string): string =>
+  `Only with a key a server administrator gave the extra permission ${permission} (pdmux_whoami: extraPermissions); any other is refused with ${code}, which names the missing permission: tell the person.`;
+const NEEDS_OVERRIDE = needsPermission("runs:override", "APPROVAL_NEEDS_PERSON");
 const RUN_ID = z.string().min(1).max(64).describe("Which run, from workflow_runs_list or workflow_run_start");
 const STEP_ID = z.string().min(1).max(64).describe("The step's id in workflow_run_get's steps (not its nodeId)");
 const REVISION = z
@@ -2220,6 +2221,30 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
       ),
   );
   server.registerTool(
+    "workflow_node_run",
+    {
+      description:
+        "Run one agent.judge of a workflow by itself, to try its prompt: the AI is really asked, on a real host, and it costs what the step costs in a run. No other step runs and nobody is told. Poll workflow_run_get with the run's id for the answer. " +
+        "It also runs a definition that is not saved, and a workflow that is turned off. Read what the prompt says first: the AI can also read files on that host, and the prompt can ask it to. To see the text without asking, use workflow_trace. " +
+        `${needsPermission("runs:override", "NODE_RUN_NEEDS_PERSON")} Needs confirm — without it you get which node and host would be asked. Refused: NODE_RUN_BUSY while one of this workflow is open, NODE_RUN_VALUES_MISSING naming every value the prompt lacks, APPROVAL_NEEDS_PERSON for a past run that an approval still holds back. The run ends without asking (KEY_PERMISSION_GONE, KEY_GONE) when the permission or the key is gone before it starts. Ten a minute, together with those over REST.`,
+      inputSchema: {
+        workflowId: WORKFLOW_ID,
+        nodeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).describe("An agent.judge without a command of its own"),
+        definition: z.record(z.string(), z.unknown()).optional().describe("A definition not saved yet, instead of the current version. " + LOCAL_BLOCKS),
+        fromRunId: z.string().uuid().optional().describe("A past run of this workflow to take the earlier outputs, the inputs and the issue from. Its trigger payload is left out (triggerWithheld): send what the prompt needs as trigger"),
+        outputs: z.array(z.object({ nodeId: z.string().min(1).max(64), output: z.record(z.string(), z.unknown()) })).max(200).optional().describe("Outputs of earlier steps given by hand; they win over the past run's"),
+        inputs: z.record(z.string(), z.unknown()).optional().describe("The workflow's inputs the node reads"),
+        trigger: z.record(z.string(), z.unknown()).optional().describe("The trigger's payload"),
+        subject: z.string().min(1).max(200).optional().describe("The issue, by the tracker's key"),
+        subjectUrl: z.string().max(2048).regex(/^https?:\/\/\S+$/).optional(),
+        hostId: z.string().uuid().optional().describe("The host to ask on, for a judge that works on a session's host; a judge with its own host takes none"),
+        confirm: z.boolean().optional(),
+      },
+    },
+    ({ workflowId, confirm, ...input }) =>
+      guard(() => destructive("workflow_node_run", { confirm }, () => gateway.workflowNodeRunPlan(workflowId, input), () => gateway.workflowNodeRun(workflowId, input))),
+  );
+  server.registerTool(
     "workflow_step_retry",
     {
       description: "Try a step that stopped the run again: one that needs attention, or the failure that ended it. A CLI start that already typed its command is checked on screen first rather than typed twice. A failed run gave its place up: while the workflow is at its concurrency.maxRuns it is refused (RUN_LIMIT_REACHED, naming the open runs), and while another run holds its lock group or waits for it (GROUP_BUSY); try again once one has ended. Once the run's clean-up ran it is refused (CLEANUP_RAN), and a handed-over run is refused (RUN_HANDED_OVER): continue the run with workflow_run_continue instead. A person who typed into a session of a failed run, while it ran or after it ended, may be working there: it is refused (LEASE_INTERVENED) and nothing is sent; only a person can go on, on the run's page: tell them.",
@@ -2307,6 +2332,7 @@ const WORKFLOW_OPERATE_TOOLS = [
   "workflow_run_resume",
   "workflow_run_start_now",
   "workflow_lease_acknowledge",
+  "workflow_node_run",
   "workflow_step_retry",
   "workflow_step_skip",
   "workflow_run_edit",

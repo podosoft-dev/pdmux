@@ -115,7 +115,7 @@ beforeAll(async () => {
 afterAll(async () => { await api?.stop(); });
 
 describe("giving an API key an extra permission", () => {
-  it("[TC-PDMCP-185] a key has none until it is given one, and the 32 addresses that refuse every key do so, but the two that runs:override opens once it has that", async () => {
+  it("[TC-PDMCP-185] a key has none until it is given one, and the 32 addresses that refuse every key do so, but those that runs:override opens once it has that", async () => {
     const key = await makeKey(owner, "admin");
     expect(await whoami(key)).toEqual([]);
     const listed = (await ok(owner, "GET", AT)) as { mayGive: boolean; keys: { id: string; permissions: unknown[] }[] };
@@ -136,7 +136,8 @@ describe("giving an API key an extra permission", () => {
     expect(await names(key)).toEqual([...OPEN_KEY_PERMISSIONS].sort());
     // Let past the refusal of a key, these two look for the run.
     expect(await answers()).toEqual(before.map((line) => (line.endsWith(RUN) ? line.replace(RUN, "404 RUN_NOT_FOUND") : line)));
-    expect(await nodeRun()).toBe(NODE);
+    // Let past it too, this one is told that a delay cannot be run by itself.
+    expect(await nodeRun()).toBe("400 VALIDATION_ERROR");
   });
 
   it("[TC-PDMCP-186] only a server administrator signed in as themselves gives one, and to their own key", async () => {

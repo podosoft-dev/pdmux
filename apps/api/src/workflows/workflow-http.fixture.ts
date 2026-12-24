@@ -152,7 +152,7 @@ export async function fixture(): Promise<Fixture> {
       const version = await repos.versions.findOneOrFail({ where: { workflowId: input.workflow.id, version: input.workflow.currentVersion } });
       const run = await recordNodeRun(repos, {
         id: crypto.randomUUID(), organizationId: ORG, workflowId: input.workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
-        trigger: "manual", status: "queued", revision: 0, inputs: input.inputs, triggerData: input.triggerData, definition: JSON.stringify(input.definition), onlyNodeId: input.nodeId, dryRun: true,
+        trigger: "manual", status: "queued", revision: 0, inputs: input.inputs, triggerData: input.triggerData, definition: JSON.stringify(input.definition), onlyNodeId: input.nodeId, dryRun: true, startedViaKeyId: input.startedViaKeyId,
       }, input.steps, new Date());
       queued.push(run.id);
       return run;

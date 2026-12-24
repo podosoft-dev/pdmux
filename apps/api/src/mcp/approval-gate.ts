@@ -1,5 +1,5 @@
 import {
-  approvalApprovers, approvalGrants, effectiveEdges, isTriggerType, repeatFrontier, repeatPasses, sessionNodeOf, skipWays, workflowFrontier, type StepState, type WorkflowEdge, type WorkflowNode,
+  approvalApprovers, approvalGrants, effectiveEdges, isTriggerType, NODE_RUN_TYPE, nodeRunReads, repeatFrontier, repeatPasses, sessionNodeOf, skipWays, workflowFrontier, type StepState, type WorkflowEdge, type WorkflowNode,
 } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
@@ -238,6 +238,41 @@ export function continuePastApproval(definition: Graph, steps: readonly Answered
       if (reachable(ways, answer, null).has(from)) continue;
     }
     return gate.id;
+  }
+  return null;
+}
+
+/**
+ * The approval that still holds back what a run of the judge `nodeId` by itself would take from this run, or null. `reads` are the
+ * paths it takes from the run: a step's output, an input, the issue.
+ *
+ * ⚠ NOT `continuePastApproval`. A continue runs a repeat group anew and asks its approval again; a node run asks nobody. So here an
+ * approval counts by its last answer, and only while nothing before it has finished since: what a later pass of its group made,
+ * that answer never saw.
+ *
+ * ⚠ A DRAFT CAN READ MORE THAN THE WORKFLOW'S OWN JUDGE. What that judge reads with no approval before it is free. Any other
+ * value, or a judge the run does not have, is held back by every approval that did not lead on to this judge.
+ */
+export function nodeRunPastApproval(definition: Graph, steps: readonly (AnsweredStep & { finishedAt: string | null })[], nodeId: string, reads: readonly (readonly string[])[]): string | null {
+  const graph = followed(definition);
+  const onward = (edge: WorkflowEdge): boolean => !groupsAround(graph, edge.from).includes(edge.to);
+  const ways = stepsOf(graph).filter(onward);
+  const own = graph.nodes.find((node) => node.id === nodeId && node.type === NODE_RUN_TYPE);
+  const shown = own ? nodeRunReads(own) : [];
+  const free = reads.every((path) => shown.some((read) => read.every((part, index) => part === path[index])));
+  for (const gate of graph.nodes) {
+    if (gate.type !== APPROVAL || (free && !reachable(ways, [gate.id], null).has(nodeId))) continue;
+    const step = lastOf(steps, gate.id);
+    const answer = step?.status === "succeeded" ? (step.decision as { at: string } | null) : null;
+    if (!own || !step || !answer) return gate.id;
+    const drawn = graph.edges.filter((edge) => edge.from === gate.id && edge.when === step.branch);
+    const next = (drawn.length > 0 ? drawn : graph.ends.map((end) => end.edge).filter((edge) => edge.from === gate.id)).filter(onward);
+    if (!reachable(ways, next.map((edge) => edge.to), null).has(nodeId)) return gate.id;
+    const answered = Date.parse(answer.at);
+    // Its own group ends after it, and is nothing the answer had to see.
+    const beside = [gate.id, ...groupsAround(graph, gate.id)];
+    const since = steps.some((other) => !beside.includes(other.nodeId) && other.finishedAt !== null && Date.parse(other.finishedAt) > answered && reachable(ways, [other.nodeId], null).has(gate.id));
+    if (since) return gate.id;
   }
   return null;
 }

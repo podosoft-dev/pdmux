@@ -5,7 +5,7 @@ import { AppException } from "../common/app-exception";
 import { savedGraph } from "../workflows/saved-graph";
 import type { RunDetail, WorkflowsService } from "../workflows/workflows.service";
 import { runNotFinished } from "../workflows/approval-access";
-import { assertGateKept, continuePastApproval, NO_WORKFLOW, skipsAround, startNotGiven } from "./approval-gate";
+import { assertGateKept, continuePastApproval, nodeRunPastApproval, NO_WORKFLOW, skipsAround, startNotGiven } from "./approval-gate";
 import { APPROVAL, approvalsIn } from "./approval-groups";
 import { approvalSkipNeedsPerson, branchSkipNeedsPerson, groupSkipNeedsPerson } from "./approval-right";
 
@@ -84,6 +84,25 @@ export async function assertContinueKeepsGate(service: Reader, organizationId: s
   const gate = continuePastApproval(definition, run.steps, nodeId);
   if (gate !== null) {
     throw new AppException("APPROVAL_NEEDS_PERSON", `Continuing from ${nodeId} would pass the approval ${gate}, which nobody granted in this run. ${APPROVAL_GATE_NOTE}`, 403, { approval: gate });
+  }
+}
+
+/**
+ * ⚠ A KEY TAKES NOTHING FROM A RUN THAT AN APPROVAL STILL HOLDS BACK. A run of one node asks nobody, so with values of such a run
+ * it would put before the AI what a person has not let through: all of a run whose start nobody approved, and what is behind an
+ * approval on the way. `reads` are the paths the node takes from the run. EVERY key is asked, as on a save.
+ */
+export async function assertNodeRunKeepsGate(service: Reader, organizationId: string, runId: string, nodeId: string, reads: readonly (readonly string[])[]): Promise<void> {
+  const run = await service.getRun(organizationId, runId);
+  // Its graph may be a draft nobody saved, without the approvals of the run its values came from.
+  if (run.onlyNodeId) throw new AppException("VALIDATION_ERROR", "fromRunId is a run of one node by itself; an API key names the run its values came from", 400);
+  const start = startNotGiven(run.steps);
+  if (start || run.status === "pending") {
+    throw new AppException("APPROVAL_NEEDS_PERSON", `Nobody approved the start of this run, so nothing is taken from it. ${APPROVAL_GATE_NOTE}`, 403, start ? { approval: start.nodeId } : undefined);
+  }
+  const gate = reads.length === 0 ? null : nodeRunPastApproval(await runGraph(service, organizationId, run), run.steps, nodeId, reads);
+  if (gate !== null) {
+    throw new AppException("APPROVAL_NEEDS_PERSON", `The approval ${gate} of this run holds back what ${nodeId} would take from it. ${APPROVAL_GATE_NOTE}`, 403, { approval: gate });
   }
 }
 

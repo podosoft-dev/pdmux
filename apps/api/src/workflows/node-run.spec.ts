@@ -47,7 +47,7 @@ const refusalOf = (wanted: Promise<unknown>): Promise<unknown> => wanted.then(()
   return { code: error.code, status: error.statusCode, message: error.message, details: error.details };
 });
 const runNode = (h: EngineHarness, workflowId: string, input: Partial<NodeRunInput> = {}, actor: WorkflowActor = PERSON, organizationId = ORG): Promise<RunView> =>
-  h.service.runNode(organizationId, workflowId, actor, { nodeId: "judge", ...input }, READER);
+  h.service.runNode(organizationId, workflowId, actor, { nodeId: "judge", ...input }, READER).then(({ run }) => run);
 /** Saves `raw` without running it. */
 const saved = async (h: EngineHarness, raw: Json = flow(), actor: WorkflowActor = OWNER): Promise<string> => (await h.service.create(ORG, actor, raw)).id;
 const commands = (h: EngineHarness): string[] => h.execs.map((one) => one.command);

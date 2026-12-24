@@ -552,11 +552,16 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const { outputs, subject, subjectUrl, ...input } = dto(WorkflowNodeRunDto, body);
       set.status = 202;
       // ⚠ WHICH NODE AND WHETHER IT WAS A DRAFT, NEVER A VALUE: the prompt and the values put in are an issue's text.
+      let used: HeldPermission | null = null;
       return audit(pdmux, request, session, "workflow.node-run",
-        async () => ({ run: await service.runNode(resolveScopeId(session), params.workflowId, actorOf(session), {
-          ...input, given: traceGivenOf(outputs), ...subjectGiven(subject, subjectUrl),
-        }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) }) }),
-        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, nodeId: input.nodeId, draft: input.definition !== undefined, ...(input.fromRunId ? { fromRunId: input.fromRunId } : {}) } }));
+        async () => {
+          const started = await service.runNode(resolveScopeId(session), params.workflowId, askingActor(pdmux.keyPermissions, session), {
+            ...input, given: traceGivenOf(outputs), ...subjectGiven(subject, subjectUrl),
+          }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) });
+          used = started.used;
+          return { run: started.run, ...(started.triggerWithheld ? { triggerWithheld: true } : {}) };
+        },
+        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, nodeId: input.nodeId, draft: input.definition !== undefined, ...(input.fromRunId ? { fromRunId: input.fromRunId } : {}), ...usedAudit(used) } }));
     })
     .post("/workflows/:workflowId/runs", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);

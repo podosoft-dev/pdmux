@@ -49,6 +49,7 @@ import type {
   WorkflowRunEditInput,
   WorkflowRunStarted,
   WorkflowScheduleInput,
+  WorkflowNodeRunInput,
   WorkflowTraceInput,
   AiProgramInput,
   AiRegistrationChange,
@@ -125,6 +126,7 @@ import { approvalForReadKey, definitionForReadKey, runForReadKey, runsForReader,
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
 import type { WorkflowDrain } from "../workflows/workflow-drain";
+import { assertNodeRunHost, TRIGGER_WITHHELD, type NodeRunInput } from "../workflows/node-run";
 import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
 import { permissionAudit } from "../key-permissions/key-permissions.service";
 import type { McpAuthorityService } from "./mcp-authority.service";
@@ -213,6 +215,10 @@ const KEY_BYTES: Record<SessionKey, string> = {
 /** The second half of the tool's limit (`SESSION_KEYS_MAX`), held where the bytes leave. */
 const KEYS_PER_CALL = 16;
 
+function nodeRunOf({ outputs, subject, subjectUrl, ...rest }: WorkflowNodeRunInput): NodeRunInput {
+  return { ...rest, given: traceGivenOf(outputs), ...subjectGiven(subject, subjectUrl) };
+}
+
 /** The switch this surface cannot throw, and why. */
 const LOCKED_FLAGS: Record<string, string> = {
   mcpEnabled: "Turning it off closes the channel this call came in on; only a person on the admin Settings page changes it.",
@@ -285,7 +291,7 @@ export interface FleetWorkflowTools {
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
     | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "listRunsPage" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
-    | "decide" | "issues" | "forgetIssue" | "startNow" | "acknowledgeLease" | "overridePreview" | "lockGroups" | "stepOfRun" | "stopCleanup"
+    | "decide" | "issues" | "forgetIssue" | "startNow" | "acknowledgeLease" | "overridePreview" | "lockGroups" | "stepOfRun" | "stopCleanup" | "runNode" | "nodeRunPreview"
   >;
   /** What a running command has printed, as the run page reads it; absent where nothing relays it. */
   liveOutput?: { live: Pick<LiveOutputs, "read">; registry: Pick<AgentRegistryService, "isConnected" | "commandAbility"> };
@@ -1801,6 +1807,33 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       this.deps.audit({ tool: "workflow_lease_acknowledge", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, nodeId, hostId, backend, sessionKey, intervenedAt, confirmed: true, ...(used ? permissionAudit(used) : {}) } });
     }
     return { run: runForReader(run, readsHostPaths(this.tier)) };
+  }
+
+  async workflowNodeRunPlan(workflowId: string, asked: WorkflowNodeRunInput): Promise<DestroyPlan> {
+    // Worked out as a trace is, and it asks nobody: the traces' budget.
+    MCP_TRACE_METER.take(this.identity.keyId);
+    const { hostId, definition, triggerWithheld } = await this.workflows.service.nodeRunPreview(this.scope, workflowId, await this.overridingActor(), nodeRunOf(asked), this.runReader);
+    await assertNodeRunHost(this.deps.hosts, this.scope, hostId, definition);
+    const { label } = await this.deps.hosts.getView(this.scope, hostId);
+    this.deps.audit({ tool: "workflow_node_run", target: { type: "workflow", id: workflowId }, metadata: { nodeId: asked.nodeId, draft: asked.definition !== undefined, dryRun: true, confirmed: false } });
+    return {
+      willDestroy: [{ type: "ai-question", id: asked.nodeId, label, note: `the AI is really asked on this host (${hostId}), and it costs what the step costs in a run; no other step runs. The AI can read files on that host${triggerWithheld ? `. ${TRIGGER_WITHHELD}` : ""}` }],
+      reversible: false,
+      retryWith: { workflowId, ...asked, confirm: true },
+    };
+  }
+
+  async workflowNodeRun(workflowId: string, asked: WorkflowNodeRunInput): Promise<unknown> {
+    const { service, enabled } = this.workflows;
+    if (!(await enabled())) throw Object.assign(new Error("Workflows are turned off on this server"), { code: "WORKFLOWS_DISABLED" });
+    const { run, used, triggerWithheld } = await service.runNode(this.scope, workflowId, await this.overridingActor(), nodeRunOf(asked), this.runReader);
+    // Which node and whether it was a draft, never a value, as the route records it.
+    this.deps.audit({ tool: "workflow_node_run", target: { type: "workflow", id: workflowId }, metadata: { runId: run.id, nodeId: asked.nodeId, draft: asked.definition !== undefined, ...(asked.fromRunId ? { fromRunId: asked.fromRunId } : {}), confirmed: true, ...(used ? permissionAudit(used) : {}) } });
+    return { run, ...(triggerWithheld ? { triggerWithheld: true, note: TRIGGER_WITHHELD } : {}) };
+  }
+
+  private get runReader(): { hostPaths: boolean; readKey: boolean } {
+    return { hostPaths: readsHostPaths(this.tier), readKey: this.tier === "read" };
   }
 
   /** Trying an approval again asks the person again, so it stays open to a token. */

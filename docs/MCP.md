@@ -158,7 +158,7 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 | `hosts:credentials` | admin | add a machine of theirs as a host and send every stored value to it |
 | `hosts:ai-sign-in` | admin | sign a host in to somebody else's AI account |
 | `hosts:ai-cli` | admin | change the CLI versions of many hosts, or remove the install settings |
-| `runs:override` (**open**) | write | let a run go on typing into a session a person is using, and start runs out of turn |
+| `runs:override` (**open**) | write | let a run go on typing into a session a person is using, start runs out of turn, ask an AI anything on a host of the person's, at their cost, and have that AI read files on that host |
 | `conversations:use` | write | read every conversation the person can see, and write in their name |
 | `teams:share` | write | open the person's hosts and sessions to their teams |
 
@@ -172,12 +172,27 @@ What `runs:override` opens, over REST and here with the same check and the same 
 |---|---|---|
 | `POST /workflows/runs/:runId/start-now` | `workflow_run_start_now` | a run that waits for its lock group starts now |
 | `POST /workflows/runs/:runId/leases/:leaseId/acknowledge` | `workflow_lease_acknowledge` | a run types again into a session a person typed into |
+| `POST /workflows/:workflowId/node-runs` | `workflow_node_run` | one `agent.judge` runs by itself, also from a definition nobody saved ([WORKFLOWS.md](WORKFLOWS.md) §5.10) |
 
-Both tools need `confirm: true`; without it they say what would happen and change nothing. That guards
+All three tools need `confirm: true`; without it they say what would happen and change nothing. That guards
 against a mistake, not against a program that was misled, which can confirm by itself. `seen` is the
 `intervenedAt` the key read: typing after it is refused (`LEASE_INTERVENED`), and a key that sends a later
 time than the one on record gets 400. Typing is compared in whole seconds, as the agent reports it: more
-typing in the same second as `seen` is let go with it. Running one node by itself (`node-runs`) stays a person's.
+typing in the same second as `seen` is let go with it. Trying the node
+of such a run again stays a person's: start another one.
+
+⚠ **One node by itself is a question to an AI program on one of the person's hosts.** The program can read files there, and
+the prompt and the folder are the key's to write. So the key can learn what is in those files.
+
+- **Nothing an approval holds back** is taken from a past run (`fromRunId`): nothing at all while the start of that run waits
+  for its approval or was never approved, and no output, input or issue that an approval on the way holds back
+  (`APPROVAL_NEEDS_PERSON`, `details.approval`). A run of one node is not such a source for a key.
+- **The past run's trigger payload is left out**: an outsider may have written it. The answer says `triggerWithheld: true`,
+  and the key sends what the prompt needs as `trigger`.
+- **The permission is asked again when the AI is about to be asked.** A run that waited until the permission ended or was
+  taken back, or until its giver was no administrator any more, ends with `KEY_PERMISSION_GONE`; one whose key is gone, with
+  `KEY_GONE`. Neither asks the AI.
+- **Ten a minute for one person**, over REST and here together.
 
 - **It always ends**: after 1, 7, 30 or 90 days. Giving it again starts the time anew and ends
   the earlier giving. A record that ended is deleted 90 days later.
@@ -568,7 +583,7 @@ waiting for its lock group ([WORKFLOWS.md](WORKFLOWS.md) §5.8) is a signed-in p
 run type again into a session a person typed into ([WORKFLOWS.md](WORKFLOWS.md) §4; `workflow_run_get` lists
 those sessions in `stopped`). A key of any tier is refused both with the same `APPROVAL_NEEDS_PERSON`, over
 REST and by the tools, unless a server administrator gave it `runs:override` (§1, extra permissions).
-Running one judge by itself ([WORKFLOWS.md](WORKFLOWS.md) §5.10) is too: no tool, and `NODE_RUN_NEEDS_PERSON` (403) for a key.
+So is running one judge by itself ([WORKFLOWS.md](WORKFLOWS.md) §5.10): `NODE_RUN_NEEDS_PERSON` (403) for a key without that permission.
 
 ⚠ **A personal-fleet owner who is not a server administrator cannot approve with a key.**
 They still decide on the run's page, as before. This is the narrow start on purpose: a
