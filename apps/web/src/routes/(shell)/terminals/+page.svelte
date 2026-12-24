@@ -717,7 +717,7 @@
   {/if}
 </div>
 
-<SessionTerminateDialog bind:open={terminateOpen} slot={terminating} />
+<SessionTerminateDialog bind:open={terminateOpen} slot={terminating} onTerminated={(slot) => shell.sessionTerminated(slot)} />
 <SessionRenameDialog bind:open={renameOpen} slot={renaming} onRenamed={(renamed) => { const next = renameSlotSessions(layout, renamed.hostId, renamed, renamed.name); if (next !== layout) shell.apply(next); return shell.feed.refresh(); }} />
 <TerminalPresentationDialog bind:open={presentationOpen} value={editingSlot} onSave={(value) => { if (editingSlotId) shell.apply(setSlotPresentation(layout, editingSlotId, value)); }} />
 

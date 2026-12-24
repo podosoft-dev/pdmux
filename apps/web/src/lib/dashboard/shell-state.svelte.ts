@@ -17,6 +17,7 @@
 import { getContext, setContext } from "svelte";
 import { browser } from "$app/env";
 import {
+  clearSessionSlots,
   type CardPrefsMap,
   type CardWidget,
   type TerminalLayout,
@@ -47,7 +48,7 @@ import { NotePanel } from "#lib/notes/note-panel.svelte.js";
 import { FilesDock } from "./files-dock.svelte";
 import { GitDock } from "./git-dock.svelte";
 import { gridHosts } from "./map";
-import type { GridHost } from "@pdmux/core";
+import type { GridHost, TerminalSlot } from "@pdmux/core";
 import type { SharedSession } from "@pdmux/protocol/shares";
 import { api } from "#lib/api.js";
 import { sharedSessionHosts } from "#lib/team-shares/list-origin.js";
@@ -362,6 +363,16 @@ export class ShellState {
     const hosts = gridHosts(this.feed.hosts);
     const slots = this.layout.slots.map(slot => slot ? resolveSessionSlot(slot, hosts) : null);
     if (slots.some((slot, index) => slot !== this.layout.slots[index])) this.apply({ ...this.layout, slots });
+  }
+
+  /**
+   * A session was ended from this screen: close the panes on it, then read the fleet again.
+   * The panes go first, so a refresh that fails or takes long does not leave them on screen.
+   */
+  async sessionTerminated(slot: TerminalSlot): Promise<void> {
+    const next = clearSessionSlots(this.layout, slot);
+    if (next !== this.layout) this.apply(next);
+    await this.feed.refresh();
   }
 
   /**

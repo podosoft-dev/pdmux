@@ -22,6 +22,7 @@ import {
 	renameSlotSessions,
 	buildDefaultSlots,
 	clearDockDetailHeight,
+	clearSessionSlots,
 	clearSlot,
 	cycleMode,
 	defaultLayout,
@@ -189,6 +190,32 @@ describe('[TC-PDCORE-006] assignSlot fills one cell in place', () => {
 		// Junk cannot corrupt the grid.
 		expect(assignSlot(base, -1, { hostId: 'h1', kind: 'attach' })).toBe(base);
 		expect(assignSlot(base, 1.5, { hostId: 'h1', kind: 'attach' })).toBe(base);
+	});
+});
+
+describe('[TC-PDWEB-596] ending a session empties every cell that shows it', () => {
+	const native = (id: string, sessionId: string, more: Partial<TerminalSlot> = {}): TerminalSlot => ({ id, hostId: 'h1', kind: 'attach', session: 'work', backend: 'native', sessionId, ...more });
+	const tmux = (id: string, more: Partial<TerminalSlot> = {}): TerminalSlot => ({ id, hostId: 'h1', kind: 'attach', session: 'work', ...more });
+	const grid = (...slots: GridCell[]): TerminalLayout => ({ ...defaultLayout(), mode: 'split4', slots });
+	const ids = (layout: TerminalLayout): (string | null)[] => layout.slots.map((slot) => slot?.id ?? null);
+
+	it('empties each cell on a native session in place and drops its focus and zoom', () => {
+		const base = { ...grid(native('a', 'u1'), native('b', 'u2'), native('c', 'u1'), native('d', 'u3')), focusId: 'a', zoomId: 'c' };
+		const next = clearSessionSlots(base, native('row', 'u1'));
+		expect(ids(next)).toEqual([null, 'b', null, 'd']);
+		expect(next.slots[1]).toBe(base.slots[1]);
+		expect([next.focusId, next.zoomId]).toEqual([null, null]);
+	});
+
+	it('empties a tmux session by id, and by name only the cell that holds no id yet', () => {
+		const base = grid(tmux('id', { tmuxId: '$1' }), tmux('unresolved'), tmux('other-id', { tmuxId: '$2' }), tmux('other-name', { session: 'logs' }), tmux('last', { tmuxId: '$9' }));
+		expect(ids(clearSessionSlots(base, tmux('row', { tmuxId: '$1', backend: 'tmux' })))).toEqual([null, null, 'other-id', 'other-name', 'last']);
+	});
+
+	it('leaves another host, another engine and a shell alone', () => {
+		const base = grid(native('host', 'u1', { hostId: 'h2' }), tmux('engine'), { id: 'shell', hostId: 'h1', kind: 'shell', session: null }, tmux('tmux-host', { tmuxId: '$1', hostId: 'h2' }));
+		expect(clearSessionSlots(base, native('row', 'u1'))).toBe(base);
+		expect(ids(clearSessionSlots(base, tmux('row', { tmuxId: '$1' })))).toEqual(['host', null, 'shell', 'tmux-host']);
 	});
 });
 

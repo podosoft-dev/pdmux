@@ -262,4 +262,4 @@
   </Sheet.Content>
 </Sheet.Root>
 
-<SessionTerminateDialog bind:open={rowActions.terminateOpen} slot={rowActions.terminating?.slot ?? null} hostName={rowActions.terminating?.hostName} onTerminated={() => shell.feed.refresh()} />
+<SessionTerminateDialog bind:open={rowActions.terminateOpen} slot={rowActions.terminating?.slot ?? null} hostName={rowActions.terminating?.hostName} onTerminated={(slot) => shell.sessionTerminated(slot)} />

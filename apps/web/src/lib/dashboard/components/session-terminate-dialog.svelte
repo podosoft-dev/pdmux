@@ -5,13 +5,15 @@
   import { terminalApi } from "../api.js";
   import ConfirmDialog from "./confirm-dialog.svelte";
 
-  let { open = $bindable(false), slot, hostName, onTerminated }: { open?: boolean; slot: TerminalSlot | null; hostName?: string; onTerminated?: () => Promise<void> } = $props();
+  let { open = $bindable(false), slot, hostName, onTerminated }: { open?: boolean; slot: TerminalSlot | null; hostName?: string; onTerminated?: (slot: TerminalSlot) => Promise<void> } = $props();
   const i18n = getI18n();
   async function terminate(): Promise<boolean> {
-    if ((!slot?.sessionId && !slot?.tmuxId) || !slot?.session) return false;
-    try { await terminalApi.terminate(slot.hostId, slot.session, slot.sessionId, slot.tmuxId); }
+    // Held from here on: the prop may name another session by the time the host answers.
+    const target = slot;
+    if ((!target?.sessionId && !target?.tmuxId) || !target?.session) return false;
+    try { await terminalApi.terminate(target.hostId, target.session, target.sessionId, target.tmuxId); }
     catch { toast.error(i18n.t.pdmux.pane.terminateFailed); return false; }
-    await onTerminated?.();
+    await onTerminated?.(target);
     return true;
   }
 </script>

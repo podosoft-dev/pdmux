@@ -314,6 +314,30 @@ export function renameSlotSessions(layout: TerminalLayout, hostId: string, targe
 	return changed ? { ...layout, slots } : layout;
 }
 
+type SessionTarget = Pick<TerminalSlot, 'hostId' | 'session' | 'backend' | 'sessionId' | 'tmuxId'>;
+
+/**
+ * How a cell is known to show `target`'s session: by its id, by name for a cell that holds no id
+ * yet, or not at all. A cell whose id differs is another session, whatever its name.
+ */
+export function slotSessionMatch(slot: GridCell | undefined, target: SessionTarget): 'id' | 'name' | null {
+	if (!slot || slot.hostId !== target.hostId || slot.kind === 'shell') return null;
+	const backend = target.backend ?? 'tmux';
+	if ((slot.backend ?? 'tmux') !== backend) return null;
+	const [held, wanted] = backend === 'native' ? [slot.sessionId, target.sessionId] : [slot.tmuxId, target.tmuxId];
+	if (wanted && held === wanted) return 'id';
+	return !slot.sessionId && !slot.tmuxId && Boolean(target.session) && slot.session === target.session ? 'name' : null;
+}
+
+/**
+ * Close every pane on a session that was ended on purpose. Each cell empties in place, as
+ * `clearSlot` does: left behind, the pane is saved pointing at a session that is gone, and one
+ * saved by name alone would start a new session under that name when it is next opened.
+ */
+export function clearSessionSlots(layout: TerminalLayout, target: SessionTarget): TerminalLayout {
+	return layout.slots.reduce((next, slot, index) => slotSessionMatch(slot, target) ? clearSlot(next, index) : next, layout);
+}
+
 // ---------------------------------------------------------------------------
 // Bounds
 // ---------------------------------------------------------------------------

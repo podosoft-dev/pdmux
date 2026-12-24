@@ -6,7 +6,7 @@
  * draw the same program twice. One that is not goes into the first empty cell, as the
  * workflow run's "add to the grid" does, and is revealed there.
  */
-import { firstEmptyIndex, pickerApply, type TerminalSlot } from "@pdmux/core";
+import { firstEmptyIndex, pickerApply, slotSessionMatch, type TerminalSlot } from "@pdmux/core";
 import { openPane } from "./mobile-view.svelte";
 import type { ShellState } from "./shell-state.svelte";
 
@@ -14,15 +14,8 @@ type Cell = TerminalSlot | null | undefined;
 
 /** The grid cell already showing `slot`'s session, or -1. Session ids first; names only for an id-less legacy cell. */
 export function sessionCell(cells: readonly Cell[], slot: TerminalSlot): number {
-  const backend = slot.backend ?? "tmux";
-  const id = backend === "native" ? slot.sessionId : slot.tmuxId;
-  if (id) {
-    const byId = cells.findIndex((cell) => cell?.hostId === slot.hostId && (backend === "native" ? cell.sessionId === id : cell.tmuxId === id));
-    if (byId >= 0) return byId;
-  }
-  return cells.findIndex(
-    (cell) => cell?.hostId === slot.hostId && cell.kind !== "shell" && cell.session === slot.session && (cell.backend ?? "tmux") === backend && !cell.sessionId && !cell.tmuxId,
-  );
+  const byId = cells.findIndex((cell) => slotSessionMatch(cell, slot) === "id");
+  return byId >= 0 ? byId : cells.findIndex((cell) => slotSessionMatch(cell, slot) === "name");
 }
 
 export async function revealSession(shell: ShellState, slot: TerminalSlot, stacked: boolean): Promise<void> {
