@@ -42,6 +42,8 @@ export interface JudgeFailureView {
 
 export interface JudgeAttemptView {
   at: string | null;
+  /** The name of the AI that was asked, where the step chose one by name. */
+  ai: string | null;
   words: string;
   cost: string | null;
   failure: JudgeFailureView | null;
@@ -71,7 +73,7 @@ export function judgeFailure(value: unknown, code: unknown, message: unknown, co
   const choice = text(unused?.choice);
   const answer = choice === null ? null : { choice: hostName ? hostName(choice) : choice, reason: text(unused?.reason) ?? "", ...(hostName ? { named: true as const } : {}) };
   const lead = answer ? copy.answered : failure.stopReason === "refusal" ? copy.refused : failure.truncated === true ? copy.truncated : null;
-  const said = code === "JUDGE_FAILED" && !answer ? text(message) : null;
+  const said = (code === "JUDGE_FAILED" || code === "JUDGE_UNSAFE") && !answer ? text(message) : null;
   return { lead, said: said !== null && SERVER_SENTENCE.test(said) ? null : said, facts, answer };
 }
 
@@ -84,6 +86,7 @@ export function earlierAttempts(output: Record<string, unknown> | null, copy: Ju
     const code = text(attempt.code);
     return [{
       at: text(attempt.at),
+      ai: text(attempt.ai),
       words: failureWords({ message: text(attempt.message), code }, noReason, {}, codes).text,
       cost: typeof attempt.costUsd === "number" ? judgeCostText(attempt.costUsd, locale) : null,
       failure: judgeFailure(attempt.failure, code, attempt.message, copy, hostNames?.(attempt) ?? null),

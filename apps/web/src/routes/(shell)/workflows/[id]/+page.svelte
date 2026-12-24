@@ -16,7 +16,7 @@
   import { page, updated } from "$app/state";
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { CLEANUP_ENTRY_TYPE, crowdedCards, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH, WORKFLOW_LAYOUT_AUTO } from "@pdmux/core";
+  import { aiWarnings, CLEANUP_ENTRY_TYPE, crowdedCards, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH, WORKFLOW_LAYOUT_AUTO } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
@@ -66,6 +66,7 @@
   import ShareBadge from "#lib/team-shares/share-badge.svelte";
   import { sharingOf } from "#lib/team-shares/list-origin.js";
   import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, indexIssues, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type Point } from "#lib/workflows/graph.js";
+  import { followAis } from "#lib/ais/follow-ais.svelte.js";
   import { issueText, newNodeWords } from "#lib/workflows/node-form.js";
   import type { TraceView, WorkflowDetail } from "#lib/workflows/types.js";
   import TracePanel from "#lib/workflows/components/trace-panel.svelte";
@@ -81,7 +82,7 @@
 
   // The page owns the detail after load: a save answers with the next one.
   let detail = $state<WorkflowDetail>(untrack(() => data.workflow));
-  const editor = new WorkflowEditor(untrack(() => data.workflow.definition), untrack(() => data.programs), untrack(() => data.connections));
+  const editor = new WorkflowEditor(untrack(() => data.workflow.definition), untrack(() => data.programs), untrack(() => data.connections), null, untrack(() => data.ais));
   $effect(() => {
     const loaded = data.workflow;
     untrack(() => {
@@ -139,6 +140,14 @@
     earlier = null;
   }
 
+  followAis(() => editor);
+  /**
+   * What the workflow can be saved with and will not get past (`aiWarnings`): of the draft where the AIs are known, else what the
+   * server said of the saved one.
+   */
+  const warnings = $derived(team ? [] : (editor.ais ? aiWarnings(editor.draft, editor.ais) : editor.dirty ? [] : (detail.warnings ?? [])));
+  const warningsLabel = $derived(fmt(copy.editor.warningCount, { count: warnings.length }));
+  let warningsOpen = $state(false);
   /** A team's reader is given the definition without the owner's places and people: what that leaves "missing" is no problem of theirs. */
   const issues = $derived(team ? [] : editor.issues);
   let blockId = $state<string | null>(null);
@@ -236,6 +245,7 @@
 
   function showIssue(issue: WorkflowIssue): void {
     problemsOpen = false;
+    warningsOpen = false;
     const owner = editor.draft.blocks?.find((candidate) => editorIssue(issue, editor.draft, candidate));
     chooseBlock(owner?.id ?? null);
     const node = editorIssue(issue, editor.draft, owner)?.nodeId;
@@ -635,37 +645,44 @@
   </Tabs.Trigger>
 {/snippet}
 
+{#snippet findings(testid: string, kind: "danger" | "warning", label: string, found: Array<{ issue: WorkflowIssue; words: string }>, open: { get: () => boolean; set: (next: boolean) => void })}
+  <Popover.Root bind:open={open.get, open.set}>
+    <Popover.Trigger>
+      {#snippet child({ props })}
+        <button {...props} class="rounded-md focus-visible:ring-ring/50 outline-none focus-visible:ring-3 pointer-coarse:min-h-11" aria-label={label} data-testid={testid} data-count={found.length}>
+          <StatusChip {kind} icon={CircleAlertIcon}>{label}</StatusChip>
+        </button>
+      {/snippet}
+    </Popover.Trigger>
+    <Popover.Content align="start" class="max-h-[min(20rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-2" data-testid={`${testid}-list`}>
+      <ul class="grid gap-1">
+        {#each found as { issue, words }, index (index)}
+          <li>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-auto w-full justify-start py-1 text-left font-normal whitespace-normal"
+              onclick={() => showIssue(issue)}
+            >
+              <span class="grid min-w-0 gap-0.5">
+                <span class="text-muted-foreground font-mono text-2xs">{issue.nodeId ?? issue.edgeId ?? issue.path}</span>
+                <span class="text-xs wrap-anywhere">{words}</span>
+              </span>
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    </Popover.Content>
+  </Popover.Root>
+{/snippet}
+
 <!-- Notices are states, not actions: chips, never a row of their own (2026-12 redesign). -->
 {#snippet notices()}
   {#if issues.length > 0}
-    <Popover.Root bind:open={problemsOpen}>
-      <Popover.Trigger>
-        {#snippet child({ props })}
-          <button {...props} class="rounded-md focus-visible:ring-ring/50 outline-none focus-visible:ring-3 pointer-coarse:min-h-11" aria-label={problemsLabel} data-testid="workflow-problems" data-count={issues.length}>
-            <StatusChip kind="danger" icon={CircleAlertIcon}>{problemsLabel}</StatusChip>
-          </button>
-        {/snippet}
-      </Popover.Trigger>
-      <Popover.Content align="start" class="max-h-[min(20rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-2" data-testid="workflow-problems-list">
-        <ul class="grid gap-1">
-          {#each issues as issue, index (index)}
-            <li>
-              <Button
-                variant="ghost"
-                size="sm"
-                class="h-auto w-full justify-start py-1 text-left font-normal whitespace-normal"
-                onclick={() => showIssue(issue)}
-              >
-                <span class="grid gap-0.5">
-                  <span class="text-muted-foreground font-mono text-2xs">{issue.nodeId ?? issue.edgeId ?? issue.path}</span>
-                  <span class="text-xs">{issueText(issue, copy)}</span>
-                </span>
-              </Button>
-            </li>
-          {/each}
-        </ul>
-      </Popover.Content>
-    </Popover.Root>
+    {@render findings("workflow-problems", "danger", problemsLabel, issues.map((issue) => ({ issue, words: issueText(issue, copy) })), { get: () => problemsOpen, set: (next) => (problemsOpen = next) })}
+  {/if}
+  {#if warnings.length > 0}
+    {@render findings("workflow-warnings", "warning", warningsLabel, warnings.map((one) => ({ issue: { path: "", code: one.code, message: "", nodeId: one.nodeId }, words: fmt(copy.editor.warningText[one.code], { name: one.name }) })), { get: () => warningsOpen, set: (next) => (warningsOpen = next) })}
   {/if}
   {#if editor.dirty}<StatusChip kind="warning"><span data-testid="workflow-dirty">{copy.editor.unsaved}</span></StatusChip>{/if}
   {#if !editable}<span title={copy.editor.readOnly} data-testid="workflow-readonly"><StatusChip kind="idle">{copy.editor.readOnlyChip}</StatusChip></span>{/if}

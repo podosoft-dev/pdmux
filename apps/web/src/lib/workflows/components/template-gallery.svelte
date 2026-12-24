@@ -24,7 +24,7 @@
    * the place of its hint: both would say the same shape twice. The line at the top and the hints of
    * the label and the author follow how it runs: without a person they pick, they are not optional.
    */
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import LayoutTemplateIcon from "@lucide/svelte/icons/layout-template";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { goto } from "$app/navigation";
@@ -46,6 +46,11 @@
   import { isIssueTemplate, runWords, type IssueTemplateId } from "../run-words";
   import type { ScopedHost } from "../node-form";
   import HostChoiceQuestions from "./host-choice-questions.svelte";
+  import { aisApi, canChoose, programsOf } from "#lib/ais/ais.js";
+  import { useSettings } from "#lib/settings/settings-state.svelte.js";
+  import { installedPrograms } from "@pdmux/core";
+  import { aiProgramsApi, catalogOf } from "../programs";
+  import CoderChoice, { type CoderChoices } from "./coder-choice.svelte";
   import HowItRuns from "./how-it-runs.svelte";
   import {
     TEMPLATE_QUESTIONS,
@@ -57,6 +62,7 @@
     type TemplateAnswerField,
     type TemplateAnswerProblem,
     type TemplateAnswers,
+    type TemplateCoder,
     type TemplateQuestions,
     type WorkflowTemplateId,
   } from "../templates";
@@ -83,6 +89,50 @@
   let list = $state<HTMLUListElement | null>(null);
   let body = $state<HTMLDivElement | null>(null);
 
+  const settings = useSettings();
+  /** The AIs and the programs to choose the coding steps' from; null while they load. */
+  let choices = $state.raw<CoderChoices | null>(null);
+  let coder = $state.raw<TemplateCoder | null>(null);
+  /** A template that starts a coding CLI was asked for with nothing chosen: it is said at the choice. */
+  let coderMissing = $state(false);
+  let choicesRead: Promise<void> = Promise.resolve();
+  /** The templates that start no coding CLI, and so need no AI. */
+  const WITHOUT_CODER: ReadonlySet<WorkflowTemplateId> = new Set(["blank", "scheduledCheck", "approveThenCommand"]);
+
+  /** Read each time the window opens: an AI may have been added from it a moment ago. */
+  async function loadChoices(): Promise<void> {
+    choices = null;
+    coder = null;
+    coderMissing = false;
+    const [rows, catalog] = await Promise.all([aisApi.list().catch(() => null), aiProgramsApi.list().then((view) => view.catalog, () => null)]);
+    const ais = Array.isArray(rows) ? rows : ("unread" as const);
+    const programs = catalogOf(Array.isArray(catalog) ? catalog : null);
+    choices = { ais, programs };
+    const first = ais === "unread" ? undefined : [...ais].sort((a, b) => Number(a.kind === "list") - Number(b.kind === "list")).find((row) => canChoose(row, ais));
+    // Without an AI, one program that a host says it has; none is made up where no host has said.
+    const installed = new Set(hosts.flatMap((host) => installedPrograms(host.aiPrograms) ?? []));
+    const program = programs.find(({ id, startable, detects }) => startable && detects && installed.has(id));
+    coder = first ? { ai: first.key } : program ? { program: program.id } : null;
+  }
+  $effect(() => {
+    if (open) choicesRead = untrack(loadChoices);
+  });
+  /** What the choice is called, and the programs it can turn out to be. */
+  const coderPrograms = $derived.by(() => {
+    if (!choices || !coder) return [];
+    const chosen = coder;
+    return "ai" in chosen ? programsOf(chosen.ai, choices.ais === "unread" ? [] : choices.ais, choices.programs) : choices.programs.filter(({ id }) => id === chosen.program);
+  });
+  const coderName = $derived.by((): string => {
+    if (!coder) return "";
+    const chosen = coder;
+    return "ai" in chosen ? (Array.isArray(choices?.ais) ? (choices.ais.find(({ key }) => key === chosen.ai)?.label ?? chosen.ai) : chosen.ai) : (coderPrograms[0]?.label ?? chosen.program);
+  });
+  function openSettings(): void {
+    open = false;
+    settings?.show("aiPrograms");
+  }
+
   /** The chosen connection's API origin: the template's pull request address and claim are on that GitHub. */
   const chosenOrigin = $derived(Array.isArray(connections) ? connections.find((row) => row.name === answers.connection)?.origin : undefined);
   const given = $derived<TemplateAnswers>({ ...answers, progress: progressOn ? answers.progress : null, ...(chosenOrigin === undefined ? {} : { connectionOrigin: chosenOrigin }) });
@@ -93,6 +143,8 @@
   /** A run without a person and neither a label nor an author: Create stays off, and says why. */
   const needsFilter = $derived(asking ? templateNeedsFilter(given) : false);
   const alone = $derived(answers.runs !== "asks");
+  /** Nobody is there to answer the CLI, and no program it can be has a mode that goes on without asking. */
+  const noAuto = $derived(asking !== null && alone && coder !== null && !coderPrograms.some(({ permissions }) => permissions.includes("auto")));
 
   function emptyAnswers(): TemplateAnswers {
     return { connection: "", project: "", label: "", author: "", runs: "alone", progress: { started: "", done: "", blocked: "" } };
@@ -104,6 +156,16 @@
   }
 
   async function choose(id: WorkflowTemplateId): Promise<void> {
+    if (!WITHOUT_CODER.has(id)) {
+      await choicesRead;
+      if (!open) return;
+      if (!coder) {
+        coderMissing = true;
+        await tick();
+        document.getElementById("template-coder")?.focus();
+        return;
+      }
+    }
     if (id === "chooseHost") return void (choosing = true);
     const questions = TEMPLATE_QUESTIONS[id];
     if (!questions || !isIssueTemplate(id)) return create(id, undefined);
@@ -174,7 +236,7 @@
     if (busy) return;
     busy = id;
     try {
-      const created = await workflowsApi.create(workflowTemplate(id, copy.templates, i18n.locale, made, hostChoice));
+      const created = await workflowsApi.create(workflowTemplate(id, copy.templates, i18n.locale, made, hostChoice, coder ?? undefined));
       toast.success(fmt(copy.created, { name: created.name }));
       open = false;
       await goto(`/workflows/${created.id}`);
@@ -261,6 +323,10 @@
   </div>
 {/snippet}
 
+{#snippet coderField()}
+  <CoderChoice {choices} value={coder} missing={coderMissing} hint={asking === null} disabled={busy !== null} onChange={(next) => (coder = next)} onSettings={settings ? openSettings : undefined} />
+{/snippet}
+
 {#snippet about(id: WorkflowTemplateId)}
   <Dialog.Header class="min-w-0 shrink-0">
     <div class="flex min-w-0 items-center gap-1 pe-8">
@@ -326,6 +392,7 @@
         <HowItRuns template={asking.id} bind:value={() => answers.runs ?? "alone", (next) => (answers.runs = next)} />
         {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), alone ? words.labelHelpAlone : words.labelEmpty, words.labelHelp)}
         {@render labelField("author", words.author, answers.author ?? "", (next) => (answers.author = next), (alone ? words.authorHelpAlone : words.authorHelp)[questions.tracker])}
+        {@render coderField()}
         {#if questions.progress}
           <div class="grid gap-3">
             <label class="flex min-h-11 cursor-pointer items-center justify-between gap-3">
@@ -347,10 +414,11 @@
         {/if}
         </div>
         {#if needsFilter}<p id="template-needs-filter" class="text-muted-foreground shrink-0 text-xs" data-testid="template-needs-filter">{runWords(copy, asking.id, "alone").needsFilter}</p>{/if}
+        {#if noAuto}<p id="template-no-auto" class="text-status-warning shrink-0 text-xs" data-testid="template-no-auto">{fmt(words.aiNoAuto, { name: coderName })}</p>{/if}
         <!-- One row at every width: on a phone the two share it, side by side. -->
         <div class="flex shrink-0 flex-row justify-end gap-2">
           <Button type="button" variant="outline" class="tap-target flex-1 sm:flex-none" onclick={back} data-testid="template-back">{words.back}</Button>
-          <Button type="submit" class="tap-target flex-1 sm:flex-none" disabled={busy !== null || connections === null || needsFilter} aria-describedby={needsFilter ? "template-needs-filter" : undefined} data-testid="template-create">{words.create}</Button>
+          <Button type="submit" class="tap-target flex-1 sm:flex-none" disabled={busy !== null || connections === null || needsFilter || noAuto} aria-describedby={[needsFilter ? "template-needs-filter" : "", noAuto ? "template-no-auto" : ""].filter(Boolean).join(" ") || undefined} data-testid="template-create">{words.create}</Button>
         </div>
       </form>
     {:else if choosing}
@@ -364,6 +432,7 @@
         </div>
         <Dialog.Description class="sr-only">{words.description}</Dialog.Description>
       </Dialog.Header>
+      {@render coderField()}
       <ul bind:this={list} class="grid gap-3 sm:grid-cols-2">
         {#each WORKFLOW_TEMPLATE_IDS as id (id)}
           <li>

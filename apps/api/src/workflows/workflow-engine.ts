@@ -9,6 +9,11 @@ import { cliWords } from "./cli-words";
 import { promptAdded, withAdded } from "./prompt-added";
 
 import {
+  AI_AWAY_WAIT_MS,
+  aiNoneLeft,
+  aiNameFor,
+  aiNoneMessage,
+  mayWaitForAi,
   aiStartBlocked,
   answersOnly,
   answerKeys,
@@ -128,12 +133,18 @@ import {
   readableOutput,
   stepHookNote,
   PICK_CLOSE_LEFT_HOURS,
+  planAis,
+  type AiOne,
+  type AiPassed,
+  type AiPassReason,
+  type AiPlan,
 } from "@pdmux/core";
 import type { DispatchKey, ExecContext, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
-import { accountResource, type AutomationSlots, type PickLimit } from "../automation/automation-slots";
-import type { DispatchAction, DispatchBackend, DispatchTarget, LeaseTime, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
+import { aiPlaces, aiUsers, type AiPlace, accountResource, type AutomationSlots, type PickLimit } from "../automation/automation-slots";
+import { restAi, restingAis, restsFor, type AiRestCause } from "../automation/ai-rest";
+import type { DispatchAction, DispatchBackend, DispatchTarget, LeaseTime, PauseHold, SessionDispatchService, LeaseAlong } from "../automation/session-dispatch.service";
 import { agentConnecting, FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
 import { MAY_BE_ANOTHER, SESSION_NOT_FOUND, creationTime, sameSession } from "../automation/same-session";
 import { whyNotFree } from "../automation/session-pool";
@@ -148,7 +159,7 @@ import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
-import { agentRunCommand, agentRunWouldSend, hadConversation, HELD_BY_EARLIER, HOST_JOB_CAPACITY, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
+import { AGENT_RUN_GRACE_MS, agentRunCommand, agentRunWouldSend, hadConversation, HELD_BY_EARLIER, HOST_JOB_CAPACITY, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
 import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps, type JobPlace } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
@@ -181,10 +192,11 @@ import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dis
 import { dryClaims, dryFileWriter, dryNotifier, dryJob, drySender, dryTags, dryTracker, NotSent, type AgentRunNotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { hostLast, HostTurns } from "./host-turns";
 import { AccountUsage } from "./host-usage";
+import { closedForAi, closeForAi, keptAi, passedOf, pickedAi, pickedAiOf, turnsApart, unfitFor, withProgram, type AiDirectory, type PickedAi } from "./pick-ai";
 import { hostsInReach, orderCandidates, PickLook, poolAsk, type HostInReach, type PickCandidate, type SeenSession } from "./pick-look";
 import { readPrefer, type Preference } from "./pick-prefer";
 import { CLOSED_ENDS, SessionCloser, noOpenedSession, noLongerThere, withoutEnd, type ReportedHost } from "./session-close";
-import { SessionOpener, type OpenerDeps, type RunSessions } from "./session-open";
+import { openingHolder, SessionOpener, type Opened, type OpenerDeps, type RunSessions } from "./session-open";
 import { chosenHost, choosesHost, HOST_CHOICES_NOTE, hostChoices, keptOffer, offerOf, onlyHost, type Offer } from "./judge-hosts";
 import { lookAtHosts } from "./session-look";
 import { needsInput, onlyLeadsToInput } from "./input-off";
@@ -226,10 +238,12 @@ import { conversationTotal, execReportOutput, withGrowth, withJobGrowth, type Ex
 import { countingTotal, sweepCostMarks } from "./cost-marks";
 import { keptLost, lostOutput, type LostReason } from "./exec-lost";
 import { auditedCall, commandOutput, endedPendingCall, keptPending, lastAlikeCall, lostUnsettled, nextPendingCall, nextUnsentCall, settledAttempts, unreadOutput, withPendingKept } from "./exec-pending";
-import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
+import { CODEX, codexJudgeExec, codexJudgeStdin, readCodexVerdict } from "./codex-judge";
+import { askedBefore, ASKS_NEXT_AI, chooseOnHost, markedNext, restsAi, withAiSettings } from "./step-ai";
+import { keptAttempts, nextAttemptOutput, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
 import { signInOutput } from "./judge-login";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
-import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
+import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, JUDGE_SEALED, judgeArgs, judgeStdin, readSealedVerdict, readVerdict, type JudgeChoice } from "./judge";
 import { PROMPT_SENDS, STOP_TIMEOUT_MS, stopAgent, stopSendsNext, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
 import { goesOn, stands, stoodSince } from "./pause-stand";
@@ -622,6 +636,8 @@ export interface EngineDependencies {
   audit(entry: AuditEntry): void;
   /** The scope's named HTTP connections; absent, an `http.request` step fails saying so. */
   connections?: { resolve(organizationId: string, name: string): Promise<ResolvedConnection | null> };
+  /** The AIs the scope names (`pick-ai.ts`); absent, a pick that names one fails saying there is none. */
+  ais?: AiDirectory;
   /** Sends an `http.request` to the address it checked (`createEgressSender`). */
   http?: EgressSender;
   /**
@@ -737,6 +753,8 @@ interface NotYet {
 interface ExecReading {
   /** The choice ids of a judge, whose answer is read as a verdict. */
   judge?: readonly string[];
+  /** How that answer is read; absent for a judge that names its own CLI (`readVerdict`). */
+  verdictOf?: typeof readVerdict;
   /** The first line, for the outcomes. */
   line?: boolean;
   /** What the command says of its own AI (`report: true`). */
@@ -763,10 +781,12 @@ interface HeldSession {
   /** What a person calls it. */
   name: string;
   leaseId: string;
+  /** The AI its pick chose; null when it chose none. */
+  ai: PickedAi | null;
 }
 
 /** The session a pick's output names, without its lease. */
-type HeldTarget = Omit<HeldSession, "leaseId">;
+type HeldTarget = Omit<HeldSession, "leaseId" | "ai">;
 
 /** The session a `session.pick` recorded; null where the output names none. */
 function heldTarget(output: Record<string, unknown>): HeldTarget | null {
@@ -1077,6 +1097,26 @@ function programOfPick(node: WorkflowNode | undefined): string | null {
   return typeof node?.config.program === "string" ? node.config.program : null;
 }
 
+/** What one look of a `session.pick` found (`pickable`). */
+interface Pickable { reach: HostInReach[]; look: PickLook; accounts: AccountUsage; candidates: PickCandidate[]; preference: Preference; openable: HostInReach[] }
+
+/**
+ * A pick that waits for its next look. ⚠ WRITTEN ONLY WHEN IT SAYS SOMETHING NEW: a waiting pick looks again with every heartbeat of its
+ * organization. Compared as values and not as text, since `jsonb` gives an object's keys back in an order of its own.
+ */
+function waitingPick(run: WorkflowRun, step: WorkflowStep, deadlineAt: Date, output: Record<string, unknown>, wakeAt?: Date | null): StepResult {
+  return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt, ...(wakeAt === undefined ? {} : { wakeAt }), ...(isDeepStrictEqual(step.output, output) ? {} : { output }) };
+}
+
+const aiUnknownMessage = (name: string): string => `No AI or list is named ${name}`;
+
+/** The end of a pick for which no AI is left, and whether that is only because the others use the program it must not. */
+function noAiLeft(node: WorkflowNode, name: string, passed: readonly AiPassed[], output?: Record<string, unknown>): StepResult {
+  const same = passed.some(({ why }) => why === "same-program");
+  if (!same) return fail("AI_NONE_LEFT", aiNoneMessage(name, passed), "never", output);
+  return fail("AI_NO_OTHER_PROGRAM", `No AI of another program than that of ${String(node.config.aiOtherThan)} is left. ${aiNoneMessage(name, passed)}`, "never", output);
+}
+
 /** An account label still describes usage when the pick shares it. Apply the same rule when restoring a lease. */
 function pickAccountResource(node: WorkflowNode | undefined, account: unknown): string | null {
   const program = programOfPick(node);
@@ -1192,6 +1232,11 @@ function typedInto(run: Pick<WorkflowRun, "revision">, unseen: readonly TypedSin
 /** A session that an ended run held is free, and the account it works with is not: another run drives that. */
 function accountBusy(name: string, details: Record<string, unknown>): AppException {
   return new AppException("SESSION_TAKEN", `The account the session ${name} works with is busy`, 409, { ...details, reason: "ACCOUNT_BUSY" });
+}
+
+/** The same of the AI its pick chose: other runs use every place it has (`maxConcurrent`). */
+function aiBusy(name: string, details: Record<string, unknown>): AppException {
+  return new AppException("SESSION_TAKEN", `Every place of the AI ${name} is taken by other runs`, 409, { ...details, reason: "AI_BUSY" });
 }
 
 /** A run does not go on in a tmux session that may have ended since, with its number on another one now (`same-session.ts`). */
@@ -1396,7 +1441,7 @@ export class WorkflowEngine {
 
   /** A step was closed whose job its ended run had waited for: its places and its live output go, and what waited goes on. */
   private async jobStepClosed(step: WorkflowStep): Promise<void> {
-    await this.letGo(step.id);
+    await this.letGo(step);
     const run = await this.repos.runs.findOne({ where: { id: step.runId } });
     if (!run) return;
     this.changed(run.organizationId);
@@ -1903,6 +1948,7 @@ export class WorkflowEngine {
         if (!same) throw mayBeAnother(name, { nodeId: pick.nodeId });
         Object.assign(lease.output, same);
         if (!(await this.accountAgain(from, definition, pick, { leaseId, expiresAt }))) throw accountBusy(name, { nodeId: pick.nodeId });
+        await this.aiAgain(from, pick, { leaseId, expiresAt }, { nodeId: pick.nodeId }, runId);
       }
     } catch (error: unknown) {
       for (const lease of taken) await this.deps.dispatch.releaseLease(from.organizationId, lease.leaseId).catch(() => undefined);
@@ -1919,9 +1965,20 @@ export class WorkflowEngine {
    */
   private async accountAgain(run: WorkflowRun, definition: WorkflowDefinition, pick: WorkflowStep, { leaseId, expiresAt }: { leaseId: string; expiresAt: string }): Promise<boolean> {
     const { account, hostId } = pick.output ?? {};
-    const resource = pickAccountResource(definition.nodes.find((node) => node.id === pick.nodeId), account);
+    const resource = pickAccountResource(withProgram(definition.nodes.find((node) => node.id === pick.nodeId), pickedAiOf(pick.output)), account);
     if (!resource || typeof hostId !== "string") return true;
     return this.deps.slots.claim([{ resource, organizationId: run.organizationId, hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
+  }
+
+  /** The same for the place of the AI that `pick` chose, by the limit it has now, for the run `runId`; refused while other runs have them all. */
+  private async aiAgain(run: WorkflowRun, pick: WorkflowStep, { leaseId, expiresAt }: { leaseId: string; expiresAt: string }, details: Record<string, unknown>, runId = run.id): Promise<void> {
+    const ai = pickedAiOf(pick.output);
+    const hostId = pick.output?.hostId;
+    if (!ai || run.dryRun || typeof hostId !== "string") return;
+    const now = (await this.deps.ais?.records(run.organizationId))?.find(({ id }) => id === ai.id);
+    const max = now?.kind === "ai" ? (now.spec.maxConcurrent ?? null) : null;
+    const taken = await this.deps.slots.claimAi({ aiId: ai.id, max }, { organizationId: run.organizationId, hostId, holderId: leaseId, runId, expiresAt: new Date(expiresAt) });
+    if (!taken) throw aiBusy(ai.name, details);
   }
 
   /**
@@ -3235,6 +3292,7 @@ export class WorkflowEngine {
         if (!same) throw mayBeAnother(name, details);
         Object.assign(lease.output, same);
         if (!(await this.accountAgain(run, definition, pick, { leaseId, expiresAt }))) throw accountBusy(name, details);
+        await this.aiAgain(run, pick, { leaseId, expiresAt }, details);
       } catch (error: unknown) {
         for (const lease of taken) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
         if (!(error instanceof AppException) || error.code === MAY_BE_ANOTHER || error.code === "SESSION_TAKEN") throw error;
@@ -3290,7 +3348,7 @@ export class WorkflowEngine {
     } catch (error: unknown) {
       if (!(error instanceof AppException)) throw error;
     }
-    const program = row?.request?.program ?? (typeof node?.config.program === "string" ? node.config.program : null);
+    const program = row?.request?.program ?? (typeof node?.config.program === "string" ? node.config.program : (session.ai?.program ?? null));
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
     const found = view.online ? heldNow(view, session) : undefined;
     const state = found?.activity?.state ?? null;
@@ -3705,7 +3763,7 @@ export class WorkflowEngine {
   private async held(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<HeldSession | null> {
     const output = (await this.pickOf(run, definition, node, step))?.output;
     const session = output ? heldTarget(output) : null;
-    return session && typeof output?.leaseId === "string" ? { ...session, leaseId: output.leaseId } : null;
+    return session && typeof output?.leaseId === "string" ? { ...session, leaseId: output.leaseId, ai: pickedAiOf(output) } : null;
   }
 
   /**
@@ -3731,7 +3789,7 @@ export class WorkflowEngine {
       if (!session) return;
       const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
       const found = heldNow(view, session);
-      const started = node.type === "agent.start" && typeof node.config.program === "string" ? node.config.program : null;
+      const started = node.type !== "agent.start" ? null : typeof node.config.program === "string" ? node.config.program : (session.ai?.program ?? null);
       const note = stepHookNote(node.type, started ?? found?.activity?.profile ?? null, view.hookState);
       if (note) await this.repos.steps.update({ id: step.id }, stepPatch({ hookNote: { ...note, hostId: session.hostId } }));
     } catch {
@@ -3742,16 +3800,17 @@ export class WorkflowEngine {
   /**
    * The hosts the `session.pick` `node` may use now and its candidates there, in the order it tries them.
    * ⚠ ONE ANSWER FOR THE PICK AND FOR THE `session.look` BEFORE IT, which would else point to a host the pick does not take.
-   * `prefer`: the pick's own setting, filled in; a look comes before there is one.
+   * `prefer`: the pick's own setting, filled in; a look comes before there is one. `close`: closes hosts for another reason of its own.
    */
-  private async pickable(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, prefer = "", step: WorkflowStep | null = null): Promise<{ reach: HostInReach[]; look: PickLook; accounts: AccountUsage; candidates: PickCandidate[]; preference: Preference; openable: HostInReach[] }> {
-    const views = await this.deps.hosts.list(run.organizationId);
+  private async pickable(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, prefer = "", step: WorkflowStep | null = null, views?: HostView[], close?: (reach: HostInReach[], accounts: AccountUsage) => void): Promise<Pickable> {
+    views ??= await this.deps.hosts.list(run.organizationId);
     // What the step asked for itself does not stand in its own way.
     const limit = pickLimit(run.workflowId, definition, step && node.config.open === true ? this.opener?.own(step, views.map(({ id }) => id)) : []);
     const full = limit ? await this.deps.slots.fullPickHosts(limit) : undefined;
     const reach = hostsInReach(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId), full);
-    const look = new PickLook(reach);
     const accounts = new AccountUsage(views, programOfPick(node), this.now());
+    close?.(reach, accounts);
+    const look = new PickLook(reach);
     const openable = await this.openableOn(run, node, reach, step);
     const preference = readPrefer(prefer, reach, [...look.candidates, ...openable.map(({ view }) => ({ hostId: view.id }))]);
     const order = { workflowId: run.workflowId, turns: this.hostTurns, usage: accounts, prefer: preference.hostIds };
@@ -3775,7 +3834,11 @@ export class WorkflowEngine {
   private async lookForPick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, pass: number): Promise<StepResult> {
     const pick = definition.nodes.find((one) => one.id === node.config.pick && one.type === "session.pick");
     if (!pick) return fail("LOOK_PICK_INVALID", `${String(node.config.pick)} is not a session.pick of this workflow`, "never");
-    const { reach, accounts, candidates: free, openable } = await this.pickable(run, definition, pick);
+    const named = await this.aiOf(run, pick);
+    if (named && !named.ok) return named.result;
+    const found = named ? await this.lookForAi(run, definition, pick, named.name, pass) : await this.pickable(run, definition, pick);
+    if (!found) return fail("AI_UNKNOWN", aiUnknownMessage(named?.name ?? ""));
+    const { reach, accounts, candidates: free, openable } = found;
     // ⚠ AS THE PICK DOES IT: it opens a session only where no session is free on any host.
     const candidates = free.length > 0 ? free : openable.map(({ view }) => ({ hostId: view.id }));
     const { branch, output } = lookAtHosts(node.config, { reach, accounts, candidates, coresOf: (hostId) => this.ports.coresOf(hostId) });
@@ -3800,32 +3863,240 @@ export class WorkflowEngine {
 
   private async pick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     const deadline = this.deadline(step, node, PICK_TIMEOUT_MS);
-    if (deadline.getTime() <= this.now()) return fail("NO_SESSION", NO_SESSION_MESSAGE);
-    const program = programOfPick(node);
-    const ttl = (typeof node.config.leaseTtlSec === "number" ? node.config.leaseTtlSec : LEASE_TTL_MS / 1000) * 1000;
+    const named = await this.aiOf(run, node);
+    if (named && !named.ok) return named.result;
+    if (deadline.getTime() <= this.now()) return named === null ? fail("NO_SESSION", NO_SESSION_MESSAGE) : noAiLeft(node, named.name, passedOf(step.output));
     // ⚠ FILLED IN AT EVERY LOOK, from outputs that do not change while this step waits.
     // ⚠ FROM ANSWERS OF THIS RUN: one it carried over is about the hosts as they were when the earlier run asked.
     const filled = node.config.prefer === undefined ? null : await this.fields(run, node, ["prefer"], undefined, await this.context(run, { carriedAnswers: false }));
     if (filled && !filled.ok) return filled.result;
     // The session it asked a host for may be the one on that lease: it is neither taken nor given up before that is known.
     if ((await this.giveBackLost(run)) && step.output?.opening) return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt: deadline };
-    const { reach, look, accounts, candidates: free, preference, openable } = await this.pickable(run, definition, node, filled ? fieldOf(filled.rendered, "prefer") : "", step);
+    const prefer = filled ? fieldOf(filled.rendered, "prefer") : "";
+    if (named) return this.pickAi(run, definition, node, step, { ai: named.name, prefer, deadline });
+    const found = await this.pickable(run, definition, node, prefer, step);
     // A session this step asked a host for comes before any other: the step waits for it, and takes that one or gives it up.
-    const opener = node.config.open === true && !run.dryRun ? this.opener : null;
+    const own = await this.openerFor(run, node)?.look(run, step);
+    const taken = await this.takeOne(run, definition, node, step, found, own);
+    if (taken) return taken;
+    return waitingPick(run, step, deadline, await this.openOne(run, definition, node, step, found, own));
+  }
+
+  /** What opens the sessions of the pick `node`; null when it opens none. Never in a dry run, which changes nothing outside itself. */
+  private openerFor(run: WorkflowRun, node: WorkflowNode): SessionOpener | null {
+    return node.config.open === true && !run.dryRun ? this.opener : null;
+  }
+
+  /** The AI or list a step asks for (`aiNameFor`): null for a step that names none, and what it ends with when that comes to nothing it may use. */
+  private async aiOf(run: WorkflowRun, node: WorkflowNode): Promise<{ ok: true; name: string } | { ok: false; result: StepResult } | null> {
+    const { ai, aiByLabel, labelsOf } = node.config;
+    if (typeof ai !== "string") return null;
+    if (!ai.includes("{{") && aiByLabel === undefined) return { ok: true, name: ai };
+    const context = await this.context(run);
+    const filled = await this.fields(run, node, ["ai"], undefined, context);
+    if (!filled.ok) return filled;
+    const read = typeof labelsOf === "string" ? (context.nodes[labelsOf]?.output as { labels?: unknown } | undefined) : undefined;
+    const named = aiNameFor(node.config, fieldOf(filled.rendered, "ai") ?? "", read?.labels);
+    return named.ok ? named : { ok: false, result: fail(named.code, named.message, "never") };
+  }
+
+  /** The program in the session of the pick that `node` must differ from (`aiOtherThan`), in the step's own pass; null when it names none, or that pick took no session. */
+  private async programToDiffer(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: Pick<WorkflowStep, "nodeId" | "pass">): Promise<string | null> {
+    const id = node.config.aiOtherThan;
+    if (typeof id !== "string") return null;
+    // ⚠ WHAT WAS STARTED IN ITS SESSION, WHICH NEED NOT BE WHAT IT CHOSE: a start may name a program of its own.
+    const starts = definition.nodes.filter((one) => one.type === "agent.start" && sessionNodeOf(definition, one) === id);
+    const rows = await this.repos.steps.find({ where: { runId: run.id, nodeId: In([id, ...starts.map((one) => one.id)]) } });
+    const row = pickRowOf(definition, rows, id, step);
+    if (!row) return null;
+    const started = starts.flatMap((one) => {
+      const its = passRowOf(definition, rows, one.id, step, ({ status, dispatchId }) => status === "succeeded" || dispatchId !== null);
+      return its ? [{ at: its.startedAt?.getTime() ?? 0, program: programOfPick(one) }] : [];
+    }).sort((a, b) => b.at - a.at)[0];
+    // ⚠ WHAT IT TOOK, not what its settings say now.
+    return started?.program ?? pickedAiOf(row.output)?.program ?? programOfPick(definition.nodes.find((one) => one.id === id));
+  }
+
+  /**
+   * A pick that names an AI or a list of them: each AI in its turn is a pick for its program, on the hosts where it may be used now.
+   * ⚠ NOTHING IS TAKEN FOR AN AI THAT IS NOT ONE OF THESE. With none left the step ends, or waits as the list says, with why each was passed.
+   */
+  private async pickAi(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, { ai: name, prefer, deadline }: { ai: string; prefer: string | undefined; deadline: Date }): Promise<StepResult> {
+    const opener = this.openerFor(run, node);
     const own = await opener?.look(run, step);
+    // Which AI it is for is asked again once it is there: one may have been switched off since.
+    if (own?.kind === "wait") return waitingPick(run, step, deadline, { ...step.output, ...own.state });
+    const plan = await this.planFor(run, definition, node, name);
+    if (!plan) {
+      await opener?.letGo(step);
+      return fail("AI_UNKNOWN", aiUnknownMessage(name));
+    }
+    const views = await this.deps.hosts.list(run.organizationId);
+    const rests = await this.restsOf(run);
+    const aiPassed: AiPassed[] = [];
+    let last: { as: WorkflowNode; found: Pickable } | null = null;
+    let away = false;
+    // ⚠ AWAY IS NOT NONE LEFT: after a server's start its hosts come back one by one. The step wakes by itself when that time is over.
+    const until = new Date((step.startedAt ?? this.date()).getTime() + AI_AWAY_WAIT_MS);
+    const comesBack = (): boolean => away && until.getTime() > this.now();
+    for (const { turn, same } of turnsApart(plan, await this.programToDiffer(run, definition, node, step))) {
+      if (turn.ai === null) {
+        aiPassed.push({ name: turn.name, why: turn.why });
+        continue;
+      }
+      // ⚠ ONLY WITH NO OTHER LEFT, and one that is busy, or whose host is only away, is left.
+      if (same && (node.config.aiSameIfAlone !== true || comesBack() || aiPassed.some(({ why }) => why === "busy"))) {
+        aiPassed.push({ name: turn.name, why: "same-program" });
+        continue;
+      }
+      const as = withProgram(node, turn.ai.spec);
+      const { found, why, away: comes } = await this.pickableBy(run, definition, as, turn.ai, plan, views, rests, prefer, step);
+      last = { as, found };
+      if (why !== null) {
+        away ||= comes;
+        aiPassed.push({ name: turn.name, why });
+        continue;
+      }
+      // The session it opened is of no use to an AI that may not be used on its host.
+      const fits = own?.kind !== "ready" || !closedForAi(found.reach, own.candidate.hostId);
+      const place = this.placeOf(run, turn.ai);
+      // ⚠ ASKED BEFORE ANY HOST IS TRIED: each try is a transaction of its own, for every session and every host, at every heartbeat.
+      if (fits && !(place && (await this.aiFull(turn.ai, run)))) {
+        const taken = await this.takeOne(run, definition, as, step, found, own, { one: turn.ai, list: plan.list, aiPassed, place, sameProgram: same });
+        if (taken) return taken;
+        if (own?.kind !== "ready") {
+          const output = await this.openOne(run, definition, as, step, found, own, { aiPassed }, place);
+          if (output.opening) return waitingPick(run, step, deadline, output);
+        }
+      }
+      const busy = place ? await this.whyBusy(run, turn.ai) : "busy";
+      aiPassed.push({ name: turn.name, why: busy });
+      if (busy === "held-up") continue;
+      // ⚠ NOT WITH A SESSION OF ITS OWN THERE: it was opened for an AI further down, which has kept its place.
+      if (plan.whenBusy === "wait" && own?.kind !== "ready") break;
+    }
+    // What is said of the hosts is about the AI looked at last.
+    let output: Record<string, unknown> = { ...own?.state, aiPassed };
+    if (last) output = await this.openOne(run, definition, last.as, step, { ...last.found, openable: [] }, own, { aiPassed }, "none");
+    // Every AI was switched off while its session was opened: nobody takes it, and what was held for it goes back.
+    else if (own?.kind === "ready") output = { ...(await this.giveUpOpened(opener, step, own.candidate)), aiPassed };
+    if (aiNoneLeft(aiPassed, plan.whenNone) === "stop") {
+      if (comesBack()) return waitingPick(run, step, deadline, output, until);
+      return noAiLeft(node, name, aiPassed, output);
+    }
+    return waitingPick(run, step, deadline, output, null);
+  }
+
+  /** Where the AIs of the run's scope rest, for a session or for a step without one (`alone`). */
+  private async restsOf(run: WorkflowRun, alone = false): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+    return new Map([...(await restingAis(this.deps.slots, run.organizationId))].map(([aiId, rests]) => [aiId, restsFor(rests, alone)]));
+  }
+
+  /** The place a session of `run` takes of `ai`; none in a dry run, which starts no AI. */
+  private placeOf(run: WorkflowRun, { id, spec }: AiOne): AiPlace | undefined {
+    return run.dryRun ? undefined : { aiId: id, max: spec.maxConcurrent ?? null };
+  }
+
+  /** Whether every place is taken now by other runs. ⚠ A FIRST LOOK: a step finds out as it takes one, in the same transaction. */
+  private async aiFull({ id, spec: { maxConcurrent } }: AiOne, run: WorkflowRun): Promise<boolean> {
+    if (maxConcurrent === undefined) return false;
+    const users = aiUsers(await this.deps.slots.beginning(aiPlaces(id)));
+    return users.size >= maxConcurrent && !users.has(run.id);
+  }
+
+  /**
+   * Why `run` got nothing of `ai`: it is busy and may be waited for, or `held-up` (`mayWaitForAi`), when the runs that use it wait for what
+   * this one uses. ⚠ A RUN THAT USES NO AI MAY ALWAYS WAIT: nobody waits for it.
+   */
+  private async whyBusy(run: WorkflowRun, ai: AiOne): Promise<"busy" | "held-up"> {
+    if (!(await this.aiFull(ai, run))) return "busy";
+    const places = await this.deps.slots.beginning("ai:", run.organizationId);
+    if (!places.some(({ runId }) => runId === run.id)) return "busy";
+    const users = new Map<string, Set<string>>();
+    const idOf = ({ resource }: { resource: string }): string => resource.slice("ai:".length).split("#")[0]!;
+    for (const id of new Set(places.map(idOf))) users.set(id, aiUsers(places.filter((place) => idOf(place) === id)));
+    const runIds = [...new Set(places.flatMap(({ runId }) => (runId && runId !== run.id ? [runId] : [])))];
+    const [steps, records] = await Promise.all([
+      this.repos.steps.find({ where: { runId: In(runIds), status: "waiting", wakeKind: "pick" }, select: { id: true, runId: true, output: true } }),
+      this.deps.ais?.records(run.organizationId) ?? [],
+    ]);
+    const ais = records.flatMap((one) => (one.kind === "ai" ? [{ id: one.id, key: one.key, max: one.spec.maxConcurrent ?? Infinity }] : []));
+    const waits = steps.flatMap(({ runId, output }) => {
+      // One whose session is being opened has its place.
+      const names = output?.opening ? [] : passedOf(output).flatMap(({ name, why }) => (why === "busy" ? [name] : []));
+      return names.length > 0 ? [{ runId, wants: ais.filter(({ key }) => names.includes(key)).map(({ id }) => id) }] : [];
+    });
+    const full = (id: string): boolean => (users.get(id)?.size ?? 0) >= (ais.find((one) => one.id === id)?.max ?? Infinity);
+    return mayWaitForAi(run.id, ai.id, users, waits.filter(({ wants }) => wants.length > 0), full) ? "busy" : "held-up";
+  }
+
+  /** The AI that `session` was picked for failed there: it rests (`ai-rest.ts`). A dry run says nothing of an AI. */
+  private async restPicked(run: WorkflowRun, session: HeldSession, why: AiRestCause): Promise<void> {
+    if (!session.ai || run.dryRun) return;
+    await restAi(this.deps.slots, { aiId: session.ai.id, organizationId: run.organizationId, hostId: session.hostId, runId: run.id, why }, this.now());
+  }
+
+  private async planFor(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, name: string): Promise<AiPlan | null> {
+    const [records, programs] = await Promise.all([this.deps.ais?.records(run.organizationId) ?? [], this.deps.programs?.(run.organizationId) ?? []]);
+    return planAis(name, records, unfitFor(definition, node, programs));
+  }
+
+  /** `pickable` for one AI: the pick `as` it names the AI's program, without the hosts where that may not be used now; `why`, when that is all of them. */
+  private async pickableBy(run: WorkflowRun, definition: WorkflowDefinition, as: WorkflowNode, ai: AiOne, { minLeftPct }: AiPlan, views: HostView[], rests: ReadonlyMap<string, ReadonlySet<string>>, prefer = "", step: WorkflowStep | null = null): Promise<{ found: Pickable; why: AiPassReason | null; away: boolean }> {
+    let why: AiPassReason | null = null;
+    let away = false;
+    const found = await this.pickable(run, definition, as, prefer, step, views, (reach, accounts) => {
+      ({ why, away } = closeForAi(reach, ai.spec.program, { accounts, lastKnown: () => new AccountUsage(views.map((view) => ({ ...view, online: true })), ai.spec.program, this.now()), programsOf: (hostId) => this.ports.programsOf(hostId), minLeftPct, restingOn: rests.get(ai.id) }));
+    });
+    return { found, why, away };
+  }
+
+  /** What a pick that names an AI would find now, as `pickAi` goes through them; null when nothing has the name. */
+  private async lookForAi(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, name: string, pass: number): Promise<Pickable | null> {
+    const plan = await this.planFor(run, definition, node, name);
+    if (!plan) return null;
+    const views = await this.deps.hosts.list(run.organizationId);
+    const rests = await this.restsOf(run);
+    let last: Pickable | null = null;
+    let left = false;
+    for (const { turn: { ai }, same } of turnsApart(plan, await this.programToDiffer(run, definition, node, { nodeId: node.id, pass }))) {
+      if (ai === null || (same && (node.config.aiSameIfAlone !== true || left))) continue;
+      const { found, why } = await this.pickableBy(run, definition, withProgram(node, ai.spec), ai, plan, views, rests);
+      if (why === null && found.candidates.length + found.openable.length > 0 && !(await this.aiFull(ai, run))) return found;
+      last = found;
+      left ||= why === null;
+      if (why === null && plan.whenBusy === "wait") break;
+    }
+    return { ...(last ?? (await this.pickable(run, definition, node, "", null, views))), candidates: [], openable: [] };
+  }
+
+  /** Takes a session of `found`, or the one the step opened (`own`), with the account it works with; null when none could be taken. `ai`: the AI it is for. */
+  private async takeOne(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, { look, accounts, candidates: free, preference }: Pickable, own: Opened | undefined, ai?: { one: AiOne; list: string | null; aiPassed: AiPassed[]; place: AiPlace | undefined; sameProgram: boolean }): Promise<StepResult | null> {
+    const program = programOfPick(node);
+    const ttl = (typeof node.config.leaseTtlSec === "number" ? node.config.leaseTtlSec : LEASE_TTL_MS / 1000) * 1000;
     const candidates = own?.kind === "wait" ? [] : own?.kind === "ready" ? [own.candidate] : free;
     const turns = node.config.order === "leastRecent" ? this.hostTurns : null;
     // Said only where it decided something.
     const usage = node.config.order === "mostRemaining" ? accounts : null;
     for (const candidate of candidates) {
       const target: DispatchTarget = { backend: candidate.backend, sessionKey: candidate.sessionKey };
+      const account = program ? this.ports.accountOf(candidate.hostId, program) : null;
+      const resource = pickAccountResource(node, account);
+      // ⚠ FOR AN AI, THE SESSION, ITS PLACE AND THE ACCOUNT ARE ONE CLAIM: all three or nothing.
+      const along: LeaseAlong[] = ai ? [{ account: resource, ...(ai.place ? { ai: { ...ai.place, instead: openingHolder(step.id) } } : {}) }] : [];
       let leaseId: string;
       let expiresAt: string;
       try {
-        ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl, run.id, pickLimit(run.workflowId, definition, [candidate.name])));
+        ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl, run.id, pickLimit(run.workflowId, definition, [candidate.name]), ...along));
       } catch (error: unknown) {
         // Taken a moment ago, or the host went away: the next candidate.
         if (!(error instanceof AppException)) throw error;
+        // Its last place went a moment ago: no other session is of use to it.
+        if (error.code === "AI_BUSY") return null;
+        if (error.code === "ACCOUNT_BUSY") {
+          look.accountBusy(candidate);
+          continue;
+        }
         look.refused(candidate, error.code);
         // ⚠ NOT A HOST THE PICK PREFERS: it was asked for, and its other sessions are free.
         if (turns && !preference.hostIds.includes(candidate.hostId)) hostLast(candidates, candidate);
@@ -3841,9 +4112,7 @@ export class WorkflowEngine {
         await this.deps.dispatch.releaseLease(run.organizationId, leaseId);
         continue;
       }
-      const account = program ? this.ports.accountOf(candidate.hostId, program) : null;
-      const resource = pickAccountResource(node, account);
-      if (resource) {
+      if (resource && !ai) {
         // An account's slot belongs to the lease: releasing the lease gives both back.
         const taken = await this.deps.slots.claim([{
           resource,
@@ -3860,7 +4129,7 @@ export class WorkflowEngine {
           continue;
         }
       }
-      if (own?.kind === "ready") await opener?.taken(step, candidate.name);
+      if (own?.kind === "ready") await this.openerFor(run, node)?.taken(step, candidate.name);
       return done("succeeded", {
         output: {
           hostId: candidate.hostId,
@@ -3875,30 +4144,46 @@ export class WorkflowEngine {
           ...(usage ? { usage: usage.leftOn(candidate.hostId) } : {}),
           ...look.skippedOutput(candidate.hostId, usage),
           ...(preference.said ? { prefer: preference.said } : {}),
+          ...(ai ? { ai: pickedAi(ai.one, ai.list, accounts.leftOn(candidate.hostId)?.remainingPct ?? null, ai.sameProgram), aiPassed: ai.aiPassed } : {}),
         },
       });
     }
-    // ⚠ WRITTEN ONLY WHEN IT SAYS SOMETHING NEW: a waiting pick looks again with every heartbeat of its organization. Compared as
-    // values and not as text, since `jsonb` gives an object's keys back in an order of its own.
-    const said = preference.said ? { prefer: preference.said } : {};
+    return null;
+  }
+
+  /** The session the step opened is of no use to it: it goes, with the places that were held for it. */
+  private async giveUpOpened(opener: SessionOpener | null, step: WorkflowStep, { hostId, hostLabel, name }: PickCandidate): Promise<Record<string, unknown>> {
+    return { ...(await opener?.gaveUp(step, { hostId, hostLabel, name, at: "" }, "SESSION_NOT_TAKEN")) };
+  }
+
+  /**
+   * What a pick that took nothing writes down while it waits, with the session it asks a host for when it may open one (`open`).
+   * `also`: what else it says. `place`: the AI's that the session is for; `none` when none is to be opened.
+   */
+  private async openOne(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, { reach, look, accounts, preference, openable }: Pickable, own: Opened | undefined, also: { aiPassed?: AiPassed[] } = {}, place?: AiPlace | "none"): Promise<Record<string, unknown>> {
+    const opener = this.openerFor(run, node);
+    const usage = node.config.order === "mostRemaining" ? accounts : null;
+    const said = { ...(preference.said ? { prefer: preference.said } : {}), ...also };
     let output: Record<string, unknown> = { ...look.skippedOutput(null, usage), ...said, ...own?.state };
     // One it could not take after all is given up here, and the next look opens another.
-    if (own?.kind === "ready") output = { ...output, ...(await opener?.gaveUp(step, { hostId: own.candidate.hostId, hostLabel: own.candidate.hostLabel, name: own.candidate.name, at: "" }, "SESSION_NOT_TAKEN")) };
-    if (own?.kind === "none" && opener) {
+    if (own?.kind === "ready") output = { ...output, ...(await this.giveUpOpened(opener, step, own.candidate)) };
+    if (place !== "none" && own?.kind === "none" && opener) {
       const limit = pickLimit(run.workflowId, definition);
       // ⚠ ASKED AGAIN: a host whose free sessions were all taken from under this look is one to open on now.
       const now = await this.openableOn(run, node, reach, { ...step, output }, look);
       const inTurn = [...openable.filter((host) => now.includes(host)), ...now.filter((host) => !openable.includes(host))];
       output = { ...look.skippedOutput(null, usage), ...said, ...own.state };
       for (const host of limit ? inTurn : []) {
-        const opening = await opener.begin(run, { ...step, output }, host, limit!, output);
+        const opening = await opener.begin(run, { ...step, output }, host, limit!, output, place);
+        // Its last place went a moment ago: no other host is of use to it.
+        if (opening === "ai-busy") break;
         if (opening) {
           output = { ...output, opening };
           break;
         }
       }
     }
-    return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt: deadline, ...(isDeepStrictEqual(step.output, output) ? {} : { output }) };
+    return output;
   }
 
   /**
@@ -3915,15 +4200,36 @@ export class WorkflowEngine {
     }
   }
 
+  /**
+   * The failure of a start whose AI was switched off or deleted after its pick chose it; null while it may be started.
+   * ⚠ ONLY THAT IS READ AGAIN. The start goes by the values the pick wrote down, and a CLI that runs already is left to finish.
+   */
+  private async aiGone(run: WorkflowRun, ai: PickedAi | null): Promise<StepResult | null> {
+    if (!ai) return fail("SESSION_NOT_PICKED", "The session.pick this step works on chose no AI");
+    const now = (await this.deps.ais?.records(run.organizationId))?.find(({ id }) => id === ai.id);
+    if (now?.enabled) return null;
+    const aiPassed: AiPassed[] = [{ name: ai.name, why: now ? "disabled" : "deleted" }];
+    return fail("AI_NONE_LEFT", `${aiNoneMessage(ai.name, aiPassed)}. That was after the session.pick chose it: go on from that step to choose another`, "never", { aiPassed });
+  }
+
   private async startAgent(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {
     const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
-    if (step.dispatchId) return this.awaitDispatch(run, step, session, "start");
+    if (step.dispatchId) {
+      const result = await this.awaitDispatch(run, step, session, "start");
+      if (node.config.program === undefined && "code" in result && (result.code === "START_FAILED" || result.code === "START_TIMEOUT")) await this.restPicked(run, session, "start-failed");
+      return result;
+    }
+    const { program, model, effort } = typeof node.config.program === "string" ? node.config : (session.ai ?? node.config);
+    if (node.config.program === undefined) {
+      const refused = await this.aiGone(run, session.ai);
+      if (refused) return refused;
+    }
     const mode = permissionModeOf(node.config.permissionMode);
     // ⚠ A CLI THAT ASKS BEFORE NOTHING runs whatever a prompt says, injected text
     // included. Allowed only when a fleet administrator saved this version saying so,
     // and only while the owner is still one. `planBypass` gets there with one answer.
-    if ((definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin") && startAsksNothing({ ...node.config, permissionMode: mode }, (await this.deps.programs?.(run.organizationId)) ?? [])) {
+    if ((definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin") && startAsksNothing({ program, model, effort, permissionMode: mode }, (await this.deps.programs?.(run.organizationId)) ?? [])) {
       return fail("BYPASS_NOT_ALLOWED", "Starting a CLI that asks before nothing needs a fleet administrator's allowBypass");
     }
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
@@ -3951,9 +4257,9 @@ export class WorkflowEngine {
     // TEMPLATE_MISSING and nothing starts.)
     const emptyPart = (folder?.emptyParts ?? 0) > 0;
     const request: DispatchRequest = {
-      program: String(node.config.program),
-      ...(typeof node.config.model === "string" ? { model: node.config.model } : {}),
-      ...(typeof node.config.effort === "string" ? { effort: node.config.effort } : {}),
+      program: String(program),
+      ...(typeof model === "string" ? { model } : {}),
+      ...(typeof effort === "string" ? { effort } : {}),
       permissionMode: mode,
       ...(cwd ? { cwd } : {}),
       ...(asksBeforeNothing(mode) ? startConsents(run.dryRun, emptyPart) : {}),
@@ -4363,6 +4669,8 @@ export class WorkflowEngine {
         if (result.kind === "done" && result.branch === "intervened" && seen.humanInputAt !== undefined) {
           await this.deps.dispatch.acknowledgeIntervention(run.organizationId, session.leaseId, new Date(seen.humanInputAt * 1000));
         }
+        // ⚠ WHY IT FAILED IS NOT KNOWN: the CLI says that it did (`ended`), not that its usage is gone.
+        if (seen.state === "idle" && seen.ended === "failure" && seen.profile === session.ai?.program) await this.restPicked(run, session, "turn-failed");
         return result;
       }
     }
@@ -4847,7 +5155,7 @@ export class WorkflowEngine {
 
   /**
    * Takes a slot on the host, records the command on the step and sends it without waiting.
-   * `stdin` is never logged and never recorded; `judge` (the choice ids) makes the answer be read
+   * `stdin` is never logged and never recorded; `ai`: the AI the step chose, kept like the offer; `judge` (the choice ids) makes the answer be read
    * as a verdict while the full output is still in hand. `offer`: the hosts those ids are of, kept on the step before the
    * question leaves, so that a server that starts again meanwhile reads the answer against the same list.
    */
@@ -4859,7 +5167,7 @@ export class WorkflowEngine {
     args: string[],
     cwd: string | undefined,
     timeoutMs: number,
-    extra: ExecReading & { stdin?: string; live?: boolean; offer?: Offer } = {},
+    extra: ExecReading & { stdin?: string; live?: boolean; offer?: Offer; ai?: Record<string, unknown> } = {},
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const commandId = randomUUID();
@@ -4873,8 +5181,9 @@ export class WorkflowEngine {
     if (!slot) return { kind: "blocked", wakeKey: family, hostId };
     // ⚠ ONTO WHAT THE STEP HOLDS NOW, NOT WHEN THIS LOOK BEGAN: an earlier attempt's cost may have come before the claim. From the
     // claim on it waits (`addLateCost`).
-    const held = step.nodeType === "host.exec" || extra.offer ? (await this.repos.steps.findOne({ where: { id: step.id } }))?.output : null;
-    const launched = step.nodeType === "host.exec" ? { output: launchedOutput(held, this.date()) } : extra.offer ? { output: { ...held, ...extra.offer } } : {};
+    const beside = extra.offer || extra.ai ? { ...extra.offer, ...extra.ai } : null;
+    const held = step.nodeType === "host.exec" || beside ? (await this.repos.steps.findOne({ where: { id: step.id } }))?.output : null;
+    const launched = step.nodeType === "host.exec" ? { output: launchedOutput(held, this.date()) } : beside ? { output: { ...held, ...beside } } : {};
     // ⚠ WITH ITS DEADLINE, IN THE ONE WRITE. A server that stops right after it may have sent nothing: without a deadline the step would
     // wait for that answer for good. A task's question (`read`) is under the deadline of its task.
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: commandId, hostId, ...(extra.read ? {} : { deadlineAt }), ...launched, updatedAt: this.date() }));
@@ -4910,10 +5219,15 @@ export class WorkflowEngine {
     return step.deadlineAt ?? this.date(limitMs);
   }
 
-  /** A step that ended, or will be tried again: its places on the host go back and what its command printed is forgotten. */
-  private async letGo(stepId: string): Promise<void> {
-    this.deps.live?.forgetStep(stepId);
-    await this.wakeSlotWaiters(await this.deps.slots.release(stepId));
+  /**
+   * A step that ended, or will be tried again: its places on the host go back and what its command printed is forgotten. ⚠ WITH WHAT A PICK
+   * HELD WHILE A SESSION WAS BEING OPENED, however it ended: a cancel does not come by the pick. The session itself is remembered in a row of
+   * its own, by which it is ended if the host opens it after all (`session-close.ts`).
+   */
+  private async letGo({ id, nodeType }: Pick<WorkflowStep, "id" | "nodeType">): Promise<void> {
+    this.deps.live?.forgetStep(id);
+    if (nodeType === "session.pick") await this.deps.slots.release(openingHolder(id));
+    await this.wakeSlotWaiters(await this.deps.slots.release(id));
   }
 
   /**
@@ -4950,7 +5264,7 @@ export class WorkflowEngine {
    * ⚠ A JOB'S END CAN COME MORE THAN ONCE, so its answer is written in the transaction that gives its place back, and who finds
    * the place gone does nothing: the step may have gone on from that answer, and what is written here would take its place.
    */
-  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, { judge, line, read, report, pending }: ExecReading, job = false): Promise<void> {
+  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, { judge, verdictOf = readVerdict, line, read, report, pending }: ExecReading, job = false): Promise<void> {
     // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
     // passed on a command line would land.
     const call = {
@@ -4990,7 +5304,7 @@ export class WorkflowEngine {
     } else {
       // ⚠ READ FROM THE WHOLE OUTPUT, as the first line is.
       const reported = report ? execReportOutput(result.stdout) : {};
-      const verdict = judge ? readVerdict(result, judge) : null;
+      const verdict = judge ? verdictOf(result, judge) : null;
       // The earlier attempts, and the answers a judge has when it asks several times, stay on the step: this answer is written beside them.
       const answer = (step: WorkflowStep, counted: ExecReport): { output: Record<string, unknown> } | null => {
         const held = step.output;
@@ -5442,7 +5756,7 @@ export class WorkflowEngine {
   private async judge(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult | NextVote> {
     if (step.dispatchId) {
       const counted = countVote(step.output, this.awaitJudge(step, node), node.config);
-      return "end" in counted ? counted.end : { kind: "again", output: counted.again };
+      return "end" in counted ? this.orNextAi(run, node, step, counted.end) : { kind: "again", output: counted.again };
     }
     const found = choosesHost(node.config) ? offerOf(answersOnly(await this.context(run)).nodes[String(node.config.choicesFrom)]?.output) : null;
     if (found?.hosts.length === 0) return fail("JUDGE_NO_HOSTS", `${String(node.config.choicesFrom)} found no host to choose from, or did not run`, "never");
@@ -5462,9 +5776,97 @@ export class WorkflowEngine {
     const tooLong = commandTextProblem(node.type, filled.rendered.fields);
     if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
     const cwd = fieldOf(filled.rendered, "cwd");
-    const model = typeof node.config.model === "string" ? node.config.model : undefined;
-    const command = typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND;
-    return this.launchExec(run, step, hostId, command, judgeArgs(ids, model), cwd, commandLimitMs(node), { stdin, judge: ids, ...(found ? { offer: found.offer } : {}) });
+    const offer = found ? { offer: found.offer } : {};
+    if (typeof node.config.ai !== "string") {
+      const { command, args } = judgeCommand(node, null, ids);
+      return this.launchExec(run, step, hostId, command, args, cwd, commandLimitMs(node), { stdin, judge: ids, ...offer });
+    }
+    const chosen = await this.chooseAi(run, node, step, host, commandLimitMs(node) + EXEC_GRACE_MS);
+    if ("result" in chosen) return chosen.result;
+    if ("again" in chosen) return { kind: "again", output: chosen.again };
+    const { command, args, verdictOf } = judgeCommand(node, chosen.output, ids);
+    const asked = verdictOf === readCodexVerdict ? codexJudgeStdin(fieldOf(filled.rendered, "prompt") ?? "", choices, found ? HOST_CHOICES_NOTE : undefined) : stdin;
+    if (asked === null) return fail("JUDGE_PROMPT_TOO_LONG", "The prompt, once filled in, is too long to send");
+    return this.orGiveBack(chosen, await this.launchExec(run, step, hostId, command, args, cwd, commandLimitMs(node), { stdin: asked, judge: ids, verdictOf, ...offer, ai: chosen.output }));
+  }
+
+  /**
+   * The AI a judge or a run without a screen works with on its host, with its place (`step-ai.ts`), or what the step comes to without
+   * one. A judge that has answers of one already (`votes`) goes on with that one, or begins its vote anew with the next (`again`) when
+   * that one may not be used any more. `keepMs`: how long the place may be needed.
+   */
+  private async chooseAi(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, host: HostView, keepMs: number): Promise<{ output: Record<string, unknown>; placeId: string } | { again: Record<string, unknown> } | { result: StepResult }> {
+    const named = await this.aiOf(run, node);
+    if (!named?.ok) return { result: named?.result ?? fail("AI_UNKNOWN", aiUnknownMessage("")) };
+    const plan = await this.stepPlan(run, named.name);
+    if (!plan) return { result: fail("AI_UNKNOWN", aiUnknownMessage(named.name)) };
+    const placeId = randomUUID();
+    const place = async (ai: AiOne): Promise<"busy" | "held-up" | null> => {
+      const at = this.placeOf(run, ai);
+      if (!at || (await this.deps.slots.claimAi({ ...at, instead: step.id }, { id: placeId, organizationId: run.organizationId, hostId: host.id, holderId: step.id, ownerId: run.ownerId, runId: run.id, expiresAt: this.date(keepMs) }))) return null;
+      return this.whyBusy(run, ai);
+    };
+    const before = keptVotes(step.output).votes ? pickedAiOf(step.output) : null;
+    const asked = askedBefore(step.output);
+    let only: AiPlan = plan;
+    if (before) {
+      const now = (await this.deps.ais?.records(run.organizationId))?.find((one): one is AiOne => one.kind === "ai" && one.id === before.id);
+      only = { ...plan, turns: [now?.enabled ? { name: now.key, ai: now, why: null } : { name: before.name, ai: null, why: now ? "disabled" : "deleted" }] };
+    }
+    const { chosen, aiPassed } = await this.chooseHere(run, node, host.id, only, before ? new Set() : asked, place);
+    if (chosen) return { placeId, output: before ? keptAi(step.output) : { ai: pickedAi(chosen.ai, chosen.list, chosen.leftPct), aiPassed } };
+    // ⚠ ONE AI GIVES ALL THE ANSWERS OF A VOTE: those of one that cannot go on stay with that attempt, and count for no other.
+    if (before && !aiPassed.some(({ why }) => why === "busy")) {
+      return { again: markedNext(nextAttemptOutput(step.output, { at: this.date(), startedAt: step.startedAt, code: "AI_NONE_LEFT", message: aiNoneMessage(before.name, aiPassed) })) };
+    }
+    // ⚠ A JUDGE THAT ASKED ONE ENDS AS THAT ONE DID: what the others could not be used for is beside it.
+    const last = asked.size > 0 ? (keptAttempts(step.output).previousAttempts?.at(-1) as { code?: string; message?: string } | undefined) : undefined;
+    const output = { ...step.output, aiPassed };
+    const until = new Date((step.startedAt ?? this.date()).getTime() + (node.type === "agent.run" ? Number(node.config.timeLimitMinutes) * 60_000 : PICK_TIMEOUT_MS));
+    if (aiNoneLeft(aiPassed, plan.whenNone) === "wait" && until.getTime() > this.now()) {
+      // As a pick that waits (`waitingPick`), and woken like one: with every heartbeat of the organization.
+      return { result: { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, wakeAt: until, ...(isDeepStrictEqual(step.output, output) ? {} : { output }) } };
+    }
+    return { result: last?.code ? fail(last.code, last.message ?? "", "policy", output) : fail("AI_NONE_LEFT", aiNoneMessage(named.name, aiPassed), "never", output) };
+  }
+
+  /** `chooseOnHost` with what this server knows of the host. ⚠ ONE THAT IS AWAY IS TAKEN AT ITS LAST REPORT. */
+  private async chooseHere(run: WorkflowRun, node: WorkflowNode, hostId: string, plan: AiPlan, asked: ReadonlySet<string>, place: (ai: AiOne) => Promise<"busy" | "held-up" | null>): ReturnType<typeof chooseOnHost> {
+    const views = (await this.deps.hosts.list(run.organizationId)).map((view) => (view.id === hostId ? { ...view, online: true } : view));
+    const rests = await this.restsOf(run, true);
+    return chooseOnHost(plan, node.type, ({ id, spec }) => ({
+      hostId, programs: this.ports.programsOf(hostId), restingOn: rests.get(id),
+      leftPct: new AccountUsage(views, spec.program, this.now()).leftOn(hostId)?.remainingPct ?? null,
+    }), asked, place);
+  }
+
+  private async stepPlan(run: WorkflowRun, name: string): Promise<AiPlan | null> {
+    return planAis(name, (await this.deps.ais?.records(run.organizationId)) ?? []);
+  }
+
+  /** A command or a job that did not go out after all, its host having no room: the AI's place goes back at once. */
+  private async orGiveBack({ placeId }: { placeId: string }, result: StepResult): Promise<StepResult> {
+    if (result.kind !== "wait") await this.deps.slots.releaseClaim(placeId);
+    return result;
+  }
+
+  /**
+   * How a judge ends, or its next question when its AI gave no answer to use and another one of its list may be asked. Each is asked
+   * once, with an attempt and a cost of its own, and gives all the answers itself where several are asked for (`votes`).
+   */
+  private async orNextAi(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, end: StepResult): Promise<StepResult | NextVote> {
+    const ai = pickedAiOf(step.output);
+    if (!ai || end.kind !== "done" || end.status !== "failed" || !ASKS_NEXT_AI.has(end.code ?? "")) return end;
+    const hostId = step.hostId ?? "";
+    if (restsAi(end.code, node.config.timeoutSec) && !run.dryRun) await restAi(this.deps.slots, { aiId: ai.id, organizationId: run.organizationId, hostId, runId: run.id, why: "judge-failed" }, this.now());
+    const named = await this.aiOf(run, node);
+    const plan = named?.ok ? await this.stepPlan(run, named.name) : null;
+    if (!plan) return end;
+    const asked = askedBefore(step.output).add(ai.name);
+    const { chosen, aiPassed } = await this.chooseHere(run, node, hostId, plan, asked, async () => null);
+    if (!chosen) return { ...end, output: { ...(end.output ?? step.output), aiPassed } };
+    await this.deps.slots.release(step.id);
+    return { kind: "again", output: markedNext(nextAttemptOutput(end.output ?? step.output, { at: this.date(), startedAt: step.startedAt, code: end.code, message: end.message })) };
   }
 
   /**
@@ -5474,6 +5876,7 @@ export class WorkflowEngine {
    */
   private async agentRun(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {
     if (!startsJob(step)) return this.agentRuns.look(step);
+    let said: Record<string, unknown> = {};
     // ⚠ AS A START THAT ASKS BEFORE NOTHING (`startAgent`): saved by a fleet administrator, and the owner is still one.
     if (asksBeforeNothing(node.config.permissionMode) && (definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin")) {
       return fail("BYPASS_NOT_ALLOWED", "Running a CLI that asks before nothing needs a fleet administrator's allowBypass");
@@ -5492,14 +5895,29 @@ export class WorkflowEngine {
     if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
     const conversation = resumes?.conversation ?? null;
     const cwd = resumes ? (conversation?.cwd ?? undefined) : fieldOf(filled.rendered, "cwd");
-    const command = agentRunCommand(node.config, conversation?.conversationId);
+    const commandOf = (output: Record<string, unknown> | null): AgentRunCommand => agentRunCommand(withAiSettings(node.config, output), conversation?.conversationId);
+    const byAi = typeof node.config.ai === "string";
+    // A dry run says which AI it would be, and takes no place of it. Otherwise it is chosen once its host is ready for the start.
+    const dry = byAi && run.dryRun ? await this.chooseAi(run, node, step, host, 0) : null;
+    if (dry && "result" in dry) return dry.result;
+    const dryOutput = dry && "output" in dry ? dry.output : undefined;
+    said = dryOutput ?? {};
+    const command = commandOf(dryOutput ?? step.output);
     const { runJob } = this.outward(run, node);
-    const wouldSend = agentRunWouldSend(host.label, node.config, command, cwd, prompt);
+    const wouldSend = agentRunWouldSend(host.label, withAiSettings(node.config, dryOutput), command, cwd, prompt);
+    const start = async (): Promise<StepResult> => {
+      const go = (row: WorkflowStep, call: AgentRunCommand): Promise<StepResult> => this.agentRuns.start(run, row, host.id, { ...call, stdin: prompt, cwd, resumed: conversation?.conversationId ?? null });
+      // ⚠ ONE THAT IS SENT AGAIN IS THE SAME: the AI is on its output, and its place is still held.
+      if (!byAi || step.dispatchId !== null) return go(step, command);
+      const chosen = await this.chooseAi(run, node, step, host, command.timeoutMs + AGENT_RUN_GRACE_MS);
+      if (!("output" in chosen)) return "result" in chosen ? chosen.result : fail("AI_NONE_LEFT", "The step chose no AI");
+      return this.orGiveBack(chosen, await go({ ...step, output: { ...step.output, ...chosen.output } } as WorkflowStep, commandOf(chosen.output)));
+    };
     try {
-      return await runJob(wouldSend, () => this.startAgentRun(run, step, host, command, prompt, cwd, conversation?.conversationId ?? null));
+      return await runJob(wouldSend, () => this.startAgentRun(run, step, host, command, conversation?.conversationId ?? null, start));
     } catch (error: unknown) {
       if (!(error instanceof NotSent)) throw error;
-      return done("succeeded", { output: { answer: "", conversationId: null, turns: null, costUsd: null, sent: false, wouldSend: error.wouldSend } });
+      return done("succeeded", { output: { answer: "", conversationId: null, turns: null, costUsd: null, sent: false, wouldSend: error.wouldSend, ...said } });
     }
   }
 
@@ -5527,8 +5945,8 @@ export class WorkflowEngine {
     return "result" in target ? target : { hostId: target.hostId, conversation: { conversationId: left.conversationId, cwd: left.cwd } };
   }
 
-  /** The host's side of it: there, able to, not too busy, and with a place. */
-  private async startAgentRun(run: WorkflowRun, step: WorkflowStep, host: HostView, command: AgentRunCommand, prompt: string, cwd: string | undefined, resumed: string | null): Promise<StepResult> {
+  /** The host's side of it: there, able to, not too busy, and with a place (`start`). */
+  private async startAgentRun(run: WorkflowRun, step: WorkflowStep, host: HostView, command: AgentRunCommand, resumed: string | null, start: () => Promise<StepResult>): Promise<StepResult> {
     const { jobs } = this.deps;
     if (!jobs) return fail("JOBS_UNSUPPORTED", "This server does not run jobs on hosts");
     if (!host.enabled) return fail("HOST_DISABLED", "This host is disabled");
@@ -5565,7 +5983,7 @@ export class WorkflowEngine {
       if (resent) await this.agentRuns.giveUp(step);
       return conversationBusy("a session on the host has it open", resent ? keptAttempts(step.output) : undefined);
     }
-    const started = await this.agentRuns.start(run, step, host.id, { ...command, stdin: prompt, cwd, resumed });
+    const started = await start();
     const inLine = started.kind === "blocked" ? standsInLine(step.output, this.now()) : null;
     return started.kind === "blocked" && inLine ? { ...started, output: inLine } : started;
   }
@@ -6699,7 +7117,7 @@ export class WorkflowEngine {
         // Nobody is told of a run of one node, here or at its end: the person who pressed the button is looking at it.
         if (result.status === "failed" && !run.onlyNodeId && !failureTaken(definition, node, step.pass)) this.event((events) => events.stepFailed(run, step, result.code ?? null));
         await this.auditLastCall(step);
-        await this.letGo(step.id);
+        await this.letGo(step);
         await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
         if (result.status === "succeeded") await this.fillOn(run, definition, step).catch((error: unknown) => this.logger.warn(`Start a schedule's next run failed run=${run.id}: ${String(error)}`));
         break;
@@ -6796,7 +7214,7 @@ export class WorkflowEngine {
         if (!moved.affected) return this.lookAgain(step, result);
         for (const entry of result.audits ?? []) this.deps.audit(entry);
         await this.auditLastCall(step);
-        await this.letGo(step.id);
+        await this.letGo(step);
         const paused = await this.repos.runs.update(
           { id: run.id, status: In(["running", "paused"]) },
           { status: "needs-attention", code: result.code, message: cutText(`${node.id}: ${result.message}`, 512), revision: () => '"revision" + 1', updatedAt: this.date() },
@@ -6907,7 +7325,7 @@ export class WorkflowEngine {
     }
     // Nothing answered this attempt, and the next one does not count on with the calls answered alike before it: the last of them is written now.
     if (!lastAlikeCall(kept)) await this.auditLastCall(step);
-    await this.letGo(step.id);
+    await this.letGo(step);
     await this.wake(step.id, delayMs);
     return true;
   }
@@ -6960,7 +7378,7 @@ export class WorkflowEngine {
       );
       if (!moved.affected) continue;
       await this.auditLastCall(now);
-      await this.letGo(step.id);
+      await this.letGo(step);
       return true;
     }
   }
@@ -7896,11 +8314,20 @@ function judgeChoices(config: Record<string, unknown>): JudgeChoice[] {
   return (Array.isArray(config.choices) ? config.choices : []) as JudgeChoice[];
 }
 
+/** What a judge runs, and how its answer is read: the AI on its `output` where it chose one by name, which sees the text alone, else its own settings. */
+function judgeCommand(node: WorkflowNode, output: Record<string, unknown> | null, ids: readonly string[]): { command: string; args: string[]; verdictOf?: typeof readVerdict } {
+  const { config } = node;
+  const ai = config.ai === undefined ? null : pickedAiOf(output);
+  if (ai?.program === CODEX) return { ...codexJudgeExec(ai.model, ai.effort, commandLimitMs(node)), verdictOf: readCodexVerdict };
+  if (ai) return { command: JUDGE_DEFAULT_COMMAND, args: [...judgeArgs(ids, ai.model ?? undefined, ai.effort ?? undefined), ...JUDGE_SEALED], verdictOf: readSealedVerdict };
+  return { command: typeof config.command === "string" ? config.command : JUDGE_DEFAULT_COMMAND, args: judgeArgs(ids, typeof config.model === "string" ? config.model : undefined) };
+}
+
 function execReading(node: WorkflowNode, output: Record<string, unknown> | null): ExecReading & { command: string; argCount: number } {
   if (node.type === "agent.judge") {
     const ids = choosesHost(node.config) ? (keptOffer(output).offered ?? []).map(({ hostId }) => hostId) : judgeChoices(node.config).map((choice) => choice.id);
-    const model = typeof node.config.model === "string" ? node.config.model : undefined;
-    return { command: typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND, argCount: judgeArgs(ids, model).length, judge: ids };
+    const { command, args, verdictOf } = judgeCommand(node, output, ids);
+    return { command, argCount: args.length, judge: ids, verdictOf };
   }
   const ask = deskState(output).ask;
   if (ask && isRecord(node.config.questions)) {

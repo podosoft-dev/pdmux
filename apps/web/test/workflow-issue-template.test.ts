@@ -92,7 +92,7 @@ describe("[TC-PDFLOW-344] the issue-to-pull-request template", () => {
 
   for (const [id, file] of [["issueEndToEnd", FIXTURE], ["githubIssues", QUEUE_FIXTURE]] as const) {
     it(`the server's copy of ${id} is the English template made from a person's answers`, () => {
-      const definition = workflowTemplate(id, english.workflows.templates, "en", ANSWERS);
+      const definition = workflowTemplate(id, english.workflows.templates, "en", ANSWERS, undefined, { program: "claude" });
       if (process.env.UPDATE_TEMPLATE_FIXTURE === "1") writeFileSync(file, `${JSON.stringify(definition, null, 2)}\n`);
       expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(JSON.parse(JSON.stringify(definition)));
     });

@@ -27,6 +27,7 @@ const EXCEPTIONS: Record<string, string> = {
   "FileTransfer.exclusions": "built from paths `transferPath` accepted",
   "FileTransferEntry.path": "typed: `transferPath` refuses a NUL",
   // Typed configuration: refused at the service, measured on PostgreSQL (`workflow-postgres.spec.ts`).
+  "WorkflowAi.spec": "read into its own fields by `readAiSpec` and `readAiListSpec`: words of a pattern, numbers and keys, TC-PDAUTO-727",
   "AiProgram.spec": "typed: AiProgramsService.checked refuses it (`assertStorable`, deep), TC-PDHOST-059",
   // A team share's ids: none is typed text that is stored as it came.
   "ResourceShare.teamId": "an id of ours: SharesService.create stores only a team the caller is in now (MEMBERSHIPS), else 404 before any write",
@@ -89,7 +90,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "WorkflowRun.organizationId", "WorkflowIssueRecord.organizationId", "WorkflowIssueMove.organizationId", "WorkflowRun.ownerId", "WorkflowRun.deliveryId",
     "WorkflowRun.startedById", "WorkflowRun.startedViaKeyId", "WorkflowRun.continuedFromNodeId", "WorkflowRun.onlyNodeId",
     "WorkflowStep.organizationId", "WorkflowStep.nodeId", "WorkClaim.organizationId",
-    "AiProgram.organizationId", "AiProgram.programId", "UserHostPref.userId",
+    "AiProgram.organizationId", "WorkflowAi.organizationId", "WorkflowAi.updatedBy", "AiProgram.programId", "UserHostPref.userId",
     "UserLayout.userId", "IntegrationConnection.organizationId", "ServiceExposure.organizationId",
     "HostConnector.organizationId", "FileTransfer.userId", "FileTransfer.organizationId",
     "HttpConnection.organizationId", "HostCredential.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
@@ -125,7 +126,10 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "HttpConnection.kind", "HttpConnection.deployment", "HostVm.location",
     "HostVm.origin", "HostVm.observedState", "HostVm.operation",
     "HostVm.operationStep", "VmProvider.kind", "SessionNote.backend",
-    "SessionNote.senderKind", "SessionNote.kind", "SessionNoteMute.backend",
+    "SessionNote.senderKind", "SessionNote.kind", "SessionNoteMute.backend", "WorkflowAi.kind",
+  ],
+  "an AI's name, held to `AI_KEY_PATTERN`, and its label, refused by `assertStorable` (`WorkflowAisService`), TC-PDAUTO-727": [
+    "WorkflowAi.key", "WorkflowAi.label",
   ],
   "a host credential's name, kind, target and tags: `hostCredentialProblems` holds them to patterns or refuses a NUL and half of a character, TC-PDHOST-089": [
     "HostCredential.name", "HostCredential.kind", "HostCredential.target", "HostCredentialTargetRow.tag", "HostCredentialStateRow.credentialName", "HostCredentialStateRow.kind", "HostCredentialStateRow.target",

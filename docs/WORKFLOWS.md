@@ -1150,7 +1150,7 @@ or as many times as `votes` says.
   approval option's: `label` (1 to 80 characters) and `labels` by language code. The editor and
   the run's graph show them, in the reader's language, instead of the `id`; the model never sees
   them. A new judge in the editor starts with its two answers labelled in the editor's language. `model` is passed through as `--model`. `command` is `claude` unless the host keeps
-  it elsewhere. `timeoutSec` is 10 to 600, default 120.
+  it elsewhere. `ai` names an AI instead of the two: Claude Code or Codex (§4.3). `timeoutSec` is 10 to 600, default 120.
 - **Asking more than once.** A question on the edge can get one answer today and another tomorrow.
   First say in the choices' descriptions where one ends and the next begins. If it still wavers,
   `votes` (1 to 5; absent is 1) asks that many times and takes the choice given most often. A choice
@@ -1212,7 +1212,7 @@ or as many times as `votes` says.
 - **Failures.** `AGENT_TOO_OLD` (the host's agent is older than 0.1.47), `JUDGE_PROMPT_TOO_LONG`
   and `SETTING_TOO_LONG` (a `cwd` of more than 1024 characters once filled in; nothing was sent for either), `JUDGE_FAILED` (the CLI reported an error or exited non-zero; the message is
   its text, else its list of errors, else its standard error, cut to 300 characters, or the exit
-  code), `JUDGE_NO_ANSWER` (no answer, or a choice that is not listed). A command that is not on the host fails with the exec's own code and names
+  code), `JUDGE_NO_ANSWER` (no answer, or a choice that is not listed), and with an `ai` `JUDGE_UNSAFE` (§4.3). A command that is not on the host fails with the exec's own code and names
   the command. A step that runs out of time fails as `host.exec` does. The CLI is looked up and run with the login shell's `PATH` like any `host.exec` command, so a `#!/usr/bin/env node` CLI finds the account's own `node`.
 - **What a failed judge keeps.** `output.failure` says how the CLI ended: `exitCode`, `isError`,
   `subtype`, `terminalReason`, `stopReason` (`refusal` when the model refused), `apiErrorStatus`,
@@ -1228,8 +1228,8 @@ or as many times as `votes` says.
 - **Attempts before.** A retry, the node's own `retry` or a person's, keeps what was there before:
   `output.previousAttempts` has the ten newest, oldest first, each with `at`, `code`, `message`,
   `costUsd`, `apiKeySource`, `durationMs`, `failure` and the `votes` it had. The run page shows both on the step. They go with the run
-  (§6), and a read-tier key gets neither: no step output, and not the sentence of a `JUDGE_FAILED`
-  or `JUDGE_NO_ANSWER`, on the step or on the run, which may be the CLI's own words.
+  (§6), and a read-tier key gets neither: no step output, and not the sentence of a `JUDGE_FAILED`,
+  `JUDGE_NO_ANSWER` or `JUDGE_UNSAFE`, on the step or on the run, which may be the CLI's own words.
 - **Needs.** Agent 0.1.47 or newer, and the Claude Code CLI installed and signed in on the host
   as the account the agent runs as. **Every run costs model usage.**
 - **Who may, and notices.** The same tier as `host.exec` (`operate`). It only looks, so a run made
@@ -3056,6 +3056,7 @@ background and asks for it every few minutes. It is one attempt, whatever restar
 | `prompt` | a template; it goes to the CLI's standard input and into no argument, log, event or audit row |
 | `timeLimitMinutes` | 1 to 240. **It must be set** |
 | `cwd`, `model`, `effort`, `command` | as in `agent.start` and `agent.judge` (`command` is `claude` unless set, and takes no template). A `cwd` of more than 1024 characters once filled in fails the step before anything starts (`SETTING_TOO_LONG`) |
+| `ai`, `aiFrom` | an AI by name (§4.3) instead of `model`, `effort` and `command`: Claude Code only |
 | `permissionMode` | as in `agent.start`, without `planBypass`: its plan waits for an answer. `bypass` needs the workflow's `allowBypass`, saved by a fleet administrator who still is one. What would ask is denied, because nobody is there |
 | `resume` | the id of an `agent.run` before this one, in whose conversation this one goes on; see below. Then no `hostId`, `session` or `cwd` |
 
@@ -3213,7 +3214,7 @@ the `session.pick` step. A `session.look` that names this step uses the same set
   than** N of them, so a host with one such session is never picked with `keepFree: 1`.
 - **Installed programs.** For `want: "shell"` with a `program`, a host that reports its CLIs and
   does not list the program is skipped. A host that reports nothing is **not** skipped: unknown is
-  not "not installed".
+  not "not installed". Nor is one skipped for a program defined in the settings, which no agent looks for.
 - **Accounts.** By default (`holdAccount: true`), when a host reports an account for `program`, the pick reserves
   `account:<provider>/<label>` for the lease. The provider is the step's `program` and the label is in lower case.
   A Claude and a Codex account both called `work` have separate slots. `Work` on one host and `work` on another
@@ -3222,6 +3223,7 @@ the `session.pick` step. A `session.look` that names this step uses the same set
   even while another run has reserved it. It leaves that reservation alone. The session stays exclusive. A retry or
   continuation (§5.2) follows the original pick's setting when it takes the session again. The installed program
   check, the idle session's program filter, usage ordering and the `account` and `usage` outputs stay the same.
+- **`ai`** chooses an AI by name instead of `program`; see §4.3.
 - **`open: true`** opens a session where none is free; see *Opening a session* below.
 - **Nothing fits**: the step waits. Heartbeats and automation changes in its organization wake
   it; it does not poll. It fails with `NO_SESSION` at its timeout (30 minutes unless set).
@@ -3321,7 +3323,7 @@ and `tags` is not listed, so an empty list without a session means that no host 
 | Host `reason` | Meaning |
 |---|---|
 | `offline`, `disabled` | it does not report, or somebody switched it off |
-| `program-missing` | it reports its AI CLIs, and `program` is not among them |
+| `program-missing` | it reports its AI CLIs, and `program` is not among them. Never said of a program defined in the settings: the agent looks only for the ones it ships a profile of |
 | `no-session` | none of its sessions is free; `sessions` says why |
 | `host-limit` | this workflow already holds its maximum number of sessions on the host |
 | `sessions-left` | with `open`: it would have room, but for sessions that its runs opened and left behind |
@@ -3333,6 +3335,8 @@ and `tags` is not listed, so an empty list without a session means that no host 
 | `open-unsupported` | with `open`: nothing is free, and its agent has no native sessions or is too old |
 | `open-off` | with `open`: nothing is free, and automated input is off by default, so none is opened |
 | `busy` | with `open`: nothing is free, and it is too busy to start an AI CLI |
+| `used-up` | with `ai` (§4.3): the account of that AI has as little left there as its list allows, or less |
+| `ai-resting` | with `ai`: that AI failed there a moment ago |
 | `behind` | it had a session, and another host came first; with `mostRemaining` its `usage` says what it had left |
 
 | Session `reason` | Meaning |
@@ -3609,6 +3613,150 @@ whether it was asked, and no `prefer`, in the run and in its definition: they na
 shown without `account` and `usage`, as every pick is. Of a judge that failed they get the step and the code, and not its words: on the
 run's page, in the list of runs and where a workflow that the run turned off says why (§5.9). What a script printed is shown as any
 command's output is.
+
+### 4.3 AIs by name, and lists of them
+
+An **AI** is one program with its model, its effort level and the most runs that may use it at once
+(`{ program, model?, effort?, maxConcurrent? }`, 1 to 50). A **list** names up to 8 AIs, the first choice first
+(`{ members, minLeftPct = 5, whenBusy = "wait", whenNone = "stop" }`). Both live in one table of the scope (an organization or a
+person's own space), at most 64 together, so one name means one thing. A model that is in no list of models is taken; a program
+nobody defined, or a model or effort level its program has no flag for, is refused (`AI_INVALID`, with `details.problems`). A
+permission mode is not one of an AI's settings: the step says that.
+
+`key` is the name a step uses and never changes (`AI_KEY_IMMUTABLE`). `label` is for people. Every change adds one to `revision`
+and leaves one audit entry (`ai.create`, `ai.update`, `ai.delete`) with the values before and after.
+
+- **Switching off or deleting one that is in use** is refused with `AI_IN_USE` until the request says `confirm`. `details.uses`,
+  the same answer as `GET /ais/:key/uses`, names the lists it is in and each workflow with its steps; `othersLeft: false` marks a
+  step that has no other AI that is on. It is never forbidden: on the day a subscription ends, it has to go.
+- **Deleting takes it out of its lists.** A list may be left with none. Adding an AI under a name that workflows still use gives
+  it to them; the answer lists them (`uses`).
+- **Another scope's AI is answered like one that is not there** (`AI_UNKNOWN`).
+
+#### A step that uses one
+
+`session.pick` names an AI or a list in `ai`, in the place of `program` (`PICK_AI_AND_PROGRAM`) and with `want: "shell"` only
+(`PICK_AI_SHELL_ONLY`). The `agent.start` after it leaves `program` out, with `model` and `effort` (`START_AI_SETTING`), and starts the
+one that was chosen. It still says the permission mode itself. One that names its program starts that, whatever the pick chose. A
+definition that names its programs everywhere passes none of this: it runs as it always did.
+
+```json
+{ "id": "pick", "type": "session.pick", "config": { "want": "shell", "ai": "hard" } },
+{ "id": "start", "type": "agent.start", "config": { "permissionMode": "acceptEdits" } }
+```
+
+Each time it looks, the pick goes through the AIs in their order. For each it does what a pick with that `program` does, and it goes to
+the next AI only when this one cannot be used. `order` and `prefer` sort the hosts of one AI: the order of the AIs comes first.
+
+| `why` in `aiPassed` | The AI |
+|---|---|
+| `disabled`, `deleted` | is switched off, or is not there any more |
+| `no-host` | has no host in reach that is on and has its program, or nobody defines the program any more |
+| `mode-unsupported` | runs in a program without the permission mode of a start after the pick, or one that would ask nothing where the workflow may not |
+| `used-up` | has `minLeftPct` or less left on every such host. One nobody measured counts as usable |
+| `resting` | failed a moment ago on every such host, or on two hosts (below) |
+| `busy` | could be used, and no session is free for it or as many other runs as its `maxConcurrent` use it. With `whenBusy: "wait"` the pick waits for this one; with `"next"` it goes on |
+| `held-up` | is used by as many runs as may, and each of them waits in the end for an AI this run uses (below), so it is not waited for |
+
+With none left it ends as `AI_NONE_LEFT`, whose message has the reason of each, or with `whenNone: "wait"` waits until its time limit and
+then ends the same way. While one is only `busy` it waits in both cases. **Away is not none left**: with `stop` too, while an AI could be used on a host that is
+only offline, or that this server has not heard yet, the pick waits, for at most 5 minutes from when it began, and then ends with the
+reasons. One that is off, deleted, used up or installed on no host is not waited for. A
+name that nothing has ends it as `AI_UNKNOWN`. It never uses an AI that is not in the settings.
+
+Its output has `ai: { id, name, list?, label, program, model, effort, revision, sameProgram, usage, leftPct? }` and `aiPassed: [{ name, why }]`,
+also while it waits. `usage` is `known` with what the account had left (`leftPct`), or `unknown`.
+
+**Which name a step comes to.** `ai` is a name, or a template with the names it may come to in `aiFrom` (up to 8). What an issue or a model
+wrote chooses among the names in the step and never adds one: anything else ends the step as `AI_NOT_ALLOWED`, also where an AI of that
+name exists. To let a model choose by how hard the work is, give an `agent.judge` choices named like the AIs:
+
+```json
+{ "id": "pick", "type": "session.pick", "config": { "want": "shell", "ai": "{{ nodes.sort.output.choice }}", "aiFrom": ["easy", "hard"] } }
+```
+
+**By a label of the issue.** `aiByLabel` is a list of up to 16 `{ label, ai }` and `labelsOf` the `issue.find` or `issue.get` that read the
+issue. The first pair, in the order of the step and not of the labels, whose label the issue has decides; upper and lower case are the
+same. With none, or without an issue, it is `ai`.
+
+```json
+{ "want": "shell", "ai": "usual", "aiByLabel": [{ "label": "hard", "ai": "top" }, { "label": "docs", "ai": "low" }], "labelsOf": "read" }
+```
+
+**A review by another program.** `aiOtherThan` names an earlier `session.pick` that has `ai` or `program`. AIs of the program that ran in
+that pick's session are passed (`same-program`): the one the last `agent.start` there started, also where that step names its own, and before any
+start the one the pick took. It compares programs, not companies: the same model run by another program is another one. While another
+AI is busy, or its host only away, the pick waits for it. With none left it ends as `AI_NO_OTHER_PROGRAM`, or, with
+`aiSameIfAlone: true`, takes one of the same program after all, in a session of its own, and says `sameProgram: true` in its `ai`. A
+workflow that merges by itself can read `{{ nodes.review.output.ai.sameProgram }}` and hand over to a person instead. Where the earlier
+pick took no session, nothing is excluded.
+
+A step that can be done without goes on with `onError: "continue"`: its reason stays in the run.
+
+**A judge and a run without a screen** take `ai` and `aiFrom` too, in the place of `model`, `effort` and `command` (`AI_AND_SETTING`). Their
+host is fixed, so an AI is looked at on that host alone. The step takes the AI's place for its run (below), from just before its command leaves until it
+ends, and waits for one that is busy: a judge for 30 minutes at most, a run for `timeLimitMinutes`. An AI whose program cannot do the step is
+passed (`step-unsupported`): a judge is Claude Code or Codex, a run is Claude Code.
+
+- **A judge asks the next AI** when one ends in an error, gives no answer to use, takes longer than `timeoutSec`, or has no CLI on the host.
+  Each is asked once, so a list of three may take three times as long. Every one is among `previousAttempts` with its `ai`, its code and
+  what it cost, and `next: true` where another was asked after it. With `votes` one AI gives all the answers; the next one begins the vote
+  anew. So it does when the AI of a vote was switched off, deleted or used up, or rests, before the last answer: that attempt is kept as
+  `AI_NONE_LEFT` with `next: true`, and none of its votes count. When none is left the step ends as the last one did, and the node's `retry` begins with the first AI again. A run without a screen
+  that fails is not followed by another AI: it may have worked for hours.
+- **A judge that names its AI sees the text it is given and nothing else.** Whoever can write an issue writes what a judge reads, and its
+  `reason` is shown and may be posted. So neither program has a tool that runs a command or reads a file, nor web search, MCP servers, plugins, hooks,
+  skills or instructions of the host, and its `cwd` gives it nothing to read. What it should judge goes into its `prompt`. ⚠ A judge that
+  names its own `model` or `command` is as it was: it reads the files of its `cwd`.
+- **Codex as a judge** is one `codex exec` in a new empty folder, with the text on standard input. A permission profile without files or network
+  holds for what is left to it, and an answer after any call of a tool is not used. ⚠ Three things cannot be switched off, so where one of
+  them is found Codex is not asked: a version before 0.179.0, or one that does not know an option used here; an `AGENTS.md` or
+  `AGENTS.override.md` in the account's Codex folder, which every Codex session gets; and settings for the whole machine in `/etc/codex`. The step's code is then
+  `JUDGE_UNSAFE`, its message says which it was, the next AI is asked, and Codex does not rest. It needs a host with `sh`, so not Windows.
+  ⚠ The account's `config.toml` is not read, and a model or provider set only there is not used: give the AI a `model`. The CLI names no
+  price: `costUsd` is `null`, which is not known and not nothing. ⚠ Checked with codex-cli 0.179.0 and 0.180.0 on Linux against a stand-in for the
+  model's server that called every tool by name: none ran and no file came back. An answer of a real model was not seen, nor macOS.
+- **Claude Code as a judge** runs with `--tools "" --strict-mcp-config --safe-mode`, checked in the same way with 2.1.357. A version that does not know
+  these ends in `JUDGE_UNSAFE`.
+
+**When it is saved.** Settings that do not fit are refused: `AI_REQUIRED` (one of these without `ai`), `AI_FROM_REQUIRED` and
+`AI_FROM_UNUSED`, `AI_LABELS_OF_REQUIRED`, `AI_LABELS_OF_INVALID`, `AI_BY_LABEL_REQUIRED`, `AI_LABEL_TWICE`, `AI_OTHER_REQUIRED`,
+`AI_OTHER_THAN_INVALID`, and `LOOK_AI_LATER` for a `session.look` that runs before what its pick chooses by. ⚠ A name nothing has is not
+refused, so that a workflow from another scope, or one whose AI was deleted, can still be saved: the workflow's answer has
+`warnings: [{ nodeId, name, code }]` with `AI_UNKNOWN`, or `AI_STEP_UNSUPPORTED` where the name stands for no AI that kind of step can use.
+
+**A trace** (§5.7) shows the name a step comes to, and stops where the run would stop with `AI_NOT_ALLOWED`. It does not ask which AI of a list
+could be used now. **A dry run** does ask, and its record shows the AI it chose and why others were passed; it takes no place and rests none.
+
+**A run keeps what it chose.** The start goes by the pick's output, also after a retry or in a run that continues this one, whatever was
+changed in the settings since. Only one thing is asked again before a start: an AI that was switched off or deleted since is not started
+(`AI_NONE_LEFT`); continue the run from the pick to choose another. A CLI that runs already is left to finish.
+
+**How many runs use an AI at once.** `maxConcurrent` counts over every host and every workflow of the scope. A run counts once for an AI,
+however many of its steps use it: the session of a pick, a judge and an `agent.run` share the place, and it is free again when the last of
+them is done with it. A session has it from the pick, or from the moment one is being opened for it, until the run gives the session back or ends, also
+while the session is still being opened; it is taken together with the session and the account, all or none, and ends with the lease when a server stops. Without `maxConcurrent` the runs are
+counted and none is refused. Lowering it puts nobody out: the next run waits until fewer than that use the AI. A retry, or a run that continues
+this one, takes a place again, and is refused with `SESSION_TAKEN` (`details.reason: "AI_BUSY"`) while others have them all. Only steps
+that choose an AI by its name are counted: one that names the program itself is not, nor is a dry run.
+
+**A run that uses one AI and wants another** could wait for ever, when the runs that use that other one wait for the first. So a full AI is
+waited for only while a run that uses it can still come to its end without what this run has. Each time it looks, the step follows who
+waits for whom: a run goes on when none of its steps waits for an AI, or when one of the AIs each of them would take has a place free or is used by a run
+that goes on. When no run that uses the AI goes on in that sense, the AI is `held-up`: the step takes the next one, also with `whenBusy: "wait"`, and with none
+left it ends as `AI_NONE_LEFT` (or `AI_NO_OTHER_PROGRAM`), also with `whenNone: "wait"`. Its run then gives back what it has, and the others go
+on. A run that uses no AI yet keeps nobody waiting and waits as long as its step may. ⚠ This is about AIs only: runs that wait for each
+other's sessions or accounts end by the time limit of their steps.
+
+**An AI that failed rests for ten minutes** on that host, and on every host once it rests on two. What failed decides who leaves it alone:
+
+- A start that ended in `START_FAILED` or `START_TIMEOUT`, or a turn that ended in a failure after which the run waited: everybody does.
+- An `agent.judge` that it ended in an error, or that took too long: judges and `agent.run` do (`judge-failed`). Sessions go on choosing it. A step whose
+  `timeoutSec` is shorter than the default says nothing of the AI when that runs out, and lets none rest.
+- A wrong answer, a CLI the host lacks, and an `agent.run` that failed: nobody.
+
+⚠ That does not say why it failed, so it is never called used up: only a measured account is. The run it failed in fails as it would without
+this; the next run passes the AI over. An administrator ends the rest with `POST /ais/:key/rested`. A dry run neither begins one nor is spared by one.
 
 ## 5. How a run executes
 
@@ -4803,6 +4951,7 @@ audit row with `refused`. A person signed in is not asked.
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what. A personal API key decides only when a server administrator gave it the `workflow:approve` scope and is still one, as over MCP (`APPROVAL_KEY_NOT_ALLOWED`, 403), and never on a run it started ([MCP.md](MCP.md) §11) |
 | `POST /workflows/hooks/:token` | the webhook (§7) |
 | `GET /http-connections` · `POST` · `PUT /http-connections/:id` · `DELETE …/:id` | connections (§3.3): any member lists them (names, address, header names); a fleet administrator changes them |
+| `GET /ais` · `POST /ais` `{ key, kind, label, spec, enabled? }` · `PUT /ais/:key` `{ label?, spec?, enabled?, confirm? }` · `DELETE /ais/:key?confirm=true` · `GET /ais/:key/uses` · `POST /ais/:key/rested` | the AIs workflows choose from (§4.3): any member and any key reads them; a fleet administrator and an admin key change them |
 
 `/fleet/events` sends `workflows.changed` to the organization whose workflows or runs changed;
 screens re-read the routes above. No run detail travels on the stream. A run's `group` (null without a lock group)

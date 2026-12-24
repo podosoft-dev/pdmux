@@ -2117,6 +2117,7 @@
       "AGENT_STILL_WAITING": "The CLI is still asking something. Answer it in the terminal first, then try again.",
       "SESSION_NOT_READY": "The session is neither the CLI ready for a prompt nor a plain shell. Look at the terminal first.",
       "SESSION_TAKEN": "The session this run used is no longer free.",
+      "SESSION_TAKEN_AI_BUSY": "Other runs are using every place of the AI that this run's session was picked for. Wait for one to end, or raise its number of sessions, then try again.",
       "SESSION_TAKEN_ACCOUNT_BUSY": "Another run is using the AI account that this run's session works with. Wait for that run to end, then try again.",
       "SESSION_MAY_BE_ANOTHER": "Nothing shows that this is still the terminal session the run used. After the computer or tmux restarts, a new session can have its place. If it is the same session, switch automated input off and on again in its pane menu, then try again. Otherwise start a new run.",
       "SESSION_CLOSED": "The session this run opened was closed after the run ended. Continue the run from the step that picks the session, or start a new run.",
@@ -2219,7 +2220,8 @@
         "tooLong": "A label is at most 100 characters.",
         "labelSpace": "A Jira label cannot hold a space.",
         "author": "An author holds only letters, digits, dots, hyphens, underscores and colons, at most 128.",
-        "duplicate": "This label is already written above."
+        "duplicate": "This label is already written above.",
+        "coderRequired": "Choose a program, or add an AI."
       },
       "hostChoice": {
         "by": "Who decides when it is not clear",
@@ -2235,7 +2237,13 @@
         "hostWindows": "It runs Windows, where this script does not run",
         "hostNone": "No hosts yet",
         "hostNoneWhy": "Add a host first"
-      }
+      },
+      "ai": "AI for the coding steps",
+      "aiAbout": "A template that starts a coding CLI uses the AI chosen here. It can be changed in the workflow later.",
+      "aiNone": "No AI is switched on. Add one in the AI settings first, or choose a program for this workflow.",
+      "aiUnread": "The AIs could not be loaded. Choose a program for this workflow, or open this again.",
+      "aiProgram": "{program} (named in the workflow)",
+      "aiNoAuto": "{name} cannot run without a person: its program has no auto mode. Choose another AI, or a run that asks."
     },
     "templates": {
       "blank": {
@@ -2411,6 +2419,11 @@
       "draftConflict": "The workflow changed on the server. Download your earlier draft to compare it with the saved version.",
       "downloadDraft": "Download draft",
       "problemCount": "{count} problems",
+      "warningCount": "{count} warnings",
+      "warningText": {
+        "AI_UNKNOWN": "There is no AI or list named {name} here. The step stops until one is added.",
+        "AI_STEP_UNSUPPORTED": "{name} has no AI that this step can use. The step stops until it has one."
+      },
       "unsaved": "Unsaved changes",
       "leaveTitle": "Leave without saving?",
       "approversLeftTitle": "Remove people who left?",
@@ -2645,7 +2658,36 @@
         "alone": "No other step of this workflow runs Claude.",
         "later": "Does not run before this step.",
         "maybe": "A run that passes it by has no conversation to continue, and this step fails."
-      }
+      },
+      "aiOwn": "Choose the program here",
+      "aiGroup": "AIs",
+      "aiListGroup": "Lists of AIs",
+      "aiUnknown": "There is no AI or list named {name} here. The step stops until one is added.",
+      "aiOff": "{name} has no AI that is on. The step cannot go on until one is.",
+      "aiUnread": "The AIs could not be loaded. A name that is written here stays.",
+      "aiNone": "No AI is switched on yet. An administrator adds them in the AI settings.",
+      "aiSettings": "AI settings",
+      "aiStartsOwn": "{step} still starts {program}, whatever is chosen here.",
+      "aiStartsFollow": "Start the chosen AI there",
+      "followsPick": "The AI chosen in {step}",
+      "followsPickNow": "{step} chooses {name}, with its model and effort level.",
+      "followsPickAmong": "{step} chooses one of these when it runs, with its model and effort level: {names}.",
+      "followsModes": "An AI whose program does not have this permission mode is passed over.",
+      "aiAsksNothing": "Whoever changes the AI settings also decides which program runs without asking here.",
+      "aiOwnClaude": "Claude Code, set here",
+      "aiPick": "Choose an AI",
+      "aiAnswerGroup": "Answer of an earlier step",
+      "aiAnswer": "The answer of {step}",
+      "aiJudgeVendor": "What this step reads, such as the text of an issue, goes to the company that runs the chosen AI’s model.",
+      "aiRunOnly": "Only an AI that runs Claude Code can do this step. Others are passed over.",
+      "aiLabelText": "Label",
+      "aiLabelNth": "Label {n}",
+      "aiNth": "AI {n}",
+      "aiPairRemove": "Remove row {n}",
+      "aiLabelAdd": "Add a label",
+      "aiNameAdd": "Add an AI",
+      "aiLabelsOfChoose": "Choose the step that reads the issue",
+      "aiOtherAny": "Any program"
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
@@ -2659,7 +2701,8 @@
       "max": "A step that asks to go again on the last pass ends the group as out of passes.",
       "since": "The step that prompted the session. Only what the session did after that prompt counts.",
       "rules": "Each rule passes or fails on its own. The run continues on one branch: does not pass if any rule failed, no record if the host could not tell, else passes.",
-      "facts": "Each value is filled from earlier steps when the approval opens, and shown as one line under the message. A value that names nothing shows as “Not given”."
+      "facts": "Each value is filled from earlier steps when the approval opens, and shown as one line under the message. A value that names nothing shows as “Not given”.",
+      "aiOtherThan": "Skips the AIs whose program is the one the chosen step took, for a second look by another CLI."
     },
     "fieldRules": {
       "fill": "Once a run has its issue and its session, the next one starts. It stops when no issue or no place is left.",
@@ -2684,7 +2727,9 @@
       "peek": "A run that only looks is kept out of the run list.",
       "readOnly": "A run whose steps all only look sends no started or succeeded notice, is left out of the lists and counts, and is deleted after a day (an organization setting). pdmux cannot check the mark.",
       "rules": "It catches mistakes; it is not a security boundary.",
-      "waitBackground": "“Commands too” may never end: with a dev server left on, it waits until the step's time limit."
+      "waitBackground": "“Commands too” may never end: with a dev server left on, it waits until the step's time limit.",
+      "aiFrom": "An answer that is not one of these stops the step.",
+      "aiByLabel": "The first row from the top whose label the issue has is used. Without a match, the choice in the AI field is."
     },
     "fields": {
       "state": "Remembered values to match",
@@ -2787,7 +2832,13 @@
       "max": "Most passes",
       "since": "Counts from",
       "rules": "Rules",
-      "resume": "Conversation to continue"
+      "resume": "Conversation to continue",
+      "ai": "AI",
+      "aiFrom": "AIs the answer may name",
+      "aiByLabel": "AI by issue label",
+      "labelsOf": "Step that reads the labels",
+      "aiOtherThan": "Another program than",
+      "aiSameIfAlone": "Same program if no other is left"
     },
     "values": {
       "waitBackground": {
@@ -2893,6 +2944,7 @@
         "stage": "Stages to include"
       },
       "session.pick": {
+        "ai": "AI",
         "order": "Host to try first"
       },
       "handoff": {
@@ -3242,6 +3294,9 @@
       "PICK_OPEN_SHELL_ONLY": "Only an empty shell can be opened. Choose the empty shell, or turn off opening a session.",
       "PICK_CLOSE_LEFT_NEEDS_OPEN": "This time is only for sessions the step opens. Turn on opening a session, or empty it.",
       "PICK_OPEN_NEEDS_LIMIT": "To open sessions, set how many this workflow may hold on one host.",
+      "PICK_AI_AND_PROGRAM": "An AI brings its own program. Choose an AI or a program, not both.",
+      "PICK_AI_SHELL_ONLY": "An AI is started in the session, so this goes with an empty shell only.",
+      "START_AI_SETTING": "The step that picks the session chooses the AI with its model and effort level. Empty this, or choose the program here too.",
       "PICK_OPEN_CONTRADICTS": "This step takes only sessions a person chose, so it cannot open one. Include the default shells, or turn off opening a session.",
       "PICK_PROGRAM_REQUIRED": "Choose the AI CLI whose account is compared.",
       "LOOK_PICK_INVALID": "Must name a session pick that runs after this node.",
@@ -3304,7 +3359,18 @@
       "AGENT_RUN_RESUME_INVALID": "The step to continue is gone, or does not run before this one. Choose another, or start a new conversation.",
       "AGENT_RUN_RESUME_PLACE": "A step that continues a conversation runs where that conversation is. Clear its own host, session and folder.",
       "EXEC_DETACHED_LIMIT": "A command has one time limit: the one in minutes as a job of the host, the one in milliseconds otherwise. Clear the other one.",
-      "CLEANUP_DETACHED": "A command in the clean-up cannot run as a job of the host. Switch that off, or move the command out of the clean-up."
+      "CLEANUP_DETACHED": "A command in the clean-up cannot run as a job of the host. Switch that off, or move the command out of the clean-up.",
+      "AI_REQUIRED": "This goes with an AI: choose one first",
+      "AI_FROM_REQUIRED": "List the AIs the answer may name",
+      "AI_FROM_UNUSED": "This is only for an AI that an earlier step answers",
+      "AI_AND_SETTING": "The AI brings its own model and effort: leave this empty",
+      "AI_LABEL_TWICE": "A label is listed twice",
+      "AI_LABELS_OF_REQUIRED": "Choose the step that reads the issue",
+      "AI_BY_LABEL_REQUIRED": "Add a label and its AI, or leave this empty",
+      "AI_LABELS_OF_INVALID": "That step does not read an issue before this one",
+      "AI_OTHER_REQUIRED": "Choose the step to differ from first",
+      "AI_OTHER_THAN_INVALID": "That is not an earlier pick with an AI or a program",
+      "LOOK_AI_LATER": "The pick chooses its AI by a step that runs after this look"
     },
     "settings": {
       "general": "General",
@@ -3867,6 +3933,7 @@
         "ISSUE_UNCONFIRMED": "No answer came back from the tracker before the step's time ran out, so it may or may not have changed the issue. Look at the issue before you try again.",
         "JUDGE_FAILED": "The judging command ended with an error, so there is no answer to use.",
         "JUDGE_NO_ANSWER": "The judging command gave no answer that names one of the choices.",
+        "JUDGE_UNSAFE": "This host's CLI cannot be kept from the account's files, or the model called a tool, so no answer was used. The step says which. Update the CLI there, or judge on another host or with another AI.",
         "JUDGE_NO_HOSTS": "There was no host to choose from: the look before this step found none with a free session.",
         "AGENT_RUN_FAILED": "Claude ended with an error. Read what it said on this step before you try again.",
         "AGENT_RUN_HOST_REMOVED": "Claude was stopped because its host was removed. Choose another host and start the workflow again.",
@@ -3894,6 +3961,10 @@
         "NOT_READY": "The AI program was not waiting for a prompt, so nothing was sent. Look at the session, then try the step again.",
         "NOT_SHELL": "The session is not an empty shell, or nothing showed that its command line was empty, so the program was not started. Use a free session.",
         "NOT_WAITING": "The AI program this step answers is not asking anything now, so the keys were not sent. Look at the session.",
+        "AI_UNKNOWN": "Nothing in the AI settings has the name this step uses. Add an AI or a list with that name, or change the step.",
+        "AI_NONE_LEFT": "No AI this step may use is left. The step lists each one with the reason. Switch one on, add one to the list, or try again later.",
+        "AI_NOT_ALLOWED": "The step's AI came to a name that is not among the ones written in the step. Add it to aiFrom, or change what the earlier step answers.",
+        "AI_NO_OTHER_PROGRAM": "No AI of another program is left. Switch one on, add one to the list, or let the step take the same program when it is alone.",
         "NO_SESSION": "No session was free to pick in time. Check the per-host limit and which sessions you switched automated input on for. If allowed, an empty shell left alone for ten minutes is eligible too. An older agent offers no such shell.",
         "PASTE_UNCONFIRMED": "The text was pasted, but it did not show in the AI program's input box, so Enter was not pressed. Look at the session before you try again.",
         "PROGRAM_NOT_STARTABLE": "The agent has no command line to start this AI program. Pick another program.",
@@ -4447,6 +4518,8 @@
           "program-missing": "The AI CLI of this step is not installed",
           "no-session": "No free session",
           "host-limit": "This workflow has reached its session limit on this host",
+          "used-up": "The account of the chosen AI has too little usage left here",
+          "ai-resting": "The chosen AI failed here a moment ago and rests for ten minutes",
           "sessions-left": "Sessions that earlier runs opened are still there, so no more fit here. Close the ones you do not need",
           "CREDENTIALS_PENDING": "Its credentials have not arrived yet, so no session is opened there. It goes on by itself once they have",
           "CREDENTIALS_FAILED": "A credential could not be delivered to it, so no session is opened there. See Host credentials in the settings",
@@ -4478,7 +4551,25 @@
           "unnamed": "In another state",
           "unknown": "Its state is not known"
         },
-        "unknownReason": "For a reason this page has no words for"
+        "unknownReason": "For a reason this page has no words for",
+        "ai": "AI",
+        "aiValue": "{name} ({what})",
+        "aiFromList": "from the list {list}",
+        "aiUsageUnknown": "usage not measured",
+        "aiSameProgram": "the same program as the earlier step",
+        "aiPassed": "AIs passed over",
+        "aiWhy": {
+          "disabled": "Switched off",
+          "deleted": "Deleted",
+          "used-up": "Too little usage left on every host",
+          "no-host": "No connected host has its program",
+          "resting": "Resting after a failure",
+          "busy": "No place or session free",
+          "held-up": "Its places are used by runs that wait for an AI this run uses",
+          "mode-unsupported": "Its program does not have the permission mode",
+          "same-program": "The same program as the earlier step",
+          "step-unsupported": "Its program cannot do this step"
+        }
       },
       "prefer": {
         "by": "Host chosen by",
@@ -4560,6 +4651,8 @@
         "timeLimit": "timeLimit",
         "giveBack": "giveBack",
         "giveBackReason": "giveBackReason",
+        "ai": "ai",
+        "aiPassed": "aiPassed",
         "apiKeySource": "apiKeySource",
         "earlierAttempts": "earlierAttempts",
         "judgeApiKey": "judgeApiKey",
@@ -4915,6 +5008,7 @@
         "BAD_PATTERN": "The pattern is not a regular expression, or it is too long",
         "REPEAT_MAX_INVALID": "A repeat group runs 1 to 10 passes",
         "REPEAT_ENTRY": "The repeat group has no single step to start a pass at",
+        "AI_NOT_ALLOWED": "The AI comes to a name that is not among the ones written in the step",
         "other": "The step fails ({code})"
       },
       "noteText": {
@@ -5101,6 +5195,7 @@
     },
     "typeFieldHints": {
       "session.pick": {
+        "ai": "The name of an AI or of a list of them, as an administrator set it up. The step after it that starts a program without naming one starts the AI chosen here.",
         "order": "Only decides which host comes first when several have a session this step may pick. “Longest unused” goes by this workflow's own picks in the last 30 days; a host it has not used comes first. “Most usage left” goes by what the program's account has left: one account on several hosts counts once, and an old value still counts.",
         "prefer": "The hosts written here come first, in this order; the rest follow as usual. This only changes the order: a host this step may not use is passed over."
       },
@@ -6066,6 +6161,10 @@
     "workflow_saved_removed": "Files a workflow run saved were removed from the host",
     "workflow_saved_left": "Files a workflow run saved were left on the host",
     "workflow_run_cleanup_stop": "Stopped a workflow run's clean-up",
+    "ai_create": "Added an AI",
+    "ai_update": "Changed an AI",
+    "ai_rested": "Said that an AI may be used again",
+    "ai_delete": "Deleted an AI",
     "claim_set": "Set a work claim",
     "claim_release": "Released a work claim",
     "claim_release_force": "Released another session's work claim",
@@ -6433,5 +6532,125 @@
   "account": {
     "backupCodesAbout": "Each code works once if you lose your authenticator.",
     "backupCodesSave": "Save them now — they won't be shown again."
+  },
+  "ais": {
+    "title": "AI",
+    "description": "Workflow steps choose an AI, or a list of AIs, by name. When a model or a subscription changes, change it here once instead of in every step.",
+    "who": "Only administrators can change these. Another model can mean another bill.",
+    "counted": "“In use” and its limit count the runs whose steps choose an AI by name. A step that names a program itself is not counted.",
+    "heading": "AIs",
+    "add": "Add AI",
+    "empty": "No AIs yet. Add one, and workflows can choose it by its name.",
+    "loadFailed": "The AIs could not be loaded.",
+    "staleFailed": "The latest state could not be loaded. This is what was loaded before.",
+    "retry": "Try again",
+    "loading": "Loading…",
+    "edit": "Edit {name}",
+    "toggle": "Use {name}",
+    "effort": "effort {effort}",
+    "inUse": "{count} in use",
+    "inUseOf": "{count}/{max} in use",
+    "workflows": "Workflows: {count}",
+    "resting": "Resting, {minutes} min left",
+    "restingHosts": "Resting on {count} host(s), {minutes} min left",
+    "restingJudges": "Judges leave it alone, {minutes} min left",
+    "restingWhy": "It failed a moment ago, so workflows leave it alone for ten minutes.",
+    "wake": "Use it again now",
+    "woken": "{name} can be used again.",
+    "programMissing": "Program missing",
+    "programMissingWhy": "Nobody defines its program any more, so no step can use it. Choose another program.",
+    "off": "off",
+    "lists": {
+      "heading": "Lists of AIs",
+      "help": "A step that names a list uses the first AI in it that can be used.",
+      "add": "Add list",
+      "empty": "No lists yet. A list names AIs in the order they are tried.",
+      "needsAi": "Add an AI first. A list is made of them.",
+      "none": "No AI in it, so a step that names it cannot go on.",
+      "noneLeft": "No AI in it can be used"
+    },
+    "form": {
+      "newAi": "Add an AI",
+      "newList": "Add a list",
+      "label": "Name",
+      "key": "Name for steps",
+      "keyFormat": "Lowercase letters, digits and hyphens, starting with a letter. It cannot be changed later.",
+      "program": "Program",
+      "programChoose": "Choose a program",
+      "model": "Model",
+      "modelHelp": "Any name the program takes will do, also one that is not suggested. An alias such as “opus” follows what its maker points it to.",
+      "modelUnlisted": "No host lists this model now. It can be saved all the same.",
+      "effort": "Effort",
+      "effortUnsupported": "{program} takes no effort level.",
+      "max": "Runs at once",
+      "maxFormat": "1 to 50. Empty means no limit. A run counts once, however many of its steps use this AI. A step that names a program itself is not counted.",
+      "vendor": "What a step gives this AI goes to the company that runs its model. When it judges an issue, that is the text of the issue.",
+      "members": "AIs, first choice first",
+      "membersFormat": "Up to 8.",
+      "memberAdd": "Add an AI to the list",
+      "memberAll": "Every AI is in the list.",
+      "memberUp": "Move {name} up",
+      "memberDown": "Move {name} down",
+      "memberRemove": "Take {name} out",
+      "memberMoved": "{name} is number {place} now.",
+      "minLeft": "Counts as used up at (% left)",
+      "minLeftFormat": "0 to 50. An account with this much left, or less, is passed over.",
+      "minLeftHelp": "It goes by the tightest limit of the account. An account nobody has measured counts as usable.",
+      "whenBusy": "When an AI has no place free",
+      "busy": {
+        "wait": "Wait for it",
+        "next": "Use the next AI"
+      },
+      "whenNone": "When no AI can be used",
+      "none": {
+        "stop": "Stop the step",
+        "wait": "Wait until one can"
+      },
+      "save": "Save",
+      "saving": "Saving…",
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "saved": "Saved {name}.",
+      "savedUsed": "Saved {name}. Workflows that use this name already: {count}. They use it from now on."
+    },
+    "confirm": {
+      "offTitle": "Switch {name} off?",
+      "off": "Switch off",
+      "deleteTitle": "Delete {name}?",
+      "delete": "Delete",
+      "unused": "No workflow uses it.",
+      "checking": "Looking for what uses it…",
+      "unchecked": "What uses it could not be checked.",
+      "workflows": "Workflows that use it: {count}",
+      "lists": "Lists it is in: {names}",
+      "listsLeave": "It is taken out of these lists: {names}",
+      "step": "Step {step}",
+      "stepLast": "Step {step}: no AI is left, so it cannot go on",
+      "stepLastFor": "Step {step}, when it comes to {name}: no AI is left, so it cannot go on",
+      "workflowOff": "off",
+      "running": "Sessions that use it now go on to their end."
+    },
+    "errors": {
+      "AI_KEY_INVALID": "Start with a lowercase letter and use only lowercase letters, digits and hyphens, 48 at most.",
+      "AI_LABEL_INVALID": "Enter a name of up to 64 characters.",
+      "AI_PROGRAM_UNKNOWN": "Choose a program that is defined.",
+      "AI_PROGRAM_UNSUPPORTED": "Workflows cannot start this program. Choose another one.",
+      "AI_MODEL_UNSUPPORTED": "This program takes no model. Leave it empty.",
+      "AI_EFFORT_UNSUPPORTED": "This program takes no effort level. Leave it empty.",
+      "AI_VALUE_INVALID": "This value cannot be used here.",
+      "AI_MODEL_INVALID": "Enter one word of up to 128 characters, without spaces.",
+      "AI_MAX_INVALID": "Enter a whole number from 1 to 50, or leave it empty.",
+      "AI_MIN_LEFT_INVALID": "Enter a whole number from 0 to 50.",
+      "AI_MEMBERS_EMPTY": "Put at least one AI in the list.",
+      "AI_MEMBER_UNKNOWN": "One of these AIs was deleted. Take it out.",
+      "AI_MEMBER_TWICE": "An AI can be in a list once.",
+      "AI_KEY_TAKEN": "An AI or a list has this name already.",
+      "AI_LIMIT": "There can be at most 64 AIs and lists together.",
+      "AI_CHANGED": "Somebody else changed this meanwhile, so nothing was saved. Close this, look at what is there now, and make your change again.",
+      "AI_UNKNOWN": "It is not there any more.",
+      "TEXT_NOT_STORABLE": "The name has a character that cannot be stored. Type it again.",
+      "FORBIDDEN": "Only administrators can change this.",
+      "other": "That did not work. Nothing was changed."
+    }
   }
 }

@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import english from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
 import korean from "../../src/lib/i18n/catalogs/app/ko.json" with { type: "json" };
 import { besides, expectBehind, expectBeside, expectLongTitleFits, hintOf, tall } from "../hint-looks";
+import { ONE_AI } from "./ais.fixture";
 import { clipped, shot } from "./looks";
 import { openRun, succeeded } from "./run-rows.fixture";
 
@@ -26,6 +27,7 @@ async function open(page: Page, query: string): Promise<void> {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/test/trace") return route.fulfill({ json: definition });
     if (path.endsWith("/trace")) return route.fulfill({ json: { trace: traceWorkflow({ definition, inputs: {}, inputsNotGiven: [] }) } });
+    if (path === "/api/ais") return route.fulfill({ json: { ais: ONE_AI } });
     if (path === "/api/http-connections") return route.fulfill({ json: { connections: [{ id: "c1", name: "tracker", baseUrl: "https://api.github.com", origin: "https://api.github.com", kind: "github" }] } });
     return route.fulfill({ json: { runs: [], groups: [{ name: "release", workflows: [{ id: "w2", name: "Deploy", mode: "exclusive" }] }] } });
   });
@@ -144,8 +146,9 @@ test("[TC-PDWEB-508] the list of templates keeps the line people choose by, and 
   await expect(window).toHaveAccessibleDescription(en.gallery.description);
   await expect(page.getByTestId("workflow-template").first()).toBeFocused();
   await expect(page.getByTestId("info-hint-content")).toHaveCount(0);
-  await expect(window.getByTestId("info-hint")).toHaveCount(1);
+  await expect(window.getByTestId("info-hint")).toHaveCount(2);
   await expectBehind(page, window, en.gallery.title, en.gallery.description);
+  await expectBehind(page, window, en.gallery.ai, en.gallery.aiAbout);
   for (const card of await page.getByTestId("workflow-template").all()) {
     const id = (await card.getAttribute("data-template")) as keyof typeof en.templates;
     await expect(card).toContainText((en.templates[id] as { description: string }).description);

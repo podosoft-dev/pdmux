@@ -8,6 +8,7 @@ import { Elysia } from "elysia";
 import { recordAudit } from "../common/audit-text";
 import { automationEnabled } from "../automation/automation-enabled";
 import { AutomationSlot } from "../automation/automation-slot.entity";
+import { WorkflowAisService } from "../ais/workflow-ais.service";
 import { AutomationSlots } from "../automation/automation-slots";
 import { ACCESS_POLICY, type PodokitModule } from "../core/services";
 import { isDesktopRuntime } from "../desktop/local-auth";
@@ -61,10 +62,12 @@ export const workflowModule: PodokitModule = {
     const authority = new McpAuthorityService(dataSource);
     const patterns = createPatternEvaluator();
     const drainSwitch = new DrainSwitch(dataSource.manager);
+    const slots = new AutomationSlots(dataSource, dataSource.getRepository(AutomationSlot));
+    const ais = new WorkflowAisService(dataSource, (organizationId) => pdmux.aiPrograms.catalog(organizationId), slots);
     const engine = new WorkflowEngine({
       patterns,
       repos,
-      slots: new AutomationSlots(dataSource, dataSource.getRepository(AutomationSlot)),
+      slots,
       dispatch: pdmux.sessionDispatch,
       hosts: pdmux.hosts,
       exec: pdmux.agentExec,
@@ -86,6 +89,7 @@ export const workflowModule: PodokitModule = {
       sessions: runSessions({ terminals: pdmux.headlessTerminal, mux: pdmux.terminalMux, hosts: pdmux.hosts, ask: (hostId) => pdmux.agentRegistry.sendToHost(hostId, { type: "collect", what: "heartbeat" }) }),
       ...(deliveries ? { credentialsNotReady: (organizationId, hostIds) => deliveries.notReady(organizationId, hostIds) } : {}),
       programs: (organizationId) => pdmux.aiPrograms.catalog(organizationId),
+      ais,
       exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
     });
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));
@@ -134,7 +138,7 @@ export const workflowModule: PodokitModule = {
     // A personal workflow's approvers are its owner's teammates while team sharing is on (`TeamWorkflowMembers`).
     const sqlMembers = new SqlWorkflowMembers(dataSource);
     const members = new TeamWorkflowMembers(sqlMembers, () => services.tryResolve(MEMBERSHIPS), teamSharingEnabled, (ids) => sqlMembers.userNames(ids));
-    const service = new WorkflowsService(repos, engine, Date.now, (organizationId) => pdmux.aiPrograms.catalog(organizationId), members);
+    const service = new WorkflowsService(repos, engine, Date.now, (organizationId) => pdmux.aiPrograms.catalog(organizationId), members, ais);
 
     const drain = new WorkflowDrain({ switch: drainSwitch, runs: repos.runs, engine, workflows: workflowsEnabled, settings: pdmux.fleetSettings });
 
@@ -170,6 +174,7 @@ export const workflowModule: PodokitModule = {
       drain,
       programs: pdmux.aiPrograms,
       connections: pdmux.httpConnections,
+      ais,
       // As `actorOf` names a signed-in person: the name, else the email. Read only.
       nameOf: async (userId) => {
         const rows = (await dataSource.query('SELECT "name", "email" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { name: string | null; email: string | null }[];
@@ -179,7 +184,7 @@ export const workflowModule: PodokitModule = {
     });
 
     let unsubscribe: Unsubscribe | null = null;
-    services.register(WORKFLOWS, { engine, service, drain, enabled: workflowsEnabled, isServerAdmin: (userId) => authority.isServerAdmin(userId) }, () => {
+    services.register(WORKFLOWS, { engine, service, ais, drain, enabled: workflowsEnabled, isServerAdmin: (userId) => authority.isServerAdmin(userId) }, () => {
       stopObserving();
       stopAsking();
       void patterns.close();

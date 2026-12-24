@@ -3,6 +3,7 @@ import { nextExecOutput } from "./exec-attempts";
 import { keptOffer } from "./judge-hosts";
 import { answerSignIns, apiKeyTogether, keptApiKey, signInOutput, signInsOf, withAnswer, type ApiKeySource, type JudgeApiKey } from "./judge-login";
 import { keptLost } from "./exec-lost";
+import { keptAi, pickedAiOf } from "./pick-ai";
 import { sumCosts as sum } from "./reported-cost";
 
 /**
@@ -31,14 +32,16 @@ const costOf = (attempt: unknown): unknown => (isOutput(attempt) ? attempt.costU
 
 /**
  * The earlier attempts as they stand on `output`, to be carried onto what replaces it, with what the attempts that are no
- * longer among them cost (`earlierCostUsd`) and how their CLI was signed in (`earlierApiKey`). Nothing when there are none.
+ * longer among them cost (`earlierCostUsd`) and how their CLI was signed in (`earlierApiKey`), and the AI this one chose (`keptAi`).
+ * Nothing when there are none.
  */
-export function keptAttempts(output: Output | null | undefined): { previousAttempts?: unknown[]; earlierCostUsd?: number; earlierApiKey?: JudgeApiKey } {
+export function keptAttempts(output: Output | null | undefined): { previousAttempts?: unknown[]; earlierCostUsd?: number; earlierApiKey?: JudgeApiKey; ai?: unknown; aiPassed?: unknown } {
   const earlierApiKey = keptApiKey(output?.earlierApiKey);
   return {
     ...(Array.isArray(output?.previousAttempts) && output.previousAttempts.length > 0 ? { previousAttempts: output.previousAttempts } : {}),
     ...(typeof output?.earlierCostUsd === "number" ? { earlierCostUsd: output.earlierCostUsd } : {}),
     ...(earlierApiKey ? { earlierApiKey } : {}),
+    ...keptAi(output),
   };
 }
 
@@ -49,10 +52,13 @@ export function keptAttempts(output: Output | null | undefined): { previousAttem
  */
 export function nextAttemptOutput(output: Output | null | undefined, end: AttemptEnd): { previousAttempts: unknown[]; earlierCostUsd?: number; earlierApiKey?: JudgeApiKey } {
   const costUsd = ownCost(output);
+  const ai = pickedAiOf(output);
   const attempt = {
     at: end.at.toISOString(),
     code: end.code ?? null,
     message: end.message ? cutText(end.message, 512) : null,
+    // By its name: the next attempt may choose another.
+    ...(ai ? { ai: ai.name } : {}),
     costUsd,
     // As its cost: on the output once it was read, with the answer itself until then.
     ...signInOutput(output?.verdict),

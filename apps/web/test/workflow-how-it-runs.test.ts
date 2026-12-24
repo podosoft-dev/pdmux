@@ -93,13 +93,13 @@ describe("[TC-PDFLOW-644] without a person, no step waits for one; asking a pers
 
   for (const [id, file] of Object.entries(BEFORE)) {
     it(`${id}: asking a person makes the definition kept from before the choice existed`, () => {
-      const definition = workflowTemplate(id as IssueTemplate, english.workflows.templates, "en", { connection: "github", project: "acme/app", label: "", author: "", runs: "asks", progress: null });
+      const definition = workflowTemplate(id as IssueTemplate, english.workflows.templates, "en", { connection: "github", project: "acme/app", label: "", author: "", runs: "asks", progress: null }, undefined, { program: "claude" });
       expect(JSON.parse(JSON.stringify(definition))).toEqual(JSON.parse(readFileSync(file, "utf8")));
     });
   }
 
   it("the server's copy is the three templates without a person, in English, picked by an author", () => {
-    const made = Object.fromEntries(ISSUE_TEMPLATES.map((id) => [id, workflowTemplate(id, english.workflows.templates, "en", alone(id))]));
+    const made = Object.fromEntries(ISSUE_TEMPLATES.map((id) => [id, workflowTemplate(id, english.workflows.templates, "en", alone(id), undefined, { program: "claude" })]));
     if (process.env.UPDATE_TEMPLATE_FIXTURE === "1") writeFileSync(ALONE_FIXTURE, `${JSON.stringify(made, null, 2)}\n`);
     expect(JSON.parse(readFileSync(ALONE_FIXTURE, "utf8"))).toEqual(JSON.parse(JSON.stringify(made)));
   });

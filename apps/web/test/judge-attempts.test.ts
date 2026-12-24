@@ -63,6 +63,10 @@ describe("a judge step that failed", () => {
     expect(part(drawn({ code: "JUDGE_NO_ANSWER", output: { failure: { ...unanswered, stopReason: "refusal" } }, message: "The answer did not name one of the choices" }), "workflow-judge-lead")).toMatch(/^The model refused to answer\./);
   });
 
+  it("[TC-PDAUTO-827] says why a judge was not asked or its answer not used", () => {
+    expect(part(drawn({ code: "JUDGE_UNSAFE", output: { failure: { exitCode: 78, isError: null, hadStructuredOutput: false } }, message: "Codex 0.170.0 is too old to be kept from the files" }), "workflow-judge-said")).toMatch(/Codex 0\.170\.0 is too old/);
+  });
+
   it("[TC-PDWEB-470] shows the attempts before one that succeeded, and nothing on a step recorded before there were any", () => {
     const previousAttempts = [
       { at: "2026-12-16T07:59:00.000Z", code: "JUDGE_FAILED", message: KEPT, costUsd: 0.05, durationMs: 2121, failure },
@@ -79,5 +83,13 @@ describe("a judge step that failed", () => {
     expect(body).not.toContain(">previousAttempts</dt>");
     const old = drawn({ output: { command: "claude", argCount: 9 }, message: "Not signed in" });
     expect(old).not.toContain("workflow-judge-");
+  });
+
+  it("[TC-PDAUTO-823] says which AI an earlier attempt asked, where the step names one", () => {
+    const attempt = { at: "2026-12-16T07:59:00.000Z", code: "JUDGE_FAILED", message: KEPT, costUsd: null, durationMs: 1 };
+    const previousAttempts = [{ ...attempt, ai: "claude-top", next: true }, attempt];
+    const body = drawn({ status: "succeeded", code: null, message: null, output: { choice: "ready", previousAttempts } });
+    expect(body.match(/data-testid="workflow-judge-attempt-ai"/g)).toHaveLength(1);
+    expect(part(body, "workflow-judge-attempt-ai")).toMatch(/^claude-top /);
   });
 });

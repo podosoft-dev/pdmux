@@ -158,6 +158,8 @@ test.describe("at a desk", () => {
     await page.getByRole("option", { name: mostRemaining }).click();
     await expect(problem("order")).toHaveText(word("en", "sheet/orderNeedsProgram"));
     await expect(problem("program")).toHaveText(word("en", "issues/PICK_PROGRAM_REQUIRED"));
+    // With the AI above the program the field ends at the fold of this window: seen whole, it has the line in it.
+    await field("order").scrollIntoViewIfNeeded();
     await expect(problem("order")).toBeInViewport();
     await shot(page, "pick-editor-1440-en");
     await field("program").getByTestId("workflow-field-program").click();

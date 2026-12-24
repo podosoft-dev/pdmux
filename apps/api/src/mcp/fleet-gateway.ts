@@ -61,6 +61,7 @@ import { AppException } from "../common/app-exception";
 import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, skipRefusal } from "./approval-doors";
 import { approvalKeyNotAllowed, ENABLE_NOTE, enableKeyNotAllowed, GATE_REFUSALS } from "./approval-right";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
+import type { WorkflowAisService } from "../ais/workflow-ais.service";
 import type { ClaimsService } from "../claims/claims.service";
 import type { SessionNotesService } from "../notes/session-notes.service";
 import { dto } from "../common/dto";
@@ -215,6 +216,8 @@ export interface FleetWorkflowTools {
   enabled: () => Promise<boolean>;
   programs: Pick<AiProgramsService, "catalog">;
   connections: Pick<HttpConnectionsService, "list">;
+  /** The AIs of a scope; absent where nothing manages them. */
+  ais?: Pick<WorkflowAisService, "list">;
   /** A person's name as the dashboard shows it (name, else email); null when there is no such person. */
   nameOf: (userId: string) => Promise<string | null>;
 }
@@ -1303,6 +1306,12 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
         checkedAt: host.aiPrograms ? host.aiPrograms.checkedAt : null,
       })),
     };
+  }
+
+  async ais(): Promise<unknown> {
+    const { ais } = this.workflows;
+    if (!ais) throw new AppException("WORKFLOWS_UNAVAILABLE", "This server does not manage the AIs of workflows", 503);
+    return { ais: await ais.list(this.scope) };
   }
 
   /** ⚠ NAME AND ORIGIN ONLY. A connection's headers are its secrets, and they stay on the server. */

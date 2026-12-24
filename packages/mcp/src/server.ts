@@ -1394,6 +1394,7 @@ const DEFINITION = z
       "A notify step says it only needs saying once in a while with a key (a template, up to 200 characters) and minIntervalMinutes (1 to 43200), both or neither: a notification whose key sent less than that long ago is held back, the step still succeeds, and the message may name {{ notify.held }}, how many were held since the last one sent. The same key in another workflow is independent. " +
       "session.pick takes what session_find_free lists, and waits while there is none: only a session somebody switched automated input on for (its pane menu: off and on again, or session_automation_set with enabled: true), or an empty shell left alone, as that tool says. keepFree counts the same sessions. " +
       "A session.pick with program reserves the named account by default. Set holdAccount: false to share even a reserved account while keeping the program check and mostRemaining order. The session stays exclusive. Use maxPerHost: 1 for one session per host across this workflow's runs. " +
+      "Instead of program a session.pick may name an AI or a list of AIs of the scope's settings in ai (want shell only); an agent.start after it that leaves program, model and effort out starts the one it chose. Its output then has ai (name, program, model, effort, usage) and aiPassed, each AI it passed with why (disabled, deleted, no-host, mode-unsupported, step-unsupported, same-program, used-up, resting, busy, held-up). AI_NONE_LEFT: none was left. ais_list has the names; only a person or an admin key changes those settings. ai may be a template, such as {{ nodes.sort.output.choice }}, with the names it may come to in aiFrom: anything else ends the step (AI_NOT_ALLOWED). aiByLabel ([{ label, ai }]) with labelsOf (an issue.find or issue.get) takes the first pair whose label the issue has, else ai. aiOtherThan (an earlier session.pick) takes only an AI of another program than that pick's, for a review; with none left it ends as AI_NO_OTHER_PROGRAM, or with aiSameIfAlone: true takes the same program and says ai.sameProgram: true. An agent.judge (Claude Code or Codex) and an agent.run (Claude Code) take ai and aiFrom too, in the place of model, effort and command; a judge asks the next AI of a list when one gives no answer to use. A saved workflow's warnings name an ai nothing has (AI_UNKNOWN) or that the step cannot use (AI_STEP_UNSUPPORTED). " +
       "session.pick with open: true (with want shell and maxPerHost, never with offered chosen) opens an empty shell on a host in its reach when no session is free on any of them, as the run's owner, only while the organization's automated input is on by default, and never in a dry run; its output then has opened: true. When the run is over the session it opened is ended: always after a success, after a failure or a cancel only while it is an empty shell, and never once a person typed in it, had work sent to it, has it open or was handed it. One left with a program in it still counts toward maxPerHost until it is closed or a person takes it over (skipped: sessions-left). closeLeftAfterHours (0 to 168, 24 when left out, only with open) is how long after the run such a session is ended with the CLI in it, unless a person used it; 0 keeps it until somebody ends it. Leave open out to only wait. " +
       "session.pick's order says which host it tries first: listed (the default, the order of the host list), leastRecent, the host this workflow took a session on longest ago, one it never took before all others, so that its runs go round the hosts, or mostRemaining, the host whose account of program (required with it) has the most usage left in its tightest limit; it only sorts the sessions that may be picked. The order hostIds names hosts in is not used: people set the order of the host list on the Hosts page. " +
       "Its output says what it did not take, also while it waits and after NO_SESSION: skipped lists the hosts in its reach with a reason (offline, disabled, program-missing, no-session, keep-free, host-limit, account-busy, behind; with open also sessions-left, open-failed, open-unsupported, open-off, busy, CREDENTIALS_PENDING, CREDENTIALS_FAILED) and their sessions with one (automation-off, held, pending, state, background, other-program, not-offered, taken); read it before you change the workflow. With mostRemaining, usage { remainingPct, window, measuredAt, stale } is what the taken host's account had left, its window null when every limit has reset, and all of it null when nobody measured it. " +
@@ -1536,6 +1537,14 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
       inputSchema: { hostId: z.string().uuid().optional().describe("Only this host's installed programs") },
     },
     ({ hostId }) => call(() => gateway.aiPrograms(hostId)),
+  );
+  server.registerTool(
+    "ais_list",
+    {
+      description: "The AIs and the lists of AIs that a workflow step can name in ai (session.pick, agent.judge, agent.run): each one's key, program, model and effort, or a list's members in their order; whether it is on, how many sessions use it now, where it is resting after a failure, and how many workflows use it. Read-only: only a person or an admin key changes them, in the dashboard.",
+      inputSchema: {},
+    },
+    () => call(() => gateway.ais()),
   );
   server.registerTool(
     "http_connections_list",
@@ -1774,6 +1783,7 @@ const WORKFLOW_READ_TOOLS = [
   "workflow_run_get",
   "workflow_approvals_list",
   "ai_programs_list",
+  "ais_list",
   "http_connections_list",
 ] as const;
 const WORKFLOW_OPERATE_TOOLS = [

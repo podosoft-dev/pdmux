@@ -17,6 +17,7 @@ import { approvalReaderOf } from "./approval-access";
 import { approvalForReadKey, definitionForReadKey, definitionForSharedReader, isReadKey, runForReadKey, runForSharedReader, runsForReader, runsForSharedReader, workflowForReadKey, workflowForSharedReader } from "./run-redaction";
 import { actorOf as shareActorOf, sharesFor } from "../shares/shares.http";
 import { asMember, assertHomeReach, listApprovals, listWorkflows, ownWorkflowScope, reachRun, reachRunList, reachStep, reachWorkflow, sharedVia, type WorkflowReach } from "./team-access";
+import { workflowAisRoutes } from "../ais/workflow-ais.http";
 import { audit, fileSessionFor, hostAccess, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { liveStepView } from "./live-step";
@@ -163,6 +164,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .onBeforeHandle(refuseUnstorableInput)
     // The level table's `home` routes: a team share never gets past here (`team-access.ts`).
     .onBeforeHandle(({ request, route, params }) => assertHomeReach(pdmux.access, service, () => sessionFor(pdmux, request), request.method, route, params as Record<string, string | undefined>))
+    .use(workflowAisRoutes(pdmux, () => context.services.resolve(WORKFLOWS).ais))
     .get("/workflows", async ({ request, query }) => {
       const session = await sessionFor(pdmux, request);
       const workflows = await service.list(resolveScopeId(session), query.period);

@@ -1486,3 +1486,43 @@ Audit actions: `host-credential.create`, `.update`, `.replace` (a new value) and
 name, kind, target, assignments, hosts and revision; `.apply` with the hosts; `.state` for each change
 of a state on a host, without an actor; and `.left` (above). `host.sign-in.start` and `host.sign-in.end` have the program and
 the outcome, never the code.
+
+## C9. The AIs of a scope
+
+What workflows choose from ([`WORKFLOWS.md`](WORKFLOWS.md) §4.3). The agent has no part in it: the server sends what it chose in
+the ordinary `dispatch` (C6-6).
+
+| Route | Answer | Who |
+|---|---|---|
+| `GET /ais`, MCP `ais_list` | `{ ais: Ai[] }`, by `key` | members, every key |
+| `GET /ais/:key/uses` | `Uses` | members, every key |
+| `POST /ais` `{ key, kind, label, spec, enabled? }` | 201 `{ ai: Ai, uses: Uses }` | administrators, an admin key |
+| `PUT /ais/:key` `{ label?, spec?, enabled?, confirm?, revision? }` | `{ ai: Ai }`; what is left out stays as it is, and `spec` is replaced whole. With `revision`, the one the change was made to, another one since is refused (`AI_CHANGED`) and nothing is stored; without it the last writer wins | administrators, an admin key |
+| `DELETE /ais/:key?confirm=true` | `{ id, key, label, lists }` | administrators, an admin key |
+| `POST /ais/:key/rested` | `{ id, key, hosts }`: on how many hosts it rested | administrators, an admin key |
+
+```
+Ai    { id, key, kind: "ai" | "list", label, enabled, spec, revision, programMissing, workflowCount, inUse, resting, createdAt, updatedAt }
+      inUse: how many runs use it now, each once; 0 for a list
+      resting: null | { everywhere, hosts: [{ hostId, why: "start-failed" | "turn-failed" | "judge-failed", until, runId | null }] }
+               judge-failed keeps judges and agent.run away and no session: a host may be there twice, and everywhere is about sessions
+spec  ai:   { program, model?, effort?, maxConcurrent? }
+      list: { members: key[], minLeftPct, whenBusy: "wait" | "next", whenNone: "stop" | "wait" }
+Uses  { lists: key[], workflows: [{ id, name, enabled, steps: [{ nodeId, name, othersLeft }] }] }
+```
+
+A step names one so ([`WORKFLOWS.md`](WORKFLOWS.md) §4.3):
+
+```
+session.pick              ai, aiFrom?: key[], aiByLabel?: [{ label, ai }], labelsOf?: nodeId, aiOtherThan?: nodeId, aiSameIfAlone?: boolean
+agent.judge, agent.run    ai, aiFrom?: key[]
+output                    ai: { id, name, list?, label, program, model, effort, revision, sameProgram, usage: "known" | "unknown", leftPct? }
+                          aiPassed: [{ name, why }]
+                          previousAttempts (agent.judge): each with ai?: name, next?: true (another AI was asked after it)
+```
+
+A workflow's answer (`GET`, `POST`, `PUT`, import) has `warnings?: [{ nodeId, name, code: "AI_UNKNOWN" | "AI_STEP_UNSUPPORTED" }]`, absent
+when there is nothing to say.
+
+Codes: `AI_UNKNOWN` (404), `AI_INVALID` (400, `details.problems: [{ field, code }]`), `AI_KEY_IMMUTABLE` (400), `AI_KEY_TAKEN`,
+`AI_LIMIT`, `AI_CHANGED` (409: it has another `revision` than the change was made to, or somebody else keeps changing it) and `AI_IN_USE` (409, `details.uses`).

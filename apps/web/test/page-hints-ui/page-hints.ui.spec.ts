@@ -54,7 +54,7 @@ const SETTINGS: Place[] = [
   { name: "fleet-sweep", query: "part=settings&tab=fleet", open: press("fleet-tab-sweep"), hints: [["dash.fleet.title", "dash.fleet.subtitle"]], stays: ["dash.fleet.field.staleHostRetentionDays.why", "dash.fleet.sweep.offNote"],
     read: [["textbox", "dash.fleet.field.staleHostRetentionDays.label", "dash.fleet.field.staleHostRetentionDays.why"]] },
   { name: "access", query: "part=settings&tab=access", hints: [["dash.mcpTokens.title", "dash.mcpTokens.blurb"]] },
-  { name: "ai-programs", query: "part=settings&tab=aiPrograms", hints: [["aiPrograms.title", "aiPrograms.description"]] },
+  { name: "ai-programs", query: "part=settings&tab=aiPrograms", hints: [["ais.title", "ais.description"], ["ais.lists.heading", "ais.lists.help"], ["aiPrograms.title", "aiPrograms.description"]] },
   { name: "http-connections", query: "part=settings&tab=httpConnections", hints: [["httpConnections.title", "httpConnections.description"]] },
   { name: "host-credentials", query: "part=settings&tab=hostCredentials", hints: [["hostCredentials.title", "hostCredentials.description"]], stays: ["hostCredentials.empty"] },
   { name: "host-credential-file", query: "part=settings&tab=hostCredentials", open: async (page) => { await press("host-credential-add")(page); await press("host-credential-kind-file")(page); },
@@ -225,7 +225,7 @@ test.describe("the settings window", () => {
     await help(page, "en", "dash.mcpTokens.title").click();
     await expect(content(page)).toBeVisible();
     await page.getByTestId("settings-tab-aiPrograms").click();
-    await expect(help(page, "en", "aiPrograms.title")).toBeVisible();
+    await expect(help(page, "en", "ais.title")).toBeVisible();
     await expect(content(page)).toHaveCount(0);
   });
 });

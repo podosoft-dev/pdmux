@@ -205,6 +205,8 @@ export type WorkflowFieldKind =
 	| 'strings'
 	| 'templates'
 	| 'options'
+	/** `session.pick`: 1 to `maxLength` pairs `{ label, ai }`, each label once whatever its case; the first that the issue has decides. */
+	| 'aiLabels'
 	/** `agent.judge`: 2 to `maxLength` answers `{ id, description, label?, labels?, unanimous? }`; each id is a branch of the node. */
 	| 'judgeChoices'
 	| 'sessionRef'
@@ -326,6 +328,19 @@ export const JUDGE_CHOICES_MIN = 2;
 export const JUDGE_CHOICES_MAX = 8;
 export const JUDGE_DESCRIPTION_MAX = 300;
 export const WORKFLOW_LAUNCH_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
+/** The name of an AI or a list of them (`workflow-ais.ts`). It never changes: a step that names it would lose it. */
+export const AI_KEY_PATTERN = /^[a-z][a-z0-9-]{0,47}$/;
+/** The most names in a step's `aiFrom`, and pairs in its `aiByLabel`. */
+export const AI_FROM_MAX = 8;
+export const AI_LABELS_MAX = 16;
+const AI_LABEL_TEXT_MAX = 100;
+/** Labels are compared whatever their case. */
+export const sameLabel = (label: string): string => label.trim().toLowerCase();
+/** How a step names its AI: one name, or a template with the names it may come to (`aiFrom`). */
+const AI_FIELDS = {
+	ai: { kind: 'template', maxLength: 200 },
+	aiFrom: { kind: 'strings', maxLength: AI_FROM_MAX, pattern: AI_KEY_PATTERN },
+} as const satisfies Record<string, WorkflowField>;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const INPUT_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -519,6 +534,17 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		fields: {
 			want: { kind: 'enum', required: true, values: ['shell', 'idle'] },
 			program: { kind: 'string', maxLength: 32, pattern: WORKFLOW_PROGRAM_PATTERN },
+			/**
+			 * An AI or a list of them by name, instead of `program` (`workflow-ais.ts`): an `agent.start` that names no program starts the one
+			 * chosen. ⚠ A TEMPLATE CHOOSES AMONG `aiFrom` AND NOTHING ELSE: what an issue or a model wrote never names one the author did not.
+			 */
+			...AI_FIELDS,
+			/** The AI by a label of the issue that `labelsOf` read, in the order written here; none that matches, `ai`. */
+			aiByLabel: { kind: 'aiLabels', maxLength: AI_LABELS_MAX },
+			labelsOf: { kind: 'nodeRef', maxLength: 64, values: ['issue.find', 'issue.get'] },
+			/** An earlier pick whose program this one must not use; `aiSameIfAlone` takes it after all when no other is left. */
+			aiOtherThan: { kind: 'nodeRef', maxLength: 64, values: ['session.pick'] },
+			aiSameIfAlone: { kind: 'boolean' },
 			/** By default the lease also reserves the program's account when the host names it. */
 			holdAccount: { kind: 'boolean' },
 			hostIds: { kind: 'strings', maxLength: 64, pattern: UUID_PATTERN },
@@ -683,6 +709,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			// How many times it asks, and the choice taken when the answers decide nothing (`judge-votes.ts`).
 			votes: { kind: 'number', min: 1, max: JUDGE_VOTES_MAX },
 			undecided: { kind: 'string', maxLength: 32 },
+			// An AI by name, instead of the model and the command: Claude Code or Codex.
+			...AI_FIELDS,
 			model: { kind: 'string', maxLength: 128, pattern: WORKFLOW_LAUNCH_PATTERN },
 			command: { kind: 'string', maxLength: 256, pattern: /^[^{}\0]+$/ },
 			cwd: { kind: 'template', maxLength: 1024 },
@@ -701,6 +729,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			session: { kind: 'sessionRef' },
 			hostId: { kind: 'string', pattern: UUID_PATTERN },
 			prompt: { kind: 'template', required: true, maxLength: JUDGE_PROMPT_MAX },
+			// An AI by name, instead of the model, the effort and the command: Claude Code only.
+			...AI_FIELDS,
 			model: { kind: 'string', maxLength: 128, pattern: WORKFLOW_LAUNCH_PATTERN },
 			effort: { kind: 'string', maxLength: 32, pattern: WORKFLOW_LAUNCH_PATTERN },
 			permissionMode: { kind: 'enum', values: AGENT_RUN_PERMISSION_MODES },
@@ -961,6 +991,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
  */
 export const WORKFLOW_LIMITS = { nodes: 200, edges: 400, inputs: 32, name: 120, description: 4_000 } as const;
 
+/** The kinds that name an AI (`AI_FIELDS`). An `agent.start` names none: it starts the one its pick chose. */
+export const AI_NAMING_TYPES: readonly string[] = ['session.pick', 'agent.judge', 'agent.run'];
 /** Node types that run on a host named by `hostId` or by a session. */
 export const HOST_TARGET_TYPES: readonly string[] = ['host.exec', 'agent.judge', 'agent.run'];
 
@@ -1433,6 +1465,8 @@ class Issues {
 	readonly list: WorkflowIssue[] = [];
 	/** Reading a stored definition: a check that only got stricter after it was saved is the step's to make (`taskPatternIssue`). */
 	stored = false;
+	/** Some `session.pick` chooses an AI: an `agent.start` may leave `program` out, if its own pick does (`aiIssues`). Else it is refused as it always was. */
+	picksAi = false;
 	add(path: string, code: string, message: string, at: Pick<WorkflowIssue, 'nodeId' | 'edgeId' | 'over'> = {}): void {
 		if (this.list.length < 200) this.list.push({ path, code, message, ...at });
 	}
@@ -1578,6 +1612,26 @@ function parseField(
 				}
 				if (option.labels !== undefined) optionLabelsIssues(option.labels, `${optionPath}.labels`, issues, at);
 				if (option.grants !== undefined) grantsIssues(option.grants, `${optionPath}.grants`, issues, at);
+			});
+			return;
+		}
+		case 'aiLabels': {
+			if (!Array.isArray(value) || value.length === 0 || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must list 1 to ${max} pairs of a label and an AI`, at);
+				return;
+			}
+			const seen = new Set<string>();
+			value.forEach((pair, index) => {
+				const pairPath = `${fieldPath}[${index}]`;
+				if (!isRecord(pair)) {
+					issues.add(pairPath, 'FIELD_INVALID', 'A pair is { label, ai }', at);
+					return;
+				}
+				unknownKeys(pair, ['label', 'ai'], pairPath, issues, at);
+				if (typeof pair.label !== 'string' || pair.label.trim() === '' || pair.label.length > AI_LABEL_TEXT_MAX) issues.add(`${pairPath}.label`, 'FIELD_INVALID', `A label is 1 to ${AI_LABEL_TEXT_MAX} characters`, at);
+				else if (seen.has(sameLabel(pair.label))) issues.add(`${pairPath}.label`, 'AI_LABEL_TWICE', `The label ${pair.label} is listed twice, and only the first would count`, at);
+				else seen.add(sameLabel(pair.label));
+				if (typeof pair.ai !== 'string' || !AI_KEY_PATTERN.test(pair.ai)) issues.add(`${pairPath}.ai`, 'FIELD_INVALID', 'ai is the name of an AI or a list of them', at);
 			});
 			return;
 		}
@@ -2131,6 +2185,7 @@ function parseNode(value: unknown, index: number, issues: Issues, unplaced: Set<
 	unknownKeys(config, Object.keys(spec.fields), `${path}.config`, issues, at);
 	for (const [name, field] of Object.entries(spec.fields)) {
 		if (config[name] === undefined && field.unless !== undefined && config[field.unless] !== undefined) continue;
+		if (issues.picksAi && value.type === 'agent.start' && name === 'program' && config.program === undefined) continue;
 		parseField(name, field, config[name], `${path}.config`, issues, at, spec.fields);
 	}
 	const position = value.position;
@@ -2505,9 +2560,11 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			}
 		}
 		// An account is one AI CLI's: without its name there is nothing to compare on the hosts.
-		if (node.type === 'session.pick' && node.config.order === 'mostRemaining' && node.config.program === undefined) {
+		if (node.type === 'session.pick' && node.config.order === 'mostRemaining' && node.config.program === undefined && node.config.ai === undefined) {
 			issues.add(`${path}.program`, 'PICK_PROGRAM_REQUIRED', 'order mostRemaining goes by what the account of an AI CLI has left: name the CLI (program)', at);
 		}
+		aiIssues(node, byId.get(order.sessionNode(node) ?? '') ?? null, path, at, issues);
+		aiReferenceIssues(node, byId, ancestors, path, at, issues);
 		if (node.type === 'trigger.schedule') for (const { code, message } of scheduleFillProblems({ ...definition, nodes: definition.nodes.filter(({ id }) => !cleanup.has(id)) })) issues.add(`${path}.fill`, code, message, at);
 		if (node.type === 'session.pick') for (const { field, code, message } of openIssues(node.config)) issues.add(`${path}.${field}`, code, message, at);
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
@@ -2541,6 +2598,70 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			issues.add(`${path}.jql`, 'ISSUE_QUERY_ORDER', 'The node orders the matches itself (order); leave ORDER BY out of the JQL', at);
 		}
 	});
+}
+
+/** What is wrong with the names a step gives its AI by: `ai`, `aiFrom`, and what goes with neither. */
+function aiNameIssues({ type, config }: WorkflowNode, path: string, at: { nodeId: string }, issues: Issues): void {
+	const { ai, aiFrom } = config;
+	const say = (name: string, code: string, message: string): void => issues.add(`${path}.${name}`, code, message, at);
+	if (ai === undefined) {
+		for (const name of ['aiFrom', 'aiByLabel', 'labelsOf', 'aiOtherThan', 'aiSameIfAlone']) if (config[name] !== undefined) say(name, 'AI_REQUIRED', `${name} goes with ai, the name used when nothing else decides`);
+		return;
+	}
+	const filled = typeof ai === 'string' && ai.includes('{{');
+	if (typeof ai === 'string' && !filled && !AI_KEY_PATTERN.test(ai)) say('ai', 'FIELD_INVALID', 'ai is the name of an AI or a list of them, or a template that comes to one of aiFrom');
+	if (filled && !(Array.isArray(aiFrom) && aiFrom.length > 0)) say('aiFrom', 'AI_FROM_REQUIRED', 'ai is a template: list the names it may come to in aiFrom');
+	if (!filled && aiFrom !== undefined) say('aiFrom', 'AI_FROM_UNUSED', 'aiFrom is for an ai that is a template: leave it out, or fill ai in from a step');
+	if (type === 'session.pick') return;
+	for (const name of ['model', 'effort', 'command']) if (config[name] !== undefined) say(name, 'AI_AND_SETTING', `The AI brings its own program, model and effort: leave ${name} out, or ai`);
+}
+
+/** The steps whose outputs decide which AI a pick asks for. */
+function aiReadsFrom({ config }: WorkflowNode): string[] {
+	const parsed = typeof config.ai === 'string' ? templatePaths(config.ai) : null;
+	const named = parsed?.ok ? parsed.paths.flatMap(([root, id]) => (root === 'nodes' && id !== undefined ? [id] : [])) : [];
+	return [...named, ...[config.labelsOf, config.aiOtherThan].filter((id): id is string => typeof id === 'string')];
+}
+
+/** What is wrong with the steps a pick names for its AI: the one whose issue has the labels, and the pick to differ from. */
+function aiReferenceIssues(node: WorkflowNode, byId: ReadonlyMap<string, WorkflowNode>, ancestors: ReadonlySet<string>, path: string, at: { nodeId: string }, issues: Issues): void {
+	const { config } = node;
+	if (node.type === 'session.look') {
+		const pick = byId.get(String(config.pick));
+		const later = pick?.type === 'session.pick' ? aiReadsFrom(pick).filter((id) => id !== node.id && !ancestors.has(id)) : [];
+		if (later.length > 0) issues.add(`${path}.pick`, 'LOOK_AI_LATER', `${pick?.id} chooses its AI by ${later.join(', ')}, which does not run before this look: a look cannot tell which hosts that comes to`, at);
+	}
+	if (node.type !== 'session.pick') return;
+	const { aiByLabel, labelsOf, aiOtherThan, aiSameIfAlone } = config;
+	if (aiByLabel !== undefined && labelsOf === undefined) issues.add(`${path}.labelsOf`, 'AI_LABELS_OF_REQUIRED', 'aiByLabel needs labelsOf, the issue.find or issue.get that read the issue', at);
+	if (labelsOf !== undefined && aiByLabel === undefined) issues.add(`${path}.labelsOf`, 'AI_BY_LABEL_REQUIRED', 'labelsOf is for aiByLabel', at);
+	if (typeof labelsOf === 'string' && (!['issue.find', 'issue.get'].includes(byId.get(labelsOf)?.type ?? '') || !ancestors.has(labelsOf))) {
+		issues.add(`${path}.labelsOf`, 'AI_LABELS_OF_INVALID', `${labelsOf} is not an issue.find or issue.get that runs before this node`, at);
+	}
+	if (aiSameIfAlone !== undefined && aiOtherThan === undefined) issues.add(`${path}.aiSameIfAlone`, 'AI_OTHER_REQUIRED', 'aiSameIfAlone goes with aiOtherThan', at);
+	if (typeof aiOtherThan !== 'string') return;
+	const other = byId.get(aiOtherThan);
+	if (other?.type !== 'session.pick' || !ancestors.has(aiOtherThan)) issues.add(`${path}.aiOtherThan`, 'AI_OTHER_THAN_INVALID', `${aiOtherThan} is not a session.pick that runs before this node`, at);
+	else if (other.config.ai === undefined && other.config.program === undefined) issues.add(`${path}.aiOtherThan`, 'AI_OTHER_THAN_INVALID', `${aiOtherThan} names neither an AI nor a program, so there is nothing to differ from`, at);
+}
+
+/** What is wrong with how a pick chooses an AI (`ai`), or with a start that leaves its program to `pick`, the pick it works on. */
+function aiIssues(node: WorkflowNode, pick: WorkflowNode | null, path: string, at: { nodeId: string }, issues: Issues): void {
+	const { config } = node;
+	if (AI_NAMING_TYPES.includes(node.type)) aiNameIssues(node, path, at, issues);
+	if (node.type === 'session.pick' && config.ai !== undefined) {
+		if (config.program !== undefined) issues.add(`${path}.program`, 'PICK_AI_AND_PROGRAM', 'An AI brings its own program: name one of the two', at);
+		if (config.want !== 'shell') issues.add(`${path}.ai`, 'PICK_AI_SHELL_ONLY', 'An AI is started in the session: it goes with want shell only', at);
+	}
+	if (node.type !== 'agent.start' || config.program !== undefined) return;
+	if (pick?.config.ai === undefined) {
+		// Said by `parseField` already where no pick chooses one.
+		if (issues.picksAi) issues.add(`${path}.program`, 'FIELD_REQUIRED', 'program is required', at);
+		return;
+	}
+	for (const name of ['model', 'effort']) {
+		if (config[name] !== undefined) issues.add(`${path}.${name}`, 'START_AI_SETTING', `The session.pick chooses the AI with its ${name}: leave it out, or name the program too`, at);
+	}
 }
 
 /**
@@ -2880,6 +3001,8 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean; place
 	// read without the pattern guard; the step that would run a pattern the guard refuses fails with a sentence.
 	issues.stored = options.stored === true;
 	if (!isRecord(value)) return { ok: false, issues: [{ path: '', code: 'FIELD_INVALID', message: 'A workflow is an object' }] };
+	issues.picksAi = [value, ...(Array.isArray(value.blocks) ? value.blocks : [])].some((part) => isRecord(part) && Array.isArray(part.nodes)
+		&& part.nodes.some((node) => isRecord(node) && node.type === 'session.pick' && isRecord(node.config) && node.config.ai !== undefined));
 	if (value.blocks !== undefined) {
 		return compileBlocks(value, options, parseWorkflow, (node, path) => {
 			parseNode(node, 0, issues, new Set());

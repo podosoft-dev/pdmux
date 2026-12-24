@@ -66,7 +66,7 @@ import { issueField, type NodeWords } from "./graph";
 import { assigneeSummary } from "./queue-text";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "runEnds" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions" | "resume" | "detached" | "issueMemory" | "issueStage" | "issueProjects";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "answersFrom" | "pick" | "unclearWhen" | "runEnds" | "checkRules" | "since" | "session" | "program" | "ai" | "aiNames" | "aiLabels" | "aiStep" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions" | "resume" | "detached" | "issueMemory" | "issueStage" | "issueProjects";
 
 export interface FieldSpec {
   name: string;
@@ -82,6 +82,9 @@ const STARTS_CLI: ReadonlySet<string> = new Set(["agent.start", "agent.run"]);
 
 function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget {
   if (name === "program") return "program";
+  if (name === "ai") return "ai";
+  if (name === "aiFrom") return "aiNames";
+  if (name === "labelsOf" || name === "aiOtherThan") return "aiStep";
   if (name === "cron" && type === "trigger.schedule") return "schedule";
   if (name === "model" && STARTS_CLI.has(type)) return "model";
   if (name === "effort" && STARTS_CLI.has(type)) return "effort";
@@ -143,6 +146,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
     case "string":
     case "nodeRef":
       return "text";
+    case "aiLabels":
+      return "aiLabels";
     case "json":
       return "json";
     case "localized":
@@ -178,6 +183,9 @@ const DRAWN_WITH: Readonly<Record<string, readonly string[]>> = { "host.exec": [
 /** What an `agent.run` that goes on with another may not say itself (`AGENT_RUN_RESUME_PLACE`): it runs where that one ran. */
 export const RESUME_PLACES: readonly string[] = ["session", "hostId", "cwd"];
 
+/** How a step names its AI besides `ai` itself. */
+const AI_DETAILS: readonly string[] = ["aiFrom", "aiByLabel", "labelsOf", "aiOtherThan", "aiSameIfAlone"];
+
 /**
  * Fields that mean nothing for the node's other settings: an event trigger's program, for an
  * event about no program; a task's outcomes and reminders, for a task that reads no result
@@ -185,7 +193,16 @@ export const RESUME_PLACES: readonly string[] = ["session", "hostId", "cwd"];
  * no answer grants anything to it.
  */
 function inapplicable(type: string, name: string, config: Record<string, unknown>): boolean {
-  if (type === "session.pick" && name === "holdAccount") return !config.program;
+  if (type === "session.pick" && name === "holdAccount") return !config.program && !config.ai;
+  // An AI is started in an empty shell, and it brings its own program.
+  if (type === "session.pick" && name === "ai") return config.want !== "shell";
+  if (type === "session.pick" && name === "program") return config.ai !== undefined;
+  // Only an AI that an earlier step answers has a list of names it may come to, and the rest goes with an AI.
+  if (AI_DETAILS.includes(name) && config.ai === undefined) return true;
+  if (name === "aiFrom") return typeof config.ai !== "string" || !config.ai.includes("{{");
+  if (name === "labelsOf") return config.aiByLabel === undefined;
+  if (name === "aiSameIfAlone") return config.aiOtherThan === undefined;
+  if ((type === "agent.judge" || type === "agent.run") && (name === "model" || name === "effort" || name === "command")) return config.ai !== undefined;
   // What is opened is an empty shell.
   if (type === "session.pick" && name === "open") return config.want !== "shell";
   if (type === "session.pick" && name === "closeLeftAfterHours") return config.want !== "shell" || config.open !== true;
@@ -218,7 +235,7 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
 }
 
 /** Fields drawn before another one of the spec's: a choice that says what the fields after it are about. */
-const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "issue.find": { projects: "project", order: "state", reopen: "peek", count: "recentMinutes" }, "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" }, "agent.run": { resume: "session" }, "host.exec": { detached: "execTimeoutMs" } };
+const LEADS: Readonly<Record<string, Readonly<Record<string, string>>>> = { "session.pick": { ai: "program" }, "issue.find": { projects: "project", order: "state", reopen: "peek", count: "recentMinutes" }, "agent.judge": { choicesFrom: "choices" }, "session.look": { unclearWhen: "closePct" }, "agent.run": { resume: "session" }, "host.exec": { detached: "execTimeoutMs" } };
 
 function inOrder(type: string, names: readonly string[]): string[] {
   const order = [...names];
@@ -230,7 +247,7 @@ function inOrder(type: string, names: readonly string[]): string[] {
 }
 
 /** The fields that take others away while they are set (`inapplicable`), and which. */
-export const TAKES_AWAY: Readonly<Record<string, readonly string[]>> = { resume: RESUME_PLACES, detached: ["execTimeoutMs"], choicesFrom: ANSWER_FIELDS, want: ["open", "closeLeftAfterHours"], open: ["closeLeftAfterHours"], projects: ["project"] };
+export const TAKES_AWAY: Readonly<Record<string, readonly string[]>> = { resume: RESUME_PLACES, detached: ["execTimeoutMs"], choicesFrom: ANSWER_FIELDS, want: ["open", "closeLeftAfterHours", "ai"], ai: ["program", "model", "effort", "command"], open: ["closeLeftAfterHours"], projects: ["project"] };
 
 /**
  * Whether a field that another one has taken away is written all the same, by a definition made elsewhere: shown, it can
@@ -296,9 +313,9 @@ export function nodeFields(type: string, config: Record<string, unknown> = {}, c
 export function configWith(type: string, config: Record<string, unknown>, name: string, value: unknown, connection?: HttpConnectionKind): Record<string, unknown> {
   // ⚠ The one list whose empty form says something: no reason counts. Left out, every one does.
   let next = type === "session.look" && name === "unclearWhen" && value !== undefined ? { ...config, unclearWhen: value } : withField(config, name, value);
-  for (const other of Object.keys(next)) {
-    if (other !== name && ((inapplicable(type, other, next) && (TAKES_AWAY[name] !== undefined || !heldAnyway(other, next))) || (name === "connection" && unknownTo(connection, type, other)))) next = withField(next, other, undefined);
-  }
+  const meaningless = (other: string): boolean => other !== name && ((inapplicable(type, other, next) && (TAKES_AWAY[name] !== undefined || !heldAnyway(other, next))) || (name === "connection" && unknownTo(connection, type, other)));
+  // Until none is left: one that goes can be what another one was about (the account an AI is held on).
+  for (let gone = Object.keys(next).find(meaningless); gone !== undefined; gone = Object.keys(next).find(meaningless)) next = withField(next, gone, undefined);
   if (type === "agent.judge" && name === "votes" && !asksSeveral(next)) next = withField(next, "choices", choicesForOneAnswer(next.choices));
   return next;
 }
@@ -311,6 +328,14 @@ export function configBack(config: Record<string, unknown>, before: Record<strin
   if (!before) return config;
   const all = { ...Object.fromEntries(taken.filter((name) => before[name] !== undefined).map((name) => [name, before[name]])), ...config };
   return Object.fromEntries([...new Set([...Object.keys(before), ...Object.keys(config)])].filter((name) => Object.hasOwn(all, name)).map((name) => [name, all[name]]));
+}
+
+/**
+ * A config with a field that takes others away unset again, and those back. ⚠ THEY COME BACK FIRST: what goes by one of them
+ * (an account is held for a program) would otherwise be dropped as meaningless a moment before it is not.
+ */
+export function configUntaken(type: string, config: Record<string, unknown>, name: string, before: Record<string, unknown> | undefined): Record<string, unknown> {
+  return configWith(type, configBack(withField(config, name, undefined), before, TAKES_AWAY[name] ?? []), name, undefined);
 }
 
 export interface ScopedHost {
@@ -869,7 +894,8 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return scheduleSummary(config, copy.schedule, locale);
     case "session.pick": {
       const want = (copy.values.want as Record<string, string>)[text(config.want)] ?? "";
-      return [want, text(config.program)].filter(Boolean).join(" · ");
+      // One that an earlier step answers is said by the names it may come to, never as a template.
+      return [want, text(config.ai).includes("{{") ? (Array.isArray(config.aiFrom) ? config.aiFrom.map(text).join(", ") : "") : text(config.ai) || text(config.program)].filter(Boolean).join(" · ");
     }
     case "session.look":
       return text(config.pick);

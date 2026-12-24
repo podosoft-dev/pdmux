@@ -30,7 +30,7 @@ export const DISPATCH_TEXT_MAX = 4084;
 export const COMMAND_ARG_MAX = 4096;
 export const COMMAND_CWD_MAX = 1024;
 
-export type FieldProblemCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING' | 'TEXT_TOO_LONG' | 'SETTING_TOO_LONG';
+export type FieldProblemCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING' | 'TEXT_TOO_LONG' | 'SETTING_TOO_LONG' | 'AI_NOT_ALLOWED';
 
 /** A setting of a node whose text could not be made: which, the expression in it, and why. */
 export interface FieldProblem {

@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { Elysia } from "elysia";
 import type { DataSource } from "typeorm";
 
+import { programCatalog } from "../ai-programs/ai-program-profiles";
+import { WorkflowAisService } from "../ais/workflow-ais.service";
+import { AutomationSlot } from "../automation/automation-slot.entity";
+import { AutomationSlots } from "../automation/automation-slots";
 import { apiKeySessionRecord } from "../auth/api-key-policy";
 import { AppException } from "../common/app-exception";
 import type { AppContext } from "../core/services";
@@ -48,6 +52,7 @@ export interface Fixture {
   get(path: string): Promise<Response>;
   put(path: string, body: string): Promise<Response>;
   patch(path: string, body: string): Promise<Response>;
+  delete(path: string): Promise<Response>;
 }
 
 const fixtures: Fixture[] = [];
@@ -64,6 +69,7 @@ export async function cleanFixtures(): Promise<void> {
 export interface WorkflowDoor {
   service: WorkflowsService;
   drain?: WorkflowDrain;
+  ais?: WorkflowAisService;
   engine: WorkflowEngine;
   state: Pick<Fixture["state"], "enabled" | "session" | "admins">;
   audited: Fixture["audited"];
@@ -79,7 +85,7 @@ export function ownScopeAccess(service: Pick<WorkflowsService, "placeOfWorkflow"
 }
 
 /** The REST routes over `door`, answering a refusal with its status and its code. */
-export function workflowRoutes({ service, drain, engine, state, audited, auditedBy }: WorkflowDoor): (request: Request) => Promise<Response> {
+export function workflowRoutes({ service, drain, ais, engine, state, audited, auditedBy }: WorkflowDoor): (request: Request) => Promise<Response> {
   const services = new ServiceRegistry();
   services.register(PDMUX, { access: ownScopeAccess(service), database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: unknown, target: unknown) => { audited.push({ action, target }); auditedBy.push(session); } },
     auth: {
@@ -92,7 +98,7 @@ export function workflowRoutes({ service, drain, engine, state, audited, audited
         return state.session;
       },
     } } as unknown as PdmuxServices);
-  services.register(WORKFLOWS, { service, drain, engine, enabled: async () => state.enabled, isServerAdmin: async (userId: string) => state.admins.has(userId) } as WorkflowServices);
+  services.register(WORKFLOWS, { service, drain, ais, engine, enabled: async () => state.enabled, isServerAdmin: async (userId: string) => state.admins.has(userId) } as WorkflowServices);
   const app = new Elysia()
     .onError(({ error, set }) => {
       if (error instanceof AppException) {
@@ -205,13 +211,15 @@ export async function fixture(): Promise<Fixture> {
   // The person signed in: an administrator of the fleet `ORG`.
   const person = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
   const state = { enabled: true, session: person as Record<string, unknown>, admins: new Set(["owner"]) };
-  const handler = workflowRoutes({ service, engine, state, audited, auditedBy });
+  const ais = new WorkflowAisService(db, async () => programCatalog([]), new AutomationSlots(db, db.getRepository(AutomationSlot)));
+  const handler = workflowRoutes({ service, ais, engine, state, audited, auditedBy });
   const made: Fixture = {
     db, root, service, state, queued, armed, audited, auditedBy, members,
     handle: (path, body, headers = {}) => handler(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
     get: (path) => handler(new Request(`http://localhost${path}`)),
     put: (path, body) => handler(new Request(`http://localhost${path}`, { method: "PUT", body, headers: { "content-type": "application/json" } })),
     patch: (path, body) => handler(new Request(`http://localhost${path}`, { method: "PATCH", body, headers: { "content-type": "application/json" } })),
+    delete: (path) => handler(new Request(`http://localhost${path}`, { method: "DELETE" })),
   };
   fixtures.push(made);
   return made;
@@ -226,7 +234,7 @@ export function mcpOf(f: Fixture, tier: "read" | "admin", key: { keyId: string; 
 }
 
 /** The session a personal API key gets on the REST API, as the auth layer builds it (`AuthService`). */
-export function withKey(f: Fixture, keyId: string, name: string, scopes: string[] = [], tier: "read" | "write" = "write"): void {
+export function withKey(f: Fixture, keyId: string, name: string, scopes: string[] = [], tier: "read" | "write" | "admin" = "write"): void {
   const identity = { keyId, name, userId: "owner", tier, scopes, organizationId: ORG };
   f.state.session = { user: { id: "owner", name: "Owner", role: "admin" }, session: apiKeySessionRecord(identity, new Date(Date.now() + 60_000)), apiKey: identity };
 }

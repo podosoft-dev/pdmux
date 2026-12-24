@@ -16,6 +16,7 @@
  */
 import { fillApprovalFacts } from './approval-facts.js';
 import { waitBackground } from './background-work.js';
+import { aiNameFor } from './workflow-ais.js';
 import { readQuestions } from './workflow-questions.js';
 import {
 	CLEANUP_ENTRY_TYPE,
@@ -479,6 +480,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			if (node.type === 'approval' && name === 'facts') continue;
 			// The judge lists these by answer id alongside its rendered prompt.
 			if (node.type === 'agent.judge' && name === 'choices') continue;
+			// The AI they come to is said instead (`aiNamed`).
+			if (name === 'aiByLabel') continue;
 			const text = fixedText(value);
 			if (text !== null) out.push({ field: name, ...cutValue(text), kind: 'fixed' });
 		}
@@ -619,6 +622,15 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		}
 		// Of the whole text, so it names no template: the visit says it, and no list of unfilled ones does.
 		if (problems.length === 0 && tooLong) problems.push({ field: '', expression: '', ...tooLong });
+		if (typeof node.config.ai === 'string' && problems.length === 0) {
+			const read: unknown = typeof node.config.labelsOf === 'string' ? base.nodes[node.config.labelsOf]?.output : null;
+			const labels: unknown = typeof read === 'object' && read !== null && 'labels' in read ? read.labels : undefined;
+			const named = aiNameFor(node.config, fieldOf(rendered, 'ai') ?? '', labels);
+			if (!named.ok) problems.push({ field: 'ai', expression: '', code: named.code, message: named.message });
+			// Without the labels it is not known which: a trace asks no tracker.
+			else if (node.config.aiByLabel !== undefined && !Array.isArray(labels)) extra.push({ field: 'aiByLabel', value: `[by the labels ${String(node.config.labelsOf)} reads]`, kind: 'placeholder' });
+			else if (node.config.aiByLabel !== undefined) extra.push({ field: 'aiByLabel', ...cutValue(named.name), kind: 'rendered' });
+		}
 		const first = problems.find(hard);
 		const sendsNothing = first !== undefined && status !== 'failed';
 		if (sendsNothing) {
@@ -643,7 +655,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			code,
 			message,
 			inputs: inputsOf(node, rendered, extra),
-			unfilled: problems.filter((problem) => problem.code !== 'TEXT_TOO_LONG' && problem.code !== 'SETTING_TOO_LONG').map(({ field, expression, code: problemCode, message: problemMessage, marked }) => ({ field, expression, code: problemCode, message: problemMessage, fails: first !== undefined && problemCode === first.code && expression === first.expression, ...(marked ? { marked } : {}) })),
+			unfilled: problems.filter((problem) => problem.code !== 'TEXT_TOO_LONG' && problem.code !== 'SETTING_TOO_LONG' && problem.code !== 'AI_NOT_ALLOWED').map(({ field, expression, code: problemCode, message: problemMessage, marked }) => ({ field, expression, code: problemCode, message: problemMessage, fails: first !== undefined && problemCode === first.code && expression === first.expression, ...(marked ? { marked } : {}) })),
 			output,
 			edges: [],
 		};

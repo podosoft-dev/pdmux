@@ -28,7 +28,7 @@ import type { WorkflowRun, WorkflowStep } from "./workflow.entity";
  * (`beat`), and sees it as it was then.
  */
 
-interface Live { id: string; name: string; createdAt: number; attached: number; state: string; profile?: string; typedAt?: number; answeredAt?: number; lastOutputAt?: number | undefined; goneAt?: number }
+interface Live { id: string; name: string; createdAt: number; attached: number; state: string; profile?: string; ended?: string; since?: number; typedAt?: number; answeredAt?: number; lastOutputAt?: number | undefined; goneAt?: number }
 
 /** The sessions of a host that nobody ended. */
 export const alive = (host: FakeHost): Live[] => host.live.filter(({ goneAt }) => goneAt === undefined);
@@ -50,6 +50,8 @@ export interface FakeHost {
   endsWith: string | null;
   ability: Partial<AgentTerminalAbility>;
   load1: number;
+  /** What its reports say of the usage of its accounts (`HostView.usage`). */
+  usage?: HostView["usage"];
   /**
    * What its reports say of the native sessions (`agent.go`): `whole`, all of them. `silent`, the session engine did not answer, so none
    * is named and nothing says why. `partial`, one of its engines did not: only `w…` is named, and `nativeListed` is false. `old`, an agent
@@ -118,7 +120,7 @@ export async function openFleet(extra: Partial<EngineDependencies> = {}, db?: Da
   const ability = (host: FakeHost): AgentTerminalAbility => ({ nativeSessions: true, screenProtocol: 1, dispatch: true, startClearsLine: true, ...host.ability }) as AgentTerminalAbility;
   const views = async (some: FakeHost[]): Promise<HostView[]> => dispatches!.decorate(ORG, some.map((host) => ({
     id: host.id, label: `host-${host.id.slice(-1)}`, online: host.online, enabled: true, tags: host.tags, agentVersion: "0.1.60", capabilities: [], terminal: ability(host),
-    resource: { cpuPct: 5, memPct: 20, load1: host.load1 }, reportedAt: reports.has(host.id) ? seconds(reports.get(host.id)!.at) : null, clockBehindMs: 0, sessions: structuredClone(reports.get(host.id)?.sessions ?? []),
+    resource: { cpuPct: 5, memPct: 20, load1: host.load1 }, reportedAt: reports.has(host.id) ? seconds(reports.get(host.id)!.at) : null, clockBehindMs: 0, ...(host.usage ? { usage: host.usage } : {}), sessions: structuredClone(reports.get(host.id)?.sessions ?? []),
   }) as unknown as HostView));
 
   const beat = async (host: FakeHost, ms = 5_000): Promise<void> => {
@@ -127,7 +129,7 @@ export async function openFleet(extra: Partial<EngineDependencies> = {}, db?: Da
     const named = host.list === "silent" ? [] : host.list === "partial" ? host.live.filter(({ name }) => name.startsWith("w")) : host.live;
     const sessions = named.map((one): MuxSession => ({
       name: one.name, backend: "native", sessionId: one.id, attached: one.attached, windows: 1, createdAt: one.createdAt,
-      activity: { state: one.state, source: "process", since: one.createdAt, ...(one.lastOutputAt === undefined ? {} : { lastOutputAt: one.lastOutputAt }), ...(one.profile ? { profile: one.profile } : {}), ...(one.typedAt === undefined ? {} : { humanInputAt: one.typedAt }), ...(one.answeredAt === undefined ? {} : { humanAnswerAt: one.answeredAt }) },
+      activity: { state: one.state, source: "process", since: one.since ?? one.createdAt, ...(one.lastOutputAt === undefined ? {} : { lastOutputAt: one.lastOutputAt }), ...(one.profile ? { profile: one.profile } : {}), ...(one.ended ? { ended: one.ended } : {}), ...(one.typedAt === undefined ? {} : { humanInputAt: one.typedAt }), ...(one.answeredAt === undefined ? {} : { humanAnswerAt: one.answeredAt }) },
     }));
     reports.set(host.id, { at: f.clock.now, sessions, ...(host.list === "whole" || host.list === "partial" ? { nativeListed: host.list === "whole" } : {}) });
     await dispatches!.noteHeartbeat(host.id, sessions);

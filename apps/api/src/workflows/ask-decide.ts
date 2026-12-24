@@ -183,8 +183,13 @@ export const JUDGE_FOLDER_MARGIN_SEC = 3;
 
 /** The exec that runs the judge: `sh` making the empty folder, then the CLI with `decideArgs`, stopped before `timeoutMs`. */
 export function judgeExec(ask: MuxAsk, model: string | null, timeoutMs: number): { command: string; args: string[] } {
+  return inEmptyFolder([JUDGE_DEFAULT_COMMAND, ...decideArgs(ask, model)], timeoutMs);
+}
+
+/** The exec that runs `call` as `JUDGE_FOLDER_SCRIPT` does. */
+export function inEmptyFolder(call: readonly string[], timeoutMs: number): { command: string; args: string[] } {
   const limit = Math.max(1, Math.floor(timeoutMs / 1000) - JUDGE_FOLDER_MARGIN_SEC);
-  return { command: "sh", args: ["-c", JUDGE_FOLDER_SCRIPT, "pdmux-judge", String(limit), JUDGE_DEFAULT_COMMAND, ...decideArgs(ask, model)] };
+  return { command: "sh", args: ["-c", JUDGE_FOLDER_SCRIPT, "pdmux-judge", String(limit), ...call] };
 }
 
 /** Text fenced as data with a marker it cannot know; also what a value filled into the author's rules becomes. */

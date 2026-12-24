@@ -44,7 +44,7 @@
   const settings = provideSettings();
   const tab = (query.get("tab") ?? "fleet") as SettingsTab;
   if (part === "settings") settings.show(tab);
-  const shellData = { fleet: FLEET_SETTING_FALLBACK, fleetOk: true, canManage: true, desktopStatus: { local: query.has("desktop"), connected: false } };
+  const shellData = { fleet: FLEET_SETTING_FALLBACK, fleetOk: true, canManage: !query.has("member"), desktopStatus: { local: query.has("desktop"), connected: false } };
 
   const power = provideVmPower(new VmPowerController({ refresh: async () => undefined, messages: () => i18n.t, canManage: () => true }));
   const usage = usageByHost(hosts, NOW);

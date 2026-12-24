@@ -10,7 +10,11 @@ import { fetchRoute } from "../helpers/pdmux-route";
  * before it makes it, in the same dialog: Back returns to the list and keeps nothing, an
  * answer the definition would refuse stands at its field and makes nothing, and the
  * definition made holds only the labels written.
+ *
+ * A template that starts a coding CLI also needs an AI. With one in the settings it is chosen already and the questions open at the
+ * click, so the file adds one; without any, the person chooses a program first.
  */
+const AI = "e2e-questions-ai";
 
 const made: string[] = [];
 let flagWas = false;
@@ -68,10 +72,14 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
     flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
     await setFlag(request, true);
+    await request.delete(`/api/ais/${AI}?confirm=true`);
+    const added = await request.post("/api/ais", { data: { key: AI, kind: "ai", label: "E2E questions AI", spec: { program: "claude" } } });
+    expect(added.ok(), await added.text()).toBe(true);
   });
 
   test.afterAll(async ({ request }) => {
     for (const id of made) await request.delete(`/api/workflows/${id}`);
+    await request.delete(`/api/ais/${AI}?confirm=true`);
     await setFlag(request, flagWas);
   });
 
@@ -96,6 +104,39 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     await page.getByTestId("template-back").click();
     await page.locator('[data-testid="workflow-template"][data-template="blank"]').click();
     expect(await madeDefinition(page)).not.toContain("issue.find");
+  });
+
+  test("[TC-PDAUTO-734] with an AI the questions open at the click and the workflow names it; with none it says so, and a program is chosen first", async ({ page }) => {
+    const make = async (): Promise<Array<Record<string, unknown>>> => {
+      await page.locator('[data-template-field="project"]').fill("octo/app");
+      await page.locator('[data-template-field="label"]').fill("queue");
+      await page.getByTestId("template-create").click();
+      const { workflow } = JSON.parse(await madeDefinition(page)) as { workflow: { definition: { nodes: Array<{ type: string; config: Record<string, unknown> }> } } };
+      return workflow.definition.nodes.filter(({ type }) => type === "session.pick" || type === "agent.start").map(({ config }) => config);
+    };
+    await openQuestions(page, "githubIssues");
+    await expect(page.getByTestId("template-coder-none")).toHaveCount(0);
+    const named = await make();
+    expect(named.length).toBeGreaterThan(1);
+    expect(named.filter(({ ai }) => ai !== undefined).length).toBeGreaterThan(0);
+    expect(named.filter(({ program }) => program !== undefined)).toEqual([]);
+
+    // The real list with every one switched off, whatever AIs this stack holds.
+    await page.route("**/api/ais", async (route) => {
+      const response = await fetchRoute(route);
+      const body = (await response.json()) as { ais: object[] };
+      await route.fulfill({ response, json: { ...body, ais: body.ais.map((one) => ({ ...one, enabled: false })) } });
+    });
+    await ready(page, "/workflows");
+    await page.getByTestId("workflow-new").click();
+    await expect(page.getByTestId("template-coder-none")).toHaveAttribute("data-why", "none");
+    // Not the program a host may have had chosen already.
+    await page.getByTestId("template-coder-select").click();
+    await page.locator('[role="option"][data-program="claude"]').click();
+    await page.locator('[data-testid="workflow-template"][data-template="githubIssues"]').click();
+    await expect(page.getByTestId("workflow-template-questions")).toHaveAttribute("data-template", "githubIssues");
+    const own = await make();
+    expect(own.map(({ ai, program }) => [ai, program])).toEqual(named.map(() => [undefined, "claude"]));
   });
 
   test("[TC-PDWEB-349] a missing or malformed repository stands at its field and makes nothing; the answers make the definition", async ({ page }) => {

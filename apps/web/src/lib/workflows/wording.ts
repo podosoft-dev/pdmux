@@ -36,6 +36,7 @@ export function workflowErrorWords(cause: unknown, copy: Copy, locale = "", defi
   if (code === "FLEET_ADMIN_REQUIRED") return { text: adminSettingText(cause, copy) ?? copy.errors.FLEET_ADMIN_REQUIRED, detail: null };
   // The session itself is free: another run works with its account, and that ends by itself.
   if (code === "SESSION_TAKEN" && reasonOf(cause) === "ACCOUNT_BUSY") return { text: copy.errors.SESSION_TAKEN_ACCOUNT_BUSY, detail: null };
+  if (code === "SESSION_TAKEN" && reasonOf(cause) === "AI_BUSY") return { text: copy.errors.SESSION_TAKEN_AI_BUSY, detail: null };
   return { text: known[code] ?? copy.errors.generic, detail: null };
 }
 

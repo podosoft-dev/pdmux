@@ -808,6 +808,8 @@ export interface PdmuxFleetGateway {
   workflowApprovalDecide(stepId: string, option: string): Promise<WorkflowDecisionResult>;
   /** The programs a workflow can start (built-in and configured), and which are installed where. */
   aiPrograms(hostId?: string): Promise<unknown>;
+  /** The AIs and lists of the scope that a workflow step can name, as `GET /ais` answers them. */
+  ais(): Promise<unknown>;
   /** Each connection's name, origin and kind. Its headers never leave the server. */
   httpConnections(): Promise<{ name: string; origin: string; kind: string }[]>;
 

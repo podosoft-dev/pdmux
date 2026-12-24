@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	edgeConditions, parseWorkflow, renderTemplate, withoutPositions, WORKFLOW_SCHEMA,
+	edgeConditions, parseWorkflow, renderTemplate, withoutPositions, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA,
 	type WorkflowBlock, type WorkflowDefinition, type WorkflowNode,
 } from '../src/index.js';
 
@@ -159,5 +159,34 @@ describe('local workflow blocks', () => {
 		compile(f.definition);
 		f.block.nodes[1] = node('say', 'approval', { title: 'Continue?', options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] });
 		expect(rejected(f.definition)).toContain('CLEANUP_KIND');
+	});
+});
+
+describe('the steps that a step of a block names in its settings', () => {
+	it('[TC-PDAUTO-831] are those of the same call, for every setting that names one', () => {
+		const names = Object.entries(WORKFLOW_NODE_TYPES).flatMap(([type, { fields }]) => Object.entries(fields).filter(([, { kind }]) => kind === 'nodeRef').map(([field]) => `${type} ${field}`));
+		// A setting that is added is named here, with what the expansion below makes of it.
+		expect(names.sort()).toEqual(['agent.judge choicesFrom', 'session.look pick', 'session.pick aiOtherThan', 'session.pick labelsOf']);
+		const block: WorkflowBlock = {
+			id: 'review', name: 'Review', inputs: [], entry: 'read',
+			nodes: [
+				node('read', 'issue.get', { connection: 'c', issue: 'AB-1' }),
+				node('look', 'session.look', { pick: 'work' }),
+				node('work', 'session.pick', { want: 'shell', ai: 'one' }),
+				node('check', 'session.pick', { want: 'shell', ai: 'two', aiByLabel: [{ label: 'hard', ai: 'top' }], labelsOf: 'read', aiOtherThan: 'work' }),
+			],
+			edges: [line('read', 'look'), line('look', 'work', 'clear'), line('work', 'check')],
+			exits: [{ from: 'check', when: 'success', result: 'done' }, { from: 'look', when: 'none', result: 'none' }, { from: 'look', when: 'unclear', result: 'none' }],
+		} as WorkflowBlock;
+		const { definition } = compile({
+			schema: WORKFLOW_SCHEMA, name: 'Two', inputs: [], blocks: [block],
+			nodes: [node('start', 'trigger.manual'), node('a', 'block.call', { block: 'review' }), node('b', 'block.call', { block: 'review' })],
+			edges: [line('start', 'a'), line('a', 'b', 'done')],
+		});
+		const config = (id: string) => definition.nodes.find((one) => one.id === id)?.config;
+		for (const call of ['a', 'b']) {
+			expect(config(`${call}__check`)).toMatchObject({ labelsOf: `${call}__read`, aiOtherThan: `${call}__work` });
+			expect(config(`${call}__look`)).toMatchObject({ pick: `${call}__work` });
+		}
 	});
 });

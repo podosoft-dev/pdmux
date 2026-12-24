@@ -6,12 +6,13 @@
   import { WorkflowEditor } from "../../src/lib/workflows/editor-state.svelte";
   import { provideSettings } from "#lib/settings/settings-state.svelte.js";
   import type { ScopedHost } from "../../src/lib/workflows/node-form";
-  interface Given { definition: WorkflowDefinition; nodeId: string; programs: ProgramCaps[]; connections: HttpConnectionRow[]; hosts: ScopedHost[]; enabledAt: string; turn: number }
-  let { definition, nodeId, programs, connections, hosts, enabledAt, turn }: Given = $props();
+  import type { AiRow } from "#lib/ais/ais.js";
+  interface Given { ais?: AiRow[] | null; definition: WorkflowDefinition; nodeId: string; programs: ProgramCaps[]; connections: HttpConnectionRow[]; hosts: ScopedHost[]; enabledAt: string; turn: number }
+  let { ais = [], definition, nodeId, programs, connections, hosts, enabledAt, turn }: Given = $props();
   // As the app's shell does: the list of programs leads to their settings.
   provideSettings();
   // svelte-ignore state_referenced_locally
-  const editor = new WorkflowEditor(definition, programs, connections);
+  const editor = new WorkflowEditor(definition, programs, connections, null, ais);
   // What the test reads of the draft, and the save it makes, are the editor's own.
   Object.assign(window, { workflowEditor: editor });
   let cancelled = $state(0);
@@ -23,4 +24,5 @@
   <output class="sr-only start-0 top-0" data-testid="cancelled">{cancelled}</output>
   <!-- What a save would send of the step. -->
   <output class="sr-only start-0 top-0" data-testid="draft">{JSON.stringify(editor.node(nodeId)?.config)}</output>
+  <output class="sr-only start-0 top-0" data-testid="draft-nodes">{JSON.stringify(Object.fromEntries(editor.draft.nodes.map(({ id, config }) => [id, config])))}</output>
 </main>

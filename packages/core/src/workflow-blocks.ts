@@ -150,7 +150,11 @@ function readCall(node: WorkflowNode, blocks: Map<string, WorkflowBlock>, outer:
 
 export const workflowBlockStepId = (callId: string, innerId: string): string => callId + '__' + innerId;
 const scoped = (call: Call, local: string) => workflowBlockStepId(call.node.id, local);
-const refs = ['session', 'resume', 'since', 'choicesFrom', 'pick'];
+/** The settings of a step of `type` that hold another step's id: every field of that kind, and three whose own kind asks for more. */
+const refsOf = (type: string): string[] => {
+	const fields = WORKFLOW_NODE_TYPES[type]?.fields ?? {};
+	return Object.keys(fields).filter((name) => fields[name]?.kind === 'nodeRef' || ['session', 'resume', 'since'].includes(name));
+};
 /** Scan once, just as the template reader does. Even a string full of unmatched
  * opening braces takes linear time. Replacement text is never scanned again here. */
 function mapTokens(text: string, replace: (raw: string, path: string) => string): string {
@@ -235,9 +239,9 @@ function rewriter(outer: Map<string, WorkflowNode>, calls: Map<string, Call>) {
 			return value;
 		}
 		const result = walk(node.config, 0) as RecordValue;
-		for (const field of refs) {
+		for (const field of refsOf(node.type)) {
 			const ref = result[field];
-			if (typeof ref !== 'string' || !WORKFLOW_NODE_TYPES[node.type]?.fields[field]) continue;
+			if (typeof ref !== 'string') continue;
 			if (call) {
 				check(local.has(ref), id, 'A step reference must be local to the block', 'BLOCK_SCOPE');
 				result[field] = scoped(call, ref);

@@ -29,7 +29,7 @@ export function isReadKey(session: KeyBackedSession): boolean {
 }
 
 /** The codes whose sentence quotes what a CLI printed, or a folder on the host. */
-const HOST_SENTENCES: ReadonlySet<string> = new Set(["JUDGE_FAILED", "JUDGE_NO_ANSWER", "AGENT_RUN_FAILED", "AGENT_RUN_NO_RESULT", "JOB_START_FAILED"]);
+const HOST_SENTENCES: ReadonlySet<string> = new Set(["JUDGE_FAILED", "JUDGE_NO_ANSWER", "JUDGE_UNSAFE", "AGENT_RUN_FAILED", "AGENT_RUN_NO_RESULT", "JOB_START_FAILED"]);
 
 /**
  * A run's or a step's failure for a read-tier key. Most sentences are the server's own. A judge's is what the CLI on the

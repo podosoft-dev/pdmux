@@ -1,0 +1,2 @@
+/** One AI that is on, for a test about something else: a template with a coding step is made only once there is one to choose. */
+export const ONE_AI = [{ id: "a1", key: "coding", kind: "ai", label: "Coding", enabled: true, spec: { program: "claude" }, revision: 1, programMissing: false, workflowCount: 0, inUse: 0, resting: null, createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:00:00Z" }];

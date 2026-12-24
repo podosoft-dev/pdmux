@@ -14,7 +14,7 @@ import { ProductLogger } from "../logging/product-logger";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor, sentPermissionMode } from "../workflows/agent-floor";
 import type { AutomationEnabled } from "./automation-enabled";
 import type { AutomationSlot } from "./automation-slot.entity";
-import { aiStartResource, leaseResource, sessionResource, type AutomationSlots, type PickLimit } from "./automation-slots";
+import { type AiPlace, type SlotClaim, aiStartResource, leaseResource, sessionResource, type AutomationSlots, type PickLimit } from "./automation-slots";
 import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
 import { isNoteLine, isNoteNudge } from "./note-line";
 import { OffLife } from "./off-life";
@@ -139,6 +139,12 @@ export interface RunHoldView {
 
 /** The chip text of runs: their subjects, else their workflows' names. Runs that are gone are absent. */
 export type RunChipResolver = (runIds: string[]) => Promise<Map<string, { label: string; subject: boolean; dryRun?: boolean }>>;
+
+/** What a lease takes with the session, in one transaction, and gives back with it: the slot of an account (`accountResource`), and an AI's place (`AI_BUSY`). */
+export interface LeaseAlong {
+  account?: string | null;
+  ai?: AiPlace;
+}
 
 export interface LeaseView {
   leaseId: string;
@@ -668,14 +674,17 @@ export class SessionDispatchService {
 
   // ---------------------------------------------------------------- leases
 
-  async lease(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, ttlMs = LEASE_DEFAULT_MS, runId: string | null = null, limit?: PickLimit): Promise<LeaseView> {
+  async lease(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, ttlMs = LEASE_DEFAULT_MS, runId: string | null = null, limit?: PickLimit, along: LeaseAlong = {}): Promise<LeaseView> {
     const refusal = await this.gate(organizationId, hostId, target, null);
     if (refusal) throw refusal;
     const leaseId = randomUUID();
     const expiresAt = new Date(this.now() + clampLease(ttlMs));
     const resource = leaseResource(hostId, target.backend, target.sessionKey);
     const sessionCreatedAt = await this.createdAtOf(organizationId, hostId, target);
-    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, runId, sessionCreatedAt, expiresAt }], limit);
+    const account: SlotClaim[] = along.account ? [{ resource: along.account, organizationId, hostId, kind: "flow", holderId: leaseId, expiresAt }] : [];
+    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, runId, sessionCreatedAt, expiresAt }, ...account], limit, along.ai);
+    // One of the two was taken: with the session free, it was the account.
+    if (!claimed && along.account && !(await this.slots.holder(resource))) throw new AppException("ACCOUNT_BUSY", "Another run drives this account", 409);
     if (!claimed) throw new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
     this.changed(hostId);
     return leaseView(leaseId, hostId, target, expiresAt, { intervenedAt: null, intervenedBy: null });

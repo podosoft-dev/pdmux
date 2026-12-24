@@ -71,11 +71,11 @@ export async function openNode(page: Page, shape: string, { look = "lang=en", co
 }
 
 /** The panel of one node of a workflow the test hands over. */
-export async function openIn(page: Page, definition: unknown, nodeId: string, look = "lang=en"): Promise<Locator> {
+export async function openIn(page: Page, definition: unknown, nodeId: string, look = "lang=en", more: Record<string, unknown> = {}): Promise<Locator> {
   await page.unrouteAll();
   await page.route("**/api/**", (route) => {
     if (new URL(route.request().url()).pathname === "/api/test/node-hints")
-      return route.fulfill({ json: { definition, nodeId, programs: [program], connections: [connection("github", "github"), connection("deploy", "http")], hosts: [{ id: HOST, label: "build-agent-07.example.test", tags: [], os: "linux" }], enabledAt: "2026-12-15T03:00:00Z" } });
+      return route.fulfill({ json: { definition, nodeId, programs: [program], connections: [connection("github", "github"), connection("deploy", "http")], hosts: [{ id: HOST, label: "build-agent-07.example.test", tags: [], os: "linux" }], enabledAt: "2026-12-15T03:00:00Z", ...more } });
     return route.fulfill({ json: { members: [{ userId: "u1", user: { name: "Robin Example" } }, { userId: "u2", user: { name: "Sam Example" } }] } });
   });
   // Loading the page takes far longer than drawing a panel: a test that looks at every node type loads it once.

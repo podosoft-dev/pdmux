@@ -3,6 +3,7 @@ import { DesktopRecord } from "../desktop/desktop-record.entity";
 import { DesktopLink, DesktopLinkBlock } from "../desktop/desktop-link.entity";
 import type { DataSourceOptions } from "typeorm";
 import { AiProgram } from "../ai-programs/ai-program.entity";
+import { WorkflowAi } from "../ais/workflow-ai.entity";
 import { HostCredential, HostCredentialStateRow, HostCredentialTargetRow } from "../host-credentials/host-credential.entity";
 import { HttpConnection } from "../http-connections/http-connection.entity";
 import { AgentAuthFailure } from "../agents/agent-auth-failure.entity";
@@ -53,6 +54,7 @@ export const APP_ENTITIES = [
   AgentAuthFailure,
   AgentEnrollment,
   AiProgram,
+  WorkflowAi,
   HostCredential,
   HostCredentialStateRow,
   HostCredentialTargetRow,

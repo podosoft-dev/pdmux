@@ -36,7 +36,7 @@
   import { hookNoteView } from "../hook-note";
   import { backgroundWaitText } from "../background-wait";
   import { pendingAway, pendingParts, waitsToLookAgain } from "../step-pending";
-  import { pickFacts, pickHosts, pickNoHost } from "../pick-view";
+  import { passedAis, pickFacts, pickHosts, pickNoHost } from "../pick-view";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
   import AgentRunLive from "./agent-run-live.svelte";
   import AgentRunResult from "./agent-run-result.svelte";
@@ -126,6 +126,7 @@
   const last = $derived(step ? lastAttempt(step, now, run?.finishedAt ?? null) : null);
   /** What a pick took and what its account had left; the hosts it did not take, or that none is in its scope. */
   const picked = $derived(step ? pickFacts(step, i18n.t, i18n.locale) : null);
+  const passed = $derived(step ? passedAis(step, i18n.t) : []);
   const notTaken = $derived(step ? pickHosts(step, i18n.t) : null);
   const noHost = $derived(step ? pickNoHost(step, i18n.t) : null);
   /** What a look at the hosts saw, the host a judge chose among them, and the hosts a pick was asked to try first. */
@@ -302,6 +303,14 @@
       <RunStepActions {offer} {session} {run} {skippable} {busy} {onAct} />
       {#if look && (look.lead || look.title)}<LookHosts view={look} stepId={step.id} />{/if}
       {#if judged}<JudgeHost view={judged} />{/if}
+      {#if passed.length > 0}
+        <section class="grid min-w-0 gap-0.5 text-xs" data-testid="workflow-pick-ais">
+          <p class="text-muted-foreground">{copy.runView.pick.aiPassed}</p>
+          <ul class="grid min-w-0 gap-0.5">
+            {#each passed as one, index (index)}<li class="flex min-w-0 flex-wrap gap-x-2"><bdi class="min-w-0 font-medium wrap-anywhere">{one.name}</bdi><span class="min-w-0 break-words">{one.why}</span></li>{/each}
+          </ul>
+        </section>
+      {/if}
       {#if prefer}<PickPrefer view={prefer} />{/if}
       {#if notTaken}<PickHosts view={notTaken} stepId={step.id} />{/if}
       {#if step.nodeType === "agent.judge"}<JudgeAttempts {step} config={node?.config} />{/if}

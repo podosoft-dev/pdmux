@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { JUDGE_HOST_BRANCH, APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, cleansUpAfterHandover, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
+  import { AI_FROM_MAX, AI_LABELS_MAX, aiNamings, asksBeforeNothing, JUDGE_HOST_BRANCH, APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, cleansUpAfterHandover, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, WORKFLOW_NODE_TYPES, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -55,7 +55,7 @@
     withSave,
     choiceDefault,
     choiceWritten,
-    configBack,
+    configUntaken,
     configWith,
     constraintText,
     edgeConditionLabel,
@@ -76,7 +76,6 @@
     sessionChoices,
     sinceChoices,
     tagsOf,
-    TAKES_AWAY,
     translationOf,
     typeLabel,
     withField,
@@ -86,6 +85,7 @@
     type TranslationPart,
   } from "../node-form";
   import { asksSeveral, undecidedAfterRename } from "../judge-votes";
+  import { aiPairsOf, answeredAis, followedModes, followedPick, followingConfig, mayLeaveClaude, startsWithOwnProgram, stepsBefore } from "../ai-fields";
   import { catalogOf, modelChoices } from "../programs";
   import { pendingProblems, retryShown, withRetryPart } from "../retry-form";
   import RetryPendingField from "./retry-pending-field.svelte";
@@ -98,6 +98,8 @@
   import IssueStageField from "./issue-stage-field.svelte";
   import IssueTriesField from "./issue-tries-field.svelte";
   import OutcomeLabelsField from "./outcome-labels-field.svelte";
+  import AiPairs from "./ai-pairs.svelte";
+  import AiChoice from "./ai-choice.svelte";
   import ModelPicker from "./model-picker.svelte";
   import NodeRun from "./node-run.svelte";
   import ResumeField from "./resume-field.svelte";
@@ -189,7 +191,11 @@
   }
   /** What the connection of this name reaches; undefined where the page does not know. */
   const connectionKind = (name: unknown) => editor.connections?.find((connection) => connection.name === name)?.kind;
-  const fields = $derived(node ? nodeFields(node.type, node.config, connectionKind(node.config.connection)).filter((spec) => !withheld?.includes(spec.name)) : []);
+  /** The pick whose AI this step starts, or could start if it named no program of its own. */
+  const followed = $derived(node ? followedPick(editor.draft, node) : null);
+  const follows = $derived(followed !== null && !node?.config.program);
+  /** The model and the effort of a start that follows are the AI's; one that is set all the same is shown, to be emptied. */
+  const fields = $derived(node ? nodeFields(node.type, node.config, connectionKind(node.config.connection)).filter((spec) => !withheld?.includes(spec.name) && (!follows || !["model", "effort"].includes(spec.name) || node.config[spec.name] !== undefined)) : []);
   /** The branches it takes from the workflow's defaults: listed here, because the canvas draws no line for them. */
   const inherited = $derived(node ? (inheritedByNode(editor.draft).get(node.id) ?? []) : []);
   function titleOf(id: string): string {
@@ -217,6 +223,26 @@
   const catalog = $derived(catalogOf(editor.programs));
   /** The program an `agent.start` names, as the catalog knows it. */
   const programOf = (current: WorkflowNode) => catalog.find((program) => program.id === programIdOf(current));
+  const aiName = (name: string): string => editor.ais?.find(({ key }) => key === name)?.label ?? name;
+  /** What this pick's sessions start by themselves, whatever AI it chooses. */
+  const ownStarts = $derived(node?.type === "session.pick" && node.config.ai !== undefined ? startsWithOwnProgram(editor.draft, node.id) : []);
+  function setProgram(program: string): void {
+    if (node && program === "" && followed) update({ ...node, config: followingConfig(node.config) });
+    else setField("program", program);
+  }
+  /** ⚠ ONLY A STEP THAT KNOWS `aiFrom` MAY TAKE ITS AI FROM AN ANSWER: the server refuses one that comes to a name not listed there. */
+  const answers = $derived(node && WORKFLOW_NODE_TYPES[node.type]?.fields.aiFrom ? answeredAis(editor.draft, node) : []);
+  /** The names an answer may come to are the judge's own answers to begin with. */
+  function setAi(name: string | undefined): void {
+    setTaking("ai", name);
+    const answered = answers.find((one) => one.value === name);
+    if (answered && node?.config.aiFrom === undefined) setField("aiFrom", answered.names);
+  }
+  /** Every name the step may come to. */
+  const aiNames = $derived(node ? aiNamings({ nodes: [node] }).map(({ name }) => name) : []);
+  function letFollow(start: WorkflowNode): void {
+    editor.apply(replaceNode(editor.draft, start.id, { ...start, config: followingConfig(start.config) }));
+  }
   const triggerTypes = NODE_TYPE_ORDER.filter((type) => isTriggerType(type));
   const UNSET = "__unset__";
   let heading = $state<HTMLElement | null>(null);
@@ -272,7 +298,7 @@
   }
 
   /** Widgets of several controls: their label names the group, and the description is the group's. */
-  const GROUPS: ReadonlySet<string> = new Set(["hosts", "unclearWhen", "runEnds", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached", "issueMemory", "issueStage", "issueProjects"]);
+  const GROUPS: ReadonlySet<string> = new Set(["aiNames", "aiLabels", "hosts", "unclearWhen", "runEnds", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save", "detached", "issueMemory", "issueStage", "issueProjects"]);
 
   function update(next: WorkflowNode): void {
     if (!node || !editable) return;
@@ -295,7 +321,7 @@
       if (node.config[name] === undefined) beforeTaking.set(key, node.config);
       return setField(name, value);
     }
-    update({ ...node, config: configBack(configWith(node.type, node.config, name, undefined), beforeTaking.get(key), TAKES_AWAY[name] ?? []) });
+    update({ ...node, config: configUntaken(node.type, node.config, name, beforeTaking.get(key)) });
     beforeTaking.delete(key);
   }
 
@@ -734,9 +760,32 @@
   {:else if spec.widget === "execOutcomes"}
     <ExecOutcomesField {id} {value} issues={problems} {editable} unconnected={unconnectedOutcomes} onChange={(rows) => setField(spec.name, rows)} />
   {:else if spec.widget === "program"}
-    <ProgramPicker {id} value={text(value)} {catalog} reported={programChoices(hosts, editor.draft, current, catalog.map((program) => program.id))} disabled={!editable} {canManage} clearable={!spec.field.required}
-      onChange={(program) => setField(spec.name, program)} onCatalog={(next) => (editor.programs = next)} />
+    <ProgramPicker {id} value={text(value)} {catalog} reported={programChoices(hosts, editor.draft, current, catalog.map((program) => program.id))} disabled={!editable} {canManage} clearable={!spec.field.required || followed !== null} unset={followed ? fmt(copy.sheet.followsPick, { step: titleOf(followed.step) }) : undefined}
+      onChange={setProgram} onCatalog={(next) => (editor.programs = next)} />
     {#if programChoices(hosts, editor.draft, current).unknown}<p class="text-muted-foreground text-xs" data-testid="workflow-program-unknown">{copy.sheet.programUnknown}</p>{/if}
+    {#if followed && follows && followed.names.length > 0}<p class="text-muted-foreground text-xs wrap-anywhere" data-testid="workflow-follows-pick">{followed.names.length === 1 ? fmt(copy.sheet.followsPickNow, { step: titleOf(followed.step), name: aiName(followed.names[0] ?? "") }) : fmt(copy.sheet.followsPickAmong, { step: titleOf(followed.step), names: followed.names.map(aiName).join(", ") })}</p>{/if}
+  {:else if spec.widget === "ai"}
+    <AiChoice {id} value={text(value)} rows={editor.ais} own={current.type === "session.pick" ? copy.sheet.aiOwn : copy.sheet.aiOwnClaude} answers={answers.map(({ step, value: answer }) => ({ value: answer, name: fmt(copy.sheet.aiAnswer, { step: titleOf(step) }) }))} {editable} describedBy={described} onChange={setAi} />
+    {#if current.type === "agent.judge" && value !== undefined && mayLeaveClaude(aiNames, editor.ais, catalog)}<p class="text-status-warning text-xs" data-testid="workflow-ai-vendor">{copy.sheet.aiJudgeVendor}</p>{/if}
+    {#if current.type === "agent.run" && value !== undefined}<p class="text-muted-foreground text-xs" data-testid="workflow-ai-run-only">{copy.sheet.aiRunOnly}</p>{/if}
+    {#each ownStarts as start (start.id)}
+      <div class="grid min-w-0 justify-items-start gap-1" data-testid="workflow-ai-own-start" data-step={start.id}>
+        <p class="text-status-warning text-xs wrap-anywhere">{fmt(copy.sheet.aiStartsOwn, { step: titleOf(start.id), program: catalog.find(({ id: program }) => program === start.config.program)?.label ?? text(start.config.program) })}</p>
+        {#if editable}<Button variant="outline" size="sm" class="tap-target h-auto max-w-full text-left whitespace-normal" onclick={() => letFollow(start)} data-testid="workflow-ai-let-follow">{copy.sheet.aiStartsFollow}</Button>{/if}
+      </div>
+    {/each}
+  {:else if spec.widget === "aiNames"}
+    <AiPairs {id} pairs={aiPairsOf(value)} labelled={false} max={AI_FROM_MAX} rows={editor.ais} {editable} onChange={(pairs) => setField(spec.name, pairs.length > 0 ? pairs.map(({ ai }) => ai) : undefined)} />
+  {:else if spec.widget === "aiLabels"}
+    <AiPairs {id} pairs={aiPairsOf(value)} labelled max={AI_LABELS_MAX} rows={editor.ais} {editable} onChange={(pairs) => setField(spec.name, pairs.length > 0 ? pairs : undefined)} />
+  {:else if spec.widget === "aiStep"}
+    {@const labels = spec.name === "labelsOf"}
+    {@const steps = stepsBefore(editor.draft, current, labels ? ["issue.find", "issue.get"] : ["session.pick"])}
+    {@const named = [...steps, ...(text(value) && !steps.includes(text(value)) ? [text(value)] : [])].map((step) => ({ id: step }))}
+    {@const nameOf = namesAmong(named)}
+    {@const lead = labels ? copy.sheet.aiLabelsOfChoose : copy.sheet.aiOtherAny}
+    <StepSelect {id} describedBy={described} value={text(value)} shown={text(value) ? nameOf(text(value)) : lead} options={named.map((step) => ({ id: step.id, name: nameOf(step.id), refused: null }))}
+      {lead} {editable} onChange={(next) => setField(spec.name, next ?? undefined)} testid={`workflow-field-${spec.name}`} />
   {:else if spec.widget === "model"}
     {@const program = programOf(current)}
     <ModelPicker {id} value={text(value)} program={program?.label ?? (text(current.config.program) || null)} supported={program?.model ?? true}
@@ -761,7 +810,7 @@
     {#if program && !supported}<p class="text-muted-foreground text-xs" data-testid="workflow-effort-hint">{fmt(copy.sheet.effortNotSupported, { program: program.label })}</p>{/if}
   {:else if spec.widget === "permission"}
     {@const program = programOf(current)}
-    {@const modes = permissionChoices(program, current.type)}
+    {@const modes = followed && follows && editor.ais ? ["cli", ...followedModes(followed.names, editor.ais, catalog)] : permissionChoices(program, current.type)}
     {@const alone = current.type === "agent.run"}
     {@const chosen = text(value) === (alone ? "cli" : "default") ? "" : text(value)}
     {@const unsaid = alone ? valueLabel(spec.name, "cli") : copy.sheet.permissionDefault}
@@ -775,6 +824,10 @@
     </Select.Root>
     <!-- The words on what asks first are about a CLI somebody sits at: an `agent.run` has its own rule. -->
     {#if !alone}<p class="text-muted-foreground text-xs" data-testid="workflow-permission-hint">{permissionHint(chosen, program, copy)}</p>{/if}
+    {#if follows}
+      {#if chosen && chosen !== "cli"}<p class="text-muted-foreground text-xs" data-testid="workflow-follows-modes">{copy.sheet.followsModes}</p>{/if}
+      {#if asksBeforeNothing(current.config.permissionMode)}<p class="text-status-warning text-xs" data-testid="workflow-ai-asks-nothing">{copy.sheet.aiAsksNothing}</p>{/if}
+    {/if}
   {:else if spec.widget === "schedule"}
     <ScheduleEditor {id} cron={text(value)} timezone={text(current.config.timezone) || undefined} disabled={!editable}
       onChange={(next) => { if (node) update({ ...node, config: withField(withField(node.config, "cron", next.cron), "timezone", next.timezone) }); }} />

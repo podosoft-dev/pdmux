@@ -206,9 +206,11 @@ export class SessionCloser {
     const about = await this.about(row, named);
     if (about === "later") return;
     if (about === null || !(await this.deps.hosts.getById(row.hostId))) return this.forget(row);
+    const { deleted } = about;
     const { run, step } = about;
     const first = await this.look(row, about);
     if (first.act === "later") return;
+    if (deleted && first.act === "keep") return this.forget(row);
     if (first.act !== "end") return this.done(row, about, first);
     if (!(await this.deps.mayAct(run))) return this.done(row, about, keep("no-authority"));
     const session = await this.sessionOf(row, about);
@@ -265,6 +267,8 @@ export class SessionCloser {
   private async about(row: AutomationSlot, { stepId, name, sessionKey }: OpenedSession): Promise<About | "later" | null> {
     const step = await this.deps.steps.findOne({ where: { id: stepId } });
     const run = step && (await this.deps.runs.findOne({ where: { id: step.runId } }));
+    // ⚠ A WORKFLOW CAN BE DELETED WHILE A HOST IS STILL OPENING FOR A RUN OF IT: the row alone then says whose the session is.
+    if (!step && !run && row.runId && row.ownerId && !(await this.deps.runs.existsBy({ id: row.runId }))) return this.ofDeleted(row, row.ownerId, { stepId, name, sessionKey });
     if (!step || !run || row.runId !== run.id) return null;
     const { output } = step;
     const over = ENDED.includes(run.status);
@@ -277,6 +281,14 @@ export class SessionCloser {
     // ⚠ A STEP AT WORK MAY HAVE LOOKED ALREADY and be about to take it: while it runs, nobody else touches what it asked for.
     if (!over && ACTIVE.includes(step.status) && (step.status === "running" || (output?.opening as Opening | undefined)?.name === name)) return "later";
     return { run, step, name, sessionKey, createdAt: null, since: row.createdAt.getTime(), ended: { status: null, released: false } };
+  }
+
+  /** The session of a run that is not there any more, as one nobody took. */
+  private ofDeleted(row: AutomationSlot, ownerId: string, { stepId, name, sessionKey }: OpenedSession): About {
+    const { organizationId, createdAt } = row;
+    const run = { id: row.runId, organizationId, ownerId, ownerName: "", ownerTier: null, workflowId: null, finishedAt: null } as unknown as WorkflowRun;
+    const step = { id: stepId, runId: row.runId, nodeId: null, output: null, createdAt } as unknown as WorkflowStep;
+    return { run, step, name, sessionKey, createdAt: null, since: createdAt.getTime(), ended: { status: null, released: false }, deleted: true };
   }
 
   private async sessionOf(row: AutomationSlot, { run, name, sessionKey }: About): Promise<HostSession | undefined> {
@@ -312,7 +324,7 @@ export class SessionCloser {
       if (users.some(({ status }) => !ENDED.includes(status))) return later;
       // What a later run left there is not this one's to end.
       const now = users.length > 0 && session.activity?.state !== "shell" ? keep("in-use") : verdict;
-      const endsAt = stillOurs(now) ? await this.leftUntil(about, users) : null;
+      const endsAt = stillOurs(now) && !about.deleted ? await this.leftUntil(about, users) : null;
       if (endsAt === null) return now;
       return this.deps.now() >= endsAt && session.attached === 0 ? { act: "end", late: true } : { act: "keep", why: "in-use", endsAt };
     } catch {
@@ -400,7 +412,7 @@ export class SessionCloser {
 
   private audit(run: WorkflowRun, row: AutomationSlot, step: WorkflowStep, name: string, sessionKey: string, code: string | null, late?: true): void {
     this.deps.audit({
-      action: "workflow.session.ended", actorId: run.ownerId, actorName: run.ownerName, targetType: "host", targetId: row.hostId,
+      action: "workflow.session.ended", actorId: run.ownerId, actorName: run.ownerName || null, targetType: "host", targetId: row.hostId,
       metadata: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId, backend: "native", name, sessionKey, code, ...(late ? { reason: "left-too-long" } : {}) },
     });
   }
@@ -412,6 +424,8 @@ interface About {
   name: string;
   sessionKey: string | null;
   createdAt: number | null;
+  /** Its run is gone with its workflow: it is ended if nobody used it, and forgotten otherwise. */
+  deleted?: true;
   /** When the run was done with it, in ms. */
   since: number;
   ended: Ended;

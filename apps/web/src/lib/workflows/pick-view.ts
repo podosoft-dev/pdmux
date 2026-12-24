@@ -8,14 +8,14 @@
  * ⚠ THE REASONS ARE AN OPEN LIST. A newer server may give one this page has no words for: it says so and goes on, and a
  * value of another shape than the one read here is left to the plain rows of the output (`PickFacts.said`).
  */
-import { describeActivity, gaugeCell, sessionPhase, USAGE_STALE_MS } from "@pdmux/core";
+import { AI_NAMING_TYPES, describeActivity, gaugeCell, sessionPhase, USAGE_STALE_MS } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { rowStart } from "./run-rows";
 import { formatFlowClock, formatFlowDateTime, sameFlowDay } from "./time";
 import type { WorkflowStepView } from "./types";
 
-export type Words = Pick<Messages, "dash" | "pdmux" | "workflows">;
+export type Words = Pick<Messages, "ais" | "dash" | "pdmux" | "workflows">;
 export type PickStep = Pick<WorkflowStepView, "nodeType" | "status" | "code" | "output" | "firstStartedAt" | "startedAt" | "createdAt" | "carriedFromRunId">;
 type Stored = Readonly<Record<string, unknown>>;
 
@@ -23,7 +23,7 @@ const PICK_TYPE = "session.pick";
 
 /** One thing the step's detail says of the choice, beside its attempt and its exit code. */
 export interface PickFact {
-  key: "session" | "host" | "left" | "opening";
+  key: "ai" | "session" | "host" | "left" | "opening";
   label: string;
   value: string;
   /** As little left as the host card draws in its warning colour. */
@@ -117,13 +117,47 @@ function openedText({ opened, sessionEnd, sessionEndsAt }: Stored, carried: bool
   return time === "" ? end : fmt(copy.sessionEndsAt, { end, time });
 }
 
+/** The AI a step chose by name: what it stood for when it was chosen, which its settings may no longer say. */
+export function aiFact(value: unknown, words: Words): PickFact | null {
+  const ai = record(value);
+  const name = text(ai?.label) ?? text(ai?.name);
+  if (!ai || !name) return null;
+  const copy = words.workflows.runView.pick;
+  const effort = text(ai.effort);
+  const levels: Readonly<Record<string, string>> = words.workflows.values.effort;
+  const what = [text(ai.program), text(ai.model), effort && fmt(words.ais.effort, { effort: wordsFor(levels, effort) ?? effort })].filter(Boolean).join(", ");
+  const list = text(ai.list);
+  const note = [list && fmt(copy.aiFromList, { list }), ai.usage === "unknown" && copy.aiUsageUnknown, ai.sameProgram === true && copy.aiSameProgram].filter(Boolean).join(", ");
+  return { key: "ai", label: copy.ai, value: what ? fmt(copy.aiValue, { name, what }) : name, ...(note ? { note } : {}) };
+}
+
+/** The AIs that were tried before the one chosen, or all of them when none was, each with why it was passed over. */
+export function aiPassed(output: Stored | null, words: Words): PickLine[] {
+  const copy = words.workflows.runView.pick;
+  return (Array.isArray(output?.aiPassed) ? output.aiPassed : []).flatMap((raw): PickLine[] => {
+    const name = text(record(raw)?.name);
+    return name ? [{ name, why: wordsFor(copy.aiWhy, text(record(raw)?.why) ?? "") ?? copy.unknownReason }] : [];
+  });
+}
+
+/** The steps whose output says which AI they chose, and why they passed the others. */
+const CHOOSES_AI: ReadonlySet<string> = new Set(AI_NAMING_TYPES);
+export const passedAis = (step: Pick<PickStep, "nodeType" | "output">, words: Words): PickLine[] => (CHOOSES_AI.has(step.nodeType) ? aiPassed(step.output, words) : []);
+
 /** The session the step took, the host it is on and what its account had left, and which keys of the output that says. */
 export function pickFacts(step: PickStep, words: Words, locale: string): PickFacts {
   const facts: PickFact[] = [];
   const said = new Set<string>();
-  if (step.nodeType !== PICK_TYPE || !step.output) return { facts, said };
+  if (!CHOOSES_AI.has(step.nodeType) || !step.output) return { facts, said };
   const { output } = step;
   const copy = words.workflows.runView.pick;
+  const ai = aiFact(output.ai, words);
+  if (ai) {
+    facts.push(ai);
+    said.add("ai");
+  }
+  if (Array.isArray(output.aiPassed)) said.add("aiPassed");
+  if (step.nodeType !== PICK_TYPE) return { facts, said };
   const session = text(output.sessionName);
   if (session) {
     const opened = openedText(output, Boolean(step.carriedFromRunId), words, locale);

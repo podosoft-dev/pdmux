@@ -11,9 +11,9 @@ import { signInOutput, type ApiKeySource } from "./judge-login";
 
 export const JUDGE_DEFAULT_COMMAND = "claude";
 export const JUDGE_DEFAULT_TIMEOUT_SEC = 120;
-const JUDGE_FAILED_MESSAGE_MAX = 300;
+export const JUDGE_FAILED_MESSAGE_MAX = 300;
 /** A reason's most characters: what the schema asks the model for, and what is kept of it whatever it wrote. */
-const JUDGE_REASON_MAX = 600;
+export const JUDGE_REASON_MAX = 600;
 
 export interface JudgeChoice {
   id: string;
@@ -47,10 +47,10 @@ export const CLI_OUTPUT_FLAGS = ["--output-format", "stream-json", "--verbose"] 
  * against `claude --help`, which lists: `-p/--print`, `--output-format stream-json` (an event a
  * line; with `-p` it needs `--verbose`), `--json-schema <schema>` ("JSON Schema for structured output"),
  * `--permission-prompts none` ("anything that would prompt is denied automatically") and
- * `--model`. The prompt is not here: it goes on standard input, where `ps` cannot see it.
+ * `--model`. `effort` is that of an AI chosen by name (`ai`). The prompt is not here: it goes on standard input, where `ps` cannot see it.
  */
-export function judgeArgs(ids: readonly string[], model: string | undefined): string[] {
-  return ["-p", ...CLI_OUTPUT_FLAGS, "--json-schema", judgeSchema(ids), "--permission-prompts", "none", JUDGE_NO_RECORD, ...(model ? ["--model", model] : [])];
+export function judgeArgs(ids: readonly string[], model: string | undefined, effort?: string): string[] {
+  return ["-p", ...CLI_OUTPUT_FLAGS, "--json-schema", judgeSchema(ids), "--permission-prompts", "none", JUDGE_NO_RECORD, ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
 }
 
 /**
@@ -87,9 +87,12 @@ export interface JudgeFailure {
   answer?: { choice: string; reason: string };
 }
 
+/** `JUDGE_UNSAFE`: the CLI cannot be kept from the host's files, or used a tool all the same (`codex-judge.ts`, `readSealedVerdict`). */
+export type JudgeCode = "JUDGE_FAILED" | "JUDGE_NO_ANSWER" | "JUDGE_UNSAFE" | "COMMAND_NOT_FOUND" | "EXEC_TIMEOUT";
+
 export type Verdict =
   | { ok: true; choice: string; reason: string; costUsd: number | null; durationMs: number | null; apiKeySource?: ApiKeySource }
-  | { ok: false; code: "JUDGE_FAILED" | "JUDGE_NO_ANSWER"; message: string; costUsd: number | null; durationMs: number | null; apiKeySource?: ApiKeySource; failure: JudgeFailure };
+  | { ok: false; code: JudgeCode; message: string; costUsd: number | null; durationMs: number | null; apiKeySource?: ApiKeySource; failure: JudgeFailure };
 
 /** What a read needs of a command's result. */
 export type CliOutcome = Pick<ExecResult, "exitCode" | "stdout"> & Partial<Pick<ExecResult, "stderr" | "truncated">>;
@@ -149,6 +152,21 @@ function failedMessage(result: CliOutcome, read: CliResult, kept: boolean): stri
     if (cut) return cut;
   }
   return result.exitCode === 0 ? "The CLI reported an error and did not say which" : `The command exited with ${String(result.exitCode)}`;
+}
+
+/**
+ * What keeps Claude Code to the text it is given: no tool, no MCP server, and none of the account's or the folder's settings, instructions,
+ * skills and hooks. Checked with 2.1.357 on 2026-12-24 against a stand-in for the model's server: it offered nothing but the answer itself
+ * and refused every tool by name. ⚠ FOR A JUDGE THAT CHOOSES ITS AI BY NAME (`ai`). One that names its `model` or `command` reads the files of
+ * its folder, as `docs/WORKFLOWS.md` §3.4 has it judge a saved issue.
+ */
+export const JUDGE_SEALED = ["--tools", "", "--strict-mcp-config", "--safe-mode"] as const;
+
+/** `readVerdict` of a CLI that was started with `JUDGE_SEALED`: one that does not know those options was asked nothing. */
+export function readSealedVerdict(result: CliOutcome, ids: readonly string[]): Verdict {
+  const verdict = readVerdict(result, ids);
+  if (verdict.ok || result.exitCode === 0 || !/unknown option/i.test(result.stderr ?? "")) return verdict;
+  return { ...verdict, code: "JUDGE_UNSAFE", message: "Claude Code on this host cannot be kept from the account's files, so it was not asked: it does not know an option that a judge needs. Update it there" };
 }
 
 /** Reads the CLI's answer: the choice it made, or why there is none to follow. */

@@ -5,7 +5,7 @@
  */
 import type { ListSharing } from "@pdmux/protocol/shares";
 import type { ApprovalFact } from "@pdmux/core";
-import type { TraceResult, WorkflowDefinition, WorkflowGroupMode, WorkflowNode } from "@pdmux/core";
+import type { AiWarning, TraceResult, WorkflowDefinition, WorkflowGroupMode, WorkflowNode } from "@pdmux/core";
 
 /** `handed-over`: a hand-over step ended the run for a person to take on; neither a success nor a failure. */
 export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled" | "handed-over";
@@ -102,6 +102,8 @@ export interface WorkflowOutcomes {
 export interface WorkflowDetail extends WorkflowSummary {
   definition: WorkflowDefinition;
   webhook: { configured: boolean; signature: boolean } | null;
+  /** What it was saved with all the same: a step names an AI that is not there, or that it cannot use. */
+  warnings?: AiWarning[];
 }
 
 export interface WorkflowRunView {

@@ -1,4 +1,4 @@
-import { hostInWorkflowScope, type WorkflowDefinition } from "@pdmux/core";
+import { hostInWorkflowScope, mayHaveProgram, type WorkflowDefinition } from "@pdmux/core";
 
 import type { PickFull } from "../automation/automation-slots";
 import { creationTime } from "../automation/same-session";
@@ -38,9 +38,10 @@ export interface PickCandidate {
  * where the step may open a session (`session-open.ts`): none is opened there, because it failed a moment ago, the host's agent
  * cannot, sessions nobody decided for take no automated input, or the host is too loaded. `sessions-left`: the workflow would have a
  * place there, but for sessions its runs opened and left behind. `CREDENTIALS_…`, with `open` too: something the host should have to
- * sign in with has not arrived there, or could not be delivered, and a new session would keep going without it.
+ * sign in with has not arrived there, or could not be delivered, and a new session would keep going without it. `used-up` and
+ * `ai-resting` where the step chooses an AI (`pick-ai.ts`): its account has too little left there, or it failed there a moment ago.
  */
-export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind" | "open-failed" | "open-unsupported" | "open-off" | "busy" | "sessions-left" | "CREDENTIALS_PENDING" | "CREDENTIALS_FAILED";
+export type HostSkipReason = "offline" | "disabled" | "program-missing" | "no-session" | "keep-free" | "host-limit" | "account-busy" | "behind" | "open-failed" | "open-unsupported" | "open-off" | "busy" | "sessions-left" | "CREDENTIALS_PENDING" | "CREDENTIALS_FAILED" | "used-up" | "ai-resting";
 
 /** `taken`: somebody else took hold of it as this step was about to. */
 export type SessionSkipReason = SessionRefusal | "taken";
@@ -222,8 +223,7 @@ function lookAt(view: HostView, config: Record<string, unknown>, programsOf: (ho
   // ⚠ UNKNOWN IS NOT "NOT INSTALLED". An agent that does not report its CLIs yet keeps
   // its hosts in play; only a list that leaves the program out excludes one.
   if (ask.want === "shell" && typeof config.program === "string") {
-    const programs = programsOf(view.id);
-    if (programs !== null && !programs.includes(config.program)) return { view, reason: "program-missing", free: 0, sessions: [] };
+    if (!mayHaveProgram(programsOf(view.id), config.program)) return { view, reason: "program-missing", free: 0, sessions: [] };
   }
   const sessions = view.sessions.map((session): SeenSession => ({ session, reason: whyNotFree(view, session, ask) }));
   const free = sessions.filter(({ reason }) => reason === null).length;

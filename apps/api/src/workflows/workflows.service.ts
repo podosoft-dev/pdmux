@@ -4,10 +4,11 @@ import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-name
 import { And, In, IsNull, Like, MoreThan, Not, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, approvalApprovers, approvalGrants, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, REPEAT_TYPE, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, aiNamings, aiWarnings, type AiWarning, applyRunEdit, approvalApprovers, approvalGrants, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, REPEAT_TYPE, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
+import type { AiDirectory } from "./pick-ai";
 import { savedGraph } from "./saved-graph";
 import { assertTraceCaller, checkedSubjectState } from "./trace-input";
 import { checkIssueKey, IssueLedger, type Forgotten, type ForgetIssue, type IssueFilter, type IssuesPage } from "./issue-ledger";
@@ -136,6 +137,8 @@ export interface WorkflowSummary {
 export interface WorkflowDetail extends WorkflowSummary {
   definition: WorkflowDefinition;
   webhook: { configured: boolean; signature: boolean } | null;
+  /** What it was saved with all the same: a name of an AI that nothing has here. Absent when there is nothing to say. */
+  warnings?: AiWarning[];
 }
 
 export interface WebhookCredentials {
@@ -510,6 +513,8 @@ export class WorkflowsService {
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
     /** The organization's members now, for an approval's named approvers; absent, nobody named may answer or be saved. */
     private readonly members?: WorkflowMembers,
+    /** The AIs and lists the scope names; absent, no name is told to be unknown. */
+    private readonly ais?: AiDirectory,
   ) {
     this.groups = new RunGroupViews(repos, () => engine.drainEnd());
   }
@@ -1564,10 +1569,13 @@ export class WorkflowsService {
     const [summary] = await this.summaries([workflow]);
     const { definition } = await this.current(workflow);
     const trigger = triggerOf(definition);
+    // ⚠ TOLD, NEVER REFUSED (`aiWarnings`). Read again each time: an AI may be added or deleted after the workflow was saved.
+    const warnings = this.ais && aiNamings(definition).length > 0 ? aiWarnings(definition, await this.ais.records(workflow.organizationId)) : [];
     return {
       ...(summary as WorkflowSummary),
       definition,
       webhook: trigger?.type === "trigger.webhook" ? { configured: workflow.webhookTokenHash !== null, signature: trigger.config.signature === true } : null,
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 }

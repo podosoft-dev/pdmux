@@ -43,7 +43,7 @@
   import AdvancedSettings from "./advanced-settings.svelte";
   import FleetPanel from "./panels/fleet.svelte";
   import AccessPanel from "./panels/access.svelte";
-  import AiProgramsPanel from "./panels/ai-programs.svelte";
+  import AiPanel from "./panels/ai.svelte";
   import HttpConnectionsPanel from "./panels/http-connections.svelte";
   import HostCredentialsPanel from "./panels/host-credentials.svelte";
   import ConnectionPanel from "./panels/connection.svelte";
@@ -71,7 +71,7 @@
     { id: "terminal" as const, label: i18n.t.desktop.preferences.terminal, icon: TerminalIcon, draft: true, help: data.desktopStatus.local ? i18n.t.desktop.preferences.scope : i18n.t.settingsDialog.browserScope },
     { id: "fleet" as const, label: i18n.t.dash.fleet.title, icon: ServerCogIcon, draft: true, help: [i18n.t.dash.fleet.subtitle, data.desktopStatus.local ? i18n.t.desktop.settings.separate : i18n.t.dash.fleet.scopeNote] },
     { id: "access" as const, label: i18n.t.dash.mcpTokens.title, icon: KeyIcon, draft: false, help: i18n.t.dash.mcpTokens.blurb },
-    { id: "aiPrograms" as const, label: i18n.t.aiPrograms.title, icon: SparklesIcon, draft: false, help: i18n.t.aiPrograms.description },
+    { id: "aiPrograms" as const, label: i18n.t.ais.title, icon: SparklesIcon, draft: false, help: i18n.t.ais.description },
     { id: "httpConnections" as const, label: i18n.t.httpConnections.title, icon: PlugIcon, draft: false, help: i18n.t.httpConnections.description },
     // Only for who may read them: the server refuses everybody else, and the desktop app has none.
     ...(data.canManage && !data.desktopStatus.local ? [{ id: "hostCredentials" as const, label: i18n.t.hostCredentials.title, icon: KeySquareIcon, draft: false, help: i18n.t.hostCredentials.description }] : []),
@@ -189,7 +189,7 @@
                     {#each [fleetLocal, fleetServer] as panel, index (index)}{#if panel}<div class="h-full" hidden={(index === 1 ? "server" : "local") !== settings.target}><FleetPanel data={{ ...panel, desktopStatus: data.desktopStatus }} onTarget={target => { settings.target = target; }} /></div>{/if}{/each}
                     {#if settings.target === "local" ? !fleetLocal : !fleetServer}{@render loading()}{/if}
                   {:else if item.id === "access"}<AccessPanel />
-                  {:else if item.id === "aiPrograms"}<AiProgramsPanel canManage={data.canManage} />
+                  {:else if item.id === "aiPrograms"}<AiPanel canManage={data.canManage} />
                   {:else if item.id === "httpConnections"}<HttpConnectionsPanel canManage={data.canManage} />
                   {:else if item.id === "hostCredentials"}<HostCredentialsPanel />
                   {:else if item.id === "connection"}{#if connection}<ConnectionPanel data={connection} refresh={refreshConnection} onConnectionChange={() => { fleetServer = null; }} />{:else}{@render loading()}{/if}

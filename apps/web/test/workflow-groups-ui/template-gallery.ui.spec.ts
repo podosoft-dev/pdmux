@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import en from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
 import ko from "../../src/lib/i18n/catalogs/app/ko.json" with { type: "json" };
+import { ONE_AI } from "./ais.fixture";
 import { clipped, shot } from "./looks";
 
 const CONNECTION = { id: "c1", name: "github-of-the-customer-portal", baseUrl: "https://api.github.com", origin: "https://api.github.com", methods: ["GET", "POST"], headerNames: [], internal: false, kind: "github", deployment: null, siteUrl: null, createdAt: "2026-12-16T00:00:00Z", updatedAt: "2026-12-16T00:00:00Z" };
@@ -10,6 +11,7 @@ async function ask(page: Page, query: string): Promise<{ answer: () => void }> {
   let answer = (): void => undefined;
   const held = new Promise<void>((done) => (answer = done));
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/ais") return route.fulfill({ json: { ais: ONE_AI } });
     if (new URL(route.request().url()).pathname !== "/api/http-connections") return route.fulfill({ json: {} });
     await held;
     return route.fulfill({ json: { connections: [CONNECTION, { ...CONNECTION, id: "c2", name: "github-enterprise" }] } });

@@ -4,7 +4,7 @@ import type { Repository } from "typeorm";
 
 import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlot } from "../automation/automation-slot.entity";
-import type { AutomationSlots, PickLimit } from "../automation/automation-slots";
+import { uuidOf, type AiPlace, type AutomationSlots, type PickLimit } from "../automation/automation-slots";
 import { openedResource, openingResource } from "../automation/opened-session";
 import { creationTime } from "../automation/same-session";
 import { clearsTypedLine, typedIn, whyNotFree } from "../automation/session-pool";
@@ -76,12 +76,7 @@ export async function noteOpened({ slots, audit }: OpenedBy, run: WorkflowRun, s
   if (await slots.rename(openedResource(step.id, name), openedResource(step.id, name, sessionKey))) audit(openedEntry(run, step, hostId, name, sessionKey, null));
 }
 
-/** A holder's id made from words: the column takes nothing but a UUID, and the step's own id goes with every slot of the step. */
-function uuidOf(words: string): string {
-  const hex = createHash("sha256").update(words).digest("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-const openingHolder = (stepId: string): string => uuidOf(`opening:${stepId}`);
+export const openingHolder = (stepId: string): string => uuidOf(`opening:${stepId}`);
 
 /** The same for the same try of the same step on the same host, whichever process asks; within the 32 letters a host takes. */
 const nameOf = (step: Pick<WorkflowStep, "id" | "attempt">, hostId: string, tries: number): string =>
@@ -207,14 +202,20 @@ export class SessionOpener {
 
   /**
    * Asks `host` for a session for `step`; null when another opening is under way there or the workflow has its number of sessions.
-   * What it returns is on the step's row already.
+   * What it returns is on the step's row already. `ai`: whose place it keeps for the step until the session is there, so that no other
+   * run takes it meanwhile; `ai-busy` when every one is taken.
    */
-  async begin(run: WorkflowRun, step: WorkflowStep, { view }: HostInReach, limit: PickLimit, output: Record<string, unknown>): Promise<Opening | null> {
+  async begin(run: WorkflowRun, step: WorkflowStep, { view }: HostInReach, limit: PickLimit, output: Record<string, unknown>, ai?: AiPlace): Promise<Opening | "ai-busy" | null> {
     const { slots, sessions } = this.deps;
     const now = this.deps.now();
     const holderId = openingHolder(step.id);
     const claim = { organizationId: run.organizationId, hostId: view.id, kind: "flow" as const, ownerId: run.ownerId, runId: run.id };
-    if (!(await slots.claim([{ ...claim, resource: openingResource(view.id), holderId, expiresAt: new Date(now + OPENING_TTL_MS) }]))) return null;
+    try {
+      if (!(await slots.claim([{ ...claim, resource: openingResource(view.id), holderId, expiresAt: new Date(now + OPENING_TTL_MS) }], undefined, ai && { ...ai, instead: holderId }))) return null;
+    } catch (error: unknown) {
+      if (error instanceof AppException && error.code === "AI_BUSY") return "ai-busy";
+      throw error;
+    }
     const { openTries = 0 } = stateOf(step.output);
     const name = nameOf(step, view.id, openTries);
     const opening: Opening = { hostId: view.id, hostLabel: shown(view.label), name, at: new Date(now).toISOString() };
@@ -254,6 +255,12 @@ export class SessionOpener {
   async taken(step: Pick<WorkflowStep, "id">, name: string): Promise<void> {
     this.forget(name);
     await this.deps.slots.release(openingHolder(step.id));
+  }
+
+  /** The step ends without looking for the session it asked for, if it did. */
+  async letGo(step: Pick<WorkflowStep, "id" | "output">): Promise<void> {
+    const { opening } = stateOf(step.output);
+    if (opening) await this.taken(step, opening.name);
   }
 
   /** The step goes on without the session it asked for. Its row stays, which ends it (`session-close.ts`). */

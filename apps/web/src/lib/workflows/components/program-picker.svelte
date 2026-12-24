@@ -27,6 +27,7 @@
     disabled = false,
     canManage = false,
     clearable = false,
+    unset,
     onChange,
     onCatalog,
   }: {
@@ -39,6 +40,8 @@
     canManage?: boolean;
     /** The field is a filter: offer "any program", which clears it. */
     clearable?: boolean;
+    /** What no program means here, where it is not "any program". */
+    unset?: string;
     onChange: (program: string) => void;
     onCatalog: (catalog: ProgramCaps[]) => void;
   } = $props();
@@ -79,7 +82,7 @@
   }
 
   const triggerText = $derived.by(() => {
-    if (!value) return clearable ? copy.programAny : copy.programPlaceholder;
+    if (!value) return clearable ? (unset ?? copy.programAny) : copy.programPlaceholder;
     const label = chosen?.label ?? value;
     return notReported(value) ? fmt(copy.programNotReported, { program: label }) : label;
   });
@@ -102,7 +105,7 @@
     <div class="grid max-h-64 overflow-y-auto" role="listbox" aria-label={copy.programPlaceholder}>
       {#if clearable && needle === ""}
         <Button variant="ghost" class="h-auto min-h-9 w-full justify-start gap-2 px-2 py-1.5 font-normal pointer-coarse:min-h-11" role="option" aria-selected={value === ""} onclick={() => pick("")} data-testid="workflow-program-any">
-          <CheckIcon class="size-4 shrink-0 {value === '' ? '' : 'invisible'}" aria-hidden="true" /><span class="text-left">{copy.programAny}</span>
+          <CheckIcon class="size-4 shrink-0 {value === '' ? '' : 'invisible'}" aria-hidden="true" /><span class="min-w-0 text-left whitespace-normal wrap-anywhere">{unset ?? copy.programAny}</span>
         </Button>
       {/if}
       {#each matches as program (program.id)}

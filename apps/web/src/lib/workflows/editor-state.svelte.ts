@@ -7,6 +7,7 @@
  */
 import { agentStartIssues, parseWorkflow, runEditUpdate, type ProgramCaps, type WorkflowBlock, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { bodyOf, editorIssue, setBlock, withBody } from "./local-blocks";
+import type { AiRow } from "#lib/ais/ais.js";
 import type { HttpConnectionRow } from "./connections";
 import { indexIssues, type IssueIndex, withAutoLayout } from "./graph";
 import type { AnswersAside } from "./host-choice-form";
@@ -30,12 +31,16 @@ export class WorkflowEditor {
   /** For a step of a run under way: the steps that started, whose lines stay as they are. Null for a workflow. */
   readonly #started: ReadonlySet<string> | null;
 
-  constructor(definition: WorkflowDefinition, programs: readonly ProgramCaps[] | null = null, connections: readonly HttpConnectionRow[] | null = null, started: ReadonlySet<string> | null = null) {
+  /** The scope's AIs and lists of them, for a step that chooses one by name; null when they could not be read. */
+  ais = $state.raw<readonly AiRow[] | null>(null);
+
+  constructor(definition: WorkflowDefinition, programs: readonly ProgramCaps[] | null = null, connections: readonly HttpConnectionRow[] | null = null, started: ReadonlySet<string> | null = null, ais: readonly AiRow[] | null = null) {
     this.#started = started;
     this.saved = $state.raw(definition);
     this.draft = $state.raw(definition);
     this.programs = programs;
     this.connections = connections;
+    this.ais = ais;
     const parsed = $derived(parseWorkflow(this.draft, { expanded: this.#started !== null }));
     this.expanded = $derived(parsed.ok ? parsed.definition : this.draft);
     this.issues = $derived.by(() => {
@@ -78,7 +83,7 @@ export class WorkflowEditor {
 }
 
 /** The node form and canvas always work on the graph in view. Only the whole document can be saved. */
-export type GraphEditor = Pick<WorkflowEditor, "draft" | "saved" | "index" | "answersAside" | "programs" | "connections" | "apply" | "node" | "dirty">;
+export type GraphEditor = Pick<WorkflowEditor, "draft" | "saved" | "index" | "answersAside" | "programs" | "connections" | "ais" | "apply" | "node" | "dirty">;
 
 export function blockEditor(editor: WorkflowEditor, block: WorkflowBlock, answersAside: Map<string, AnswersAside>): GraphEditor {
   const draft = bodyOf(block, editor.draft);
@@ -89,6 +94,7 @@ export function blockEditor(editor: WorkflowEditor, block: WorkflowBlock, answer
     get programs() { return editor.programs; },
     set programs(next) { editor.programs = next; },
     connections: editor.connections,
+    ais: editor.ais,
     dirty: editor.dirty,
     index: indexIssues(editor.issues.flatMap((issue) => editorIssue(issue, editor.draft, block) ?? [])),
     node: (id) => draft.nodes.find((one) => one.id === id) ?? null,

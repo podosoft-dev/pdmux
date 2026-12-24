@@ -13,7 +13,6 @@
    * this dialog; the dialog's Save does not cover them.
    */
   import type { ProgramCaps } from "@pdmux/core";
-  import BotIcon from "@lucide/svelte/icons/bot";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
@@ -27,12 +26,13 @@
   import ConfirmFrame from "#lib/popups/confirm-frame.svelte";
   import ConfirmActions from "#lib/popups/confirm-actions.svelte";
   import * as Table from "#lib/components/ui/table/index.js";
-  import PageHeading from "#lib/dashboard/components/page-heading.svelte";
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { aiProgramsApi, blankSpec, builtinSpec, type AiProgramRow } from "#lib/workflows/programs.js";
   import AiProgramDialog from "../ai-program-dialog.svelte";
 
-  let { canManage }: { canManage: boolean } = $props();
+  let { canManage, onEditing, onChanged }: { canManage: boolean; onEditing?: (on: boolean) => void; onChanged?: () => void } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.aiPrograms);
 
@@ -47,7 +47,10 @@
   const settings = useSettings();
   // The window's own footer gives way while the editor (with its Cancel and Save) is drawn here.
   $effect(() => {
-    settings?.setSubpage(Boolean(editing && dialogOpen));
+    const on = Boolean(editing && dialogOpen);
+    onEditing?.(on);
+    if (!on) return;
+    settings?.setSubpage(true);
     return () => settings?.setSubpage(false);
   });
   let removing = $state<{ row: AiProgramRow; caps: ProgramCaps } | null>(null);
@@ -97,6 +100,7 @@
       await aiProgramsApi.remove(target.row.id);
       toast.success(fmt(copy.deleted, { program: target.caps.label }));
       removing = null;
+      onChanged?.();
       await load();
     } catch {
       toast.error(copy.errors.other);
@@ -115,14 +119,18 @@
 </script>
 
 {#if editing && dialogOpen}
-  <AiProgramDialog inline bind:open={dialogOpen} initial={editing.spec} rowId={editing.row?.id ?? null} builtin={editing.builtin} onSaved={() => void load()} />
+  <AiProgramDialog inline bind:open={dialogOpen} initial={editing.spec} rowId={editing.row?.id ?? null} builtin={editing.builtin} onSaved={() => { onChanged?.(); void load(); }} />
 {:else}
 <div class="flex min-h-0 flex-col gap-4 p-4 sm:p-6" data-testid="ai-programs">
-  <PageHeading icon={BotIcon} title={copy.title}>
+  <div class="flex min-h-8 min-w-0 items-center justify-between gap-3">
+    <div class="flex min-w-0 items-center gap-1">
+      <h3 class="flex min-w-0 items-center gap-2 text-sm font-semibold"><LabelIcon icon={AppWindowIcon} size="section" />{copy.title}</h3>
+      <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.title} text={copy.description} /></span>
+    </div>
     {#if canManage}
-      <Button class="tap-target" size="sm" onclick={() => open(null)} data-testid="ai-program-add"><PlusIcon class="size-4" />{copy.add}</Button>
+      <Button variant="outline" class="tap-target shrink-0" size="sm" onclick={() => open(null)} data-testid="ai-program-add"><PlusIcon class="size-4" />{copy.add}</Button>
     {/if}
-  </PageHeading>
+  </div>
   {#if !canManage}<p class="text-muted-foreground text-sm" data-testid="ai-programs-read-only">{copy.readOnly}</p>{/if}
   {#if loading}
     <p class="text-muted-foreground text-sm">…</p>

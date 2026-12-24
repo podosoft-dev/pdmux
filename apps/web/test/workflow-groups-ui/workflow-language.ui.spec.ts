@@ -10,7 +10,7 @@ test("[TC-PDWEB-583] Korean controls across all workflow node panels use display
     // Only product-owned labels, never the content of a workflow, a command, or a person's answers.
     const words = await panel.locator('label[id^="node-"][id$="-label"], [data-testid="workflow-field-section"]').allTextContents();
     for (const word of words) {
-      if (!/\p{Script=Hangul}/u.test(word) && !/^(ID|URL|JSON)\s*\*?$/.test(word.trim())) untranslated.push(`${shape}: ${word}`);
+      if (!/\p{Script=Hangul}/u.test(word) && !/^(AI|ID|URL|JSON)\s*\*?$/.test(word.trim())) untranslated.push(`${shape}: ${word}`);
     }
   }
   expect(untranslated).toEqual([]);

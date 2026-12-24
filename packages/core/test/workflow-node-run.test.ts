@@ -15,10 +15,10 @@ describe('which node can be run by itself, and what it reads', () => {
 		for (const command of ['claude', '/opt/mine', '']) expect(nodeRunProblem(judge({ command }))).toBe('command');
 	});
 
-	it('[TC-PDFLOW-859] every path of the prompt and the folder, once, in order', () => {
-		const node = judge({ prompt: '{{ nodes.a.output.x }} {{ inputs.n }} {{ nodes.b.output }} {{ nodes.a.output.x }}', cwd: '{{ nodes.c.output.path }}', model: '{{ nodes.d.output.x }}' });
-		expect(nodeRunReads(node).map((path) => path.join('.'))).toEqual(['nodes.a.output.x', 'inputs.n', 'nodes.b.output', 'nodes.c.output.path']);
-		expect(nodeRunSteps(node)).toEqual(['a', 'b', 'c']);
+	it('[TC-PDFLOW-859] every path of the prompt, the folder and the AI, once, in order', () => {
+		const node = judge({ prompt: '{{ nodes.a.output.x }} {{ inputs.n }} {{ nodes.b.output }} {{ nodes.a.output.x }}', cwd: '{{ nodes.c.output.path }}', model: '{{ nodes.d.output.x }}', ai: '{{ nodes.e.output.choice }}' });
+		expect(nodeRunReads(node).map((path) => path.join('.'))).toEqual(['nodes.a.output.x', 'inputs.n', 'nodes.b.output', 'nodes.c.output.path', 'nodes.e.output.choice']);
+		expect(nodeRunSteps(node)).toEqual(['a', 'b', 'c', 'e']);
 		expect(nodeRunReads(judge({}))).toEqual([]);
 	});
 });

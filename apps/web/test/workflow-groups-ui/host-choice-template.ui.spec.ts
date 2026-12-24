@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
+import { ONE_AI } from "./ais.fixture";
 import { clipped, shot } from "./looks";
 import { openRun, running } from "./run-rows.fixture";
 
@@ -17,6 +18,7 @@ type Sent = { nodes: Array<{ id: string; type: string; config: Record<string, un
 async function ask(page: Page, query: string, hosts: unknown[] = HOSTS): Promise<Sent[]> {
   const sent: Sent[] = [];
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/ais") return route.fulfill({ json: { ais: ONE_AI } });
     if (route.request().method() === "POST") sent.push(((body) => body.definition ?? body)(route.request().postDataJSON()));
     return route.fulfill({ status: route.request().method() === "POST" ? 503 : 200, json: {} });
   });

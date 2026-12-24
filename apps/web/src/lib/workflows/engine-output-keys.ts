@@ -69,6 +69,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   giveBack: "shown", giveBackReason: "shown",
   // How the CLI behind an AI's answer was signed in, the attempts before a command's last, and what it reported that was not used.
   apiKeySource: "shown", earlierAttempts: "shown", judgeApiKey: "shown", reportProblem: "shown", totalCostUsd: "shown",
+  // The AI a pick chose by name, and why it passed the others.
+  ai: "shown", aiPassed: "shown",
   actions: "shown", added: "shown", adopted: "shown", alreadyStopped: "shown", approvers: "shown", argCount: "shown", ask: "shown", assignee: "shown", backend: "shown", branch: "shown",
   bytes: "shown", changed: "shown", choice: "shown", claimId: "shown", claims: "shown", code: "shown", command: "shown", comment: "shown",
   continuedBy: "shown", conversationId: "shown", costUsd: "shown", created: "shown", decidedAt: "shown", decidedBy: "shown", decision: "shown",

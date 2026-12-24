@@ -240,6 +240,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
         { stepId: "s-1", runId: "run-9", workflowId: "w-1", workflowName: "nightly", kind: "step", title: "Ship it?", message: "", options: [{ id: "yes", label: "Yes" }], ownerName: "Dana", createdAt: "2026-12-10T00:00:00.000Z", deadlineAt: null },
       ]),
     workflowApprovalDecide: (stepId, option) => note(`workflowApprovalDecide:${stepId}:${option}`, { stepId, option, runId: "run-9" }),
+    ais: () => note("ais", { ais: [{ key: "hard", kind: "list" }] }),
     aiPrograms: (hostId) => note(`aiPrograms:${hostId ?? "all"}`, { programs: [], hosts: [] }),
     httpConnections: () => note("httpConnections", [{ name: "ci", origin: "https://ci.example.test" }]),
     appFlags: () => note("appFlags", { flags: { mcpEnabled: true, automationEnabled: false }, settable: ["automationEnabled"], locked: [{ name: "mcpEnabled", why: "x" }] }),
@@ -526,6 +527,7 @@ const FLEET_READ_TOOLS = [
   "workflow_run_get",
   "workflow_approvals_list",
   "ai_programs_list",
+  "ais_list",
   "http_connections_list",
   "claims_list",
   "claim_check",
@@ -884,6 +886,7 @@ const WORKFLOW_READ = [
   "workflow_run_get",
   "workflow_approvals_list",
   "ai_programs_list",
+  "ais_list",
   "http_connections_list",
 ];
 const WORKFLOW_OPERATE = [
@@ -1494,6 +1497,14 @@ describe("[TC-PDMCP-106] only a key allowed to approve decides an approval", () 
       expect(tools.find((tool) => tool.name === name)?.description).toMatch(/APPROVAL_NEEDS_PERSON/);
     }
   });
+});
+
+it("[TC-PDAUTO-809] a read key lists the AIs a step can name, and no tool changes them", async () => {
+  const { client, gateway } = await connectFleet("read");
+  expect(JSON.parse(textOf(await client.callTool({ name: "ais_list", arguments: {} })))).toEqual({ ais: [{ key: "hard", kind: "list" }] });
+  expect(gateway.calls).toEqual(["ais"]);
+  const names = (await (await connectFleet("admin")).client.listTools()).tools.map(({ name }) => name);
+  expect(names.filter((name) => /^ais?_/.test(name))).toEqual(["ai_programs_list", "ais_list"]);
 });
 
 describe("[TC-PDMCP-107] programs and connections are read, and no secret crosses", () => {

@@ -161,7 +161,7 @@ export async function teamFixture(over: Partial<PdmuxServices> = {}): Promise<Te
     agentRegistry: { isConnected: () => agent.commands !== null, commandAbility: () => agent.commands },
     ...over,
   } as unknown as PdmuxServices);
-  services.register(WORKFLOWS, { service, drain: {} as never, engine, enabled: async () => true, isServerAdmin: async () => false } as WorkflowServices);
+  services.register(WORKFLOWS, { service, ais: undefined as never, drain: {} as never, engine, enabled: async () => true, isServerAdmin: async () => false } as WorkflowServices);
   const app = new Elysia()
     .onError(({ error, set }) => {
       if (error instanceof AppException) {

@@ -115,6 +115,8 @@ const DESKTOP = lines(`
 /** Seeing the organization's hosts and setup. */
 const READS = lines(`
   GET /ai-programs
+  GET /ais
+  GET /ais/:key/uses
   GET /fleet/events
   GET /fleet/scope
   GET /fleet/settings

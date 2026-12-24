@@ -38,11 +38,11 @@ describe('[TC-PDAUTO-171] every setting that holds a template says what a missin
 	const MARK = ['approval.localized', 'approval.message', 'approval.title', 'handoff.localized', 'handoff.message', 'issue.move.comment', 'issue.update.comment', 'notify.message', 'notify.title'];
 	const EMPTY = ['claim.check.paths', 'claim.set.branch', 'claim.set.issue', 'claim.set.paths', 'session.pick.prefer', 'session.tag.tags'];
 	const ERROR = [
-		'agent.answer.text', 'agent.judge.cwd', 'agent.judge.prompt', 'agent.prompt.text', 'agent.run.cwd', 'agent.run.prompt', 'agent.start.cwd', 'agent.task.nudge', 'agent.task.questions', 'agent.task.text', 'agent.wait.questions',
+		'agent.answer.text', 'agent.judge.ai', 'agent.judge.cwd', 'agent.judge.prompt', 'agent.prompt.text', 'agent.run.ai', 'agent.run.cwd', 'agent.run.prompt', 'agent.start.cwd', 'agent.task.nudge', 'agent.task.questions', 'agent.task.text', 'agent.wait.questions',
 		// Its facts say "not given" themselves (`approval-facts.ts`).
 		'approval.facts',
 		'claim.check.repo', 'claim.release.repo', 'claim.set.repo', 'condition.left', 'condition.right', 'host.exec.args', 'host.exec.cwd', 'host.exec.outcomes', 'http.request.body', 'http.request.path',
-		'issue.get.issue', 'issue.get.save', 'issue.move.issue', 'issue.move.to', 'issue.update.addLabels', 'issue.update.issue', 'issue.update.removeLabels', 'issue.update.status', 'notify.key',
+		'issue.get.issue', 'issue.get.save', 'issue.move.issue', 'issue.move.to', 'issue.update.addLabels', 'issue.update.issue', 'issue.update.removeLabels', 'issue.update.status', 'notify.key', 'session.pick.ai',
 	];
 	const HOLDS = new Set(['template', 'templates', 'json', 'localized', 'save', 'execOutcomes', 'questions', 'facts']);
 

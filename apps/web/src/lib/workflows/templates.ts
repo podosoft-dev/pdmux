@@ -31,6 +31,16 @@ function build(name: string, nodes: WorkflowNode[], edges: WorkflowDefinition["e
   return autoLayout({ schema: WORKFLOW_SCHEMA, name, inputs: [], nodes, edges, ...rest });
 }
 
+/**
+ * What a template's coding steps run: an AI or a list of them by name, or, where none is on, a program the person chose.
+ * ⚠ NO TEMPLATE NAMES A PROGRAM BY ITSELF: which one an organization pays for is its own to say.
+ */
+export type TemplateCoder = { ai: string } | { program: string };
+/** A name in the shape of an AI's, for a template nobody has answered yet. */
+export const EXAMPLE_CODER: TemplateCoder = { ai: "coding" };
+/** What the start says itself: a program, or nothing, and then it starts the AI its pick chose. */
+const namedProgram = (coder: TemplateCoder): { program?: string } => ("program" in coder ? { program: coder.program } : {});
+
 /** The tracker an issue template's steps speak to, and whether the person may name labels that mark its progress. */
 export interface TemplateQuestions {
   /** The kind of connection asked for. Its project is `owner/repo` on GitHub and a project key on Jira. */
@@ -229,8 +239,8 @@ function moved(add: string, remove: string): { addLabels?: string[]; removeLabel
  *   three times or tried within half an hour (`GALLERY_ISSUE_SKIP`): with no label moved, nothing
  *   else keeps the next run, or another queue on the same repository, off the same issue.
  */
-function issueQueue(copy: Copy, locale: string, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
-  if (answers.runs === "alone") return issueQueueAlone(copy, locale, tracker, questions, answers);
+function issueQueue(copy: Copy, locale: string, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers, coder: TemplateCoder): WorkflowDefinition {
+  if (answers.runs === "alone") return issueQueueAlone(copy, locale, tracker, questions, answers, coder);
   const key = "{{ nodes.find.output.key }}";
   const words = copy.issueQueue;
   const connection = connectionOf(questions, answers);
@@ -246,10 +256,10 @@ function issueQueue(copy: Copy, locale: string, tracker: { name: string; doneSta
       options: [{ id: "start", label: words.start }, { id: "skip", label: words.skip }],
     }),
     ...(claims ? [node("unclaim", "issue.update", { connection, issue: key, ...moved("", progress.started) })] : []),
-    node("pick", "session.pick", { want: "shell", program: "claude" }),
+    node("pick", "session.pick", { want: "shell", ...coder }),
     // The session's head already shows the issue key (the run's chip); the title says what it is.
     node("tag", "session.tag", { tags: ["{{ nodes.find.output.title }}"] }, { onError: "continue" }),
-    node("launch", "agent.start", { program: "claude", permissionMode: "default" }),
+    node("launch", "agent.start", { ...namedProgram(coder), permissionMode: "default" }),
     node("ask", "agent.prompt", { text: words.prompt }),
     node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
     node("review", "approval", { title: `${key} ${words.reviewTitle}`, options: [{ id: "done", label: words.done }, { id: "blocked", label: words.blocked }] }),
@@ -300,7 +310,7 @@ function issueQueue(copy: Copy, locale: string, tracker: { name: string; doneSta
  * - The clean-up does the same for a run that failed or was cancelled where no branch led to a
  *   person. Labels only as the person wrote them: the started one is taken off, the blocked one put on.
  */
-function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
+function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers, coder: TemplateCoder): WorkflowDefinition {
   const key = "{{ nodes.find.output.key }}";
   const words = copy.issueQueue;
   const connection = connectionOf(questions, answers);
@@ -322,9 +332,9 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "minutes", every: 30, start: 0 })),
     node("find", "issue.find", { connection, project: answers.project, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP, maxAttempts: 1 } }),
     ...(claims ? [node("claim", "issue.update", { connection, issue: key, ...moved(progress.started, "") })] : []),
-    node("pick", "session.pick", { want: "shell", program: "claude" }),
+    node("pick", "session.pick", { want: "shell", ...coder }),
     node("tag", "session.tag", { tags: ["{{ nodes.find.output.title }}"] }, { onError: "continue" }),
-    node("launch", "agent.start", { program: "claude", permissionMode: "auto" }),
+    node("launch", "agent.start", { ...namedProgram(coder), permissionMode: "auto" }),
     node("work", TASK_TYPE, {
       text: words.task,
       result: "line",
@@ -460,7 +470,7 @@ export function pullRequestPattern(repo: string, web = "https://github.com"): st
   return `^${literally(web)}/${literally(repo)}/pull/[0-9]+$`;
 }
 
-function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
+function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions, answers: TemplateAnswers, coder: TemplateCoder): WorkflowDefinition {
   const words = copy.issueEndToEnd;
   const connection = connectionOf(questions, answers);
   const repo = answers.project;
@@ -471,10 +481,10 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
   const nodes = [
     node("start", "trigger.manual"),
     node("find", "issue.find", { connection, project: repo, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
-    node("pick", "session.pick", { want: "shell", program: "claude" }),
+    node("pick", "session.pick", { want: "shell", ...coder }),
     node("read", "issue.get", { connection, issue: "{{ subject.key }}", attachments: true, session: "pick", save: { attachments: true } }),
     node("claim", "claim.set", { session: "pick", repo: `${new URL(web).host}/${repo}`, issue: "{{ subject.key }}", branch: "pdmux/{{ nodes.find.output.number }}", stage: "implement" }),
-    node("launch", "agent.start", { session: "pick", program: "claude", permissionMode: alone ? "auto" : "default" }),
+    node("launch", "agent.start", { session: "pick", ...namedProgram(coder), permissionMode: alone ? "auto" : "default" }),
     node("tries", REPEAT_TYPE, { max: 3 }),
     // A `session.tag` that shows the pass goes first in the pass, before the task, once that
     // node exists; the issue's key shows by itself.
@@ -602,17 +612,17 @@ printf '%s\\n' "$best"
  * its failure carries on to the pick, as does a host that went away while the script ran (`retryLost`), so no run ends here. One
  * line each way is all it draws: two lines between the same two cards would lie on each other's names.
  */
-function chooseHost(words: Copy["chooseHost"], { decides, hostId }: HostChoiceAnswers): WorkflowDefinition {
+function chooseHost(words: Copy["chooseHost"], { decides, hostId }: HostChoiceAnswers, coder: TemplateCoder): WorkflowDefinition {
   const script = decides === "script";
   const decide = script
     ? node("decide", "host.exec", { hostId, command: "sh", args: ["-c", `# ${words.scriptNote}\n${HOST_SCORE}`, "score", "{{ nodes.look.output.hosts }}"], readOnly: true, retryLost: true, execTimeoutMs: 10_000 }, { name: words.scriptName, onError: "continue" })
-    : node("decide", "agent.judge", { hostId, prompt: words.judgePrompt, choicesFrom: "look" }, { name: words.judgeName, onError: "continue" });
+    : node("decide", "agent.judge", { hostId, prompt: words.judgePrompt, choicesFrom: "look", ...("ai" in coder ? coder : {}) }, { name: words.judgeName, onError: "continue" });
   const nodes = [
     node("start", "trigger.manual"),
     node("look", "session.look", { pick: "pick" }),
     decide,
-    node("pick", "session.pick", { want: "shell", program: "claude", order: "mostRemaining", prefer: script ? "{{ nodes.decide.output.stdout }}" : "{{ nodes.decide.output.hostId }}" }),
-    node("launch", "agent.start", { program: "claude", permissionMode: "default" }),
+    node("pick", "session.pick", { want: "shell", ...coder, order: "mostRemaining", prefer: script ? "{{ nodes.decide.output.stdout }}" : "{{ nodes.decide.output.hostId }}" }),
+    node("launch", "agent.start", { ...namedProgram(coder), permissionMode: "default" }),
     node("ask", "agent.prompt", { text: "{{ inputs.task }}" }),
     node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
     node("tell", "notify", { title: words.notifyTitle, level: "info" }),
@@ -641,24 +651,24 @@ function chooseHost(words: Copy["chooseHost"], { decides, hostId }: HostChoiceAn
  * answers to its questions (`TEMPLATE_QUESTIONS`). Without answers an issue template names
  * the shapes the editor shows to be replaced, and no label.
  */
-export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "en", answers?: TemplateAnswers, hostChoice: HostChoiceAnswers = EXAMPLE_HOST_CHOICE): WorkflowDefinition {
+export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "en", answers?: TemplateAnswers, hostChoice: HostChoiceAnswers = EXAMPLE_HOST_CHOICE, coder: TemplateCoder = EXAMPLE_CODER): WorkflowDefinition {
   const given = (questions: TemplateQuestions): TemplateAnswers => trimmed(answers ?? exampleAnswers(questions));
   switch (id) {
     case "blank":
       return build(copy.blank.name, [node("start", "trigger.manual")], []);
     case "issueEndToEnd":
-      return issueEndToEnd(copy, locale, ISSUE_QUESTIONS.issueEndToEnd, given(ISSUE_QUESTIONS.issueEndToEnd));
+      return issueEndToEnd(copy, locale, ISSUE_QUESTIONS.issueEndToEnd, given(ISSUE_QUESTIONS.issueEndToEnd), coder);
     case "githubIssues":
-      return issueQueue(copy, locale, { name: copy.githubIssues.name, doneStatus: "closed" }, ISSUE_QUESTIONS.githubIssues, given(ISSUE_QUESTIONS.githubIssues));
+      return issueQueue(copy, locale, { name: copy.githubIssues.name, doneStatus: "closed" }, ISSUE_QUESTIONS.githubIssues, given(ISSUE_QUESTIONS.githubIssues), coder);
     case "jiraIssues":
-      return issueQueue(copy, locale, { name: copy.jiraIssues.name, doneStatus: "Done" }, ISSUE_QUESTIONS.jiraIssues, given(ISSUE_QUESTIONS.jiraIssues));
+      return issueQueue(copy, locale, { name: copy.jiraIssues.name, doneStatus: "Done" }, ISSUE_QUESTIONS.jiraIssues, given(ISSUE_QUESTIONS.jiraIssues), coder);
     case "issueToSession": {
       // A webhook's run waits for a person before it starts (WORKFLOWS.md §6): an issue
       // body is somebody else's text going into a coding CLI.
       const nodes = [
         node("issue", "trigger.webhook", { signature: true }),
-        node("pick", "session.pick", { want: "shell", program: "claude" }),
-        node("launch", "agent.start", { program: "claude", permissionMode: "default" }),
+        node("pick", "session.pick", { want: "shell", ...coder }),
+        node("launch", "agent.start", { ...namedProgram(coder), permissionMode: "default" }),
         node("ask", "agent.prompt", { text: copy.issueToSession.prompt }),
         node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
         node("review", "approval", { title: copy.issueToSession.reviewTitle, options: [{ id: "done", label: copy.issueToSession.done }] }),
@@ -675,8 +685,8 @@ export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "e
     case "alertInvestigation": {
       const nodes = [
         node("alert", "trigger.webhook", { signature: true }),
-        node("pick", "session.pick", { want: "shell", program: "claude" }),
-        node("launch", "agent.start", { program: "claude", permissionMode: "default" }),
+        node("pick", "session.pick", { want: "shell", ...coder }),
+        node("launch", "agent.start", { ...namedProgram(coder), permissionMode: "default" }),
         node("ask", "agent.prompt", { text: copy.alertInvestigation.prompt }),
         node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
         node("tell", "notify", { title: copy.alertInvestigation.notifyTitle, level: "warning" }),
@@ -692,7 +702,7 @@ export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "e
       return build(copy.alertInvestigation.name, nodes, edges, { defaults: { kinds: { "agent.wait": { waiting: "person", interrupted: "person", intervened: "person" } } } });
     }
     case "chooseHost":
-      return chooseHost(copy.chooseHost, hostChoice);
+      return chooseHost(copy.chooseHost, hostChoice, coder);
     case "scheduledCheck": {
       const nodes = [
         node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "weekdays", hour: 9, minute: 0 })),

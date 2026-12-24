@@ -252,7 +252,7 @@ export async function dropSchema(): Promise<void> {
   schema = null;
 }
 
-function tracker(kind: "github" | "jira", cloud: boolean): ResolvedConnection {
+export function tracker(kind: "github" | "jira", cloud: boolean): ResolvedConnection {
   return {
     id: randomUUID(), name: kind, target: { origin: kind === "github" ? "https://api.github.com" : "https://acme.atlassian.net", basePath: "" },
     methods: kind === "github" ? ["GET", "POST", "PATCH", "DELETE"] : ["GET", "POST", "PUT"],

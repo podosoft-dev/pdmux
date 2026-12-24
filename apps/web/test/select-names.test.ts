@@ -39,6 +39,7 @@ const FIXED_VOCABULARY: Record<string, number> = {
   "lib/components/table-toolbar.svelte": 1, // the searchable fields
   "lib/dashboard/components/host-agent-access.svelte": 2, // days, scope
   "lib/hosts/host-detail.svelte": 4, // exposure mode, scheme, probe, days
+  "lib/settings/ai-editor.svelte": 4, // effort, when busy, when none, "add an AI to the list"
   "lib/settings/general-settings.svelte": 2, // language, theme
   "lib/settings/http-connection-dialog.svelte": 2, // kinds
   "lib/settings/panels/access.svelte": 2, // days, tier

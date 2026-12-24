@@ -70,6 +70,7 @@
         <li class="grid min-w-0 gap-1" data-testid="workflow-judge-attempt">
           <p class="text-muted-foreground flex min-w-0 flex-wrap gap-x-2 tabular-nums" data-testid="workflow-judge-attempt-head">
             <span>#{index + 1}</span>
+            {#if attempt.ai}<bdi class="text-foreground wrap-anywhere" data-testid="workflow-judge-attempt-ai">{attempt.ai}</bdi>{/if}
             {#if attempt.at}<span>{formatFlowDateTime(attempt.at, i18n.locale)}</span>{/if}
             {#if attempt.cost}<span data-testid="workflow-judge-attempt-cost">{fmt(copy.judgeCost, { cost: attempt.cost })}</span>{/if}
           </p>

@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { accountKey } from "@pdmux/core";
-import { In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, type DataSource, type EntityManager, type Repository } from "typeorm";
+import { In, IsNull, LessThan, LessThanOrEqual, Like, MoreThan, MoreThanOrEqual, Not, type DataSource, type EntityManager, type Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
 import type { AuditEntry } from "../audit/audit-events";
@@ -63,6 +64,32 @@ export function aiStartResource(hostId: string): string {
  */
 export function accountResource(provider: string, label: string): string {
   return `account:${accountKey(provider, label).replace("\u0000", "/")}`;
+}
+
+/** A holder's id made from words: the column takes nothing but a UUID. */
+export function uuidOf(words: string): string {
+  const hex = createHash("sha256").update(words).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * The places of an AI (`workflow_ais`). One row for each session or step that uses it, `ai:<id>#0`, `#1`, and ⚠ ONE PLACE FOR ALL THE ROWS
+ * OF A RUN (`aiUsers`): a run whose judge waited for the place of its own session would wait for itself. The place is free once the last of
+ * them went. ⚠ COUNTED BY WHO HAS LIVE ROWS, NOT BY THEIR NUMBER: a limit that was lowered puts nobody out, and gives no place before fewer
+ * than that are left.
+ */
+export const aiPlaces = (aiId: string): string => `ai:${aiId}#`;
+/** Who uses an AI, by the rows of its places: runs, and holders that no run has. */
+export const aiUsers = (rows: readonly Pick<AutomationSlot, "runId" | "holderId">[]): Set<string> => new Set(rows.map(({ runId, holderId }) => runId ?? holderId));
+/** Where an AI rests (`ai-rest.ts`), one row for each host. */
+export const aiRests = (aiId: string): string => `ai-rest:${aiId}/`;
+
+export interface AiPlace {
+  aiId: string;
+  /** The most runs that may use it at once; null for no limit. The place is written down all the same, for one that is set later. */
+  max: number | null;
+  /** A holder whose place, of whichever AI, this one replaces: a step's own, kept while it opened a session. */
+  instead?: string;
 }
 
 export interface PickLimit {
@@ -172,7 +199,14 @@ export class AutomationSlots {
     return full;
   }
 
-  async claim(claims: SlotClaim[], limit?: PickLimit): Promise<boolean> {
+  /**
+   * Takes all of `claims`, or none. With `limit` and `ai` the numbers are counted in the same transaction: refused with
+   * `SESSION_HOST_LIMIT` and `AI_BUSY`. The AI's place goes to the first claim's holder.
+   *
+   * ⚠ THE AI'S LOCK COMES FIRST, THEN THE HOST'S, THEN THE ROWS, and no claim takes two AIs' locks: so no two wait for each other. An
+   * AI's places are on many hosts, and only its own lock makes the counts of two servers take turns.
+   */
+  async claim(claims: SlotClaim[], limit?: PickLimit, ai?: AiPlace): Promise<boolean> {
     if (claims.length === 0) return true;
     const resources = claims.map((claim) => claim.resource);
     const lapsed = await this.slots.find({ where: { resource: In(resources), expiresAt: LessThan(new Date(this.now())) } });
@@ -182,6 +216,7 @@ export class AutomationSlots {
     }
     try {
       await this.dataSource.transaction(async (manager) => {
+        const place = ai ? await this.freePlace(manager, ai, claims[0]!.runId) : null;
         if (limit) {
           const lease = claims[0]!;
           // SQLite serializes writers. On PostgreSQL, different sessions on the same host
@@ -199,7 +234,9 @@ export class AutomationSlots {
             });
           }
         }
-        for (const claim of claims) {
+        const { organizationId, hostId, holderId, ownerId, runId, expiresAt } = claims[0]!;
+        const places: SlotClaim[] = place === null ? [] : [{ resource: place, organizationId, hostId, kind: "flow", holderId, ownerId: ownerId ?? null, runId: runId ?? null, expiresAt }];
+        for (const claim of [...claims, ...places]) {
           await manager.insert(AutomationSlot, {
             ...(claim.id ? { id: claim.id } : {}),
             resource: claim.resource,
@@ -226,6 +263,40 @@ export class AutomationSlots {
       if (isUniqueViolation(error)) return false;
       throw error;
     }
+  }
+
+  /** Gives the holder `holderId` a place of an AI: the one its run has, or a free one. False when all are taken. */
+  async claimAi(ai: AiPlace, holder: Omit<SlotClaim, "resource" | "kind">): Promise<boolean> {
+    try {
+      await this.dataSource.transaction(async (manager) => {
+        const resource = await this.freePlace(manager, ai, holder.runId);
+        await manager.insert(AutomationSlot, { ...holder, resource, kind: "flow", createdAt: new Date(this.now()) });
+      });
+      return true;
+    } catch (error: unknown) {
+      if (error instanceof AppException && error.code === "AI_BUSY") return false;
+      throw error;
+    }
+  }
+
+  /** The name of a new row among the places of an AI for `runId`, for the transaction of `manager`, which alone gives one out until it ends. */
+  private async freePlace(manager: EntityManager, { aiId, max, instead }: AiPlace, runId: string | null | undefined): Promise<string> {
+    if (manager.connection.options.type === "postgres") await manager.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`ai:${aiId}`]);
+    const slots = manager.getRepository(AutomationSlot);
+    if (instead !== undefined) await slots.delete({ holderId: instead, resource: Like("ai:%") });
+    await slots.delete({ resource: Like(`${aiPlaces(aiId)}%`), expiresAt: LessThanOrEqual(new Date(this.now())) });
+    const rows = await slots.find({ where: { resource: Like(`${aiPlaces(aiId)}%`) }, select: { id: true, resource: true, runId: true, holderId: true } });
+    const taken = new Set(rows.map(({ resource }) => resource));
+    const users = aiUsers(rows);
+    if (max !== null && users.size >= max && !(runId && users.has(runId))) throw new AppException("AI_BUSY", "Every place of this AI is taken", 409);
+    let number = 0;
+    while (taken.has(`${aiPlaces(aiId)}${number}`)) number++;
+    return `${aiPlaces(aiId)}${number}`;
+  }
+
+  /** The live rows whose resource begins with `prefix`, in one scope when it is named. ⚠ `prefix` is never a caller's text: `%` and `_` in it match anything. */
+  async beginning(prefix: string, organizationId?: string): Promise<AutomationSlot[]> {
+    return this.slots.find({ where: { resource: Like(`${prefix}%`), expiresAt: MoreThan(new Date(this.now())), ...(organizationId === undefined ? {} : { organizationId }) }, order: { createdAt: "ASC" } });
   }
 
   /**

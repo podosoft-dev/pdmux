@@ -29,3 +29,11 @@ export function installedPrograms(aiPrograms: unknown): string[] | null {
 	}
 	return ids;
 }
+
+/**
+ * Whether a host whose installed CLIs are `installed` may have the program `id`. ⚠ THE AGENT LOOKS ONLY FOR THE PROGRAMS IT SHIPS A
+ * PROFILE FOR: one that a person defined is in no host's list, so a list without it says nothing of it.
+ */
+export function mayHaveProgram(installed: readonly string[] | null, id: string): boolean {
+	return installed === null || installed.includes(id) || !(AI_PROGRAM_IDS as readonly string[]).includes(id);
+}

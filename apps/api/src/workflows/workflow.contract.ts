@@ -37,6 +37,12 @@ export const WORKFLOW_HTTP_ROUTES = [
   "POST /workflows/:workflowId/runs",
   "POST /workflows/:workflowId/trace",
   "POST /workflows/:workflowId/node-runs",
+  "GET /ais",
+  "POST /ais",
+  "PUT /ais/:key",
+  "DELETE /ais/:key",
+  "GET /ais/:key/uses",
+  "POST /ais/:key/rested",
 ] as const;
 
 /** The public route a sender calls; it carries its own token and has no session. */

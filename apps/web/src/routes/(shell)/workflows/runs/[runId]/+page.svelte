@@ -63,6 +63,7 @@
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { errorCode } from "#lib/dashboard/api.js";
   import { workflowsApi } from "#lib/workflows/api.js";
+  import { followAis } from "#lib/ais/follow-ais.svelte.js";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
   import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import { edgeConditionLabel, nodeTitle } from "#lib/workflows/node-form.js";
@@ -504,9 +505,10 @@
     continueOpen = true;
   }
 
+  followAis(() => editing?.editor ?? null);
   function openEditor(): void {
     if (!definition || !focusNode) return;
-    editing = { editor: new WorkflowEditor(definition, data.programs, data.connections, new Set(run.steps.filter((step) => step.started).map((step) => step.nodeId))), nodeId: focusNode };
+    editing = { editor: new WorkflowEditor(definition, data.programs, data.connections, new Set(run.steps.filter((step) => step.started).map((step) => step.nodeId)), data.ais), nodeId: focusNode };
     sheetOpen = true;
   }
 
