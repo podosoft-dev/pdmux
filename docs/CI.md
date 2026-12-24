@@ -261,18 +261,19 @@ on one machine. Run 51602416829, a pull request that changed one test:
 Runners came within ten seconds. The whole Go suite ran in no job at all: only the hook's long form and the few
 native terminal tests covered it.
 
-| Job | What it runs | Expected minutes |
+| Job | What it runs | Minutes |
 |---|---|---:|
-| `API unit tests (1)` to `(4)` | the API's test files, divided by `bun test --shard` | 3 to 5 |
-| `lint and unit tests` | lint of everything, the unit tests of every other workspace | 4.5 |
-| `app builds and repository checks` | app builds, production smoke, release workflow, generated artifacts, audit, tools tests | 2.5 |
-| `migrations and recovery` | migration upgrades, database and Redis outage recovery | 4 |
-| `agent go suite` | `go build`, `go vet` and `go test` over the whole agent (**new**) | 5 to 6 |
-| `component screens (1)` to `(3)` | the browser suites, divided by `tools/test-web-ui.mjs --shard` | 5 |
-| `agent binaries`, migration images, `agent version bump` | as before | up to 3.5 |
-| `verify` | the verdict on all of these but `agent binaries` and `agent version bump` | 0.3 |
+| `API unit tests (1)` to `(4)` | the API's test files, divided by `bun test --shard` | 2.3 to 3.9 |
+| `lint and unit tests` | lint of everything, the unit tests of every other workspace | 4.0 |
+| `app builds and repository checks` | app builds, production smoke, release workflow, generated artifacts, audit, tools tests | 1.8 |
+| `migrations and recovery` | migration upgrades, database and Redis outage recovery | 2.7 |
+| `agent go suite` | `go build`, `go vet` and `go test` over the whole agent (**new**) | 5.4 |
+| `component screens (1)` to `(3)` | the browser suites, divided by `tools/test-web-ui.mjs --shard` | 5.3 to 5.6 |
+| `agent binaries`, migration images, `agent version bump` | as before | up to 3.4 |
+| `verify` | the verdict on all of these but `agent binaries` and `agent version bump` | 0.1 |
 
-The minutes are added up from the steps measured above and are not a measurement: put the first run's in their place.
+Measured on run 51629387211: 5 min 48 s from start to `verify`, 17 minutes before. Tests before and after: API 6,781 and
+6,782 (one new test), browser 1,244 and 1,244. The next two pull requests took 6.1 and 6.7 minutes.
 
 - **Nothing is lost between two shards.** The number of shards is the length of the list in the matrix
   (`strategy.job-total`), so adding a number is all it takes to add one. `tools/ci-workflow.test.mjs` lets `bun` divide the
