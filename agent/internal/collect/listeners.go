@@ -89,6 +89,8 @@ func ReadListeners(ctx context.Context, timeoutMs int) ListenerReading {
 		return readListenersProc()
 	case "darwin":
 		return readListenersLsof(ctx, timeoutMs)
+	case "windows":
+		return readNativeListeners()
 	}
 	// An OS with neither path is not a failure to report every beat; it is a host
 	// that cannot answer this question. Supported says so.

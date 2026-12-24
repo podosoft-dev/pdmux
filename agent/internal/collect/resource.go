@@ -147,6 +147,9 @@ type CPUMeterOptions struct {
 // over one second, so it can also answer the first call.
 type CPUMeter struct {
 	readUsage func(context.Context) *int
+	// readTimes takes the counters from the system itself (Windows). A failed read is not
+	// measured: Windows has no load average to estimate from.
+	readTimes func() *cpuSample
 	previous  *cpuSample
 	readStat  StatReader
 	load      LoadReader
@@ -163,6 +166,9 @@ func NewCPUMeter(options CPUMeterOptions) *CPUMeter {
 	}
 	if meter.readUsage == nil && options.ReadStat == nil && options.Load == nil && runtime.GOOS == "darwin" {
 		meter.readUsage = readDarwinCPU
+	}
+	if meter.readUsage == nil && options.ReadStat == nil && options.Load == nil && runtime.GOOS == "windows" {
+		meter.readTimes = readNativeCPUTimes
 	}
 	if meter.readStat == nil {
 		meter.readStat = func() (string, bool) { return readTextFile(procStatPath) }
@@ -190,6 +196,9 @@ func (m *CPUMeter) sample(ctx context.Context) *int {
 	if m.readUsage != nil {
 		return m.readUsage(ctx)
 	}
+	if m.readTimes != nil {
+		return m.since(m.readTimes())
+	}
 	text, ok := m.readStat()
 	if !ok {
 		return m.loadFallback()
@@ -197,6 +206,15 @@ func (m *CPUMeter) sample(ctx context.Context) *int {
 	current := parseProcStat(text)
 	if current == nil {
 		return m.loadFallback()
+	}
+	return m.since(current)
+}
+
+// since is the utilization between the previous sample and this one, which takes its
+// place; nil for the first, and for one that could not be read.
+func (m *CPUMeter) since(current *cpuSample) *int {
+	if current == nil {
+		return nil
 	}
 	previous := m.previous
 	m.previous = current
@@ -284,6 +302,9 @@ func ReadMemory(read StatReader) *MemoryReading {
 	if !ok {
 		if runtime.GOOS == "darwin" {
 			return readDarwinMemory()
+		}
+		if runtime.GOOS == "windows" {
+			return readNativeMemory()
 		}
 		return nil
 	}
@@ -410,6 +431,8 @@ func ReadSwap(read StatReader) *SwapReading {
 		if runtime.GOOS == "darwin" {
 			return readDarwinSwap()
 		}
+		// Windows has a page file and a commit limit, and neither is what `swap` says on
+		// the other systems, so it stays not measured there.
 		return nil
 	}
 	return parseMeminfoSwap(text)
@@ -466,6 +489,9 @@ func parseFilesystemUsage(text string, sharedSpace bool) *DiskReading {
 // ReadDisk shells out to `df`, which is the portable answer and the only one
 // that knows what is actually mounted at the path.
 func ReadDisk(ctx context.Context, path string, timeoutMs int) *DiskReading {
+	if runtime.GOOS == "windows" {
+		return readNativeDisk(path)
+	}
 	if path == "" {
 		path = "/"
 	}
@@ -506,6 +532,9 @@ func ReadUptimeSec() (int64, bool) {
 	if !ok {
 		if runtime.GOOS == "darwin" {
 			return readDarwinUptimeSec()
+		}
+		if runtime.GOOS == "windows" {
+			return readNativeUptimeSec()
 		}
 		return 0, false
 	}
