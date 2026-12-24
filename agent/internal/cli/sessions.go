@@ -55,6 +55,12 @@ func commandSessions(ctx context.Context, argv []string, deps Deps) int {
 		}
 	}
 	resolved := resolve(Args{Config: configuration}, deps)
+	// The engine is chosen by the config file, so another file is another agent's
+	// sessions. `serve` is given its --root and reads nothing from the file.
+	if resolved.NamedError != "" && action != "serve" {
+		fmt.Fprintln(deps.Stderr, resolved.NamedError)
+		return exitRefused
+	}
 	client := session.LocalClient(resolved.ConfigPath, resolved.SessionRoot, deps.Executable, AgentVersion)
 	if root != "" {
 		client.Root = root

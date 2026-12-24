@@ -289,6 +289,11 @@ func newLogger(resolved config.Resolved, deps Deps) *log.Logger {
 func commandRun(ctx context.Context, args Args, deps Deps) int {
 	resolved := resolve(args, deps)
 	logger := newLogger(resolved, deps)
+	if resolved.NamedError != "" {
+		// A service restarts this, so a file that is away for a moment is read again.
+		logger.Error("Refusing to start without the config file that was named", log.F("error", resolved.NamedError))
+		return exitRefused
+	}
 	for _, warning := range resolved.Warnings {
 		logger.Warn("Ignoring unusable config file", log.F("warning", warning))
 	}
@@ -353,6 +358,11 @@ func commandInstall(ctx context.Context, args Args, deps Deps) int {
 	// The code is a credential too, and the only one that can be on this command
 	// line. Registered before anything runs, so no log line can carry it.
 	logger.AddSecret(args.Code)
+	if resolved.NamedError != "" {
+		// Not refused: install writes ConfigPathFor, whatever was named. Nothing was
+		// taken from another file in its place.
+		logger.Warn("Cannot use the config file that was named", log.F("error", resolved.NamedError))
+	}
 
 	if args.Code != "" && args.Token != "" {
 		// Refused rather than resolved by a precedence rule. Whichever one silently
@@ -508,6 +518,9 @@ func redeemForInstall(
 func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 	resolved := resolve(args, deps)
 	warnings := resolved.Warnings
+	if resolved.NamedError != "" {
+		warnings = append(warnings, resolved.NamedError)
+	}
 	wsURL := ""
 	if resolved.Server != "" {
 		url, err := config.ToWebSocketURL(resolved.Server)
@@ -596,6 +609,12 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 // and `doctor` cannot be used because its exit code also covers tmux and git.
 func commandVerify(ctx context.Context, args Args, deps Deps) int {
 	resolved := resolve(args, deps)
+	// ⚠ EACH REFUSAL BELOW IS THE FIRST LINE PRINTED: an agent that is updating reports
+	// only that one.
+	if resolved.NamedError != "" {
+		fmt.Fprintf(deps.Stderr, "Refusing to verify without the config file that was named: %s\n", resolved.NamedError)
+		return exitRefused
+	}
 	if resolved.Server == "" || resolved.Token == "" {
 		fmt.Fprintln(deps.Stderr, "Refusing to verify without a server and token")
 		return exitRefused
@@ -604,6 +623,17 @@ func commandVerify(ctx context.Context, args Args, deps Deps) int {
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "Refusing to verify an unusable server address: %v\n", err)
 		return exitRefused
+	}
+	if isUpdateRun(url) {
+		// ⚠ AN UPDATE PASSES --config WITH THE FILE THE OLD AGENT READ, and the service
+		// passes PDMUX_CONFIG. An older agent went on past a missing one; this build does
+		// not start then, and it refuses before anything that could put the old one back.
+		service := config.Resolve(config.Input{Env: deps.Env, HomeDir: deps.Home, ReadFile: deps.ReadConfigFile})
+		if service.NamedError != "" {
+			fmt.Fprintf(deps.Stderr, "Refusing to verify: this agent would not start, %s names a file it cannot use: %s\n",
+				config.EnvConfig, service.NamedError)
+			return exitRefused
+		}
 	}
 	result := deps.Probe(ctx, url, resolved.Token)
 	if !result.OK {

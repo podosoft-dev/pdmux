@@ -145,6 +145,10 @@ type Resolved struct {
 	// ConfigPath is the file that supplied the file layer, empty when none did.
 	ConfigPath string
 	Sources    Sources
+	// NamedError says why the file that --config or PDMUX_CONFIG named cannot be used,
+	// with its path; empty when it can, or when neither named one. No other file was
+	// read then: each command decides whether it can go on without one.
+	NamedError string
 	// Warnings are non-fatal problems (unreadable/invalid file) — `doctor` prints them.
 	Warnings []string
 }
@@ -154,21 +158,35 @@ func UserConfigPath(homeDir string) string {
 	return filepath.Join(homeDir, ".config", "pdmux", "agent.json")
 }
 
-// Candidates lists config paths, most specific first.
-//
-// The USER file is consulted before the system one on purpose: a developer on a
-// shared box must be able to point their agent somewhere else without sudo.
-func Candidates(in Input) []string {
-	var out []string
+// Named is the config path somebody gave: --config, else PDMUX_CONFIG. Empty when
+// neither did, and an empty value counts as none.
+func Named(in Input) string {
 	if in.Flags.Config != "" {
-		out = append(out, in.Flags.Config)
+		return in.Flags.Config
 	}
 	env := in.Env
 	if env == nil {
 		env = OSEnv()
 	}
-	if fromEnv := env[EnvConfig]; fromEnv != "" {
-		out = append(out, fromEnv)
+	return env[EnvConfig]
+}
+
+// Candidates lists config paths, most specific first.
+//
+// ⚠ A NAMED PATH IS THE ONLY ONE. Going on to the default files makes a second agent
+// with a wrong path connect with the first one's credential, and the two replace each
+// other at the server until one is stopped.
+//
+// The USER file is consulted before the system one on purpose: a developer on a
+// shared box must be able to point their agent somewhere else without sudo.
+func Candidates(in Input) []string {
+	if named := Named(in); named != "" {
+		return []string{named}
+	}
+	var out []string
+	env := in.Env
+	if env == nil {
+		env = OSEnv()
 	}
 	home := in.HomeDir
 	if home == "" {
@@ -203,7 +221,8 @@ func envMap(goos string, environ []string) map[string]string {
 }
 
 // ReadFileOrMissing is the default reader: an absent or unreadable candidate is
-// "no config here", not an error — the candidate list exists to be walked.
+// "no config here". On the default list that is not an error, since the list exists
+// to be walked; for a named path Resolve reports it.
 func ReadFileOrMissing(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -325,9 +344,10 @@ func pickValue(flag, env, file string) (string, Source) {
 
 // Resolve merges the three layers and reports where each value came from.
 func Resolve(in Input) Resolved {
-	candidates := in.Candidates
+	// A caller that brings its own list (the link's check) has no named path.
+	candidates, named := in.Candidates, ""
 	if candidates == nil {
-		candidates = Candidates(in)
+		candidates, named = Candidates(in), Named(in)
 	}
 	readFile := in.ReadFile
 	if readFile == nil {
@@ -363,6 +383,15 @@ func Resolve(in Input) Resolved {
 		break
 	}
 
+	var namedError string
+	if named != "" && configPath == "" {
+		namedError = "cannot read the config file " + named
+		// The one candidate was read and is broken: that says more.
+		if len(warnings) > 0 {
+			namedError, warnings = warnings[0], nil
+		}
+	}
+
 	server, serverSource := pickValue(in.Flags.Server, env[EnvServer], file.Server)
 	token, tokenSource := pickValue(in.Flags.Token, env[EnvToken], file.Token)
 	hostname, hostnameSource := pickValue(in.Flags.Hostname, env[EnvHostname], file.Hostname)
@@ -389,7 +418,8 @@ func Resolve(in Input) Resolved {
 			Hostname: hostnameSource,
 			LogLevel: logLevelSource,
 		},
-		Warnings: warnings,
+		NamedError: namedError,
+		Warnings:   warnings,
 	}
 }
 

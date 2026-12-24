@@ -100,6 +100,11 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 	command.Program, command.Model = optional(parsed.program), optional(parsed.model)
 	command.Effort, command.Cwd = optional(parsed.effort), optional(parsed.cwd)
 	resolved := resolve(Args{Config: parsed.config}, deps)
+	// Refused before anything is typed: see commandSessions.
+	if resolved.NamedError != "" {
+		fmt.Fprintln(deps.Stderr, resolved.NamedError)
+		return exitRefused
+	}
 	client := session.LocalClient(resolved.ConfigPath, resolved.SessionRoot, deps.Executable, AgentVersion)
 	if parsed.tmux {
 		command.Backend = "tmux"

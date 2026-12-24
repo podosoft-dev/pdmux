@@ -261,4 +261,6 @@ Exit codes:
 Configuration precedence: CLI flags > environment > config file.
   PDMUX_SERVER, PDMUX_TOKEN, PDMUX_HOSTNAME, PDMUX_LOG_LEVEL, PDMUX_CONFIG
   ~/.config/pdmux/agent.json, then /etc/pdmux/agent.json
+  A file named by --config or PDMUX_CONFIG is the only one read: if it cannot
+  be used, the agent does not start.
 `
