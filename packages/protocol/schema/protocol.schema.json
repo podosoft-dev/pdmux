@@ -2764,6 +2764,9 @@
           "maxItems": 64,
           "type": "array"
         },
+        "offPath": {
+          "type": "boolean"
+        },
         "version": {
           "anyOf": [
             {

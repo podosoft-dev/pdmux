@@ -14,6 +14,25 @@
 			}
 		},
 		{
+			"id": "heartbeat-ai-program-off-path",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A CLI that a shell on the host does not find says so with offPath; one that it finds has no such key, never false by default.",
+			"frame": {
+				"type": "heartbeat",
+				"heartbeat": {
+					"ts": 1784000000,
+					"aiPrograms": {
+						"checkedAt": 1784000000,
+						"programs": [
+							{ "id": "claude", "version": "2.1.340", "offPath": true },
+							{ "id": "codex", "version": "0.175.0" }
+						]
+					}
+				}
+			}
+		},
+		{
 			"id": "heartbeat-session-activity",
 			"direction": "upstream",
 			"expect": "accept",

@@ -1175,6 +1175,7 @@
       "unknown": "Not reported",
       "notFound": "Not found",
       "noVersion": "Version unknown",
+      "offPath": "A shell on this host does not find {command}. Add {folder} to PATH.",
       "models": "{count} models",
       "accountFor": "Account label for {program}",
       "accountPlaceholder": "Account label",

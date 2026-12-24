@@ -17,6 +17,7 @@ package activity
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -126,18 +127,41 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 	out := protocol.NewAiPrograms()
 	out.CheckedAt = now().Unix()
 	for _, profile := range profiles {
-		binary := ""
+		binary, command := "", ""
 		for _, name := range profile.Commands {
 			if binary = find(name); binary != "" {
+				command = name
 				break
 			}
 		}
 		if binary == "" {
 			continue
 		}
-		out.Programs = append(out.Programs, askProgram(ctx, run, binary, profile, childEnv, options.StateDir, now()))
+		program := askProgram(ctx, run, binary, profile, childEnv, options.StateDir, now())
+		// Only a pinned CLI is found where the shell does not: any other is on its PATH.
+		if ok && offPath(command, path, sys.EnvValue(env, "HOME")) {
+			off := true
+			program.OffPath = &off
+		}
+		out.Programs = append(out.Programs, program)
 	}
 	return out
+}
+
+// offPath says whether a shell with this PATH misses name, and would find it with
+// ~/.local/bin on it: only then is that folder the thing to tell a person to add.
+func offPath(name, path, home string) bool {
+	if home == "" || !sys.IsProgram(filepath.Join(home, ".local", "bin", name)) {
+		return false
+	}
+	dirs := filepath.SplitList(path)
+	for i, dir := range dirs {
+		// bash searches a PATH entry that starts with ~ below the home folder.
+		if rest, tilde := strings.CutPrefix(dir, "~/"); tilde {
+			dirs[i] = filepath.Join(home, rest)
+		}
+	}
+	return sys.ProgramOnPath(name, strings.Join(dirs, string(os.PathListSeparator))) == ""
 }
 
 // askProgram asks a CLI for its version and, where the profile says how, its models. opencode is

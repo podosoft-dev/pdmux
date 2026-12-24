@@ -501,6 +501,9 @@ type AiProgram struct {
 	ID      string    `json:"id"`
 	Version *string   `json:"version"`
 	Models  *[]string `json:"models,omitempty"`
+	// OffPath says that a shell on the host does not find the CLI that pdmux installed,
+	// though ~/.local/bin holds it. nil otherwise, and where the shell did not answer.
+	OffPath *bool `json:"offPath,omitempty"`
 }
 
 // HookState is the hook state of every program the agent supports hooks for,

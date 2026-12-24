@@ -139,7 +139,9 @@ Carries resources, sessions, agent usage and service probes in one frame.
   heartbeat received after a dispatch result carries sessions read after that result; a list
   carried from before it has no `activity`.
 - `aiPrograms` (optional, in `hello` and `heartbeat`) lists the AI CLIs installed on the host
-  and their versions, and for opencode its models. The agent looks them up on the PATH of the
+  and their versions, and for opencode its models. `offPath: true` marks a CLI that pdmux
+  installed and linked into `~/.local/bin` while the PATH of that shell does not find it; the
+  key is absent otherwise. The agent looks them up on the PATH of the
   user's login shell, started interactive as a terminal starts it, because the service's own
   PATH misses per-user installs. A look runs a shell and each CLI's `--version`, so it is not
   in the first `hello` after a start; it happens at start and then hourly, and a heartbeat

@@ -766,6 +766,13 @@ itself: somebody saves it.
 - **Everybody who may give a host a tag can bring it the CLIs of that tag.** They are verified files an
   administrator chose, so unlike a credential's tag this one is not reserved.
 - A CLI that a person installed on a host stays as it is.
+- **"A shell on this host does not find …" on a host's page** means that pdmux linked the CLI into
+  `~/.local/bin` of the agent's account and the login shell's `PATH` does not have that folder, as for
+  `root` on a plain Debian 12. Typing `claude` answers "command not found"; workflows are not affected.
+  pdmux changes no shell file, so add the folder yourself, for `sh`, `bash` and `zsh` with
+  `export PATH="$HOME/.local/bin:$PATH"` in the file the shell reads at login, such as `~/.profile`,
+  then open a new terminal. The message goes at the agent's next look, within an hour or when it
+  restarts.
 
 ## 3. Retention and capacity
 

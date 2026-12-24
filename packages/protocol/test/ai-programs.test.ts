@@ -49,6 +49,17 @@ describe('[TC-PDAUTO-008] installed AI programs are an optional part of hello an
 		]);
 	});
 
+	it('[TC-PDAGENT-605] keeps that a shell does not find a CLI, and adds nothing to a report without it', () => {
+		const programs = [{ id: 'claude', version: '2.1.340', offPath: true }, { id: 'codex', version: '0.175.0' }];
+		for (const parsed of [
+			agentHelloSchema.parse({ ...hello, aiPrograms: { checkedAt: 2, programs } }),
+			heartbeatSchema.parse({ ts: 1, aiPrograms: { checkedAt: 2, programs } }),
+		]) {
+			expect(parsed.aiPrograms?.programs).toStrictEqual(programs);
+		}
+		expect(aiProgramSchema.safeParse({ id: 'claude', offPath: 'yes' }).success).toBe(false);
+	});
+
 	it('[TC-PDAUTO-008] bounds the model list and every string so one host cannot bloat a frame', () => {
 		const models = (count: number, length = 8) => Array.from({ length: count }, (_, i) => `${i}`.padEnd(length, 'm'));
 		expect(aiProgramSchema.safeParse({ id: 'opencode', models: models(AI_PROGRAM_MODELS_MAX, 128) }).success).toBe(true);

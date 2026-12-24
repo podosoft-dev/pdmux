@@ -424,6 +424,8 @@ The server says which AI CLIs a host is to have, each in one version (`internal/
 - **What a person has stays.** Their CLI, their shell's files and the CLI's settings are not touched. Where a
   shell knows no CLI of the name, `~/.local/bin/<command>` becomes a link to the launcher; it goes when the
   CLI does, or when a person installs one of the name. Of machines that share a home, one has that link.
+  Where the login shell's `PATH` lacks that folder, the report of installed programs says `offPath`
+  (`docs/CONTRACTS.md`), and the agent looks again whenever it makes or removes a link.
 - **Old versions.** A session runs the version it was started with to its end. The version before stays for a
   week, so going back takes no download; what is older, or removed, goes as soon as nothing uses it. The
   agent sees that in the process table: a program, or an argument, below the version's folder. While that table
