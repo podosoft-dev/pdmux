@@ -60,6 +60,8 @@ type DoctorInput struct {
 	Command func() (check Check, ok bool)
 	// HooksOff is the config file's `"hooks": false`.
 	HooksOff bool
+	// NoAutoHooks is a platform on which the agent never installs them by itself.
+	NoAutoHooks bool
 	// DispatchOff is the config file's `"dispatch": false`.
 	DispatchOff bool
 	// TempFilesOff is the config file's `"tempFiles": false`.
@@ -114,9 +116,13 @@ func RunDoctor(in DoctorInput) []Check {
 		}
 	}
 	// Informational either way: off is a choice, not a fault.
-	checks = append(checks, Check{Name: "AI CLI hooks", OK: true, Detail: pick(in.HooksOff,
+	hooks := pick(in.HooksOff,
 		`not installed by the agent — the config file's "hooks" is false`,
-		`installed by the agent for Claude Code and opencode; "hooks": false in the config file turns it off, and so does `+"`pdmux-agent hooks uninstall`")})
+		`installed by the agent for Claude Code and opencode; "hooks": false in the config file turns it off, and so does `+"`pdmux-agent hooks uninstall`")
+	if in.NoAutoHooks {
+		hooks = "not installed by the agent on this platform"
+	}
+	checks = append(checks, Check{Name: "AI CLI hooks", OK: true, Detail: hooks})
 	checks = append(checks, Check{Name: "automated input", OK: true, Detail: pick(in.DispatchOff,
 		`off — the config file's "dispatch" is false; the server cannot type into sessions here`,
 		`allowed into sessions that accept it; "dispatch": false in the config file turns it off`)})

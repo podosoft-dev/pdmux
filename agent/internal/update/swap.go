@@ -4,7 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 )
+
+// failedSuffix names a build that was taken back, until the process that ran it has ended.
+const failedSuffix = ".failed"
 
 // The swap, and the reason it is `link` + `rename` and never two renames.
 //
@@ -101,6 +105,16 @@ func restore(exe, backup string) error {
 	}
 	if err := os.Link(backup, staging); err != nil {
 		return fmt.Errorf("cannot stage the backup: %w", err)
+	}
+	if runtime.GOOS == "windows" {
+		// Windows replaces the file of a running program only while the program has another
+		// name, and the build that is being taken back is the one running this. In swap the
+		// backup is that other name.
+		_ = os.Remove(exe + failedSuffix)
+		if err := os.Link(exe, exe+failedSuffix); err != nil {
+			_ = os.Remove(staging)
+			return fmt.Errorf("cannot set the failed binary aside: %w", err)
+		}
 	}
 	if err := os.Rename(staging, exe); err != nil {
 		_ = os.Remove(staging)

@@ -53,6 +53,8 @@ type Args struct {
 	Instance string
 	// NoHooks is `install --no-hooks`: the agent installs no AI CLI hooks by itself.
 	NoHooks bool
+	// At is when a Windows install starts the agent: "boot" (the default) or "logon".
+	At string
 	// DryRun prints the install plan and writes nothing.
 	DryRun bool
 	// JSON asks `instances` for machine-readable output instead of the table.
@@ -144,6 +146,8 @@ func valueFlag(args *Args, flag string) *string {
 		return &args.Hostname
 	case "--instance":
 		return &args.Instance
+	case "--at":
+		return &args.At
 	case "--log-level":
 		return &args.LogLevel
 	default:
@@ -172,6 +176,7 @@ Usage:
   pdmux-agent run       [--server <url>] [--token <key>] [--config <path>]
   pdmux-agent install    --server <url> (--token <key> | --code <pdmxe_...>)
                         [--user] [--instance <name>] [--no-hooks] [--dry-run]
+                        [--at boot|logon] (Windows)
   pdmux-agent uninstall [--user] [--instance <name>] [--dry-run]
   pdmux-agent doctor    [--server <url>] [--token <key>]
   pdmux-agent verify    [--server <url>] [--token <key>] [--config <path>]
@@ -199,9 +204,13 @@ Commands:
             serving somebody's dashboard.
             --no-hooks writes "hooks": false to the config file: the agent then
             installs no AI CLI hooks by itself (see hooks).
+            On Windows it registers a scheduled task for this account and starts
+            it. --at boot (the default) needs administrator rights and nobody
+            signed in; --at logon starts it when this account signs in.
   uninstall Take an installed agent off this machine: its AI CLI hooks first, then
             its config file and service files; prints the commands that stop the
             service. Hook files you changed stay. --dry-run only says what it would do.
+            On Windows it stops the agent and deletes everything it installed.
   doctor    Check configuration, tooling, PTY and server connectivity.
   session   Manage native persistent terminals without tmux. Interactive new and
             attach keep the program running after disconnect; Ctrl+] d detaches.

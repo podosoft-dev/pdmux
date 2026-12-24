@@ -129,6 +129,8 @@ type Deps struct {
 	UpdateGuard func(off bool) *ServiceRepair
 	// InstallIO applies an install plan; nil writes to the real filesystem.
 	InstallIO *InstallIO
+	// WindowsSystem is what a Windows install does outside its files; nil acts on this machine.
+	WindowsSystem *WindowsSystem
 	// LinkSystem runs `link` commands; nil acts on this machine.
 	LinkSystem *LinkSystem
 	// Daemon runs the agent for `run`.
@@ -205,6 +207,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	if len(argv) > 0 && argv[0] == "link" {
 		return commandLink(argv[1:], deps)
 	}
+	if len(argv) > 0 && argv[0] == superviseArgument {
+		return commandSupervise(ctx, argv[1:], deps)
+	}
 	if len(argv) > 0 && argv[0] == "usage" {
 		return commandUsage(argv[1:], deps)
 	}
@@ -236,6 +241,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	case CommandInstances:
 		return commandInstances(args, deps)
 	case CommandUninstall:
+		if linkGOOS(deps) == "windows" {
+			return commandUninstallWindows(args, deps)
+		}
 		return commandUninstall(args, deps)
 	case CommandVersion:
 		fmt.Fprintln(deps.Stdout, AgentVersion)
@@ -364,6 +372,13 @@ func commandInstall(ctx context.Context, args Args, deps Deps) int {
 	// with nothing to retry with.
 	if err := ValidateInstance(args.Instance); err != nil {
 		logger.Error("Refusing to install", log.F("error", err))
+		return exitRefused
+	}
+	if linkGOOS(deps) == "windows" {
+		return commandInstallWindows(ctx, args, resolved, deps, logger)
+	}
+	if args.At != "" {
+		logger.Error("Refusing to install with --at", log.F("hint", "only Windows takes it; the service files say when the agent starts here"))
 		return exitRefused
 	}
 
@@ -515,6 +530,7 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 		DispatchOff:  resolved.DispatchOff,
 		TempFilesOff: resolved.TempFilesOff,
 		HooksOff:     resolved.HooksOff,
+		NoAutoHooks:  !autoHooks,
 		Which:        deps.Which,
 		Connect: func(url, token string) ProbeResult {
 			// ⚠ BESIDE THE RUNNING AGENT, NOT INSTEAD OF IT. Both have the host's one token,
@@ -532,6 +548,9 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 				host = *deps.Service
 			}
 			host = host.withDefaults(deps.Home)
+			if host.goos == "windows" {
+				return doctorTask(deps, resolved.ConfigPath)
+			}
 			return host.doctorService(ctx, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath, resolved.ServiceRepairOff)
 		},
 		Command: func() (Check, bool) {
@@ -618,7 +637,7 @@ func commandVerify(ctx context.Context, args Args, deps Deps) int {
 // to — those describe one agent, and this command exists because the machine can
 // hold several.
 func commandInstances(args Args, deps Deps) int {
-	instances := ScanInstances(InstancesInput{Roots: DefaultInstanceRoots(deps.Home)})
+	instances := installedInstances(deps)
 	if args.JSON {
 		encoded, err := InstancesJSON(instances)
 		if err != nil {

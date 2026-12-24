@@ -193,6 +193,8 @@ type Platform string
 const (
 	PlatformSystemd Platform = "systemd"
 	PlatformLaunchd Platform = "launchd"
+	// PlatformTask is the scheduled task a Windows install registers (install_task.go).
+	PlatformTask Platform = "scheduled-task"
 )
 
 // PlatformFor maps a GOOS onto its service manager; ok is false for an OS this

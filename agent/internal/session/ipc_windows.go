@@ -12,30 +12,11 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
-func descriptor() (string, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return "", err
-	}
-	return "D:P(A;;GA;;;SY)(A;;GA;;;" + user.User.Sid.String() + ")", nil
-}
-func protect(path string) error {
-	sddl, err := descriptor()
-	if err != nil {
-		return err
-	}
-	sd, err := windows.SecurityDescriptorFromString(sddl)
-	if err != nil {
-		return err
-	}
-	acl, _, err := sd.DACL()
-	if err != nil {
-		return err
-	}
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
-}
+func protect(path string) error { return sys.KeepPrivate(path) }
 func secureDirectory(path string) error {
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return err
@@ -75,7 +56,7 @@ func lockFile(root, name string) (func(), error) {
 func listen(root string) (net.Listener, string, error) {
 	hash := sha256.Sum256([]byte(root))
 	address := fmt.Sprintf(`\\.\pipe\pdmux-session-%x`, hash[:16])
-	security, err := descriptor()
+	security, err := sys.PrivateDescriptor(false)
 	if err != nil {
 		return nil, "", err
 	}

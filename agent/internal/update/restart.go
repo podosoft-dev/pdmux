@@ -68,6 +68,12 @@ func Ability(env map[string]string, goos string, ppid int) protocol.AgentUpdateA
 		if goos == "darwin" {
 			return protocol.AgentUpdateAbility{CanRestart: true, RestartMode: protocol.RestartLaunchd}
 		}
+		if goos == "windows" {
+			// ⚠ THE MODE HAS NO NAME FOR IT, ON PURPOSE. The contract's list is closed: a
+			// server that does not know a new value refuses the whole hello, and the host
+			// disappears. CanRestart is what is acted on.
+			return protocol.AgentUpdateAbility{CanRestart: true, RestartMode: protocol.RestartNone}
+		}
 		return protocol.AgentUpdateAbility{CanRestart: true, RestartMode: protocol.RestartSystemd}
 	}
 

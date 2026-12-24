@@ -391,6 +391,10 @@ needs no privileges. With no supervisor (run straight from a terminal, or a `--n
 install) exiting is **a hole it cannot come back out of**, so the server must not offer the
 button in the first place.
 
+A Windows agent under its supervisor says `canRestart: true` with `restartMode: 'none'`. The enum
+has no word for it on purpose: a server that does not know a new value refuses the whole `hello`.
+The agent refuses an update by `canRestart`, never by the mode.
+
 ⚠ **Why a new object rather than a member of `capabilities`**: `capabilities` is a zod `enum`.
 If a new agent sends a member an old server does not know, the element fails → the array fails
 → **the whole `hello` fails.** That host vanishes from the dashboard silently. An unknown

@@ -15,7 +15,8 @@ PostgreSQL, Redis, Node, and a compiler are not installation prerequisites.
 macOS ZIP files and `latest*.yml` files support automatic updates. Install the DMG
 when setting up a Mac manually. Linux ARM and Windows ARM desktop installers are
 not currently built. The separately downloaded **host agent** supports Linux and
-macOS; installing the Windows desktop app does not add a Windows host agent.
+macOS; installing the Windows desktop app does not add a
+[Windows host agent](windows.md#host-agent), which has its own command.
 
 Local mode stores data on this computer. Remote mode connects to an existing
 HTTPS server. See [desktop configuration and backups](../DESKTOP.md) and

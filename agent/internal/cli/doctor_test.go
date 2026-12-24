@@ -21,6 +21,22 @@ func healthyDoctor() DoctorInput {
 	}
 }
 
+func TestNativeDoctorHooks(t *testing.T) {
+	t.Run("[TC-PDAGENT-593] doctor does not say hooks were installed where the agent never installs them", func(t *testing.T) {
+		for _, off := range []bool{false, true} {
+			for _, never := range []bool{false, true} {
+				in := healthyDoctor()
+				in.HooksOff, in.NoAutoHooks = off, never
+				for _, check := range RunDoctor(in) {
+					if check.Name == "AI CLI hooks" && strings.HasPrefix(check.Detail, "installed") == (off || never) {
+						t.Fatalf("off %v, never %v: %s", off, never, check.Detail)
+					}
+				}
+			}
+		}
+	})
+}
+
 func TestRunDoctor(t *testing.T) {
 	t.Run("[TC-PDAGENT-033] passes every check on a healthy host", func(t *testing.T) {
 		checks := RunDoctor(healthyDoctor())

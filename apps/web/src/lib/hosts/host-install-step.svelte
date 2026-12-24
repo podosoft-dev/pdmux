@@ -41,6 +41,7 @@
   import { writeClipboard } from "@pdmux/ui";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { enrollmentsApi } from "#lib/dashboard/api.js";
+  import { installCommands, type HostOs } from "#lib/hosts/install-commands.js";
   import { causeMessage } from "#lib/dashboard/wording.js";
   import type { CreatedHostEnrollment, HostView } from "#lib/dashboard/types.js";
 
@@ -86,60 +87,21 @@
   const code = $derived(minted && mintedFor === hostId ? minted.code : null);
 
   /**
-   * Which host operating system the snippets are written for.
+   * Which host operating system the snippets are written for (install-commands.ts). Linux is
+   * the default because that is what most hosts are.
    *
-   * ⚠ IT IS NOT THE BROWSER'S OS, AND MUST NOT DEFAULT TO IT. The command runs on the
-   * HOST, and the machine someone administers a fleet from is routinely not the machine
-   * they are enrolling. Linux stays the default because that is what most hosts are;
-   * macOS is one click away rather than a thing the operator has to know is supported.
-   *
-   * ⚠ THE ARCHITECTURE IS NOT A CHOICE. `install.sh` reads `uname -m` and picks the
-   * artifact itself, so Intel and Apple Silicon (and amd64/arm64 on Linux) need no
-   * selector — only saying so, which the note under the command does.
+   * ⚠ THE ARCHITECTURE IS NOT A CHOICE. The installer finds it out and picks the artifact
+   * itself, so it needs no selector — only saying so, which the note under the command does.
    */
-  type HostOs = "linux" | "macos";
   let hostOs = $state<HostOs>("linux");
-
-  /**
-   * Exactly what the public installer documents, with the code already in it.
-   *
-   * The install line itself is identical on both: `install.sh` detects the OS, the
-   * architecture and the service manager. What differs is what it ENDS UP doing, and
-   * the one command below that pdmux writes rather than ships.
-   */
-  const command = $derived(code ? `curl -fsSL ${origin}/install.sh | sh -s -- --code ${code}` : "");
-  const userCommand = $derived(command ? `${command} --user` : "");
-  const serverCommand = $derived(code ? `${command} --server ${origin}` : "");
-  /**
-   * The digest tool, per host OS.
-   *
-   * ⚠ `sha256sum` IS COREUTILS AND MACOS DOES NOT SHIP IT. This snippet used to hardcode
-   * it, so the one instruction whose whole point is "do not pipe something you have not
-   * read" was the instruction that failed on a Mac — with `command not found`, after the
-   * operator had already been told this was the careful path. `install.sh` itself has
-   * always handled all three hashers (sha256sum, shasum, openssl); only this snippet,
-   * which pdmux writes, did not.
-   */
-  const hasher = $derived(hostOs === "macos" ? "shasum -a 256" : "sha256sum");
-  /**
-   * Fetch once, read it, pin the digest, run only if the file still matches.
-   *
-   * The point of the check here is not that we publish a digest — it is that the bytes
-   * that get executed are the bytes the operator read, rather than a second fetch that a
-   * proxy could answer differently. `shasum -c` and `sha256sum -c` read the same file
-   * format, so the shape holds for both.
-   */
-  const verifyCommand = $derived(
-    code
-      ? [
-          `curl -fsSL ${origin}/install.sh -o pdmux-install.sh`,
-          `${hasher} pdmux-install.sh | tee pdmux-install.sha256`,
-          `${hasher} -c pdmux-install.sha256 && sh pdmux-install.sh --code ${code}`,
-        ].join("\n")
-      : "",
-  );
-  const serviceNote = $derived(hostOs === "macos" ? i18n.t.dash.enroll.serviceMacos : i18n.t.dash.enroll.serviceLinux);
-  const userHint = $derived(hostOs === "macos" ? i18n.t.dash.enroll.userHintMacos : i18n.t.dash.enroll.userHintLinux);
+  const commands = $derived(code ? installCommands(hostOs, origin, code) : null);
+  const command = $derived(commands?.install ?? "");
+  const wording = $derived.by(() => {
+    const t = i18n.t.dash.enroll;
+    if (hostOs === "windows") return { service: t.serviceWindows, userTitle: t.logonTitle, userHint: t.logonHint };
+    if (hostOs === "macos") return { service: t.serviceMacos, userTitle: t.userTitle, userHint: t.userHintMacos };
+    return { service: t.serviceLinux, userTitle: t.userTitle, userHint: t.userHintLinux };
+  });
   /** The air-gapped path: a binary carried over by hand + a long-lived token. */
 
   const secondsLeft = $derived(
@@ -245,12 +207,12 @@
     {:else}
       <p class="text-ui font-medium">{i18n.t.dash.enroll.runHint}</p>
 
-      <!-- The host's OS, not the browser's. It changes the digest tool below and what
-           the installer ends up registering; the install line itself is the same. -->
+      <!-- The host's OS, not the browser's. -->
       <Tabs.Root bind:value={() => hostOs, (v) => (hostOs = v as HostOs)}>
         <Tabs.List data-testid="enroll-os">
           <Tabs.Trigger value="linux" data-testid="enroll-os-linux">{i18n.t.dash.enroll.osLinux}</Tabs.Trigger>
           <Tabs.Trigger value="macos" data-testid="enroll-os-macos">{i18n.t.dash.enroll.osMacos}</Tabs.Trigger>
+          <Tabs.Trigger value="windows" data-testid="enroll-os-windows">{i18n.t.dash.enroll.osWindows}</Tabs.Trigger>
         </Tabs.List>
       </Tabs.Root>
 
@@ -272,7 +234,7 @@
           {#if copied === "command"}<CheckIcon class="size-4" aria-hidden="true" />{:else}<CopyIcon class="size-4" aria-hidden="true" />{/if}
         </Button>
       </div>
-      <p class="text-muted-foreground text-xs" data-testid="enroll-service-note">{serviceNote}</p>
+      <p class="text-muted-foreground text-xs" data-testid="enroll-service-note">{wording.service}</p>
 
       <div class="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" disabled={minting} onclick={regenerate} data-testid="enroll-regenerate">
@@ -318,25 +280,27 @@
       </Collapsible.Trigger>
       <Collapsible.Content class="flex flex-col gap-3 pt-2">
         <div class="flex flex-col gap-1">
-          <span class="text-xs font-medium">{i18n.t.dash.enroll.userTitle}</span>
-          <p class="text-muted-foreground text-xs" data-testid="enroll-user-hint">{userHint}</p>
+          <span class="text-xs font-medium">{wording.userTitle}</span>
+          <p class="text-muted-foreground text-xs" data-testid="enroll-user-hint">{wording.userHint}</p>
           <pre
             class="bg-surface-recess overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
-            data-testid="enroll-advanced-user">{userCommand}</pre>
+            data-testid="enroll-advanced-user">{commands?.unprivileged ?? ""}</pre>
         </div>
-        <div class="flex flex-col gap-1">
-          <span class="text-xs font-medium">{i18n.t.dash.enroll.serverTitle}</span>
-          <p class="text-muted-foreground text-xs">{i18n.t.dash.enroll.serverHint}</p>
-          <pre
-            class="bg-surface-recess overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
-            data-testid="enroll-advanced-server">{serverCommand}</pre>
-        </div>
+        {#if hostOs !== "windows"}
+          <div class="flex flex-col gap-1">
+            <span class="text-xs font-medium">{i18n.t.dash.enroll.serverTitle}</span>
+            <p class="text-muted-foreground text-xs">{i18n.t.dash.enroll.serverHint}</p>
+            <pre
+              class="bg-surface-recess overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
+              data-testid="enroll-advanced-server">{commands?.otherServer ?? ""}</pre>
+          </div>
+        {/if}
         <div class="flex flex-col gap-1">
           <span class="text-xs font-medium">{i18n.t.dash.enroll.verifyTitle}</span>
           <p class="text-muted-foreground text-xs">{i18n.t.dash.enroll.verifyHint}</p>
           <pre
             class="bg-surface-recess overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
-            data-testid="enroll-advanced-verify">{verifyCommand}</pre>
+            data-testid="enroll-advanced-verify">{commands?.verify ?? ""}</pre>
         </div>
         <div class="flex flex-col gap-1">
           <span class="text-xs font-medium">{i18n.t.dash.enroll.manualTitle}</span>

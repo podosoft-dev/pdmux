@@ -361,7 +361,7 @@ Installers are built on their native GitHub-hosted operating systems by
 - Windows: x64 NSIS installer;
 - Linux: x64 AppImage and Debian package.
 
-One shared job cross-compiles the four host-agent binaries (native macOS for signed releases, Linux
+One shared job cross-compiles the five host-agent binaries (native macOS for signed releases, Linux
 for PR validation) and hands them to every installer runner as
 an `agent-binaries` archive, so every installer uses the same canonical catalog and no installer runner needs Go.
 Each installer runner then builds shared packages, the API and the SvelteKit app, copies the current
@@ -369,7 +369,7 @@ platform's pinned Bun executable into the application resources, runs desktop te
 installers as architecture-specific workflow artifacts. Intel and Apple Silicon packages
 run on separate native macOS runners so their embedded Bun executable always matches the target.
 Desktop staging builds API/migration entry points together with shared chunks. Only the native
-supported host-agent binary is bundled; Windows has no native host-agent target. The full canonical
+host-agent binary is bundled. The full canonical
 manifest and checksums remain unchanged. Other targets download from an exact official release tag
 on first use, with size/SHA-256 verification and an atomic cache outside the signed app. Use the
 connection page to pre-download targets before going offline. Missing downloads never prevent local
@@ -710,9 +710,8 @@ through [ConPTY](https://learn.microsoft.com/en-us/windows/console/creating-a-ps
 with real terminal input, UTF-8 output and resize. This needs Windows 10 1809 or newer
 (or Windows Server 2019 or newer). The default terminal does not require tmux or WSL.
 Unix terminals keep their existing PTY implementation and login shell. Windows support
-here covers the embedded desktop agent; the standalone shell installer and service
-manager updater remain Unix workflows. Collection features that require Unix tools
-are unavailable on Windows. Native Windows terminal tests run in the desktop workflow,
+here covers the embedded desktop agent. A Windows computer can also be a host of its own,
+installed and updated without the desktop: see [Host agent](install/windows.md#host-agent). Native Windows terminal tests run in the desktop workflow,
 and each platform's packaged smoke test checks the first local terminal and menu.
 
 Agent catalogs retain every platform's checksums but installers bundle only their

@@ -323,7 +323,7 @@ test.describe.serial("pdmux hosts", () => {
    * Nothing real is created here — the fleet and the mint are both mocked, so the dialog
    * is driven without leaving a host behind on a shared stack.
    */
-  test("[TC-PDUI-199] the install dialog writes commands for the host's OS, not for Linux only", async ({ page }) => {
+  test("[TC-PDUI-199][TC-PDAGENT-585] the install dialog writes commands for the host's OS, not for Linux only", async ({ page }) => {
     // Not yet arrived — which is the only state this dialog is read in. `mockHost`
     // defaults to a live agent, and for a connected host the dialog correctly replaces
     // the whole install block with "the agent is connected".
@@ -385,6 +385,16 @@ test.describe.serial("pdmux hosts", () => {
 
     await page.locator("[data-testid='enroll-os-linux']").click();
     await expect(verify).toContainText("sha256sum");
+
+    // [TC-PDAGENT-585] Windows runs PowerShell, and takes the code from the environment.
+    await page.locator("[data-testid='enroll-os-windows']").click();
+    const windows = /^\$env:PDMUX_CODE='pdmxe_7Q4KM-9XZRB-8C3TF-N5HVW'; irm https?:\/\/\S+\/install\.ps1 \| iex$/;
+    await expect(page.locator("[data-testid='enroll-command']")).toHaveText(windows);
+    await expect(verify).toContainText("Get-FileHash");
+    await expect(page.locator("[data-testid='enroll-advanced-server']")).toHaveCount(0);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.locator("[data-testid='enroll-command-copy']").click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(windows);
   });
 
   test("[TC-PDUI-162] the version badge states decide which hosts are offered an update", async ({ page }) => {

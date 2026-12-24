@@ -102,6 +102,8 @@ type InstancesInput struct {
 	ReadServer func(path string) (string, bool)
 	// ReadLink reads an instance's breadcrumb.
 	ReadLink func(dir string) (state.Link, bool, error)
+	// Task names the scheduled task that starts an instance, for Windows; nil elsewhere.
+	Task func(instance string) (name string, ok bool)
 	// Now anchors "how long ago"; the zero value is time.Now().
 	Now time.Time
 }
@@ -215,6 +217,15 @@ func ScanInstances(in InstancesInput) []Instance {
 			row := touch(instance, source.user)
 			row.UnitPath = filepath.Join(source.dir, name)
 			row.Platform = source.platform
+		}
+	}
+
+	if in.Task != nil {
+		// Windows has no unit files to list, so the task of each config file is asked for.
+		for _, row := range found {
+			if name, ok := in.Task(row.Name); ok && row.User {
+				row.UnitPath, row.Platform = name, PlatformTask
+			}
 		}
 	}
 

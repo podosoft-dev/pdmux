@@ -95,6 +95,8 @@ type StartupOutcome struct {
 // process's lifetime, and a package that calls os.Exit inside a library function
 // cannot be tested.
 func (e *Engine) Startup() StartupOutcome {
+	// Only Windows leaves one (restore); it could not go while its program ran.
+	_ = os.Remove(e.opt.ExePath + failedSuffix)
 	pending, ok, err := readPending(e.dir)
 	if err != nil {
 		// An unreadable marker must not stop the agent starting. It costs Gate 2,

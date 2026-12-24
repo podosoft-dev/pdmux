@@ -242,7 +242,8 @@ version that commit declares** in `agent/internal/cli/version.go`, and nothing e
 **Platforms are not the axis that narrows.** A host installing or updating gets its own
 `GOOS/GOARCH` from the same five artifacts regardless of the server's architecture — the
 agent is cross-compiled and the release job verifies that the amd64 and arm64 images carry
-byte-identical binaries. Only the **version** axis collapses to one.
+byte-identical binaries. Only the **version** axis collapses to one. Windows hosts take the same
+remote updates once their agent runs under its supervisor ([Windows](install/windows.md#host-agent)).
 
 The consequence, and it is the only one: **a deliberate downgrade cannot name a version the
 running image was not built from.** `force` to `0.1.6` from a server built at `0.1.7`

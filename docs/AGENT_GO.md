@@ -867,6 +867,10 @@ systemctl restart pdmux-agent                  # --user for a per-user install; 
 pdmux-agent version
 ```
 
+On Windows run `schtasks /Change /TN pdmux-agent /DISABLE` and `schtasks /End /TN pdmux-agent`, end `pdmux-supervisor.exe` if it is still there,
+rename `pdmux-agent.exe` to another name, copy `pdmux-agent.exe.bak.1` to `pdmux-agent.exe`, and
+run `schtasks /Change /TN pdmux-agent /ENABLE` and `schtasks /Run /TN pdmux-agent`.
+
 Use `sudo` where the binary is installed system-wide. A restart keeps the tmux sessions only
 with the unit setting `docs/OPERATIONS.md` describes. The next remote update brings the host
 forward again.

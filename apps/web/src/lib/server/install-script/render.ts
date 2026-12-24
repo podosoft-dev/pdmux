@@ -18,6 +18,7 @@
 // The script is a real .sh file, not a template literal, so `shellcheck -s sh` and
 // `sh -n` can be run against it directly and an editor treats it as shell.
 import template from "./install.sh?raw";
+import windowsTemplate from "./install.ps1?raw";
 
 export type InstallScriptArtifact = {
   /** GOOS, e.g. `linux`. */
@@ -105,11 +106,30 @@ function replaceOnce(text: string, placeholder: string, value: string): string {
     // A template edit that dropped or duplicated a placeholder would otherwise
     // ship a script with a literal `@@ORIGIN@@` in it, or with only the first of
     // two occurrences filled in.
-    throw new InstallScriptRenderError(`install.sh template must contain ${placeholder} exactly once`);
+    throw new InstallScriptRenderError(`the installer template must contain ${placeholder} exactly once`);
   }
   // A replacer function, not a string: `$&`, `$'` and friends are special in a
   // string replacement, and `$'` is exactly the sequence an attacker would aim for.
   return text.replace(placeholder, () => value);
+}
+
+/** Refuses an artifact that cannot go into a script, and names its target. */
+function checkArtifact(version: string, artifact: InstallScriptArtifact): string {
+  if (!TARGET_PATTERN.test(artifact.os) || !TARGET_PATTERN.test(artifact.arch)) {
+    throw new InstallScriptRenderError(`unusable os/arch in the release manifest: ${artifact.os}/${artifact.arch}`);
+  }
+  const key = `${artifact.os}-${artifact.arch}`;
+  if (!SHA256_PATTERN.test(artifact.sha256)) {
+    throw new InstallScriptRenderError(`${key} has no lowercase hex sha256 in the release manifest`);
+  }
+  // The path must belong to THIS version's directory. It is what ties the baked
+  // checksum to the bytes the script will ask for, and it keeps the download
+  // inside the one prefix that is deliberately public (see guards.ts).
+  const prefix = `/agent/${version}/`;
+  if (!artifact.path.startsWith(prefix) || !ARTIFACT_NAME_PATTERN.test(artifact.path.slice(prefix.length))) {
+    throw new InstallScriptRenderError(`${key} does not publish under ${prefix} in the release manifest`);
+  }
+  return key;
 }
 
 /** The generated body of the `# pdmux:artifacts:` fence — one `case` arm per target. */
@@ -118,27 +138,13 @@ function renderArtifactCase(version: string, artifacts: readonly InstallScriptAr
   const arms: string[] = [];
 
   for (const artifact of artifacts) {
-    if (!TARGET_PATTERN.test(artifact.os) || !TARGET_PATTERN.test(artifact.arch)) {
-      throw new InstallScriptRenderError(`unusable os/arch in the release manifest: ${artifact.os}/${artifact.arch}`);
-    }
-    const key = `${artifact.os}-${artifact.arch}`;
+    const key = checkArtifact(version, artifact);
     if (seen.has(key)) {
       // Two arms for one target means the second is dead code and the operator
       // gets whichever checksum happened to be written first.
       throw new InstallScriptRenderError(`the release manifest lists ${key} twice`);
     }
     seen.add(key);
-
-    if (!SHA256_PATTERN.test(artifact.sha256)) {
-      throw new InstallScriptRenderError(`${key} has no lowercase hex sha256 in the release manifest`);
-    }
-    // The path must belong to THIS version's directory. It is what ties the baked
-    // checksum to the bytes the script will ask for, and it keeps the download
-    // inside the one prefix that is deliberately public (see guards.ts).
-    const prefix = `/agent/${version}/`;
-    if (!artifact.path.startsWith(prefix) || !ARTIFACT_NAME_PATTERN.test(artifact.path.slice(prefix.length))) {
-      throw new InstallScriptRenderError(`${key} does not publish under ${prefix} in the release manifest`);
-    }
 
     arms.push(
       `    ${key})\n` +
@@ -172,7 +178,29 @@ function renderArtifactCase(version: string, artifacts: readonly InstallScriptAr
  * built from a value this module could not vouch for.
  */
 export function renderInstallScript(input: RenderInstallScriptInput): string {
-  const { origin, version, artifacts } = input;
+  const { version, artifacts } = input;
+  return fillTemplate(template, input, () => renderArtifactCase(version, artifacts));
+}
+
+/** Renders the installer for a Windows host, with the same checks and the same refusals. */
+export function renderWindowsInstallScript(input: RenderInstallScriptInput): string {
+  const { version, artifacts } = input;
+  return fillTemplate(windowsTemplate, input, () => {
+    const builds = artifacts.filter((artifact) => artifact.os === "windows" && artifact.arch === "amd64");
+    const build = builds[0];
+    if (build === undefined || builds.length > 1) {
+      throw new InstallScriptRenderError("the release manifest does not publish exactly one windows-amd64 build");
+    }
+    checkArtifact(version, build);
+    return (
+      `  $artifactPath = '${assertSingleQuotable("artifact path", build.path)}'\n` +
+      `  $artifactSha256 = '${build.sha256}'`
+    );
+  });
+}
+
+function fillTemplate(source: string, input: RenderInstallScriptInput, renderArtifacts: () => string): string {
+  const { origin, version } = input;
 
   if (!isValidInstallScriptOrigin(origin)) {
     throw new InstallScriptRenderError(`refusing to render an installer for the origin ${JSON.stringify(origin)}`);
@@ -181,24 +209,24 @@ export function renderInstallScript(input: RenderInstallScriptInput): string {
     throw new InstallScriptRenderError(`refusing to render an installer for the version ${JSON.stringify(version)}`);
   }
 
-  let script = template;
+  let script = source;
   script = replaceOnce(script, ORIGIN_PLACEHOLDER, assertSingleQuotable("origin", origin));
   script = replaceOnce(script, VERSION_PLACEHOLDER, assertSingleQuotable("version", version));
 
   const begin = script.indexOf(ARTIFACTS_BEGIN);
   const end = script.indexOf(ARTIFACTS_END);
   if (begin === -1 || end === -1 || end < begin) {
-    throw new InstallScriptRenderError("install.sh template is missing its pdmux:artifacts fence");
+    throw new InstallScriptRenderError("the installer template is missing its pdmux:artifacts fence");
   }
   script =
     script.slice(0, begin + ARTIFACTS_BEGIN.length) +
     "\n" +
-    renderArtifactCase(version, artifacts) +
+    renderArtifacts() +
     "\n" +
     script.slice(end);
 
   if (script.includes("@@")) {
-    throw new InstallScriptRenderError("install.sh template still has an unfilled placeholder after rendering");
+    throw new InstallScriptRenderError("the installer template still has an unfilled placeholder after rendering");
   }
   return script;
 }
@@ -230,6 +258,16 @@ export function renderUnavailableScript(reason: string): string {
     `printf 'install.sh: %s\\n' '${safe}' >&2`,
     "printf 'install.sh: %s\\n' 'Nothing was downloaded and nothing was installed.' >&2",
     "exit 1",
+    "",
+  ].join("\n");
+}
+
+/** The same answer for `irm … | iex`: an error status would show PowerShell's own words, not the reason. */
+export function renderUnavailableWindowsScript(reason: string): string {
+  const safe = reason.replace(REASON_SAFE, " ").trim().slice(0, 300) || "the reason was not recorded";
+  return [
+    "# pdmux install.ps1 - this server has nothing to install right now.",
+    `throw 'install.ps1: ${safe} Nothing was downloaded and nothing was installed.'`,
     "",
   ].join("\n");
 }
