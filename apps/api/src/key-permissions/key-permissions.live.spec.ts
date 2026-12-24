@@ -1,3 +1,4 @@
+import { SQL } from "bun";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
@@ -8,8 +9,9 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WORKFLOW_SCHEMA } from "@pdmux/core";
+import { LocalJobQueue } from "../jobs-local/local-job.queue";
 import { LIVE_ADMIN, LIVE_PAGE, startLiveApi, type Answer, type LiveApi, type Who } from "../testing/live-api";
-import { KEY_PERMISSION_NAMES } from "./key-permissions.service";
+import { KEY_PERMISSIONS_SWEEP_JOB, OPEN_KEY_PERMISSIONS } from "./key-permissions.service";
 
 /** Extra permissions of API keys, asked of the running API: who gives one, and what a key with all of them still cannot do. */
 
@@ -38,7 +40,7 @@ async function makeKey(who: Who, tier: Tier, scopes: string[] = []): Promise<Key
   const made = await ok(who, "POST", "/account/api-keys", { name, tier, scopes });
   return { id: String(made.id), who: { "x-api-key": String(made.key) }, text: String(made.key), name };
 }
-async function give(who: Who, key: Key, permissions: readonly string[] = KEY_PERMISSION_NAMES, days: unknown = 7): Promise<Held[]> {
+async function give(who: Who, key: Key, permissions: readonly string[] = OPEN_KEY_PERMISSIONS, days: unknown = 7): Promise<Held[]> {
   return (await ok(who, "POST", AT, { keyId: key.id, permissions, days })).permissions as Held[];
 }
 const setRole = (userId: string, role: string): Promise<unknown> => ok(owner, "POST", "/api/auth/admin/set-role", { userId, role });
@@ -77,6 +79,7 @@ const PERSON = "403 CREDENTIAL_PERSON_REQUIRED";
 const CLI = "403 AI_CLI_PERSON_REQUIRED";
 const RUN = "403 APPROVAL_NEEDS_PERSON";
 const TALK = "403 API_KEY_FORBIDDEN(surface)";
+const NODE = "403 NODE_RUN_NEEDS_PERSON";
 const CLOSED: [string, string, string, unknown?][] = [
   ["GET", "/host-credentials", PERSON], ["POST", "/host-credentials", PERSON, {}], ["PUT", `/host-credentials/${NOWHERE}`, PERSON, {}],
   ["DELETE", `/host-credentials/${NOWHERE}`, PERSON], ["POST", "/host-credentials/preview", PERSON, {}], ["POST", `/host-credentials/${NOWHERE}/apply`, PERSON, {}],
@@ -93,6 +96,13 @@ const SHARES: [string, string, unknown?][] = [
   ["POST", "/shares", {}], ["PATCH", `/shares/${NOWHERE}`, {}], ["DELETE", `/shares/${NOWHERE}`],
 ];
 
+/** The refusal of a key, not that the share is not there. */
+const SHARE_REFUSAL = /: 404 TEAM_SHARING_DISABLED$/;
+const ONE_STEP = {
+  schema: WORKFLOW_SCHEMA, name: "One step", inputs: [], edges: [{ id: "e1", from: "start", to: "act", when: "success" }],
+  nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }, { id: "act", type: "delay", config: { ms: 1_000 }, position: { x: 0, y: 0 } }],
+};
+
 beforeAll(async () => {
   api = await startLiveApi();
   owner = (await api.signIn(LIVE_ADMIN)).who;
@@ -105,7 +115,7 @@ beforeAll(async () => {
 afterAll(async () => { await api?.stop(); });
 
 describe("giving an API key an extra permission", () => {
-  it("[TC-PDMCP-185] a key has none until it is given one, and what is a person's stays closed with or without them", async () => {
+  it("[TC-PDMCP-185] a key has none until it is given one, and the 32 addresses that refuse every key do so, but the two that runs:override opens once it has that", async () => {
     const key = await makeKey(owner, "admin");
     expect(await whoami(key)).toEqual([]);
     const listed = (await ok(owner, "GET", AT)) as { mayGive: boolean; keys: { id: string; permissions: unknown[] }[] };
@@ -116,12 +126,17 @@ describe("giving an API key an extra permission", () => {
       for (const [method, path, body] of SHARES) all.push(`${method} ${path}: ${said(await api.ask(key.who, method, path, body))}`);
       return all;
     };
+    const { id: workflowId } = await ok(owner, "POST", "/workflows", { definition: ONE_STEP });
+    const nodeRun = async (): Promise<string> => said(await api.ask(key.who, "POST", `/workflows/${String(workflowId)}/node-runs`, { nodeId: "act" }));
+    expect(await nodeRun()).toBe(NODE);
     const before = await answers();
     expect(before.slice(0, CLOSED.length)).toEqual(CLOSED.map(([method, path, refusal]) => `${method} ${path}: ${refusal}`));
-    for (const line of before.slice(CLOSED.length)) expect(line).toMatch(/: 40[34] /);
+    for (const line of before.slice(CLOSED.length)) expect(line).toMatch(SHARE_REFUSAL);
     await give(owner, key);
-    expect(await names(key)).toEqual([...KEY_PERMISSION_NAMES].sort());
-    expect(await answers()).toEqual(before);
+    expect(await names(key)).toEqual([...OPEN_KEY_PERMISSIONS].sort());
+    // Let past the refusal of a key, these two look for the run.
+    expect(await answers()).toEqual(before.map((line) => (line.endsWith(RUN) ? line.replace(RUN, "404 RUN_NOT_FOUND") : line)));
+    expect(await nodeRun()).toBe(NODE);
   });
 
   it("[TC-PDMCP-186] only a server administrator signed in as themselves gives one, and to their own key", async () => {
@@ -157,9 +172,27 @@ describe("giving an API key an extra permission", () => {
     expect(rows("SELECT * FROM api_key_permissions WHERE keyId IN (?, ?, ?)", mine.id, plainKey.id, otherKey.id)).toEqual([]);
     expect(await ask(boss.who, mine)).toBe("201");
     // A key whose tier the group needs more than is told so, not given something that opens nothing.
-    const write = await makeKey(boss.who, "write");
-    expect(said(await api.ask(boss.who, "POST", AT, { keyId: write.id, permissions: ["runs:override", "hosts:credentials"], days: 1 }))).toBe("409 KEY_PERMISSION_TIER_TOO_LOW");
-    expect(await whoami(write)).toEqual([]);
+    const low = await makeKey(boss.who, "read");
+    expect(await ask(boss.who, low)).toBe("409 KEY_PERMISSION_TIER_TOO_LOW");
+    expect(await whoami(low)).toEqual([]);
+  });
+
+  it("[TC-PDMCP-205] what is not open yet is not listed, and giving it is refused, alone or with one that is", async () => {
+    const key = await makeKey(owner, "admin");
+    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "runs:override", tier: "write" }]);
+    const closed = ["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "conversations:use", "teams:share"];
+    for (const permissions of [...closed.map((name) => [name]), ["runs:override", "teams:share"]]) {
+      expect([permissions, said(await api.ask(owner, "POST", AT, { keyId: key.id, permissions, days: 7 }))]).toEqual([permissions, "400 VALIDATION_ERROR"]);
+    }
+    expect(rows("SELECT * FROM api_key_permissions WHERE keyId = ?", key.id)).toEqual([]);
+  });
+
+  it("[TC-PDMCP-206] of several who take one back at once, one is told it did, and one row says so", async () => {
+    const key = await makeKey(owner, "write");
+    const [held] = await give(owner, key);
+    const answers = await Promise.all(Array.from({ length: 6 }, () => api.ask(owner, "DELETE", `${AT}/${held?.id ?? ""}`)));
+    expect(answers.map(said).sort()).toEqual(["200", ...Array<string>(5).fill("404 KEY_PERMISSION_NOT_FOUND")]);
+    expect(rows("SELECT id FROM audit_logs WHERE action = 'key.permission.revoke' AND \"targetId\" = ?", key.id)).toHaveLength(1);
   });
 
   it("[TC-PDMCP-187] never without an end, nor for longer than 90 days", async () => {
@@ -175,18 +208,23 @@ describe("giving an API key an extra permission", () => {
 
   it("[TC-PDMCP-188] it stops with its giver's role, comes back with it, and [TC-PDMCP-189] ends when it is taken back", async () => {
     const key = await makeKey(boss.who, "admin");
-    const given = await give(boss.who, key, ["runs:override", "teams:share"]);
-    expect(await names(key)).toEqual(["runs:override", "teams:share"]);
+    const given = await give(boss.who, key);
+    expect(await names(key)).toEqual(["runs:override"]);
     await setRole(boss.id, "user");
     expect(await whoami(key)).toEqual([]);
     // Demoted, they give nothing more, and may still take back.
     expect(said(await api.ask(boss.who, "POST", AT, { keyId: key.id, permissions: ["runs:override"], days: 1 }))).toBe("403 ADMIN_REQUIRED");
-    const share = given.find(({ name }) => name === "teams:share")?.id ?? "";
-    expect(said(await api.ask(owner, "DELETE", `${AT}/${share}`))).toBe("404 KEY_PERMISSION_NOT_FOUND");
-    expect(said(await api.ask(key.who, "DELETE", `${AT}/${share}`))).toMatch(/^403 /);
-    await ok(boss.who, "DELETE", `${AT}/${share}`);
     await setRole(boss.id, "admin");
-    expect((await whoami(key))?.map(({ name, expiresAt }) => [name, expiresAt])).toEqual(given.filter(({ name }) => name === "runs:override").map(({ name, expiresAt }) => [name, expiresAt]));
+    expect((await whoami(key))?.map(({ name, expiresAt }) => [name, expiresAt])).toEqual(given.map(({ name, expiresAt }) => [name, expiresAt]));
+    const id = given[0]?.id ?? "";
+    expect(said(await api.ask(owner, "DELETE", `${AT}/${id}`))).toBe("404 KEY_PERMISSION_NOT_FOUND");
+    expect(said(await api.ask(key.who, "DELETE", `${AT}/${id}`))).toBe("403 API_KEY_FORBIDDEN(account-management)");
+    expect(await names(key)).toEqual(["runs:override"]);
+    await setRole(boss.id, "user");
+    await ok(boss.who, "DELETE", `${AT}/${id}`);
+    await setRole(boss.id, "admin");
+    expect(await whoami(key)).toEqual([]);
+    await give(boss.who, key);
     // With the key gone nothing signs in with it, so nothing of it counts.
     await api.ask(boss.who, "DELETE", `/account/api-keys/${key.id}`);
     expect((await api.ask(key.who, "GET", "/hosts")).status).toBe(401);
@@ -194,15 +232,32 @@ describe("giving an API key an extra permission", () => {
     expect(((await ok(boss.who, "GET", AT)).keys as { id: string }[]).some(({ id }) => id === key.id)).toBe(false);
   });
 
+  it("[TC-PDMCP-190] the server's hourly job deletes what ended long ago, and only that", async () => {
+    const key = await makeKey(boss.who, "write");
+    await give(boss.who, key);
+    const [kept] = await give(boss.who, key);
+    const left = (): string[] => rows<{ id: string }>("SELECT id FROM api_key_permissions WHERE \"keyId\" = ?", key.id).map(({ id }) => id);
+    expect(left()).toHaveLength(2);
+    const sql = new SQL(`sqlite://${api.databaseFile}`);
+    try {
+      await sql`PRAGMA busy_timeout = 5000`;
+      await sql`UPDATE api_key_permissions SET "endedAt" = ${"2020-01-01 00:00:00.000"} WHERE "keyId" = ${key.id} AND "endedAt" IS NOT NULL`;
+      // The job its schedule adds every hour, added now; the server's own handler runs it.
+      await new LocalJobQueue(sql).enqueue(KEY_PERMISSIONS_SWEEP_JOB, {});
+    } finally { await sql.close(); }
+    for (let turn = 0; turn < 200 && left().length > 1; turn += 1) await Bun.sleep(25);
+    expect(left()).toEqual([kept?.id ?? ""]);
+  }, 15_000);
+
   it("[TC-PDMCP-192] giving and taking back are recorded with who, the key's name and the permission, and never the key", async () => {
     const key = await makeKey(boss.who, "admin");
-    const [given] = await give(boss.who, key, ["hosts:ai-cli"], 30);
+    const [given] = await give(boss.who, key, ["runs:override"], 30);
     await ok(boss.who, "DELETE", `${AT}/${given?.id ?? ""}`);
     const written = rows<Record<string, unknown>>("SELECT * FROM audit_logs WHERE \"targetId\" = ? ORDER BY \"createdAt\"", key.id);
     expect(written.map(({ action }) => action).sort()).toEqual(["key.permission.give", "key.permission.revoke"]);
     for (const row of written) {
       expect([row.actorId, row.targetLabel]).toEqual([boss.id, key.name]);
-      expect(JSON.parse(String(row.metadata))).toEqual({ key: { id: key.id, name: key.name }, permission: { id: given?.id, name: "hosts:ai-cli" }, expiresAt: given?.expiresAt });
+      expect(JSON.parse(String(row.metadata))).toEqual({ key: { id: key.id, name: key.name }, permission: { id: given?.id, name: "runs:override" }, expiresAt: given?.expiresAt });
       expect(JSON.stringify(row)).not.toContain(key.text);
     }
   });
@@ -215,7 +270,7 @@ describe("a key with every extra permission", () => {
   beforeAll(async () => {
     key = await makeKey(owner, "admin", ["workflow:approve"]);
     await give(owner, key);
-    expect(await names(key)).toEqual([...KEY_PERMISSION_NAMES].sort());
+    expect(await names(key)).toEqual([...OPEN_KEY_PERMISSIONS].sort());
   });
 
   it("[TC-PDMCP-196] makes no key or token, gives and extends no permission, and changes no role or login", async () => {
@@ -287,9 +342,82 @@ describe("a key with every extra permission", () => {
     expect((await ok(owner, "PATCH", `/vm/providers/${String(made.id)}`, { confirms: saved.settingsKey })).confirmed).toBe(true);
 
     const credential = await ok(owner, "POST", "/host-credentials", { name: "held", kind: "env", target: "HELD", value: SECRET, targets: [] });
-    const connection = await ok(owner, "POST", "/http-connections", { name: "hook", baseUrl: "https://example.com", methods: ["GET"], headers: [{ name: "X-Token", value: SECRET }] });
-    for (const path of ["/host-credentials", `/host-credentials/${String(credential.id)}`, "/vm/providers", "/http-connections", `/http-connections/${String(connection.id)}/stage-values`, "/integrations/cloudflare", "/fleet/settings", "/account/settings"]) {
-      expect([path, JSON.stringify((await api.ask(key.who, "GET", path)).body).includes(SECRET)]).toEqual([path, false]);
+    await ok(owner, "POST", "/http-connections", { name: "hook", baseUrl: "https://example.com", methods: ["GET"], headers: [{ name: "X-Token", value: SECRET }] });
+    const reads: [string, number][] = [
+      ["/host-credentials", 403], ["/vm/providers", 200], ["/http-connections", 200],
+      ["/integrations/cloudflare", 200], ["/fleet/settings", 200],
+    ];
+    for (const [path, status] of reads) {
+      const answer = await api.ask(key.who, "GET", path);
+      expect([path, answer.status, JSON.stringify(answer.body).includes(SECRET)]).toEqual([path, status, false]);
     }
+    // What the person may list says that there is one, never what it is.
+    expect(JSON.stringify((await ok(owner, "GET", "/host-credentials")))).toContain(String(credential.id));
   });
+});
+
+describe("a key with runs:override", () => {
+  const GROUPED = { ...ONE_STEP, name: "Release", concurrency: { group: "release", mode: "exclusive", maxRuns: 5 }, nodes: [ONE_STEP.nodes[0], { ...ONE_STEP.nodes[1], config: { ms: 600_000 } }] };
+  type Run = { id: string; revision: number; status: string; group: { state: string } | null };
+  const read = async (id: string): Promise<Run> => { const body = await ok(owner, "GET", `/workflows/runs/${id}`); return (body.run ?? body) as unknown as Run; };
+
+  /** Calls a tool as a coding CLI does: its answer, or the text of its refusal. */
+  async function tool(key: Key, name: string, args: Record<string, unknown>): Promise<Record<string, unknown> | string> {
+    const client = new Client({ name: "live", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${api.port}/mcp`), { requestInit: { headers: { authorization: `Bearer ${key.text}` } } }));
+    try {
+      const { content, isError } = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+      const text = content[0]?.text ?? "";
+      return isError ? text : (JSON.parse(text) as Record<string, unknown>);
+    } finally { await client.close(); }
+  }
+
+  it("[TC-PDMCP-208] [TC-PDMCP-209] [TC-PDMCP-210] [TC-PDMCP-212] starts a waiting run at once over REST and MCP, asked to confirm over MCP, refused once it is taken back", async () => {
+    const { id } = await ok(owner, "POST", "/workflows", { definition: GROUPED });
+    await ok(owner, "PATCH", `/workflows/${String(id)}`, { enabled: true });
+    const start = async (): Promise<string> => ((await ok(owner, "POST", `/workflows/${String(id)}/runs`, { inputs: {} })).run as Run).id;
+    const until = async (run: string, status: string): Promise<Run> => {
+      for (let turn = 0; turn < 200; turn += 1) {
+        const now = await read(run);
+        // A run is queued a moment before it stands in the group's line.
+        if (now.status === status && (status !== "queued" || now.group?.state === "waiting")) return now;
+        await Bun.sleep(25);
+      }
+      throw new Error(`${run} never was ${status}: ${JSON.stringify(await read(run))}`);
+    };
+    const first = await start();
+    await until(first, "running");
+    const [one, two, three] = [await start(), await start(), await start()];
+    const revisions = Object.fromEntries(await Promise.all([one, two, three].map(async (run) => [run, (await until(run, "queued")).revision] as const)));
+
+    const key = await makeKey(owner, "write");
+    const rest = (run: string): Promise<Answer> => api.ask(key.who, "POST", `/workflows/runs/${run}/start-now`, { revision: revisions[run] });
+    const refusal = async (): Promise<void> => {
+      const answer = await rest(one);
+      expect([said(answer), JSON.stringify(answer.body)]).toEqual([RUN, expect.stringContaining('"permission":"runs:override"')]);
+      for (const confirm of [true, false]) expect(await tool(key, "workflow_run_start_now", { runId: one, revision: revisions[one], confirm })).toMatch(/^APPROVAL_NEEDS_PERSON: .*missing permission: runs:override/);
+    };
+    await refusal();
+
+    const [held] = await give(owner, key);
+    const plan = await tool(key, "workflow_run_start_now", { runId: two, revision: revisions[two] });
+    expect(plan).toMatchObject({ pdmux: "dry-run", confirmed: false, retryWith: { runId: two, revision: revisions[two], confirm: true } });
+    expect((await read(two)).status).toBe("queued");
+    const byRest = await rest(one);
+    expect([said(byRest), (byRest.body.run as Run | undefined)?.status]).toEqual(["200", "running"]);
+    const byTool = (await tool(key, "workflow_run_start_now", (plan as { retryWith: Record<string, unknown> }).retryWith)) as { result: Record<string, unknown> };
+    expect((byTool.result.run as Run).status).toBe("running");
+    const shape = (value: Record<string, unknown>): string[] => [...Object.keys(value), ...Object.keys(value.run as object)].sort();
+    expect(shape(byTool.result)).toEqual(shape(byRest.body));
+
+    for (const [run, action, named] of [[one, "workflow.run.group-skip", { apiKey: { id: key.id, name: key.name } }], [two, "mcp.tool.workflow_run_start_now", { keyName: key.name, confirmed: true }]] as const) {
+      const written = rows<{ metadata: string }>("SELECT metadata FROM audit_logs WHERE action = ? AND \"targetId\" = ?", action, run).map(({ metadata }) => JSON.parse(metadata) as Record<string, unknown>);
+      expect(written.find(({ permission }) => permission !== undefined)).toMatchObject({ ...named, permission: { id: held?.id, name: "runs:override" } });
+    }
+    await ok(owner, "DELETE", `${AT}/${held?.id ?? ""}`);
+    expect(said(await rest(three))).toBe(RUN);
+    expect((await read(three)).status).toBe("queued");
+    // One for all the refusals before it was given, one for those since it was taken back.
+    expect(rows("SELECT id FROM audit_logs WHERE action = 'key.permission.refused' AND \"targetId\" = ?", key.id)).toHaveLength(2);
+  }, 30_000);
 });

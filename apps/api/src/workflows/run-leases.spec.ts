@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import { apiKeySessionRecord } from "../auth/api-key-policy";
+import { setAuditRecorder, type AuditEntry } from "../audit/audit-events";
 import { AppException } from "../common/app-exception";
+import { KeyPermissionsService } from "../key-permissions/key-permissions.service";
 import { cleanEngineRuns, flow, HOST, ORG, type Json } from "./engine-run.fixture";
 import { heldSession, SESSION, stopHeldSessions, twoPrompts, type HeldSession } from "./held-session.fixture";
 import { acknowledgedUpTo, type StoppedLease } from "./run-leases";
@@ -54,7 +56,7 @@ const letGoOn = (h: HeldSession, runId: string, stopped: Pick<StoppedLease, "lea
 function doorOf(h: HeldSession): { audited: Array<{ action: string; target: unknown }>; as(session: Json): void; post(path: string, body: unknown): Promise<Response>; get(path: string): Promise<Response> } {
   const state = { enabled: true, session: { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } } as Json, admins: new Set<string>() };
   const audited: Array<{ action: string; target: unknown }> = [];
-  const handle = workflowRoutes({ service: h.service, engine: h.engine, state, audited, auditedBy: [] });
+  const handle = workflowRoutes({ service: h.service, permissions: new KeyPermissionsService(h.db, async () => true), engine: h.engine, state, audited, auditedBy: [] });
   return {
     audited,
     as: (session) => { state.session = session; },
@@ -125,9 +127,11 @@ describe("a run a person typed into the session of", () => {
     expect((await h.service.getRun(ORG, runId, COLLEAGUE)).stopped).toEqual([]);
   });
 
-  it("[TC-PDAUTO-154] is not let go on by a key of any tier, its owner's and an administrator's included, and each try is on record", async () => {
+  it("[TC-PDAUTO-154] is not let go on by a key of any tier, its owner's and an administrator's included, and each key is on record", async () => {
     const { h, runId, stopped } = await typedInto();
     const door = doorOf(h);
+    const recorded: AuditEntry[] = [];
+    const restore = setAuditRecorder({ record: async (entry) => { recorded.push(entry); }, recordLater: (entry) => { recorded.push(entry); } });
     for (const tier of ["read", "write", "admin"] as const) {
       for (const scopes of [[], ["workflow:approve"]]) {
         const identity = { keyId: `key-${tier}`, name: "deploy script", userId: "owner", tier, scopes, organizationId: ORG };
@@ -136,7 +140,10 @@ describe("a run a person typed into the session of", () => {
         expect([tier, refused.status, await refused.json()]).toMatchObject([tier, 403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
       }
     }
-    expect(door.audited).toEqual(Array.from({ length: 6 }, () => ({ action: "workflow.lease.acknowledge", target: { type: "workflow-run", id: runId, metadata: { refused: "APPROVAL_NEEDS_PERSON" } } })));
+    restore();
+    // Each key asked twice, and has one row (TC-PDMCP-207).
+    expect(recorded.map(({ action, targetId, metadata }) => [action, targetId, (metadata as Json).about])).toEqual(["key-read", "key-write", "key-admin"].map((id) => ["key.permission.refused", id, { type: "workflow-run", id: runId }]));
+    expect(door.audited).toEqual([]);
     // The service says the same to whoever comes past the route (MCP acts as its key's person).
     const viaKey = { kind: "mcp", id: "tok-1", name: "laptop", mayApprove: true } as unknown as WorkflowActor["viaKey"];
     for (const actor of [{ ...ADMIN, person: undefined }, { ...ADMIN, viaKey }, { ...PERSON, person: false }] as WorkflowActor[]) {

@@ -3043,21 +3043,25 @@ export class WorkflowEngine {
   }
 
   /**
-   * A person lets the run type again into a session somebody typed into, up to the typing they saw (`seen`). Returns
-   * what stood, or null when nothing did. Who may ask is the caller's to check: a signed-in person, never a key.
+   * Lets the run type again into a session somebody typed into, up to the typing the asker saw (`seen`). Returns what
+   * stood, or null when nothing did. Who may ask is the caller's to check: a signed-in person, or a key with `runs:override`.
    *
    * ⚠ NEVER FURTHER THAN WHAT THE LEASE RECORDS. `seen` comes from a request: a time still to come would let the run
-   * type over everything people type until then.
+   * type over everything people type until then. A person's is cut to what stands; with `exact`, a key's, a later one is
+   * refused, on this same read: cut, it would let go typing the key never read. The write lets go nothing typed after `upTo`.
    * ⚠ THE MARK GOES FIRST, THE RECORD AFTER. Stopped between the two, the run has no record and a wait takes
    * `intervened`, the careful side.
    */
-  async acknowledgeLease(run: WorkflowRun, leaseId: string, seen: Date, by: RunActor): Promise<StoppedLease | null> {
+  async acknowledgeLease(run: WorkflowRun, leaseId: string, seen: Date, by: RunActor, { exact = false }: { exact?: boolean } = {}): Promise<StoppedLease | null> {
     this.expectOpen(run);
     const lease = ((await this.deps.dispatch.leasesOfRun?.(run.organizationId, run.id)) ?? []).find((candidate) => candidate.leaseId === leaseId);
     const pick = lease ? pickOfLease(await this.picksOf(run), lease.leaseId) : null;
     if (!lease || !pick) throw leaseNotHeld();
     const stood = stoppedLease(pick, lease);
     if (!stood) return null;
+    if (exact && seen.getTime() > Date.parse(stood.intervenedAt)) {
+      throw new AppException("VALIDATION_ERROR", "seen is later than the typing on record: send the intervenedAt you read in the run's stopped", 400);
+    }
     const upTo = new Date(Math.min(seen.getTime(), Date.parse(stood.intervenedAt)));
     const answer = await this.deps.dispatch.acknowledgeIntervention(run.organizationId, leaseId, upTo);
     if (!answer.acknowledged) {

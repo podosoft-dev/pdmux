@@ -3596,8 +3596,9 @@ session takes nothing more from it until a person lets it go on; its next reques
 **A person lets the run go on.** While the run is open, its page names each held session a person typed
 into, what the typing was (keys or a prompt, and a prompt's tag, §2.2 of [AUTOMATION.md](AUTOMATION.md))
 and when. What the person wrote is not there, because the server never gets it. The workflow's owner or a
-fleet administrator, signed in, may let the run type there again. No API key and no MCP key does this,
-whatever its tier or scopes (`APPROVAL_NEEDS_PERSON`): a program that could would end the rule above.
+fleet administrator, signed in, may let the run type there again. An API key or MCP key does not, whatever
+its tier or scopes (`APPROVAL_NEEDS_PERSON`): a program that could would end the rule above. The one exception
+is an API key that a server administrator gave `runs:override` for a time ([MCP.md](MCP.md) §1).
 
 - The request names the typing the page showed. Typed again since, it is refused (`LEASE_INTERVENED`) and
   the session stays stopped. Typing after it stops the run again.
@@ -4910,7 +4911,8 @@ in use and says which other workflows have the one you chose). A workflow is in 
   shared with it says how many) and how long the run has waited. The
   workflow's owner or a fleet administrator, signed in, may start it beside them; `maxRuns` and the
   owner's limit still hold. The run's history and the audit log (`workflow.run.group-skip`) keep who
-  did it and which runs were ahead. No key does it (`APPROVAL_NEEDS_PERSON`).
+  did it and which runs were ahead. A key does it only with `runs:override` ([MCP.md](MCP.md) §1); any other
+  is refused (`APPROVAL_NEEDS_PERSON`).
 
 ⚠ **A run must not wait for another run of its own group.** A command that starts a workflow of the
 same group and waits for it to end waits until its step times out: the run it started stands in line
@@ -5173,8 +5175,8 @@ audit row with `refused`. A person signed in is not asked.
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
 | `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision, typed? }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. `typed` is what a person read of the typing into a failed run's sessions (`[{ nodeId, seen }]`, §5.1); without it such a run answers 409 `LEASE_INTERVENED`, and a key always gets that. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403); nor may one without `workflow:approve` skip a repeat group that holds an approval. Whoever may not answer an approval passes over neither it nor a group that holds it (`SKIP_NEEDS_APPROVER`, 403) |
 | `GET /workflows/groups` | the organization's lock groups (§5.8): `{ groups: [{ name, holders, waiting, workflows }] }`, the runs by id, workflow, status and mode |
-| `POST /workflows/runs/:runId/start-now` `{ revision }` | start a run that waits for its lock group without waiting (`{ run, ahead }`); the workflow's owner or a fleet administrator, signed in (§5.8) |
-| `POST /workflows/runs/:runId/leases/:leaseId/acknowledge` `{ seen }` | let an open run type again into a session a person typed into (§4; 200, `{ run }`): the workflow's owner or a fleet administrator, signed in. `leaseId` and `seen` are `leaseId` and `intervenedAt` of an entry of the run's `stopped`. `LEASE_NOT_FOUND` (409) when this run does not hold it; `LEASE_INTERVENED` (409) when a person typed again after `seen`. With nothing to let go on it answers the run and records nothing |
+| `POST /workflows/runs/:runId/start-now` `{ revision }` | start a run that waits for its lock group without waiting (`{ run, ahead }`); the workflow's owner or a fleet administrator, signed in or with an API key that holds `runs:override` (docs/MCP.md §1) (§5.8) |
+| `POST /workflows/runs/:runId/leases/:leaseId/acknowledge` `{ seen }` | let an open run type again into a session a person typed into (§4; 200, `{ run }`): the workflow's owner or a fleet administrator, signed in or with an API key that holds `runs:override` (docs/MCP.md §1). `leaseId` and `seen` are `leaseId` and `intervenedAt` of an entry of the run's `stopped`. `LEASE_NOT_FOUND` (409) when this run does not hold it; `LEASE_INTERVENED` (409) when a person typed again after `seen`. With nothing to let go on it answers the run and records nothing |
 | `POST /workflows/runs/:runId/cleanup/stop` | stop the run's clean-up while it runs (200, `{ run }`); the run's own end is unchanged (§5.3) |
 | `POST /workflows/runs/:runId/continue` `{ nodeId, confirm?, typed? }` | a new run that continues an ended one from `nodeId` (202, `{ run }`); the old run is not changed (§5.2). `typed` as for a retry. Its detail lists the runs that continue it (`continuedBy`), and a continued run's view says where it came from (`continuedFrom`) |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what. A personal API key decides only when a server administrator gave it the `workflow:approve` scope and is still one, as over MCP (`APPROVAL_KEY_NOT_ALLOWED`, 403), and never on a run it started ([MCP.md](MCP.md) §11) |
@@ -5205,10 +5207,11 @@ each HTTP request (`workflow.http`: the run, step, method and status — never t
 answer); each change to a connection (its origin, whether internal and how many headers); each
 change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
-revision); a person starting a run without waiting for its lock group (`workflow.run.group-skip`: the group and the
-runs that were ahead); a person letting a run type again into a session somebody typed into
+revision); a run started without waiting for its lock group (`workflow.run.group-skip`: the group and the
+runs that were ahead) and a run let type again into a session somebody typed into
 (`workflow.lease.acknowledge`: the workflow, the step that picked the session, the host, the session, when the
-typing was, its source and its tag); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
+typing was, its source and its tag), each by a person, or by a key with `runs:override`, whose permission the
+row then names; continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
 clean-up's end (`workflow.run.cleanup`: the run and the outcome) and a person stopping one
 (`workflow.run.cleanup.stop`); a grant attached (`lease.grant.attached`: who chose the answer,
 the run, step, host, session and the names) and its end (`lease.grant.ended`: the run, host,

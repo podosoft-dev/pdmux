@@ -17,6 +17,7 @@ import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { AccessService } from "../fleet/access";
 import { ApiFleetGateway } from "../mcp/fleet-gateway";
+import { KeyPermissionsService } from "../key-permissions/key-permissions.service";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { recordNodeRun } from "./node-run";
 import { approvalDecided, type WorkflowEngine } from "./workflow-engine";
@@ -68,6 +69,8 @@ export async function cleanFixtures(): Promise<void> {
 /** What the routes are mounted on: the service behind them, who is signed in, and where the audit goes. */
 export interface WorkflowDoor {
   service: WorkflowsService;
+  /** The check of a key's extra permissions; only the routes that ask for one need it. */
+  permissions?: Pick<KeyPermissionsService, "require">;
   drain?: WorkflowDrain;
   ais?: WorkflowAisService;
   engine: WorkflowEngine;
@@ -85,9 +88,9 @@ export function ownScopeAccess(service: Pick<WorkflowsService, "placeOfWorkflow"
 }
 
 /** The REST routes over `door`, answering a refusal with its status and its code. */
-export function workflowRoutes({ service, drain, ais, engine, state, audited, auditedBy }: WorkflowDoor): (request: Request) => Promise<Response> {
+export function workflowRoutes({ service, permissions, drain, ais, engine, state, audited, auditedBy }: WorkflowDoor): (request: Request) => Promise<Response> {
   const services = new ServiceRegistry();
-  services.register(PDMUX, { access: ownScopeAccess(service), database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: unknown, target: unknown) => { audited.push({ action, target }); auditedBy.push(session); } },
+  services.register(PDMUX, { keyPermissions: permissions, access: ownScopeAccess(service), database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: unknown, target: unknown) => { audited.push({ action, target }); auditedBy.push(session); } },
     auth: {
       requireSession: async () => state.session,
       // As `AuthService.requireAdmin` decides: an administrator, and over a key an `admin` one.
@@ -212,7 +215,7 @@ export async function fixture(): Promise<Fixture> {
   const person = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
   const state = { enabled: true, session: person as Record<string, unknown>, admins: new Set(["owner"]) };
   const ais = new WorkflowAisService(db, async () => programCatalog([]), new AutomationSlots(db, db.getRepository(AutomationSlot)));
-  const handler = workflowRoutes({ service, ais, engine, state, audited, auditedBy });
+  const handler = workflowRoutes({ service, permissions: new KeyPermissionsService(db, async (userId) => state.admins.has(userId)), ais, engine, state, audited, auditedBy });
   const made: Fixture = {
     db, root, service, state, queued, armed, audited, auditedBy, members,
     handle: (path, body, headers = {}) => handler(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),

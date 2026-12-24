@@ -229,6 +229,10 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     workflowRunCancel: (runId, revision, interrupt) => note(`workflowRunCancel:${runId}:${String(revision)}:${String(interrupt)}`, {}),
     workflowRunPause: (runId) => note(`workflowRunPause:${runId}`, {}),
     workflowRunResume: (runId) => note(`workflowRunResume:${runId}`, {}),
+    workflowRunStartNowPlan: (runId, revision) => note(`workflowRunStartNowPlan:${runId}`, { willDestroy: [{ type: "lock-group-turn", label: "release" }], reversible: false, retryWith: { runId, revision, confirm: true } }),
+    workflowRunStartNow: (runId, revision) => note(`workflowRunStartNow:${runId}:${revision}`, {}),
+    workflowLeaseAcknowledgePlan: (runId, leaseId, seen) => note(`workflowLeaseAcknowledgePlan:${runId}`, { willDestroy: [{ type: "session-input", id: leaseId }], reversible: false, retryWith: { runId, leaseId, seen, confirm: true } }),
+    workflowLeaseAcknowledge: (runId, leaseId, seen) => note(`workflowLeaseAcknowledge:${runId}:${leaseId}:${seen}`, {}),
     workflowStepRetry: (runId, stepId) => note(`workflowStepRetry:${runId}:${stepId}`, {}),
     workflowStepSkip: (runId, stepId, _revision, branch) => note(`workflowStepSkip:${runId}:${stepId}${branch === undefined ? "" : `:${branch}`}`, {}),
     workflowRunEdit: (runId, edit) => {
@@ -556,6 +560,8 @@ const FLEET_OPERATE_ADDS = [
   "workflow_run_cancel",
   "workflow_run_pause",
   "workflow_run_resume",
+  "workflow_run_start_now",
+  "workflow_lease_acknowledge",
   "workflow_step_retry",
   "workflow_step_skip",
   "workflow_run_edit",
@@ -921,6 +927,8 @@ const WORKFLOW_OPERATE = [
   "workflow_run_cancel",
   "workflow_run_pause",
   "workflow_run_resume",
+  "workflow_run_start_now",
+  "workflow_lease_acknowledge",
   "workflow_step_retry",
   "workflow_step_skip",
   "workflow_run_edit",
@@ -1344,6 +1352,27 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
     const start = (await client.listTools()).tools.find((tool) => tool.name === "workflow_run_start");
     const said = (start?.inputSchema as { properties: Record<string, { description: string }> }).properties.dryRunFiles?.description ?? "";
     for (const part of ["With dryRun: true only", "pdmux-issues/dry-run-<run id>/", "never to the folder the workflow names", "removed when the run ends", "CONTINUE_FILES_GONE"]) expect(said).toContain(part);
+  });
+});
+
+describe("what a key does only with the extra permission runs:override", () => {
+  it("[TC-PDMCP-210] says what would happen until it is confirmed, and does nothing before", async () => {
+    const lease = { runId: "run-1", leaseId: "11111111-1111-4111-8111-111111111111", seen: "2026-12-24T00:00:00.000Z" };
+    for (const [name, method, args, done] of [
+      ["workflow_run_start_now", "workflowRunStartNow", { runId: "run-1", revision: 4 }, "run-1:4"],
+      ["workflow_lease_acknowledge", "workflowLeaseAcknowledge", lease, `run-1:${lease.leaseId}:${lease.seen}`],
+    ] as const) {
+      const { client, gateway } = await connectFleet("operate");
+      for (const confirm of [undefined, false]) {
+        const planned = body(await client.callTool({ name, arguments: { ...args, ...(confirm === undefined ? {} : { confirm }) } }));
+        expect(planned).toMatchObject({ pdmux: "dry-run", confirmed: false, retryWith: { ...args, confirm: true } });
+      }
+      expect(gateway.calls).toEqual([`${method}Plan:run-1`, `${method}Plan:run-1`]);
+      expect(body(await client.callTool({ name, arguments: { ...args, confirm: true } }))).toMatchObject({ pdmux: "done", confirmed: true });
+      expect(gateway.calls.slice(2)).toEqual([`${method}:${done}`]);
+      const { tools } = await client.listTools();
+      expect(tools.find((tool) => tool.name === name)?.description).toContain("runs:override");
+    }
   });
 });
 
@@ -2133,12 +2162,12 @@ describe("[TC-PDMCP-180] workflows that share a lock group", () => {
   });
 });
 
-describe("[TC-PDAUTO-154] no tool lets a run type again into a session a person typed into", () => {
-  it("[TC-PDAUTO-154] is offered at no tier, and the run's tool says whose it is", async () => {
+describe("[TC-PDAUTO-154] one tool lets a run type again into a session a person typed into, and says which key may", () => {
+  it("[TC-PDAUTO-154] is not offered to a read token, and the run's tool says whose it is", async () => {
     for (const tier of ["read", "operate", "admin"] as const) {
       const tools = (await (await connectFleet(tier)).client.listTools()).tools;
-      expect(tools.map((tool) => tool.name).filter((name) => /acknowledge|intervene|go_on/.test(name))).toEqual([]);
-      expect(tools.find((tool) => tool.name === "workflow_run_get")?.description).toMatch(/stopped lists the sessions .* until a person lets it go on, on the run's page\. No key and no tool can: tell the person/);
+      expect(tools.map((tool) => tool.name).filter((name) => /acknowledge|intervene|go_on/.test(name))).toEqual(tier === "read" ? [] : ["workflow_lease_acknowledge"]);
+      expect(tools.find((tool) => tool.name === "workflow_run_get")?.description).toMatch(/stopped lists the sessions .* until a person lets it go on, on the run's page\. Only a key with the extra permission runs:override can as well \(workflow_lease_acknowledge\); with any other, tell the person/);
     }
   });
 });
