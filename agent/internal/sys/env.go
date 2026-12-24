@@ -55,10 +55,33 @@ func EnvWithout(environ []string, names ...string) []string {
 	return out
 }
 
+// EnvWith returns environ with name set to value, the other entries kept in order.
+func EnvWith(environ []string, name, value string) []string {
+	return append(EnvWithout(environ, name), name+"="+value)
+}
+
+// EnvValue is the value of name in environ, or "".
+func EnvValue(environ []string, name string) string {
+	for _, entry := range environ {
+		if key, value, found := strings.Cut(entry, "="); found && SameEnvName(key, name) {
+			return value
+		}
+	}
+	return ""
+}
+
+// SameEnvName reports whether a and b name one variable on this host.
+func SameEnvName(a, b string) bool { return sameEnvNameOn(runtime.GOOS, a, b) }
+
+// sameEnvNameOn is SameEnvName for a named platform: Windows ignores case, and usually
+// spells PATH `Path`.
+func sameEnvNameOn(goos, a, b string) bool {
+	return a == b || goos == "windows" && strings.EqualFold(a, b)
+}
+
 func isNamed(name string, names []string) bool {
 	for _, control := range names {
-		// Windows names are case-insensitive, and so is the agent's own lookup there.
-		if name == control || runtime.GOOS == "windows" && strings.EqualFold(name, control) {
+		if SameEnvName(name, control) {
 			return true
 		}
 	}

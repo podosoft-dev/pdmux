@@ -11,6 +11,7 @@ import (
 
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/state"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // `opencode models` writes in the folders it reads its settings from: a "$schema" line into a
@@ -40,7 +41,7 @@ const openCodeFolder = "opencode-look-"
 // false when what the person set is not in them, so that the models are not known. lookEnv is nil
 // when there are no folders at all: then nothing is run.
 func openCodeEnv(env []string, stateDir string, now time.Time) (lookEnv []string, done func(), settings bool) {
-	home := envValue(env, "HOME")
+	home := sys.EnvValue(env, "HOME")
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
@@ -60,11 +61,11 @@ func openCodeEnv(env []string, stateDir string, now time.Time) (lookEnv []string
 	if err != nil {
 		return nil, nil, false
 	}
-	from := envValue(env, "XDG_CONFIG_HOME")
+	from := sys.EnvValue(env, "XDG_CONFIG_HOME")
 	if from == "" {
 		from = filepath.Join(home, ".config")
 	}
-	managed := envValue(env, "OPENCODE_TEST_MANAGED_CONFIG_DIR")
+	managed := sys.EnvValue(env, "OPENCODE_TEST_MANAGED_CONFIG_DIR")
 	if managed == "" {
 		managed = openCodeManaged()
 	}
@@ -76,14 +77,14 @@ func openCodeEnv(env []string, stateDir string, now time.Time) (lookEnv []string
 		openCodeSettingsIn(managed, filepath.Join(look, "managed")),
 	)
 	// Files named in the environment may be anywhere and name others beside them.
-	settings = err == nil && envValue(env, "OPENCODE_CONFIG") == "" && envValue(env, "OPENCODE_CONFIG_DIR") == ""
+	settings = err == nil && sys.EnvValue(env, "OPENCODE_CONFIG") == "" && sys.EnvValue(env, "OPENCODE_CONFIG_DIR") == ""
 	// HOME stays: a setting may name a file in it. The program has a name of its own for the
 	// folder it looks for .opencode in, and one for what an administrator manages.
 	for name, value := range map[string]string{
 		"XDG_CONFIG_HOME": filepath.Join(look, "config"), "OPENCODE_TEST_HOME": filepath.Join(look, "home"),
 		"OPENCODE_TEST_MANAGED_CONFIG_DIR": filepath.Join(look, "managed"), "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
 	} {
-		env = withEnv(env, name, value)
+		env = sys.EnvWith(env, name, value)
 	}
 	return env, func() { _ = os.RemoveAll(look) }, settings
 }

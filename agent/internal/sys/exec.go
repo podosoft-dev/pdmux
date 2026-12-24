@@ -295,7 +295,7 @@ func Which(name string) (string, bool) {
 	// absent — and `doctor` then reports "missing" for something sitting right
 	// there. ResolveBinary looks where a login shell would.
 	resolved := ResolveBinary(name, "")
-	if !isExecutableFile(resolved) {
+	if !IsProgram(resolved) {
 		return "", false
 	}
 	return resolved, true

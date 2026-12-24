@@ -12,12 +12,14 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // LoginShell is the shell a person on this host logs in with: $SHELL when it
 // is an absolute path, else this user's entry in /etc/passwd, else /bin/sh.
 func LoginShell(env []string) string {
-	if shell := envValue(env, "SHELL"); strings.HasPrefix(shell, "/") {
+	if shell := sys.EnvValue(env, "SHELL"); strings.HasPrefix(shell, "/") {
 		return shell
 	}
 	if shell := passwdShell("/etc/passwd", os.Getuid()); shell != "" {
@@ -68,7 +70,7 @@ func LoginShellPath(ctx context.Context, shell string, env []string) (string, bo
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, shell, shellArgs(shell)...)
 	cmd.Env = env
-	if home := envValue(env, "HOME"); home != "" {
+	if home := sys.EnvValue(env, "HOME"); home != "" {
 		cmd.Dir = home
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

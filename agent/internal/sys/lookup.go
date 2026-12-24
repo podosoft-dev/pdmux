@@ -20,7 +20,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strings"
 )
 
 // extraBinDirs are the per-user install locations a login shell would have on
@@ -61,12 +63,80 @@ func extraBinDirs(home string) []string {
 // of a name already.
 func PersonalBinDirs(home string) []string { return extraBinDirs(home) }
 
-func isExecutableFile(path string) bool {
+// IsProgram reports whether path is a file this host can start.
+func IsProgram(path string) bool { return isProgramOn(runtime.GOOS, os.Getenv("PATHEXT"), path) }
+
+// isProgramOn is IsProgram for a named platform.
+//
+// ⚠ WINDOWS HAS NO EXECUTE BIT. Go reports 0666 for every ordinary file there, so asking
+// for the bit rejects each program that is installed. The extension is what decides.
+func isProgramOn(goos, pathExt, path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return false
 	}
-	return info.Mode().Perm()&0o111 != 0
+	if goos != "windows" {
+		return info.Mode().Perm()&0o111 != 0
+	}
+	own := filepath.Ext(path)
+	for _, ext := range programExtensions(pathExt) {
+		if strings.EqualFold(own, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// programExtensions is PATHEXT without what CreateProcess cannot start: a .js or .py on
+// that list needs the shell's file association, which nothing here goes through.
+func programExtensions(pathExt string) []string {
+	var out []string
+	for _, ext := range strings.Split(pathExt, ";") {
+		switch ext = strings.ToLower(strings.TrimSpace(ext)); ext {
+		case ".com", ".exe", ".bat", ".cmd":
+			out = append(out, ext)
+		}
+	}
+	if len(out) == 0 {
+		return []string{".com", ".exe", ".bat", ".cmd"}
+	}
+	return out
+}
+
+// ProgramIn is the program called name in dir, or "". On Windows a bare name is tried
+// with each extension of PATHEXT, in its order, as a shell there does.
+func ProgramIn(dir, name string) string {
+	return programIn(runtime.GOOS, os.Getenv("PATHEXT"), dir, name)
+}
+
+func programIn(goos, pathExt, dir, name string) string {
+	candidate := filepath.Join(dir, name)
+	if isProgramOn(goos, pathExt, candidate) {
+		return candidate
+	}
+	if goos == "windows" {
+		for _, ext := range programExtensions(pathExt) {
+			if isProgramOn(goos, pathExt, candidate+ext) {
+				return candidate + ext
+			}
+		}
+	}
+	return ""
+}
+
+// ProgramOnPath is the first program called name in the directories of path, or "".
+// Relative and empty entries are skipped: they would mean this service's working
+// directory, which is not a person's.
+func ProgramOnPath(name, path string) string {
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		if found := ProgramIn(dir, name); found != "" {
+			return found
+		}
+	}
+	return ""
 }
 
 // ResolveBinary returns the path to run for bin.
@@ -89,9 +159,8 @@ func ResolveBinary(bin string, home string) string {
 		return found
 	}
 	for _, dir := range extraBinDirs(home) {
-		candidate := filepath.Join(dir, bin)
-		if isExecutableFile(candidate) {
-			return candidate
+		if found := ProgramIn(dir, bin); found != "" {
+			return found
 		}
 	}
 	return bin
@@ -105,25 +174,11 @@ func ResolveBinaryIn(bin string, path string, home string) string {
 	if bin == "" || path == "" || filepath.IsAbs(bin) || filepath.Dir(bin) != "." {
 		return ResolveBinary(bin, home)
 	}
-	for _, dir := range filepath.SplitList(path) {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
-		}
-		if candidate := filepath.Join(dir, bin); isExecutableFile(candidate) {
-			return candidate
-		}
+	if found := ProgramOnPath(bin, path); found != "" {
+		return found
 	}
 	return ResolveBinary(bin, home)
 }
 
 // EnvWithPath is env with PATH set to path, the other entries kept in order.
-func EnvWithPath(env []string, path string) []string {
-	out := make([]string, 0, len(env)+1)
-	for _, entry := range env {
-		if len(entry) >= 5 && entry[:5] == "PATH=" {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return append(out, "PATH="+path)
-}
+func EnvWithPath(env []string, path string) []string { return EnvWith(env, "PATH", path) }

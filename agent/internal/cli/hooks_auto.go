@@ -16,6 +16,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/semver"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // Why the agent did not install or repair a program's hooks, as the report says it
@@ -495,7 +496,7 @@ func (r *HookReporter) binaries(now []string) (list []string, ok bool) {
 
 func isProgram(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0)
+	return err == nil && info.Mode().IsRegular() && sys.IsProgram(path)
 }
 
 func sameParent(parent string, place ledgerPlace) bool {

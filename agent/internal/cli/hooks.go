@@ -87,14 +87,7 @@ func cliVersion(provider string, deps Deps, getenv func(string) string) string {
 	if deps.CLIVersion != nil {
 		return deps.CLIVersion(provider)
 	}
-	path := ""
-	for _, dir := range filepath.SplitList(getenv("PATH")) {
-		candidate := filepath.Join(dir, hookCommands[provider])
-		if info, err := os.Stat(candidate); dir != "" && filepath.IsAbs(dir) && err == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
-			path = candidate
-			break
-		}
-	}
+	path := sys.ProgramOnPath(hookCommands[provider], getenv("PATH"))
 	if path == "" {
 		return ""
 	}

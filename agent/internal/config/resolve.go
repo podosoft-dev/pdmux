@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
@@ -182,11 +183,20 @@ func Candidates(in Input) []string {
 // OSEnv snapshots the process environment as a map, so the rest of the package
 // can stay a pure function of its input.
 func OSEnv() map[string]string {
-	environ := os.Environ()
+	return envMap(runtime.GOOS, os.Environ())
+}
+
+// envMap is environ by name. Windows ignores the case of a name and usually spells PATH
+// `Path`, while everything that reads this map asks for upper case.
+func envMap(goos string, environ []string) map[string]string {
 	out := make(map[string]string, len(environ))
 	for _, entry := range environ {
 		if i := strings.IndexByte(entry, '='); i > 0 {
-			out[entry[:i]] = entry[i+1:]
+			name := entry[:i]
+			if goos == "windows" {
+				name = strings.ToUpper(name)
+			}
+			out[name] = entry[i+1:]
 		}
 	}
 	return out

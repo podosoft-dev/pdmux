@@ -93,7 +93,7 @@ func EnvForBinary(resolved string) []string {
 
 	environ := os.Environ()
 	for index, entry := range environ {
-		if after, found := strings.CutPrefix(entry, "PATH="); found {
+		if name, after, found := strings.Cut(entry, "="); found && sys.SameEnvName(name, "PATH") {
 			if after == "" {
 				environ[index] = "PATH=" + prefix
 			} else {

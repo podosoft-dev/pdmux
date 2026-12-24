@@ -17,7 +17,6 @@ package activity
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -96,7 +95,7 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 	}
 	lookup := options.Lookup
 	if lookup == nil {
-		lookup = func(name string) string { return sys.ResolveBinary(name, envValue(env, "HOME")) }
+		lookup = func(name string) string { return sys.ResolveBinary(name, sys.EnvValue(env, "HOME")) }
 	}
 
 	shell := options.Shell
@@ -106,22 +105,22 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 	path, ok := loginPath(ctx, shell, env)
 	find := func(name string) string {
 		if options.Pinned != nil {
-			if pinned := options.Pinned(name); pinned != "" && executable(pinned) {
+			if pinned := options.Pinned(name); pinned != "" && sys.IsProgram(pinned) {
 				return pinned
 			}
 		}
 		if !ok {
 			// The shell did not answer: look where a login shell usually would.
-			if found := lookup(name); filepath.IsAbs(found) && executable(found) {
+			if found := lookup(name); filepath.IsAbs(found) && sys.IsProgram(found) {
 				return found
 			}
 			return ""
 		}
-		return lookPath(name, path)
+		return sys.ProgramOnPath(name, path)
 	}
 	childEnv := env
 	if ok {
-		childEnv = withEnv(env, "PATH", path)
+		childEnv = sys.EnvWithPath(env, path)
 	}
 
 	out := protocol.NewAiPrograms()
@@ -218,27 +217,6 @@ func parseLoginPath(output string) (string, bool) {
 	return path, path != ""
 }
 
-// lookPath is the first executable called name in the directories of path, as
-// a shell would find it.
-func lookPath(name, path string) string {
-	for _, dir := range filepath.SplitList(path) {
-		if dir == "" || !filepath.IsAbs(dir) {
-			// An empty or relative entry means the working directory, which is
-			// this service's, not a person's.
-			continue
-		}
-		if candidate := filepath.Join(dir, name); executable(candidate) {
-			return candidate
-		}
-	}
-	return ""
-}
-
-func executable(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0
-}
-
 // withoutTerminal drops what would tie a child to a terminal it does not have:
 // a multiplexer's variables (a tmux client started from here would join that
 // server) and the terminal type, which is set to one that asks for no colour or
@@ -254,25 +232,6 @@ func withoutTerminal(env []string) []string {
 		out = append(out, entry)
 	}
 	return append(out, "TERM=dumb", "NO_COLOR=1")
-}
-
-func withEnv(env []string, name, value string) []string {
-	out := make([]string, 0, len(env)+1)
-	for _, entry := range env {
-		if key, _, _ := strings.Cut(entry, "="); key != name {
-			out = append(out, entry)
-		}
-	}
-	return append(out, name+"="+value)
-}
-
-func envValue(env []string, name string) string {
-	for _, entry := range env {
-		if key, value, found := strings.Cut(entry, "="); found && key == name {
-			return value
-		}
-	}
-	return ""
 }
 
 // ServiceLoginPath is PATH as the login shell of the account this service runs
