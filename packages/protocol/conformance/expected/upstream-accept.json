@@ -1210,6 +1210,93 @@
 				}
 			},
 			"type": "hello"
+		},
+		"hello-ai-clis": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.60",
+				"aiClis": {
+					"install": true
+				},
+				"arch": "amd64",
+				"capabilities": [],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"nativeSessions": false,
+					"screenProtocol": 0
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
+		"hello-ai-clis-empty": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.60",
+				"aiClis": {
+					"install": false
+				},
+				"arch": "amd64",
+				"capabilities": [],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"nativeSessions": false,
+					"screenProtocol": 0
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
+		"ai-cli-state": {
+			"state": {
+				"items": [
+					{
+						"programId": "claude",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"state": "installed",
+						"version": "2.1.357"
+					},
+					{
+						"code": "AI_CLI_DISK",
+						"programId": "codex",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"state": "failed",
+						"version": "0.179.0"
+					},
+					{
+						"inUse": 2,
+						"programId": "gemini",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"state": "a-later-word"
+					}
+				],
+				"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+			},
+			"type": "aiCliState"
 		}
 	},
 	"rejected": {}

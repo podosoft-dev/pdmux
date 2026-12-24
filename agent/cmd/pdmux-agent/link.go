@@ -44,7 +44,8 @@ func runLink(ctx context.Context, cfg cli.DaemonConfig) error {
 		return err
 	}
 	hookReporter := cli.NewHookReporter()
-	daemon := agent.New(agent.Options{
+	var daemon *agent.Agent
+	daemon = agent.New(agent.Options{
 		NativeSessions: session.LocalClient(cfg.ConfigPath, cfg.SessionRoot, "", cfg.Version),
 		URL:            cfg.URL,
 		Token:          cfg.Token,
@@ -58,7 +59,7 @@ func runLink(ctx context.Context, cfg cli.DaemonConfig) error {
 		TempFilesOff:   cfg.TempFilesOff,
 		ConfigPath:     cfg.ConfigPath,
 		Programs: func(ctx context.Context) protocol.AiPrograms {
-			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{})
+			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{Pinned: daemon.PinnedCLI})
 		},
 		// Whether each AI CLI has pdmux's hooks. Read-only: a person installs them.
 		Hooks:      hookReporter.Look,

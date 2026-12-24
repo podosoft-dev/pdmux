@@ -1,6 +1,225 @@
 {
   "$comment": "GENERATED FILE — do not hand-edit. Derived from packages/protocol/src/index.ts; regenerate with `bun run --cwd packages/protocol schema:build`.",
   "$defs": {
+    "agentAiCliAbility": {
+      "additionalProperties": true,
+      "properties": {
+        "install": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "agentAiCliState": {
+      "additionalProperties": true,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "code": {
+                "maxLength": 64,
+                "type": "string"
+              },
+              "inUse": {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "programId": {
+                "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                "type": "string"
+              },
+              "revision": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "state": {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              "version": {
+                "maxLength": 64,
+                "type": "string"
+              }
+            },
+            "required": [
+              "programId",
+              "revision",
+              "state"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "syncId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "syncId",
+        "items"
+      ],
+      "type": "object"
+    },
+    "agentAiClis": {
+      "additionalProperties": true,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "command": {
+                "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                "type": "string"
+              },
+              "entry": {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              "files": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "digest": {
+                      "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+                      "type": "string"
+                    },
+                    "platform": {
+                      "maxLength": 32,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "size": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 4294967296,
+                      "type": "integer"
+                    },
+                    "unpackedSize": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 4294967296,
+                      "type": "integer"
+                    },
+                    "url": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "platform",
+                    "url",
+                    "digest",
+                    "size",
+                    "unpackedSize"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              "hold": {
+                "type": "boolean"
+              },
+              "launcher": {
+                "additionalProperties": true,
+                "properties": {
+                  "args": {
+                    "items": {
+                      "maxLength": 256,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 16,
+                    "type": "array"
+                  },
+                  "env": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "file": {
+                          "maxLength": 4096,
+                          "type": "string"
+                        },
+                        "name": {
+                          "maxLength": 64,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "value": {
+                          "maxLength": 256,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 16,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "args",
+                  "env"
+                ],
+                "type": "object"
+              },
+              "node": {
+                "exclusiveMinimum": 0,
+                "maximum": 1000,
+                "type": "integer"
+              },
+              "programId": {
+                "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                "type": "string"
+              },
+              "revision": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "unpack": {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              "version": {
+                "pattern": "^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "programId",
+              "version",
+              "revision",
+              "command",
+              "unpack",
+              "entry",
+              "launcher",
+              "files"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "syncId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "syncId",
+        "items"
+      ],
+      "type": "object"
+    },
     "agentCapability": {
       "enum": [
         "metrics",
@@ -759,6 +978,23 @@
         {
           "additionalProperties": true,
           "properties": {
+            "aiClis": {
+              "$ref": "#/$defs/agentAiClis"
+            },
+            "type": {
+              "const": "aiClis",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "aiClis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
             "dispatch": {
               "$ref": "#/$defs/agentDispatch"
             },
@@ -1228,6 +1464,9 @@
         "agentVersion": {
           "maxLength": 32,
           "type": "string"
+        },
+        "aiClis": {
+          "$ref": "#/$defs/agentAiCliAbility"
         },
         "aiPrograms": {
           "$ref": "#/$defs/aiPrograms"
@@ -1867,6 +2106,23 @@
             },
             "type": {
               "const": "credentialState",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/agentAiCliState"
+            },
+            "type": {
+              "const": "aiCliState",
               "type": "string"
             }
           },

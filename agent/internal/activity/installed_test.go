@@ -206,3 +206,32 @@ func TestParseVersion(t *testing.T) {
 		t.Errorf("[TC-PDAUTO-008] a version on stderr -> %q", got)
 	}
 }
+
+func TestInstalledPinned(t *testing.T) {
+	t.Run("[TC-PDAUTO-824] the version that is reported is the one a workflow starts", func(t *testing.T) {
+		dir := t.TempDir()
+		for name, text := range map[string]string{"own/claude": "1.0.0", "set/claude": "2.1.100"} {
+			path := filepath.Join(dir, name)
+			_ = os.MkdirAll(filepath.Dir(path), 0o755)
+			if err := os.WriteFile(path, []byte("#!/bin/sh\necho "+text+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		look := func(pinned string) string {
+			got := FindInstalled(context.Background(), Builtin(), InstallOptions{
+				Env: os.Environ(), StateDir: t.TempDir(),
+				LoginPath: func(context.Context, string, []string) (string, bool) { return filepath.Join(dir, "own"), true },
+				Pinned:    func(string) string { return pinned },
+			})
+			for _, one := range got.Programs {
+				if one.ID == "claude" && one.Version != nil {
+					return *one.Version
+				}
+			}
+			return ""
+		}
+		if set, gone, none := look(filepath.Join(dir, "set/claude")), look(filepath.Join(dir, "gone/claude")), look(""); set != "2.1.100" || gone != "1.0.0" || none != "1.0.0" {
+			t.Errorf("set %q, gone %q, none %q", set, gone, none)
+		}
+	})
+}

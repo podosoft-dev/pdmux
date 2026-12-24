@@ -63,6 +63,9 @@ const defs = committedSchema.$defs as Record<string, JsonObject>;
  * a decision, not a side effect of renaming an export.
  */
 const EXPECTED_DEFS = [
+	'agentAiCliAbility',
+	'agentAiCliState',
+	'agentAiClis',
 	'agentCapability',
 	'agentCloudflaredConfig',
 	'agentCommandAbility',
@@ -418,6 +421,7 @@ describe('[TC-PDPROTO-013] what the Go side reads out of the artefact', () => {
 			'execOutput',
 			'jobState',
 			'credentialState',
+			'aiCliState',
 			'dispatchResult',
 	'sessionCheckResult',
 			'fsDir',

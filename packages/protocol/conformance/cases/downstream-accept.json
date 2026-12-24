@@ -913,6 +913,98 @@
 					"untyped": true
 				}
 			}
+		},
+		{
+			"id": "ai-clis-all-shapes",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A program that is the file, and a later one with a way, a platform and an address only the agent can refuse. A later field is dropped.",
+			"frame": {
+				"type": "aiClis",
+				"aiClis": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "later",
+							"version": "0.74.1",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "later",
+							"unpack": "a-later-way",
+							"entry": "package/bundle/later.js",
+							"launcher": {
+								"args": [
+									"-c",
+									"check=false"
+								],
+								"env": [
+									{
+										"name": "LATER_DEFAULTS",
+										"file": "{\"on\":false}\n"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://elsewhere.example.com/later.tgz",
+									"digest": "sha512:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+									"size": 1000,
+									"unpackedSize": 1000
+								},
+								{
+									"platform": "a-later-platform",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1,
+									"unpackedSize": 4294967296
+								}
+							],
+							"hold": true,
+							"node": 20,
+							"since": 1
+						}
+					]
+				}
+			}
+		},
+		{
+			"id": "ai-clis-none",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "An empty list takes away all pdmux put there, so it has to arrive as one.",
+			"frame": {
+				"type": "aiClis",
+				"aiClis": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": []
+				}
+			}
 		}
 	]
 }

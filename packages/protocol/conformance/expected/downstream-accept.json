@@ -755,6 +755,85 @@
 				"untyped": true
 			},
 			"type": "terminal"
+		},
+		"ai-clis-all-shapes": {
+			"aiClis": {
+				"items": [
+					{
+						"command": "claude",
+						"entry": "claude",
+						"files": [
+							{
+								"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+								"platform": "linux-x64",
+								"size": 1000,
+								"unpackedSize": 1000,
+								"url": "https://downloads.example.com/one/1.2.3/linux-x64/one"
+							}
+						],
+						"launcher": {
+							"args": [],
+							"env": [
+								{
+									"name": "DISABLE_UPDATES",
+									"value": "1"
+								}
+							]
+						},
+						"programId": "claude",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"unpack": "none",
+						"version": "1.2.3"
+					},
+					{
+						"command": "later",
+						"entry": "package/bundle/later.js",
+						"files": [
+							{
+								"digest": "sha512:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+								"platform": "linux-x64",
+								"size": 1000,
+								"unpackedSize": 1000,
+								"url": "https://elsewhere.example.com/later.tgz"
+							},
+							{
+								"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+								"platform": "a-later-platform",
+								"size": 1,
+								"unpackedSize": 4294967296,
+								"url": "https://downloads.example.com/one/1.2.3/linux-x64/one"
+							}
+						],
+						"hold": true,
+						"launcher": {
+							"args": [
+								"-c",
+								"check=false"
+							],
+							"env": [
+								{
+									"file": "{\"on\":false}\n",
+									"name": "LATER_DEFAULTS"
+								}
+							]
+						},
+						"node": 20,
+						"programId": "later",
+						"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+						"unpack": "a-later-way",
+						"version": "0.74.1"
+					}
+				],
+				"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+			},
+			"type": "aiClis"
+		},
+		"ai-clis-none": {
+			"aiClis": {
+				"items": [],
+				"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+			},
+			"type": "aiClis"
 		}
 	},
 	"rejected": {}

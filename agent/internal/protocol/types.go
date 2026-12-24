@@ -1032,6 +1032,9 @@ type AgentHello struct {
 	// Credentials says which kinds of AgentCredentials items this agent keeps; nil
 	// where it keeps none, as in every agent before them.
 	Credentials *AgentCredentialAbility `json:"credentials,omitempty"`
+	// AiClis says that this agent installs the CLIs of an AgentAiClis; nil where it
+	// does not, as in every agent before them.
+	AiClis *AgentAiCliAbility `json:"aiClis,omitempty"`
 	// AIPrograms is the last look at the installed AI CLIs; omitted until the
 	// first look has finished, and a heartbeat then carries it.
 	AIPrograms *AiPrograms `json:"aiPrograms,omitempty"`
@@ -1103,6 +1106,86 @@ type AgentCredentialItemState struct {
 	Revision string  `json:"revision"`
 	State    string  `json:"state"`
 	Code     *string `json:"code,omitempty"`
+}
+
+// AgentAiCliAbility is whether an agent installs AI CLIs.
+type AgentAiCliAbility struct {
+	Install bool `json:"install"`
+}
+
+// AgentAiClis is every AI CLI the host is to have from pdmux: what pdmux put there and
+// is not in it goes. The addresses and variable names in it are checked against the
+// agent's own table before anything is fetched or written.
+type AgentAiClis struct {
+	// SyncID names this delivery; every AgentAiCliState that answers it carries it.
+	SyncID string       `json:"syncId"`
+	Items  []AgentAiCli `json:"items"`
+}
+
+// AgentAiCli is one CLI in exactly one version.
+type AgentAiCli struct {
+	ProgramID string `json:"programId"`
+	Version   string `json:"version"`
+	// Revision names this version with exactly these files. Revisions have no order.
+	Revision string `json:"revision"`
+	// Hold keeps what is there and fetches nothing.
+	Hold *bool `json:"hold,omitempty"`
+	// Command is the name a person types, and the launcher's.
+	Command string `json:"command"`
+	// Unpack is "none" where the file is the program, or "tar.gz". An open word.
+	Unpack string `json:"unpack"`
+	// Entry is the program below the unpacked folder, or the name to give the file.
+	Entry string `json:"entry"`
+	// Node is the least major version of the Node.js that has to be there to run Entry.
+	Node     *int             `json:"node,omitempty"`
+	Launcher AiCliLauncher    `json:"launcher"`
+	Files    []AgentAiCliFile `json:"files"`
+}
+
+// AiCliLauncher is what the short program that starts the CLI adds.
+type AiCliLauncher struct {
+	// Args come before the caller's own.
+	Args []string        `json:"args"`
+	Env  []AiCliVariable `json:"env"`
+}
+
+// AiCliVariable has one of Value, which is always set, and File, the content of a file
+// of pdmux's own whose path the variable gets unless it is set already.
+type AiCliVariable struct {
+	Name  string  `json:"name"`
+	Value *string `json:"value,omitempty"`
+	File  *string `json:"file,omitempty"`
+}
+
+// AgentAiCliFile is the CLI for one platform.
+type AgentAiCliFile struct {
+	// Platform is linux-x64, linux-x64-musl, linux-x64-baseline, darwin-arm64, ….
+	Platform string `json:"platform"`
+	URL      string `json:"url"`
+	// Digest is sha256:<hex> or sha512:<hex> of the file as it was fetched.
+	Digest string `json:"digest"`
+	// Size is the bytes to fetch, and UnpackedSize the most it takes unpacked.
+	Size         int64 `json:"size"`
+	UnpackedSize int64 `json:"unpackedSize"`
+}
+
+// AgentAiCliState is how each CLI of an AgentAiClis stands, and each that is still being
+// taken away for it: always all of them, once at once and again at every change.
+type AgentAiCliState struct {
+	SyncID string                `json:"syncId"`
+	Items  []AgentAiCliItemState `json:"items"`
+}
+
+// AgentAiCliItemState is how one CLI stands. State and Code are open words.
+type AgentAiCliItemState struct {
+	ProgramID string `json:"programId"`
+	Revision  string `json:"revision"`
+	State     string `json:"state"`
+	// Version is the one a session started now would use; nil where there is none.
+	Version *string `json:"version,omitempty"`
+	Code    *string `json:"code,omitempty"`
+	// InUse is how many processes still run a version that waits to be removed.
+	InUse *int `json:"inUse,omitempty"`
 }
 
 type AgentTerminalAbility struct {

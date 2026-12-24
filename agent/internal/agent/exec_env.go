@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/credential"
+	"github.com/podosoft-dev/pdmux/agent/internal/fs"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
@@ -55,6 +58,36 @@ func commandEnv(inherited []string, loginPath string, given []string, run *proto
 		env = append(env, envAttemptCause+"="+*run.Cause)
 	}
 	return env
+}
+
+// commandPath is the PATH a command is looked for in and runs with: the login shell's, "" when
+// it is not known. The CLIs that pdmux installed come before it, so that a workflow runs the
+// version that was set also where a person has another; without any it is as it always was.
+//
+// ⚠ NOT FOR TMUX, whose server would keep it for every session a person opens (givenTo).
+func (a *Agent) commandPath(ctx context.Context, command string) string {
+	login := a.waitLoginPath(ctx)
+	bin := a.aiClis.Bin()
+	if bin == "" || filepath.Base(command) == "tmux" {
+		return login
+	}
+	if login == "" {
+		login = os.Getenv("PATH")
+	}
+	return bin + string(filepath.ListSeparator) + login
+}
+
+// PinnedCLI is the full path that starts command in the version set in pdmux, "" where none
+// is installed by it.
+func (a *Agent) PinnedCLI(command string) string { return a.aiClis.Launcher(command) }
+
+// ownFolders are where no credential goes: the agent's own files, and the CLIs it installs.
+func ownFolders(aiCliDir string) []string {
+	own := fs.OwnPaths()
+	if aiCliDir != "" {
+		own = append(own, aiCliDir)
+	}
+	return own
 }
 
 // givenTo is what of the host's credentials a command gets: all, or nothing for tmux.

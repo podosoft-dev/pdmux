@@ -76,7 +76,7 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 	 * Additive: an absolute path is returned untouched, a PATH hit wins first, and a
 	 * genuinely missing binary comes back unchanged and still fails as COMMAND_NOT_FOUND.
 	 */
-	loginPath := a.waitLoginPath(ctx)
+	loginPath := a.commandPath(ctx, command.Command)
 	lease := a.credentials.Lease(ctx)
 	defer lease.Release()
 	binary := sys.ResolveBinaryIn(command.Command, loginPath, "")

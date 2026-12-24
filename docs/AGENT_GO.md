@@ -74,6 +74,7 @@ agent/
     ├── git/                read-only snapshots · commits · diffs · the detail ledger
     ├── fs/                 home-confined access · durable staged transfers · expiry cleanup
     ├── term/               PTY ownership · target resolution · output coalescing and caps
+    ├── aicli/              the AI CLIs pdmux installs here, each in one version
     ├── credential/         what the server gave this host to sign in with
     ├── mask/               hiding known values in a stream of text
     ├── jobs/               commands that outlive the agent: the supervisor, its log, ending a process tree
@@ -359,6 +360,77 @@ and no other byte changes. White space around a value is not part of what is loo
   next output or for the end of the command, because a program that writes in blocks can stop in the
   middle of a value. The result and the end of a job always have all of it.
 - The agent's own log hides the values too.
+
+### The AI CLIs that pdmux installs
+
+The server says which AI CLIs a host is to have, each in one version (`internal/aicli`, frames in
+[CONTRACTS.md](CONTRACTS.md) C6-11). The agent has them there and nothing else of its own there.
+
+```
+~/.local/share/pdmux/ai-cli-<12 hex digits>/
+├── claude/2.1.357/claude       a version as it was received; one more folder for each version
+├── claude/.partial/            the install under way; gone when there is none
+├── bin/claude                  the launcher
+└── installed.json              what is there
+```
+
+- **The folder** has a name of the machine and of the agent's state folder together. ⚠ Each agent has its
+  own, also where machines share a home, because each removes what its own server does not name. It is a path
+  that credentials are refused for. The machine is `/etc/machine-id` on Linux and the hardware's UUID on a
+  Mac, so a restart or an update changes nothing. A Linux without one goes by its host name: a container that
+  is made again under another name starts a new folder, and the old one stays until somebody removes it.
+  ⚠ **A cloned VM** has the id of the original, and so the same folder name. That does no harm while each has
+  a disk of its own. Clones that share a home need an id each (`systemd-machine-id-setup` after emptying
+  `/etc/machine-id`), or they remove each other's versions.
+- **Links are not followed.** The agent writes and removes only in real folders. Where one of its folders is
+  a link, it leaves what is behind it alone and the install fails.
+- **The agent's own table** (`table.go`) has the three programs, the lowest version of each, the address of
+  a version's file for each platform and the launcher's exact arguments and variables. An item that asks for
+  anything else is `AI_CLI_REFUSED`.
+- **An install**: is there a file for this machine, and room for the file, what is in it and 1 GiB more; then
+  fetch, unpack, and run the program once with `--version`,
+  with a home of its own. Only then does the folder get its name, `installed.json` its entry and the
+  launcher its new text, by a rename each. One install at a time. The file is hashed on its way to the
+  disk and never whole in memory. A redirect is not followed. A download that stands still is given
+  up, and so is one that is not over in 90 minutes, enough for the largest file (326 MB) at 0.5 Mbit/s. Then
+  the next CLI has its turn.
+- **An archive** is refused as a whole (`AI_CLI_ARCHIVE`) for a name that is absolute or climbs, a link that
+  leads out or nowhere, a hard link, a device, a name that is there twice, or more than it may hold.
+- **Stopped in the middle**, at any point: the launcher starts a whole version all the same, and the next
+  start of the agent removes `.partial` and every folder that is not in `installed.json`. A failure removes
+  what it made. A download starts from the beginning again.
+- **The launcher** is a shell script that ends by `exec`. It sets what keeps the CLI from updating itself and
+  adds the caller's arguments last.
+- **Gemini CLI is not installed**: it updates itself, and it skips the settings file that would turn this off
+  unless root owns the file and every folder above it (measured with 0.74.0). Such an item is `AI_CLI_REFUSED`,
+  as is one with `node` or with a `file` for a variable. One that a person installed is used as before.
+- **No CLI moved by itself**: Claude Code 2.1.350, Codex 0.179.0 and opencode 1.19.5 ran for four minutes at
+  their first screens, not signed in and with a newer version out, and changed nothing.
+- **The lowest versions**, each run for four minutes at its prompt in a container (Linux arm64, 2026-12-24),
+  not signed in and beside an older install of a person's, made by npm and by the vendor's installer:
+
+  | CLI | As pdmux starts it | Otherwise |
+  |---|---|---|
+  | Claude Code 2.1.118 | left the person's 2.1.100 alone | without `DISABLE_UPDATES` it moved it to the latest, and 2.1.117 did so with it too |
+  | opencode 1.19.0 | left the person's 1.18.0 alone; wrote its own data below the home | 1.2.27 without `OPENCODE_DISABLE_AUTOUPDATE` moved the person's 1.2.0 to the latest |
+  | Codex 0.145.0 | changed nothing | without its argument it only looked for a newer version. ⚠ The minimum is the first release with a list of hashes; no version of Codex was seen to update by itself |
+
+  ⚠ Claude Code does not update at its first-run screens. A check that stops there passes with any version.
+- **What uses it.** `agent.start` types the launcher's full path. A command and a job find `bin/` before the
+  login shell's `PATH`, except tmux, whose server would keep it for every session a person opens. The list
+  of installed programs reports the version a workflow would start. ⚠ A command that is itself a login shell
+  (`bash -lc claude`) sets its own `PATH` and finds the person's CLI. Without an installed CLI all of this is
+  as if it were not there.
+- **What a person has stays.** Their CLI, their shell's files and the CLI's settings are not touched. Where a
+  shell knows no CLI of the name, `~/.local/bin/<command>` becomes a link to the launcher; it goes when the
+  CLI does, or when a person installs one of the name. Of machines that share a home, one has that link.
+- **Old versions.** A session runs the version it was started with to its end. The version before stays for a
+  week, so going back takes no download; what is older, or removed, goes as soon as nothing uses it. The
+  agent sees that in the process table: a program, or an argument, below the version's folder. While that table
+  cannot be read nothing is removed. There are at most three versions of a CLI: a fourth waits (`waiting`,
+  `inUse`) until a session ends. ⚠ Processes in a container that mounts the home, or on another machine that
+  shares it, are not seen.
+- **Windows**, and an account without a home, say `install: false`.
 
 ### Shared session geometry
 

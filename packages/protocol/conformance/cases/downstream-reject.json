@@ -714,6 +714,662 @@
 					"untyped": false
 				}
 			}
+		},
+		{
+			"id": "ai-clis-version-latest",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "A version is three numbers: it becomes a part of an address and the name of a folder.",
+			"frame": {
+				"type": "aiClis",
+				"aiClis": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"version": "latest",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						}
+					]
+				}
+			}
+		},
+		{
+			"id": "ai-clis-version-path",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "A version that would leave its folder.",
+			"frame": {
+				"type": "aiClis",
+				"aiClis": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"version": "1.2.3/../..",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						}
+					]
+				}
+			}
+		},
+		{
+			"id": "ai-clis-command-path",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "A command is a name, never a path.",
+			"frame": {
+				"type": "aiClis",
+				"aiClis": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "../sh",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						}
+					]
+				}
+			}
+		},
+		{
+			"id": "ai-clis-digest-short",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "A digest that is not a whole one checks nothing.",
+			"frame": {
+				"type": "aiClis",
+				"aiClis": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						}
+					]
+				}
+			}
+		},
+		{
+			"id": "ai-clis-size-zero",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "A file without a size has no limit.",
+			"frame": {
+				"type": "aiClis",
+				"aiClis": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 0,
+									"unpackedSize": 1000
+								}
+							]
+						}
+					]
+				}
+			}
+		},
+		{
+			"id": "ai-clis-too-many",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "One more than a list may have.",
+			"frame": {
+				"type": "aiClis",
+				"aiClis": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						},
+						{
+							"programId": "claude",
+							"version": "1.2.3",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"command": "claude",
+							"unpack": "none",
+							"entry": "claude",
+							"launcher": {
+								"args": [],
+								"env": [
+									{
+										"name": "DISABLE_UPDATES",
+										"value": "1"
+									}
+								]
+							},
+							"files": [
+								{
+									"platform": "linux-x64",
+									"url": "https://downloads.example.com/one/1.2.3/linux-x64/one",
+									"digest": "sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+									"size": 1000,
+									"unpackedSize": 1000
+								}
+							]
+						}
+					]
+				}
+			}
 		}
 	]
 }

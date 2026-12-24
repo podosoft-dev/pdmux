@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- The host agent becomes **0.1.56**. It can be given a host's credentials: variables for new
-  native sessions, commands and jobs, and files that only the agent's account can read.
+- The host agent becomes **0.1.57**. It can be given a host's credentials: variables for new
+  native sessions, commands and jobs, and files that only the agent's account can read. It
+  installs the AI CLI versions that are set for a host, and workflows run those.
 
 ## 0.30.0
 

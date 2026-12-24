@@ -73,7 +73,8 @@ func (p *programs) forHeartbeat() *protocol.AiPrograms {
 	return p.current
 }
 
-// lookPrograms looks at once and then every interval until ctx ends.
+// lookPrograms looks at once, then every interval and when a CLI was installed or removed,
+// until ctx ends.
 func (a *Agent) lookPrograms(ctx context.Context, find func(context.Context) protocol.AiPrograms, interval time.Duration) {
 	if find == nil {
 		return
@@ -92,6 +93,7 @@ func (a *Agent) lookPrograms(ctx context.Context, find func(context.Context) pro
 		select {
 		case <-ctx.Done():
 			return
+		case <-a.lookAgain:
 		case <-time.After(interval):
 		}
 	}

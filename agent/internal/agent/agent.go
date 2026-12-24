@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/aicli"
 	"github.com/podosoft-dev/pdmux/agent/internal/check"
 	"github.com/podosoft-dev/pdmux/agent/internal/cloudflared"
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
@@ -185,6 +186,10 @@ type Options struct {
 	// (internal/credential). "" is <state>/credentials under the same condition as
 	// TmuxServerFile, and this host takes no such files otherwise.
 	CredentialsDir string
+	// AiCliDir is where the AI CLIs are that the server has this agent install
+	// (internal/aicli). "" is the account's own folder under the same condition as
+	// CredentialsDir's; without one the agent installs none.
+	AiCliDir string
 	// CredentialsWait replaces credential.FirstWait when it is not 0.
 	CredentialsWait time.Duration
 	// SpawnPTY replaces the real pty, so the terminal path needs no shell.
@@ -285,6 +290,10 @@ type Agent struct {
 	jobs *hostJobs
 	// credentials is what the server gave this host to sign in with (internal/credential).
 	credentials *credential.Keeper
+	// aiClis are the AI CLIs the server has this agent install (internal/aicli).
+	aiClis *aicli.Keeper
+	// lookAgain asks for a look at the installed programs before it is due.
+	lookAgain chan struct{}
 	// dispatch* run `dispatch` frames; see dispatch.go.
 	dispatchSlots chan struct{}
 	dispatchLocks sessionLocks
@@ -426,6 +435,10 @@ func New(options Options) *Agent {
 		credentialsPath = filepath.Join(stateDir, credentialsDir)
 	}
 	credentialsHome, _ := os.UserHomeDir()
+	aiCliDir := options.AiCliDir
+	if aiCliDir == "" && options.LedgerStore == nil && options.LinkStore == nil {
+		aiCliDir = aicli.DirFor(stateDir, credentialsHome, aicli.MachineID())
+	}
 	a := &Agent{
 		notes:            check.NoteStore{Dir: runNotes},
 		jobs:             newHostJobs(jobsPath),
@@ -437,6 +450,7 @@ func New(options Options) *Agent {
 		version:          version,
 		update:           updater,
 		cloudflared:      connector,
+		lookAgain:        make(chan struct{}, 1),
 		heartbeatReset:   make(chan time.Duration, 1),
 		gitReset:         make(chan time.Duration, 1),
 		execSlots:        make(chan struct{}, execSlots),
@@ -579,13 +593,28 @@ func New(options Options) *Agent {
 		Wait:   options.CredentialsWait,
 		Dir:    credentialsPath,
 		Home:   credentialsHome,
-		Own:    fs.OwnPaths(),
+		Own:    ownFolders(aiCliDir),
 		// Of a random token of more than 100 bits, so nothing can be learned from it.
 		Identity: identityOf(options.URL, options.Token),
 		// The file viewer, the downloads and the git reader hand none of them out.
 		Protect: fs.ProtectDelivered,
 		Send: func(state protocol.AgentCredentialState) bool {
 			return a.client.Send(&protocol.CredentialStateFrame{State: state})
+		},
+	})
+	a.aiClis = aicli.New(aicli.Options{
+		Logger:    logger,
+		Dir:       aiCliDir,
+		Home:      credentialsHome,
+		LoginPath: a.waitLoginPath,
+		Changed: func() {
+			select {
+			case a.lookAgain <- struct{}{}:
+			default:
+			}
+		},
+		Send: func(state protocol.AgentAiCliState) bool {
+			return a.client.Send(&protocol.AiCliStateFrame{State: state})
 		},
 	})
 	a.terminals = term.NewManager(term.Options{
@@ -616,6 +645,8 @@ func New(options Options) *Agent {
 	}
 	// False on Windows, where a job's processes cannot all be found (internal/jobs).
 	hello.Commands.Jobs = a.jobs.store != nil
+	installs := a.aiClis.Ability()
+	hello.AiClis = &installs
 	a.client = net.New(net.Options{
 		URL:   options.URL,
 		Token: options.Token,
@@ -653,6 +684,7 @@ func New(options Options) *Agent {
 			a.localWaits.dropAll()
 			a.accepted.Store(false)
 			a.credentials.Disconnected()
+			a.aiClis.Disconnected()
 		},
 		OnRefused: a.recordRefusal,
 		OnEnd:     options.OnSessionEnd,
@@ -677,7 +709,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// collector wait behind the expensive one — and the heartbeat is the frame
 	// that decides whether the dashboard thinks this host is alive.
 	var timers sync.WaitGroup
-	timers.Add(9)
+	timers.Add(10)
 	go func() { defer timers.Done(); a.tick(ctx, "heartbeat", a.heartbeatReset, a.heartbeatPass) }()
 	go func() { defer timers.Done(); a.tick(ctx, "git", a.gitReset, a.gitPass) }()
 	// A third loop rather than a job on one of the two above: this one must report
@@ -694,6 +726,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}()
 	go func() { defer timers.Done(); a.watchNotices(ctx) }()
 	go func() { defer timers.Done(); a.credentials.Run(ctx) }()
+	go func() { defer timers.Done(); a.aiClis.Run(ctx) }()
 	if a.jobs.store != nil {
 		timers.Add(1)
 		go func() { defer timers.Done(); a.watchJobs(ctx) }()
@@ -916,6 +949,8 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 	case *protocol.CredentialsFrame:
 		// Here and in order: a command that comes after it runs with these.
 		a.credentials.Receive(f.Credentials)
+	case *protocol.AiClisFrame:
+		a.aiClis.Receive(f.AiClis)
 	case *protocol.JobStartFrame, *protocol.JobStopFrame, *protocol.JobCheckFrame:
 		a.onJobFrame(frame)
 	case *protocol.DispatchFrame:
@@ -1011,6 +1046,7 @@ func (a *Agent) recordRefusal(reason net.Reason) {
 	// have expired, and the host's credentials are still its own.
 	if reason == net.ReasonHostDeleted {
 		a.credentials.HostDeleted()
+		a.aiClis.HostDeleted()
 	}
 	if err := a.links.Refused(a.serverURL, string(reason), time.Now()); err != nil {
 		a.logger.Warn("Cannot record this refusal", log.F("error", err), log.F("refusal", string(reason)))

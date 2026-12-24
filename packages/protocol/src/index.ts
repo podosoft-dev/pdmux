@@ -1489,6 +1489,102 @@ export const agentCredentialStateSchema = z.object({
 });
 export type AgentCredentialState = z.infer<typeof agentCredentialStateSchema>;
 
+// ---------------------------------------------------------------- AI CLIs a host is to have (C6-11)
+
+/** The most AI CLIs one list names. */
+export const AI_CLIS_MAX = 16;
+/** The most files of one CLI: one for each platform it is built for. */
+export const AI_CLI_FILES_MAX = 16;
+/** The most bytes of one file, packed or unpacked. */
+export const AI_CLI_BYTES_MAX = 4 * 1024 * 1024 * 1024;
+
+/** Whether this agent installs AI CLIs. ⚠ READ BEFORE ANY IS SENT, as `credentials` is: an agent from before it drops the frame. */
+export const agentAiCliAbilitySchema = z.object({
+	install: z.boolean().default(false),
+});
+export type AgentAiCliAbility = z.infer<typeof agentAiCliAbilitySchema>;
+
+const aiCliProgramId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+/** ⚠ THREE NUMBERS AND NOTHING ELSE: it becomes a part of an address and the name of a folder. */
+const aiCliVersion = z.string().regex(/^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$/);
+
+/**
+ * Every AI CLI the host is to have from pdmux, each in exactly one version.
+ *
+ * ⚠ THE WHOLE LIST, NEVER A CHANGE TO IT, as `credentials` is: what pdmux put on the host and is not in it goes.
+ *
+ * ⚠ THE AGENT TRUSTS ITS OWN TABLE, NOT THIS FRAME, for where a file may come from and which variables a launcher
+ * may set. An address or a name it does not know is refused in its answer, and the other items still arrive.
+ */
+export const agentAiClisSchema = z.object({
+	/** Names this delivery; every answer to it carries it. */
+	syncId: z.guid(),
+	items: z.array(z.object({
+		/** An agent profile's id (`claude`, …). */
+		programId: aiCliProgramId,
+		version: aiCliVersion,
+		/** Names this version with exactly these files. Revisions have no order. */
+		revision: z.guid(),
+		/** Keep what is there and fetch nothing: an earlier try failed and it is not time for the next. */
+		hold: z.boolean().optional(),
+		/** The name a person types, and the launcher's. */
+		command: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+		/** `none`: the file is the program. `tar.gz`: an archive that holds it. Open, for a later way. */
+		unpack: z.string().min(1).max(32),
+		/** The program below the unpacked folder; the name to give the file itself for `none`. */
+		entry: z.string().min(1).max(255),
+		/** The program is a script for Node.js of at least this major version, which has to be there already. */
+		node: z.number().int().positive().max(1000).optional(),
+		launcher: z.object({
+			/** Arguments before the caller's own. */
+			args: z.array(z.string().min(1).max(256)).max(16),
+			/**
+			 * Variables for the program. `value` is always set. `file` is the content of a file of pdmux's own whose
+			 * path the variable gets, unless the variable is set already. One of the two.
+			 */
+			env: z.array(z.object({
+				name: z.string().min(1).max(64),
+				value: z.string().max(256).optional(),
+				file: z.string().max(4096).optional(),
+			})).max(16),
+		}),
+		files: z.array(z.object({
+			/** `linux-x64`, `linux-x64-musl`, `linux-x64-baseline` (a processor without AVX2), `darwin-arm64`, … */
+			platform: z.string().min(1).max(32),
+			url: z.string().min(1).max(512),
+			/** ⚠ WHAT DECIDES, over the file as it was fetched. */
+			digest: z.string().regex(/^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$/),
+			/** Bytes to fetch; more is refused. */
+			size: z.number().int().positive().max(AI_CLI_BYTES_MAX),
+			/** The most it takes unpacked; more is refused. */
+			unpackedSize: z.number().int().positive().max(AI_CLI_BYTES_MAX),
+		})).max(AI_CLI_FILES_MAX),
+	})).max(AI_CLIS_MAX),
+});
+export type AgentAiClis = z.infer<typeof agentAiClisSchema>;
+
+/**
+ * How each AI CLI of an `aiClis` stands, and each that is still being taken away for it. Said once at once and again at
+ * every change, always whole: one of the list, or one to take away, that is not named is not there.
+ */
+export const agentAiCliStateSchema = z.object({
+	/** The `aiClis.syncId` this answers. */
+	syncId: z.guid(),
+	items: z.array(z.object({
+		programId: aiCliProgramId,
+		/** The one of the list; of one that is taken away, the one it was installed as. */
+		revision: z.guid(),
+		/** `installed`, `downloading`, `waiting`, `failed`, `removing`. ⚠ AN OPEN STRING, like `code`. */
+		state: z.string().min(1).max(32),
+		/** The version a session started now would use: an earlier one while a new one is not there. Absent: none. */
+		version: z.string().max(64).optional(),
+		code: z.string().max(64).optional(),
+		/** Processes that still run a version which waits to be removed. */
+		inUse: z.number().int().nonnegative().max(1_000_000).optional(),
+	})).max(2 * AI_CLIS_MAX),
+});
+export type AgentAiCliState = z.infer<typeof agentAiCliStateSchema>;
+
 export const agentHelloSchema = z.object({
 	protocolVersion: z.number().int().positive(),
 	/**
@@ -1530,6 +1626,8 @@ export const agentHelloSchema = z.object({
 	commands: agentCommandAbilitySchema.prefault({}),
 	/** Absent from every agent built before host credentials: it can keep none. */
 	credentials: agentCredentialAbilitySchema.optional(),
+	/** Absent from every agent built before AI CLI installs: it installs none. */
+	aiClis: agentAiCliAbilitySchema.optional(),
 	/**
 	 * This host's current boot identity (Linux `boot_id`, macOS
 	 * `kern.bootsessionuuid`). Absent from older agents and from platforms without
@@ -2611,6 +2709,8 @@ export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('jobState'), job: agentJobStateSchema }),
 	/** Answers a `credentials`, and is never sent before one: an older server does not know the frame. */
 	z.object({ type: z.literal('credentialState'), state: agentCredentialStateSchema }),
+	/** Answers an `aiClis`, and is never sent before one: an older server does not know the frame. */
+	z.object({ type: z.literal('aiCliState'), state: agentAiCliStateSchema }),
 	z.object({ type: z.literal('dispatchResult'), result: dispatchResultSchema }),
 	z.object({ type: z.literal('sessionCheckResult'), result: sessionCheckResultSchema }),
 	/**
@@ -2797,6 +2897,8 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('jobCheck'), jobIds: z.array(z.guid()).min(1).max(JOB_CHECK_MAX) }),
 	/** Only to an agent with `hello.credentials`, and never on a connection that only tries out an update. */
 	z.object({ type: z.literal('credentials'), credentials: agentCredentialsSchema }),
+	/** Only to an agent with `hello.aiClis.install`, and never on a connection that only tries out an update. */
+	z.object({ type: z.literal('aiClis'), aiClis: agentAiClisSchema }),
 	z.object({ type: z.literal('dispatch'), dispatch: agentDispatchSchema }),
 	z.object({ type: z.literal('sessionCheck'), check: sessionCheckSchema }),
 	z.object({ type: z.literal('terminal'), frame: terminalClientFrameSchema }),

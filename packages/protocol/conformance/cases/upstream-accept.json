@@ -1039,6 +1039,76 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "hello-ai-clis",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "An agent that installs AI CLIs.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"aiClis": {
+						"install": true
+					}
+				}
+			}
+		},
+		{
+			"id": "hello-ai-clis-empty",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "Said without the word, it installs none.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"aiClis": {}
+				}
+			}
+		},
+		{
+			"id": "ai-cli-state",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "Installed, failed with an earlier version still there, and one that a process still uses. A later field is dropped.",
+			"frame": {
+				"type": "aiCliState",
+				"state": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"state": "installed",
+							"version": "2.1.357"
+						},
+						{
+							"programId": "codex",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"state": "failed",
+							"version": "0.179.0",
+							"code": "AI_CLI_DISK",
+							"since": 1
+						},
+						{
+							"programId": "gemini",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"state": "a-later-word",
+							"inUse": 2
+						}
+					]
+				}
+			}
 		}
 	]
 }

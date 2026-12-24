@@ -65,6 +65,9 @@ type InstallOptions struct {
 	Run func(ctx context.Context, file string, args []string, options sys.Options) sys.Result
 	// Lookup replaces the fallback lookup used when the shell did not answer.
 	Lookup func(name string) string
+	// Pinned is the full path of a CLI that pdmux installed, by its name; "" for another. It
+	// is what a workflow starts, so it is asked before whatever the PATH has.
+	Pinned func(name string) string
 	// StateDir is where a look keeps its files while it runs; "" is this agent's.
 	StateDir string
 	Now      func() time.Time
@@ -102,6 +105,11 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 	}
 	path, ok := loginPath(ctx, shell, env)
 	find := func(name string) string {
+		if options.Pinned != nil {
+			if pinned := options.Pinned(name); pinned != "" && executable(pinned) {
+				return pinned
+			}
+		}
 		if !ok {
 			// The shell did not answer: look where a login shell usually would.
 			if found := lookup(name); filepath.IsAbs(found) && executable(found) {

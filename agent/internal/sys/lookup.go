@@ -57,6 +57,10 @@ func extraBinDirs(home string) []string {
 	return dirs
 }
 
+// PersonalBinDirs are those locations, for whoever has to know whether a person has a program
+// of a name already.
+func PersonalBinDirs(home string) []string { return extraBinDirs(home) }
+
 func isExecutableFile(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {

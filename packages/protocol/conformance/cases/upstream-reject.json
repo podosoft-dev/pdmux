@@ -663,6 +663,56 @@
 					"items": null
 				}
 			}
+		},
+		{
+			"id": "hello-ai-clis-null",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A nil Go pointer that is not omitted would cost the whole hello.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.60",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"aiClis": null
+				}
+			}
+		},
+		{
+			"id": "ai-cli-state-null-items",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A nil Go slice marshals to null: nothing to say is an empty list.",
+			"frame": {
+				"type": "aiCliState",
+				"state": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": null
+				}
+			}
+		},
+		{
+			"id": "ai-cli-state-in-use-negative",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A count is never below nothing.",
+			"frame": {
+				"type": "aiCliState",
+				"state": {
+					"syncId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"items": [
+						{
+							"programId": "claude",
+							"revision": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+							"state": "removing",
+							"inUse": -1
+						}
+					]
+				}
+			}
 		}
 	]
 }

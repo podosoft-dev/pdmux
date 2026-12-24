@@ -217,7 +217,7 @@ func over(ctx context.Context, done <-chan struct{}) bool {
 func (a *Agent) handleJobStart(ctx context.Context, job protocol.AgentJobStart) {
 	refusal := &jobs.Refusal{Code: jobs.CodeUnsupported, Message: "This host cannot run detached jobs"}
 	if a.jobs.store != nil {
-		loginPath := a.waitLoginPath(ctx)
+		loginPath := a.commandPath(ctx, job.Command)
 		lease := a.credentials.Lease(ctx)
 		defer lease.Release()
 		if ctx.Err() != nil {

@@ -46,6 +46,7 @@ const (
 	UpstreamExecOutput         UpstreamType = "execOutput"
 	UpstreamJobState           UpstreamType = "jobState"
 	UpstreamCredentialState    UpstreamType = "credentialState"
+	UpstreamAiCliState         UpstreamType = "aiCliState"
 	UpstreamDispatchResult     UpstreamType = "dispatchResult"
 	UpstreamSessionCheckResult UpstreamType = "sessionCheckResult"
 	UpstreamFsDir              UpstreamType = "fsDir"
@@ -77,6 +78,7 @@ const (
 	DownstreamJobStop      DownstreamType = "jobStop"
 	DownstreamJobCheck     DownstreamType = "jobCheck"
 	DownstreamCredentials  DownstreamType = "credentials"
+	DownstreamAiClis       DownstreamType = "aiClis"
 	DownstreamDispatch     DownstreamType = "dispatch"
 	DownstreamSessionCheck DownstreamType = "sessionCheck"
 	DownstreamFsList       DownstreamType = "fsList"
@@ -250,6 +252,13 @@ type CredentialStateFrame struct {
 	State AgentCredentialState `json:"state"`
 }
 
+// AiCliStateFrame says how the CLIs of an AiClisFrame stand. It is never sent before
+// one: an older server does not know it.
+type AiCliStateFrame struct {
+	Type  UpstreamType    `json:"type"`
+	State AgentAiCliState `json:"state"`
+}
+
 // DispatchResultFrame carries the outcome of one dispatch back to the server.
 type DispatchResultFrame struct {
 	Type   UpstreamType   `json:"type"`
@@ -370,6 +379,11 @@ func (f *CredentialStateFrame) stampUpstream() UpstreamType {
 	return UpstreamCredentialState
 }
 
+func (f *AiCliStateFrame) stampUpstream() UpstreamType {
+	f.Type = UpstreamAiCliState
+	return UpstreamAiCliState
+}
+
 func (f *JobStateFrame) stampUpstream() UpstreamType {
 	f.Type = UpstreamJobState
 	return UpstreamJobState
@@ -454,6 +468,12 @@ type JobCheckFrame struct {
 type CredentialsFrame struct {
 	Type        DownstreamType   `json:"type"`
 	Credentials AgentCredentials `json:"credentials"`
+}
+
+// AiClisFrame carries every AI CLI this host is to have.
+type AiClisFrame struct {
+	Type   DownstreamType `json:"type"`
+	AiClis AgentAiClis    `json:"aiClis"`
 }
 
 // DispatchFrame asks the agent to put work into a session or read its screen.
@@ -623,6 +643,11 @@ func (f *UpdateFrame) stampDownstream() DownstreamType {
 func (f *CredentialsFrame) stampDownstream() DownstreamType {
 	f.Type = DownstreamCredentials
 	return DownstreamCredentials
+}
+
+func (f *AiClisFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamAiClis
+	return DownstreamAiClis
 }
 
 func (f *JobStartFrame) stampDownstream() DownstreamType {
@@ -1055,6 +1080,8 @@ func decodeUpstream(raw []byte) (UpstreamFrame, error) {
 		frame = new(JobStateFrame)
 	case UpstreamCredentialState:
 		frame = new(CredentialStateFrame)
+	case UpstreamAiCliState:
+		frame = new(AiCliStateFrame)
 	case UpstreamDispatchResult:
 		frame = new(DispatchResultFrame)
 	case UpstreamSessionCheckResult:
@@ -1098,6 +1125,8 @@ func decodeDownstream(raw []byte) (DownstreamFrame, error) {
 		frame = new(JobCheckFrame)
 	case DownstreamCredentials:
 		frame = new(CredentialsFrame)
+	case DownstreamAiClis:
+		frame = new(AiClisFrame)
 	case DownstreamDispatch:
 		frame = new(DispatchFrame)
 	case DownstreamSessionCheck:

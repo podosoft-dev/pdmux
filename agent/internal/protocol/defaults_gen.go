@@ -7,6 +7,88 @@ package protocol
 
 import "encoding/json"
 
+// NewAgentAiCliAbility returns a new AgentAiCliAbility, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAgentAiCliAbility() AgentAiCliAbility {
+	var value AgentAiCliAbility
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AgentAiCliAbility.
+func (x *AgentAiCliAbility) applyDefaults() {
+	x.Install = false
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AgentAiCliAbility inside a list is defaulted exactly like one at the root.
+func (x *AgentAiCliAbility) UnmarshalJSON(data []byte) error {
+	*x = AgentAiCliAbility{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AgentAiCliAbility
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewAgentAiCliState returns a new AgentAiCliState, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAgentAiCliState() AgentAiCliState {
+	var value AgentAiCliState
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AgentAiCliState.
+func (x *AgentAiCliState) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AgentAiCliState inside a list is defaulted exactly like one at the root.
+func (x *AgentAiCliState) UnmarshalJSON(data []byte) error {
+	*x = AgentAiCliState{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AgentAiCliState
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewAgentAiClis returns a new AgentAiClis, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAgentAiClis() AgentAiClis {
+	var value AgentAiClis
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AgentAiClis.
+func (x *AgentAiClis) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AgentAiClis inside a list is defaulted exactly like one at the root.
+func (x *AgentAiClis) UnmarshalJSON(data []byte) error {
+	*x = AgentAiClis{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AgentAiClis
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewAgentCloudflaredConfig returns a new AgentCloudflaredConfig, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

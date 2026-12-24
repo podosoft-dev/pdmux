@@ -167,6 +167,9 @@ type dispatcher struct {
 	// prompt; nil when the dispatch did not ask for one (noteFolder). Its error is
 	// for a host that could not be asked which folder that is.
 	note func(ctx context.Context, cwd string) error
+	// pinned is the full path of a CLI that pdmux installed, by its command; "" for one it
+	// did not, and nil when nobody can say.
+	pinned func(command string) string
 }
 
 // noted takes the folder note when the dispatch asked for one. It goes before
@@ -948,6 +951,12 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	argv, err := launch.Argv(model, effort, mode)
 	if err != nil {
 		return dispatchLook{}, err
+	}
+	if d.pinned != nil {
+		// By its full path: what the shell's PATH has under the name may be a person's own.
+		if path := d.pinned(argv[0]); path != "" {
+			argv[0] = path
+		}
 	}
 	line, err := activity.CommandLine(argv, cwd)
 	if err != nil {
@@ -1926,13 +1935,13 @@ func (a *Agent) runDispatch(ctx context.Context, command protocol.AgentDispatch)
 		return dispatchLook{}, refuse("SESSION_BUSY", "Another dispatch is working in this session")
 	}
 	defer a.dispatchLocks.release(key)
-	return dispatchWith(ctx, a.activity, a.nativeClient, a.notes, command)
+	return dispatchWith(ctx, a.activity, a.nativeClient, a.notes, a.PinnedCLI, command)
 }
 
 // Dispatch runs one dispatch for a caller on this host itself (`pdmux-agent
 // session send`), through the same judging and guards as one from the server.
 func Dispatch(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, command protocol.AgentDispatch) protocol.DispatchResult {
-	seen, err := dispatchWith(ctx, observer, native, check.NoteStore{}, command)
+	seen, err := dispatchWith(ctx, observer, native, check.NoteStore{}, nil, command)
 	return dispatchResult(command, seen, err)
 }
 
@@ -1976,7 +1985,7 @@ func runNoter(notes check.NoteStore, command protocol.AgentDispatch, folder func
 	}
 }
 
-func dispatchWith(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, notes check.NoteStore, command protocol.AgentDispatch) (dispatchLook, error) {
+func dispatchWith(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, notes check.NoteStore, pinned func(string) string, command protocol.AgentDispatch) (dispatchLook, error) {
 	if observer == nil {
 		return dispatchLook{}, refuse("DISPATCH_UNSUPPORTED", "This agent does not judge sessions")
 	}
@@ -2011,7 +2020,7 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	d := newDispatcher(observer.Profiles())
-	d.observer = observer
+	d.observer, d.pinned = observer, pinned
 	if dir := observer.HookDir(); dir != "" {
 		records := activity.ToolRecord{Dir: dir}
 		d.mark = func(key, profile string) { _ = records.Mark(key, command.CommandID, profile, time.Now()) }

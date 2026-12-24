@@ -67,7 +67,8 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 	hookReporter.Off, hookReporter.ConfigPath, hookReporter.Logger = cfg.HooksOff, cfg.ConfigPath, cfg.Logger
 	service := cli.NewServiceRepair(cfg.ServiceRepairOff, cfg.Version, cfg.Logger)
 	go service.Run(ctx)
-	daemon := agent.New(agent.Options{
+	var daemon *agent.Agent
+	daemon = agent.New(agent.Options{
 		Diagnostics:    service.Notices,
 		NativeSessions: session.LocalClient(cfg.ConfigPath, cfg.SessionRoot, "", cfg.Version),
 		URL:            cfg.URL,
@@ -87,7 +88,7 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		ConfigPath:    cfg.ConfigPath,
 		// The installed AI CLIs, looked up on the PATH a terminal on this host has.
 		Programs: func(ctx context.Context) protocol.AiPrograms {
-			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{})
+			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{Pinned: daemon.PinnedCLI})
 		},
 		// Whether each AI CLI has pdmux's hooks, and putting in those that need nobody's
 		// answer: Claude Code's and opencode's, unless the host, the account or the

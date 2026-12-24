@@ -33,6 +33,9 @@
 		"hello-credentials-null": "hello.credentials: Invalid input: expected object, received null",
 		"hello-credentials-held-too-many": "hello.credentials.held: Too big: expected array to have <=32 items",
 		"hello-credentials-held-null": "hello.credentials.held: Invalid input: expected array, received null",
-		"credential-state-null-items": "state.items: Invalid input: expected array, received null"
+		"credential-state-null-items": "state.items: Invalid input: expected array, received null",
+		"hello-ai-clis-null": "hello.aiClis: Invalid input: expected object, received null",
+		"ai-cli-state-null-items": "state.items: Invalid input: expected array, received null",
+		"ai-cli-state-in-use-negative": "state.items.0.inUse: Too small: expected number to be >=0"
 	}
 }
