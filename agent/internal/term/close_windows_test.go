@@ -174,4 +174,41 @@ func TestWindowsConPTYClose(t *testing.T) {
 		}
 		exitOf(t, process, 10*time.Second)
 	})
+	t.Run("[TC-PDTERM-316] a console whose close does not return still tells the end", func(t *testing.T) {
+		shell := resolveShell(os.Getenv)
+		process, err := Spawn(Spec{File: shell.File, Args: []string{"-NoLogo", "-NoProfile", "-Command", "Start-Sleep 120"}, Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		program := watch(t, *process.Pid())
+		// Closing the console waits for this lock, so it does not return until the
+		// test is over, and the output's reader goes on waiting.
+		held := process.(*windowsProcess)
+		held.resizing.Lock()
+		t.Cleanup(held.resizing.Unlock)
+		engine := session.NewEngine(func(int, int, string) (session.Process, error) { return process, nil })
+		defer engine.Close()
+		// The size the shell was started with: another one would resize under that lock.
+		view, info, err := engine.Open(session.Request{Action: "create", Name: "stuck", Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer view.Close()
+		if err := engine.Terminate(info.ID); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for len(engine.List()) != 0 {
+			if time.Now().After(deadline) {
+				t.Fatalf("the session is still listed, ended %v", held.Ended())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if running(program) {
+			t.Fatal("the session left the list while its program runs")
+		}
+		if held.ConsoleClosed() {
+			t.Fatal("the console's close was not held")
+		}
+	})
 }

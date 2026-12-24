@@ -12,6 +12,7 @@ import (
 
 	"github.com/UserExistsError/conpty"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
@@ -51,15 +52,23 @@ func Spawn(spec Spec) (Process, error) {
 		return nil, err
 	}
 	p := &windowsProcess{console: console, program: program, output: make(chan []byte, outputQueueDepth), exit: make(chan *int, 1), ended: make(chan struct{})}
-	done := make(chan struct{})
-	go pumpOutput(console, p.output, done)
+	// The reader has a channel of its own, so the relay can end the output without it.
+	raw, relayed := make(chan []byte), make(chan struct{})
+	go pumpOutput(console, raw, make(chan struct{}))
+	go func() {
+		defer close(relayed)
+		outputRelay{quiet: endQuiet, limit: endLimit, consoleClosed: p.ConsoleClosed, logger: log.New(log.Options{})}.
+			run(raw, p.output, p.ended)
+	}()
 	go func() {
 		state, waitErr := program.Wait()
 		close(p.ended)
 		// ClosePseudoConsole may wait for its output pipe to drain on Windows 10.
-		// Keep the independent reader running throughout shutdown.
-		p.closeConsole()
-		<-done
+		// Keep the independent reader running throughout shutdown. The close is not
+		// waited for: it and the read it ends have no limit of their own, and the
+		// relay gives them one.
+		go p.closeConsole()
+		<-relayed
 		var status *int
 		if waitErr == nil && !p.killed.Load() {
 			value := state.ExitCode()
@@ -85,6 +94,8 @@ type windowsProcess struct {
 	closing atomic.Bool
 	// resizing keeps the console open under a resize that has started.
 	resizing sync.Mutex
+	// consoleClosed is set once closing the console has returned.
+	consoleClosed atomic.Bool
 }
 
 func (p *windowsProcess) Pid() *int             { pid := p.console.Pid(); return &pid }
@@ -143,8 +154,12 @@ func (p *windowsProcess) closeConsole() {
 		p.closing.Store(true)
 		p.resizing.Unlock()
 		_ = p.console.Close()
+		p.consoleClosed.Store(true)
 	})
 }
+
+// ConsoleClosed says that closing the console has returned.
+func (p *windowsProcess) ConsoleClosed() bool { return p.consoleClosed.Load() }
 
 func HomeDir() string { home, _ := os.UserHomeDir(); return home }
 
