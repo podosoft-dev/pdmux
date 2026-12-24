@@ -53,9 +53,11 @@
   const gates = { enabled: !query.has("serverOff"), paused: query.has("paused") };
   const none = (): void => undefined;
   const saved = async (): Promise<void> => undefined;
-  // "Fit to this screen": there from the start (`fit`), or once the spec says another screen sets the size (`size-offered`).
+  // "Fit to this screen": there from the start (`fit`), or once the spec says another screen sets the size (`size-offered`);
+  // gone again once it says this screen does (`size-taken`).
   let offered = $state(query.has("fit"));
   addEventListener("size-offered", () => (offered = true));
+  addEventListener("size-taken", () => (offered = false));
   const sizeOffer = $derived(offered ? { session: { cols: 180, rows: 48 }, own: { cols: 42, rows: 22 } } : null);
   // The phone header's own line: a display name, tags (comma separated, one colour) and a connection notice.
   const headTags = (query.get("tags") ?? "").split(",").filter(Boolean).map((name) => ({ name, color: "#16a34a" }));

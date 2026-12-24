@@ -42,13 +42,18 @@ export interface ManagedSession {
   statusRank: number;
 }
 
+/** Whether the host's report is about now; what an offline host, or a share whose owner is away, last said is not. */
+export function hostLive(host: HostView): boolean {
+  return host.enabled && host.online && host.connected && !ownerOffline(host);
+}
+
 /** One row per host/backend/identity, including sessions with no dashboard pane. */
 export function managedSessions(hosts: readonly HostView[], search = "", status: SessionStatusFilter = "", now = Date.now()): ManagedSession[] {
   const query = search.trim().toLocaleLowerCase();
   return hosts.flatMap(host => (host.sessions ?? []).map(session => {
     const backend = session.backend ?? "tmux";
     const key = `${host.id}:${backend}:${session.sessionId ?? session.tmuxId ?? session.name}`;
-    const online = host.enabled && host.online && host.connected && !ownerOffline(host);
+    const online = hostLive(host);
     // An offline host's sessions are its last report; what they were doing then is not news.
     const activity = online ? describeActivity(session.activity, hostNow(host.reportedAt, now)) : null;
     return {

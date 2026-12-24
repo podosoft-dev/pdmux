@@ -29,7 +29,8 @@ for (const [lang, copy] of [["en", en.conversationNav], ["ko", ko.conversationNa
 
     const detailed: Record<string, Record<string, string>> = {
       tags: { label: "Shop", tags: "on-call,canary" },
-      run: { label: "Shop", host: JSON.stringify({ session: { automation: { lease: { run: RUN } } } }) },
+      // A short run label: one that does not fit beside the place kept for "fit to this screen" is "+N" from the start.
+      run: { label: "Shop", host: JSON.stringify({ session: { automation: { lease: { run: { ...RUN, label: "job-7" } } } } }) },
       notice: { notice: "Reconnecting" },
     };
     for (const [what, query] of Object.entries(detailed)) {
@@ -123,4 +124,105 @@ test("[TC-PDWEB-361] the phone header keeps the run's chip it drew first when \"
   await expect(page.locator("[data-pdmux-run-chip]")).toBeVisible();
   await settle();
   expect(await drawn(), "a run takes the session on screen").toEqual(["acme#412 -"]);
+});
+
+/** The host's report of a session a run holds, with its CLI's state when given. */
+const heldHost = (activity?: { state: string; profile: string }): { session: object } =>
+  ({ session: { automation: { lease: { run: { runId: RUN.runId, label: "acme#412", tags: [] } } }, ...(activity ? { activity } : {}) } });
+const NAME = "pdmux-e2e-w0";
+
+/** The header once it has settled, the run's chip forced to `chip` px: a longer label, whatever this machine's fonts are. */
+async function drawHeld(page: Page, query: Record<string, string>, chip: number): Promise<void> {
+  await page.goto(head({ label: NAME, ...query }));
+  await page.addStyleTag({ content: `.pdmux-pane-tag-run { width: ${chip}px !important; }` });
+  await expect(page.getByTestId("phone-session-tags")).toHaveAttribute("data-tags-ready", "true");
+  await page.waitForTimeout(300);
+}
+
+/** What a late button could move: the run's chip or "folded", "+N", the name's width, and the marks and toggles drawn. */
+function headState(page: Page): Promise<string> {
+  return page.getByTestId("phone-terminal-head").evaluate((element) => {
+    const part = (id: string): Element | null => element.querySelector(`[data-testid='${id}']`);
+    const marks = ["phone-session-kind", "phone-session-chevron", "phone-toggle-git", "phone-toggle-files"];
+    return [
+      element.querySelector("[data-pdmux-run-chip]")?.textContent ?? "folded",
+      part("phone-session-tags-more")?.textContent ?? "-",
+      `name ${Math.round(part("phone-session-name")!.getBoundingClientRect().width)}`,
+      ...marks.filter((id) => (part(id)?.getClientRects().length ?? 0) > 0),
+    ].join(" ");
+  });
+}
+
+test("[TC-PDUI-350] a held session's phone header is drawn the same before \"fit to this screen\" comes as with it, whatever the run's label needs", async ({ page }) => {
+  const size = page.getByTestId("phone-size-take");
+  for (const width of [390, 320]) for (const busy of [false, true]) for (const chip of [81, 111]) {
+    const what = `${width}px, ${busy ? "a busy CLI" : "no state"}, a ${chip}px chip`;
+    const host = JSON.stringify(heldHost(busy ? { state: "busy", profile: "claude" } : undefined));
+    await page.setViewportSize({ width, height: 844 });
+
+    await drawHeld(page, { host, fit: "" }, chip);
+    await expect(size, what).toBeVisible();
+    const withButton = await headState(page);
+
+    await drawHeld(page, { host }, chip);
+    await expect(size, what).toHaveCount(0);
+    if (busy) await expect(page.locator("[data-pdmux-phase='working']"), what).toBeVisible();
+    const first = await headState(page);
+    // Only the short chip at 390px, with no state icon, fits beside the button and the name's floor.
+    expect(first, what).toMatch(width === 390 && !busy && chip === 81 ? /^acme#412 - / : /^folded \+1 /);
+    expect(first, `${what}: from the start as with the button there`).toBe(withButton);
+    const kept = await recordRunChip(page);
+    await page.evaluate(() => dispatchEvent(new Event("size-offered")));
+    await expect(size, what).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await kept(), `${what}: the chip as first drawn`).toHaveLength(1);
+    expect(await headState(page), `${what}: nothing moved when the button came`).toBe(first);
+    expect((await page.getByTestId("phone-session-name").boundingBox())!.width, `${what}: the name keeps its floor`).toBeGreaterThanOrEqual(63.5);
+  }
+});
+
+test("[TC-PDUI-351] \"fit to this screen\" leaving, once this screen sets the size, moves nothing in a held session's phone header", async ({ page }) => {
+  const size = page.getByTestId("phone-size-take");
+  for (const chip of [81, 111]) {
+    await drawHeld(page, { host: JSON.stringify(heldHost()), fit: "" }, chip);
+    await expect(size).toBeVisible();
+    const first = await headState(page);
+    const kept = await recordRunChip(page);
+    await page.evaluate(() => dispatchEvent(new Event("size-taken")));
+    await expect(size).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(await kept(), `a ${chip}px chip`).toHaveLength(1);
+    expect(await headState(page), `a ${chip}px chip`).toBe(first);
+  }
+});
+
+test("[TC-PDUI-352] no place is kept for \"fit to this screen\" without a run on the header or beside a desktop's pane, and a kept place is no control", async ({ page }) => {
+  const place = page.getByTestId("phone-size-place");
+  const actions = page.getByTestId("pane-actions");
+
+  await page.goto(head({ label: NAME, host: JSON.stringify(heldHost()) }));
+  await expect(place).toHaveAttribute("aria-hidden", "true");
+  expect(await place.evaluate((element: HTMLElement) => [element.tagName, element.textContent, element.tabIndex, element.getBoundingClientRect().width])).toEqual(["SPAN", "", -1, 44]);
+  await page.evaluate(() => dispatchEvent(new CustomEvent("host-state", { detail: {} })));
+  await expect(page.locator("[data-pdmux-run-chip]"), "the run ended").toHaveCount(0);
+  await expect(place, "the run ended").toHaveCount(0);
+
+  await page.goto(head({ label: NAME, tags: "on-call" }));
+  await expect(actions).toBeVisible();
+  await expect(page.getByTestId("phone-session-tags")).toHaveAttribute("data-tags-ready", "true");
+  await expect(place, "a person's tags only").toHaveCount(0);
+
+  // A host that is not connected: the header draws no chip from its last report.
+  await page.goto(head({ label: NAME, host: JSON.stringify({ connected: false, ...heldHost() }) }));
+  await expect(actions).toBeVisible();
+  await expect(page.locator("[data-pdmux-run-chip]")).toHaveCount(0);
+  await expect(place, "a host that is not connected").toHaveCount(0);
+
+  const pane = `/?${new URLSearchParams({ part: "pane", host: JSON.stringify(heldHost()) })}`;
+  await page.goto(pane);
+  await expect(place, "the same session's buttons on a phone").toHaveCount(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(pane);
+  await expect(actions).toBeVisible();
+  await expect(place, "a desktop's pane").toHaveCount(0);
 });

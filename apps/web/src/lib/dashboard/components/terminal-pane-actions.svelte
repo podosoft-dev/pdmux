@@ -42,6 +42,7 @@
   import VmPowerMenu from "#lib/vm/vm-power-menu.svelte";
   import { isTeamEntry, sharingOf } from "#lib/team-shares/list-origin.js";
   import { registerPaneOutput } from "../pane-output.js";
+  import { hostLive } from "../session-manager.js";
   import InfoHintMenuRow from "./info-hint-menu-row.svelte";
   import type { HintText } from "./info-hint.svelte";
 
@@ -148,6 +149,12 @@
    */
   const offer = $derived(actions.sizeOffer ?? null);
   const sizeOffer = $derived(compact ? offer : null);
+  /**
+   * The button's place, kept empty on a phone while a run holds the session and there is no button. The
+   * header fits its line to the room it has at that moment, so a button that came after the first draw
+   * folded a run's chip that had been drawn whole. The condition is the chip's own (`session-manager.ts`).
+   */
+  const sizePlace = $derived(compact && offer === null && holdingRun !== null && host !== undefined && hostLive(host));
   /**
    * A pane head too short for the control beside the name's floor, the chip and "+N" leaves it out;
    * the menu offers it then, as its first item.
@@ -329,6 +336,8 @@
       >
         <FullscreenIcon class="size-4" />
       </Button>
+    {:else if sizePlace}
+      <span class="{buttonClass} shrink-0" aria-hidden="true" data-testid="phone-size-place"></span>
     {/if}
     {#if target || compact || !standalone || sizeInMenu || actions.addPicture || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
     <DropdownMenu.Root>
