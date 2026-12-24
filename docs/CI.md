@@ -108,8 +108,8 @@ body of one to three sentences on what changes for a user or an operator, and `R
 the issues it works on. The branch goes up with a pull request so that `ci.yml` and `readiness.yml`
 run on it, and the commit CI passed is then fast-forwarded to `main` unchanged
 (`git push origin <sha>:main`), so the tested commit is the published one. The merge buttons are
-not used: they rewrite the commit and its author. A change of one commit may go to `main` directly
-after the local preflight.
+not used: they rewrite the commit and its author. A change of one commit takes the same way: the
+check before a push runs only what a change can break, and CI on the pull request runs the rest.
 
 ### Remove branches after merging
 
@@ -289,7 +289,8 @@ The minutes are added up from the steps measured above and are not a measurement
   parts and the agent binaries are skipped. The native terminal matrix, which a pull request may omit, and `agent version bump`
   always run. Any doubt runs everything: no run, another tree, a record older than 14 days, a forced push, an API error.
 - **A push that changes what a cache is made from runs everything too**: `bun.lock`, the Go module files, the API's
-  Dockerfile, `ci.yml`. Pull requests can read only their own caches and those of `main`, so `main` has to save them.
+  Dockerfile, `ci.yml`, and `tools/ci-parts.mjs`, which decides this. Pull requests can read only their own caches and those of `main`, so `main` has to save them.
+  The layers of the migration image are saved on `main` only: on 2026-12-24 a pull request waited 16 minutes for one to be taken.
 - **Go's cache has one writer.** All jobs with `cache-dependency-path: agent/go.sum` share one key, and the first to finish
   saves it. The jobs that need Go for a moment set `cache: false`, so that they do not save a nearly empty one.
 - **Twenty jobs run at once** on this plan, five of them macOS. One pull request now takes nearly all of
@@ -297,11 +298,40 @@ The minutes are added up from the steps measured above and are not a measurement
 
 ## Local preflight
 
-`tools/preflight.sh`, which the `pre-push` hook runs, takes the steps of `ci.yml`'s `verify` and
-`agent-version` jobs in their order and stops naming the first that failed: build packages, build
+**`tools/preflight.sh --changed`** is what the `pre-push` hook runs (`tools/changed-checks.mjs`). It compares with the
+merge base of `origin/main` (`--base <rev>` for another), asks `tools/affected-tests.mjs` what the change can break and runs
+what of it takes minutes, not more:
+
+- always the generalization audit and the tools tests; the generated artifacts when their input changed;
+- lint of the changed workspaces and of those that depend on them;
+- their unit tests. A workspace with more than 120 test files (the API, the web app) runs the 40 nearest to the change,
+  counted in imports, without the nine API files that take 9 to 47 seconds each unless they changed themselves;
+- the Go packages that import the change. `internal/agent` takes minutes, so of it only the tests of the changed files run;
+- the gates that take under a minute on a hosted runner (`seconds` in `tools/affected-tests.rules.json`).
+
+What it leaves out it names, with the CI job that runs it. When the chooser widens a category to everything, none of that
+category runs here. When the chooser fails, the check fails. It never says that everything passed.
+`--list` prints the choice and runs nothing.
+
+The hook ran nearly all of CI's checks until 2026-12-24, because three pushes in a row had failed on `main` for a
+workspace nobody had tested. That took over twenty minutes for each push, and CI then took the same checks again. What keeps such
+a change off `main` now is CI on the pull request, which runs everything before `main` moves; the hook is the early answer.
+
+Measured on six commits of `main` with nothing else running (8 CPUs, the builds included, Go's cache warm):
+
+| Commit | Files | What ran besides the audit, the tools tests and the package builds | Seconds |
+|---|---:|---|---:|
+| `f059dee34` one API test | 1 | API lint, 2 test files | 61 |
+| `c3a624639` a terminal fix | 3 | web lint, 4 test files, production smoke | 80 |
+| `83e1ab77d` an agent fix | 4 | API and web lint, 2 test files, 13 Go packages, production smoke | 163 |
+| `a70feac0c` a feature through `core`, API and web | 19 | 7 lints, 40 API and 40 web test files, 4 whole suites, production smoke, both recoveries | 193 |
+| `1894ff17c` a fix through API and web | 13 | 3 lints, 40 API and 40 web test files, 1 whole suite, a Go package, production smoke, both recoveries | 207 |
+| `978560f73` a contract change (widened) | 102 | every lint, generated artifacts; no tests | 97 |
+
+**`tools/preflight.sh`** without an argument runs everything, as before, and a release uses it: build packages, build
 apps, web production smoke, lint, unit tests, release workflow, migration upgrade compatibility,
 database outage recovery, redis outage recovery, generated artifacts, generalization audit, agent
-version bump, agent go suite. `--quick` skips the last one and the step below.
+version bump, agent go suite, and the step below. `--quick` skips the last two.
 
 **Agent go vet per release target** (`tools/vet-agent-targets.sh`). `go vet ./...` covers the runner's
 target only, and on 2026-12-14 a test file calling `syscall.Mkfifo` vetted clean on Linux and failed

@@ -100,6 +100,25 @@ function resolveRelative(fromFile, spec, fileSet, base = dirname(fromFile)) {
   return null;
 }
 
+/** What one file imports itself: tracked `files`, and the `workspaces` whose package it names. */
+export function importsOf(file, ctx) {
+  const files = new Set();
+  const workspaces = new Set();
+  const text = /\.(ts|tsx|mts|js|mjs|cjs|svelte)$/.test(file) ? ctx.read(file) : null;
+  for (const match of (text ?? "").matchAll(IMPORT_RE)) {
+    const spec = match[1];
+    let resolved = null;
+    if (spec.startsWith(".")) resolved = resolveRelative(file, spec, ctx.fileSet);
+    else if (spec.startsWith("$lib/") && file.startsWith("apps/web/")) resolved = resolveRelative(file, spec.slice(5), ctx.fileSet, "apps/web/src/lib");
+    else {
+      const workspace = ctx.workspaces.find((w) => spec === w.name || spec.startsWith(`${w.name}/`));
+      if (workspace) workspaces.add(workspace);
+    }
+    if (resolved) files.add(resolved);
+  }
+  return { files, workspaces };
+}
+
 /**
  * Everything a file imports, transitively: `files` are tracked files, `dirs` are
  * workspace package directories (an import of `@pdmux/core` depends on all of
@@ -113,22 +132,9 @@ export function importClosure(entries, ctx) {
     const file = queue.pop();
     if (files.has(file) || !ctx.fileSet.has(file)) continue;
     files.add(file);
-    if (!/\.(ts|tsx|mts|js|mjs|cjs|svelte|json)$/.test(file) || file.endsWith(".json")) continue;
-    const text = ctx.read(file);
-    if (text === null) continue;
-    for (const match of text.matchAll(IMPORT_RE)) {
-      const spec = match[1];
-      if (spec.startsWith(".")) {
-        const resolved = resolveRelative(file, spec, ctx.fileSet);
-        if (resolved) queue.push(resolved);
-      } else if (spec.startsWith("$lib/") && file.startsWith("apps/web/")) {
-        const resolved = resolveRelative(file, spec.slice(5), ctx.fileSet, "apps/web/src/lib");
-        if (resolved) queue.push(resolved);
-      } else {
-        const workspace = ctx.workspaces.find((w) => spec === w.name || spec.startsWith(`${w.name}/`));
-        if (workspace) dirs.add(`${workspace.dir}/`);
-      }
-    }
+    const imports = importsOf(file, ctx);
+    queue.push(...imports.files);
+    for (const workspace of imports.workspaces) dirs.add(`${workspace.dir}/`);
   }
   return { files, dirs };
 }
@@ -246,7 +252,7 @@ export function dependentClosure(names, ctx) {
   return selected;
 }
 
-const workspaceOf = (file, ctx) => ctx.workspaces.find((w) => file.startsWith(`${w.dir}/`)) ?? null;
+export const workspaceOf = (file, ctx) => ctx.workspaces.find((w) => file.startsWith(`${w.dir}/`)) ?? null;
 
 /** The tests of a workspace read these paths from outside it (see readEdges). */
 function workspaceReadEdges(ctx) {
@@ -264,7 +270,7 @@ function workspaceReadEdges(ctx) {
 }
 
 /** `dir/` covers everything under it, `dir/*` only its own files, anything else is one file. */
-const underAny = (file, paths) =>
+export const underAny = (file, paths) =>
   [...paths].some((p) => {
     if (p.endsWith("/*")) return file.startsWith(p.slice(0, -1)) && !file.slice(p.length - 1).includes("/");
     return p.endsWith("/") ? file.startsWith(p) : file === p;
@@ -357,6 +363,8 @@ function gateTriggers(gate, ctx) {
 
 const gateHit = (gate, file, ctx) => {
   const t = gateTriggers(gate, ctx);
+  // What the gate itself runs is never excluded, a spec included.
+  if (gate.entries?.includes(file)) return true;
   if (gate.exclude && matchesAny(gate.exclude, file)) return false;
   if (gate.ignoreRe && new RegExp(gate.ignoreRe).test(file)) return false;
   return t.files.has(file) || underAny(file, t.dirs) || matchesAny(t.globs, file);
@@ -745,7 +753,7 @@ export async function main(argv) {
   return runPlan(plan, ctx, opts, mergeBase);
 }
 
-function agentVersionGate(mergeBase, rules) {
+export function agentVersionGate(mergeBase, rules) {
   if (!mergeBase) {
     console.log("  (agent version bump needs --base; CI still checks it)");
     return true;

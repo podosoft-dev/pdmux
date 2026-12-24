@@ -216,6 +216,10 @@ the change can break, `--run unit|go|gates|e2e|all` runs them in preflight's ord
 it is telling you it does not know and selected more. See "Run what a change touches" in
 `tests/README.md`.
 
+The `pre-push` hook runs `tools/preflight.sh --changed`: lint, the nearest unit tests, the Go packages and the
+short gates the change can break. It lists what it left to CI, so a green push is not a green build. CI
+runs everything on the pull request, and `main` moves only to a commit that passed there.
+
 **Treat work that runs for about ten minutes or more as a defect to measure, not a wait.**
 This covers a workflow run, a release, and a local sweep. Measure per-step times first
 (`gh run view <id> --json jobs`), shorten the critical path without dropping anything the

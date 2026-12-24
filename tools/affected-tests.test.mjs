@@ -485,6 +485,10 @@ describe("consistency over the real tree", () => {
     expect(real.rootScripts["test:tools"]).toContain("tools/affected-tests.test.mjs");
   });
 
+  test("a change to a file that a gate runs selects that gate", () => {
+    for (const gate of rules.gates) for (const entry of gate.entries ?? []) expect(select([entry], real).gates.map((one) => one.name), entry).toContain(gate.name);
+  });
+
   test("a gate triggered by closure knows its entry files", () => {
     for (const gate of rules.gates) for (const entry of gate.entries ?? []) expect(real.fileSet.has(entry)).toBe(true);
   });

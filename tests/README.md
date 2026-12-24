@@ -56,6 +56,10 @@ package that imports them), the preflight gates a path can break, and the spec f
   `--allow-skipped` accepts that.
 - `--run e2e` needs `E2E_BASE_URL` and never guesses a stack. A release still runs everything.
 
+`tools/preflight.sh --changed`, which the `pre-push` hook runs, takes this plan and keeps to what a few minutes
+allow: of a big workspace the nearest test files, no category that is **full**, no e2e. It prints
+what it left out, and CI runs all of it but e2e on the pull request (`docs/CI.md`, "Local preflight").
+
 ## Workers and exclusive tests
 
 The suite runs on one worker unless `E2E_WORKERS` says otherwise. For the whole

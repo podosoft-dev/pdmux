@@ -7,16 +7,26 @@
 # contract grows. Every other workspace had been run by hand; that one had not, and
 # nothing said so until GitHub did, minutes later, on main.
 #
-# It mirrors `.github/workflows/ci.yml`'s `verify` and `agent-version` jobs, in their
-# order, and stops at the first failure with the name CI gives that step. What it does
+# It takes the steps of the jobs behind `verify` in `.github/workflows/ci.yml` and of
+# `agent-version`, one after another, under the names CI gives them. What it does
 # NOT cover is stated at the bottom rather than left to be discovered.
+#
+# `--changed` is the short form the `pre-push` hook uses: only what the change can break,
+# a few minutes instead of twenty, with a list of what it left to CI. A release runs the
+# whole of it.
 #
 # Usage:
 #   tools/preflight.sh            # everything below
 #   tools/preflight.sh --quick    # skip the Go suite and the agent binaries
+#   tools/preflight.sh --changed [--base <rev>] [--list]   # tools/changed-checks.mjs
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
+
+if [ "${1:-}" = "--changed" ]; then
+	shift
+	exec bun tools/changed-checks.mjs "$@"
+fi
 
 QUICK=0
 [ "${1:-}" = "--quick" ] && QUICK=1
@@ -69,7 +79,7 @@ audit() { bun run audit:generic && bun run test:tools; }
 # had been stale since `fsPut`/`fsDelete`/`fsGet` were added, which is precisely the
 # failure that document describes: "the corpus quietly stops covering whatever you just
 # added". It surfaced only because an unrelated change ran `expect:build` and the diff
-# came back larger than the change. The workflow's `verify` job runs them now too; this
+# came back larger than the change. The workflow's `repository` job runs them now too; this
 # is the copy that answers before the push rather than minutes after it.
 #
 # ⚠ THE ORDER MATTERS AND IT IS NOT ARBITRARY. `expect:check` reads the package's

@@ -1,0 +1,233 @@
+#!/usr/bin/env bun
+/**
+ * The check before a push: what the change can break and a few minutes can tell. `tools/preflight.sh --changed` runs
+ * it, and so does the hook `.githooks/pre-push`. Everything else is left to CI, which runs all of it on the pull request
+ * before `main` moves, and this names what it left.
+ *
+ *   tools/preflight.sh --changed                 against the merge base with origin/main, uncommitted files included
+ *   tools/preflight.sh --changed --base <rev>    against the merge base with <rev>
+ *   tools/preflight.sh --changed --list          says what it would run and runs nothing
+ *
+ * `tools/affected-tests.mjs` chooses. Two rules keep a choice from reading as more than it is: a category the chooser
+ * widens to everything is not run here at all but named, and when the chooser fails, so does this.
+ */
+import { spawnSync } from "node:child_process";
+import { posix } from "node:path";
+import { agentVersionGate, changedSince, classify, importsOf, loadContext, readEdges, ROOT, select, underAny, workspaceOf } from "./affected-tests.mjs";
+
+/** A workspace with at most this many test files runs whole: the longest such suite takes half a minute. */
+export const WHOLE = 120;
+/** Of a bigger one, the test files nearest to the change. The API's take about a second each; the few that take ten (`slowTests` in the rules) only when they changed. */
+export const NEAREST = 40;
+/** A gate that takes longer than this, in seconds on a hosted runner (`seconds` in the rules), is left to CI. */
+export const LONGEST_GATE = 60;
+
+const PACKAGES = ["bash", "-c", 'for p in @pdmux/desktop-protocol @pdmux/protocol @pdmux/core @pdmux/ui @pdmux/mcp; do bun run --filter "$p" build >/dev/null || exit 1; done'];
+const APPS = ["bash", "-c", "bun run --filter pdmux-api build >/dev/null && bun run --filter pdmux-web build >/dev/null"];
+
+/** The test files a workspace's own `test` script runs. */
+export function testFiles(workspace, ctx) {
+  const own = ctx.workspaces.find((w) => w.name === workspace.name);
+  const vitest = own.scripts.test.includes("vitest");
+  return ctx.files.filter((file) => file.startsWith(`${own.dir}/${vitest ? "" : "src/"}`) && (vitest ? /\.test\.ts$/ : /\.(test|spec)\.ts$/).test(file));
+}
+
+/**
+ * How many imports lie between a change and each file that depends on it; a changed file is 0. An import of a package
+ * reaches every file of it, because the importer gets the built package. A path written in a test counts as an import.
+ */
+export function distances(changed, ctx) {
+  const importers = new Map();
+  const add = (to, from) => importers.set(to, [...(importers.get(to) ?? []), from]);
+  for (const file of ctx.files) {
+    const { files, workspaces } = importsOf(file, ctx);
+    for (const to of files) add(to, file);
+    for (const workspace of workspaces) add(`${workspace.dir}/`, file);
+  }
+  const found = new Map(changed.map((file) => [file, 0]));
+  let edge = [...changed];
+  const reach = (node, steps, next) => {
+    if (found.has(node)) return;
+    found.set(node, steps);
+    next.push(node);
+  };
+  for (const file of ctx.files) {
+    if (found.has(file) || !/\.(test|spec)\.ts$/.test(file)) continue;
+    const named = [...readEdges(file, ctx, workspaceOf(file, ctx)?.dir ?? ""), ...readEdges(file, ctx, "")];
+    if (changed.some((one) => underAny(one, named))) reach(file, 1, []);
+  }
+  for (let steps = 1; edge.length > 0; steps += 1) {
+    const next = [];
+    for (const node of edge) {
+      for (const importer of importers.get(node) ?? []) reach(importer, steps, next);
+      const workspace = node.endsWith("/") ? null : workspaceOf(node, ctx);
+      if (workspace && !/(^|\/)test\/|\.(test|spec)\.ts$/.test(node)) reach(`${workspace.dir}/`, steps, next);
+    }
+    edge = next;
+  }
+  return found;
+}
+
+const shell = (command, cwd) => ({ cmd: ["bash", "-c", command], ...(cwd ? { cwd } : {}) });
+const some = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+function chooseUnit(plan, ctx, run, left) {
+  if (plan.unit.full) {
+    left.push(`the unit tests of every workspace, because of ${plan.unit.full}: CI's "API unit tests" and "lint and unit tests"`);
+    return;
+  }
+  const far = distances(plan.changed, ctx);
+  for (const workspace of plan.unit.workspaces) {
+    const all = testFiles(workspace, ctx);
+    if (all.length <= WHOLE) {
+      run.push({ name: `unit tests of ${workspace.name}`, cmd: ["bun", "run", "--cwd", workspace.dir, "test"] });
+      continue;
+    }
+    const reached = all.filter((file) => far.has(file)).sort((a, b) => far.get(a) - far.get(b) || a.localeCompare(b));
+    const near = reached.filter((file) => far.get(file) === 0 || !ctx.rules.slowTests.includes(file)).slice(0, NEAREST);
+    const job = workspace.name === "pdmux-api" ? "API unit tests" : "lint and unit tests";
+    if (near.length > 0) {
+      const runner = ctx.workspaces.find((w) => w.name === workspace.name).scripts.test.includes("vitest") ? ["bunx", "--bun", "vitest", "run"] : ["bun", "test"];
+      run.push({ name: `unit tests of ${workspace.name}, ${near.length} of ${all.length} files`, cmd: [...runner, ...near.map((file) => (runner[0] === "bun" ? "./" : "") + file.slice(workspace.dir.length + 1))], cwd: workspace.dir });
+    }
+    const cut = reached.length > near.length ? `, ${reached.length - near.length} of which can reach the change` : "";
+    if (all.length > near.length) left.push(`unit tests of ${workspace.name}: ${all.length - near.length} of ${all.length} files${cut}: CI's "${job}"`);
+  }
+}
+
+const TEST_FUNCTION = /^func (Test\w+)\(\w+ \*testing\.T\)/gm;
+
+function chooseGo(plan, ctx, run, left) {
+  if (!ctx.goPackages) {
+    left.push(`Go: there is no Go toolchain here, so nothing of the agent was built, vetted or tested: CI's "agent go suite"`);
+    return;
+  }
+  if (plan.go.full) {
+    left.push(`the whole Go suite, because of ${plan.go.reason}: CI's "agent go suite"`);
+    return;
+  }
+  if (plan.go.packages.length === 0) return;
+  const paths = (packages) => packages.map((dir) => (dir === "." ? "." : `./${dir}`)).join(" ");
+  const slow = plan.go.packages.filter((dir) => (ctx.rules.goSeconds?.[dir] ?? 0) > LONGEST_GATE);
+  const quick = plan.go.packages.filter((dir) => !slow.includes(dir));
+  run.push({ name: `go build and vet, ${some(plan.go.packages.length, "package")}`, ...shell(`go build ./... && go vet ${paths(plan.go.packages)}`, "agent") });
+  if (quick.length > 0) run.push({ name: `go test, ${some(quick.length, "package")}`, ...shell(`go test -count=1 ${paths(quick)}`, "agent") });
+  for (const dir of slow) {
+    // Of a package that takes minutes, the tests that changed and those beside a changed file.
+    const beside = plan.changed.filter((file) => posix.dirname(file) === posix.join("agent", dir)).map((file) => (file.endsWith("_test.go") ? file : file.replace(/\.go$/, "_test.go")));
+    const names = [...new Set(beside)].flatMap((file) => [...(ctx.read(file) ?? "").matchAll(TEST_FUNCTION)].map((match) => match[1]));
+    if (names.length > 0) run.push({ name: `go test ./${dir}, ${some(names.length, "test")} of the changed files`, ...shell(`go test -count=1 -run '^(${names.join("|")})$' ./${dir}`, "agent") });
+    left.push(`go test ./${dir}, ${names.length > 0 ? "its other tests" : "which takes minutes"}: CI's "agent go suite"`);
+  }
+}
+
+function chooseGates(plan, ctx, run, left) {
+  const rules = new Map(ctx.rules.gates.map((gate) => [gate.name, gate]));
+  const widened = plan.full.gates;
+  if (widened) left.push(`the gates of preflight other than the ones run here, because of ${widened}: CI's "app builds and repository checks" and "migrations and recovery"`);
+  for (const gate of plan.gates) {
+    const { seconds, ci } = rules.get(gate.name);
+    if (gate.name === "generalization audit") {
+      run.unshift({ name: "generalization audit", cmd: ["bun", "run", "audit:generic"] });
+      // One of them compares the chooser's Go packages with `go list` and fails without it.
+      if (ctx.goPackages) run.push({ name: "tools tests", cmd: ["bun", "run", "test:tools"] });
+      else left.push(`the tools tests, which need Go: CI's "app builds and repository checks"`);
+    } else if (gate.name === "agent version bump") run.push({ name: gate.name, version: true });
+    else if (gate.name === "generated artifacts") run.push({ name: gate.name, ...shell(gate.command) });
+    else if (widened && ci) continue;
+    else if (ci && seconds <= LONGEST_GATE) run.push({ name: gate.name, ...shell(gate.command), apps: gate.needs.includes("build apps") });
+    else left.push(`${gate.name}: ${ci ? `CI's "${ci}"` : `CI does not run it either, so run \`${gate.command}\` yourself`}`);
+  }
+}
+
+/** What to run, in order, and what is left out, each with the reason and who runs it instead. */
+export function choose(plan, ctx) {
+  const run = [];
+  const left = [];
+  for (const { name, dir } of plan.lint) {
+    run.push({ name: `lint ${name}`, cmd: ["bun", "run", "--cwd", dir, "lint"] });
+    if (name === "pdmux-api") run.push({ name: "lint the API's integration specs", cmd: ["bunx", "--bun", "tsc", "-p", "apps/api/integration/tsconfig.json"] });
+  }
+  chooseUnit(plan, ctx, run, left);
+  chooseGo(plan, ctx, run, left);
+  chooseGates(plan, ctx, run, left);
+  if (plan.lint.some(({ name }) => name === "pdmux-web")) left.push(`the components in a browser: CI's "component screens"`);
+  if (plan.e2e.files.length > 0) left.push(`e2e, ${plan.e2e.full ? "every spec file" : some(plan.e2e.files.length, "spec file")}: it needs a running stack, and CI does not run it either`);
+  const [audit, ...rest] = run;
+  const builds = [];
+  if (rest.length > 0) builds.push({ name: "build packages", cmd: PACKAGES, first: true });
+  if (rest.some((step) => step.apps)) builds.push({ name: "build apps", cmd: APPS, first: true });
+  return { run: [audit, ...builds, ...rest], left };
+}
+
+/** Runs all of it, so that one push shows every failure; only a failed build stops the rest. Gives the exit code. */
+export function runAll({ run, left }, io) {
+  const failed = [];
+  let unraised = 0;
+  for (const step of run) {
+    io.say(`\n→ ${step.name}`);
+    const started = Date.now();
+    if (step.version && !io.version()) {
+      // A person raises the version, often after the change is pushed: that does not stop the push, and is no pass either.
+      io.say(`  NOT RAISED - ${step.name}`);
+      left.push(`agent version bump: the version is not raised yet, and CI's "agent version bump" fails until it is`);
+      unraised += 1;
+      continue;
+    }
+    const ok = step.version || io.exec(step) === 0;
+    io.say(`  ${ok ? "ok" : "FAILED"} - ${step.name} (${Math.round((Date.now() - started) / 1000)} s)`);
+    if (ok) continue;
+    failed.push(step.name);
+    if (step.first) {
+      left.push("everything after the failed build");
+      break;
+    }
+  }
+  if (left.length > 0) io.say(`\nNot run here:\n${left.map((line) => `  - ${line}`).join("\n")}`);
+  if (failed.length > 0) {
+    io.say(`\n✗ failed: ${failed.join(", ")}`);
+    return 1;
+  }
+  io.say(`\n✓ ${some(run.length - unraised, "chosen check")} passed. That is not all of them: CI runs everything on the pull request before main moves.`);
+  return 0;
+}
+
+function main(argv) {
+  let base = "origin/main";
+  let list = false;
+  for (let at = 0; at < argv.length; at += 1) {
+    if (argv[at] === "--base" && argv[at + 1]) base = argv[(at += 1)];
+    else if (argv[at] === "--list") list = true;
+    else throw new Error(`unknown argument ${argv[at]}. It takes --base <rev> and --list`);
+  }
+  // A hook hands its repository down, and a test that makes a repository of its own would write into this one.
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"]) delete process.env[name];
+  const { mergeBase, entries } = changedSince(base);
+  const { keep, additive, deleted } = classify(entries, mergeBase);
+  const ctx = loadContext();
+  const plan = select(keep, ctx, { additive, deleted });
+  // Nothing changed selects nothing at all, and the audit reads every file whatever changed.
+  if (!plan.gates.some((gate) => gate.name === "generalization audit")) plan.gates.push({ name: "generalization audit", needs: [] });
+  const chosen = choose(plan, ctx);
+  console.log(`${some(keep.length, "changed file")} since ${mergeBase.slice(0, 9)} (${base})`);
+  for (const file of plan.unmapped) console.log(`  no rule of affected-tests knows ${file}`);
+  if (list) {
+    for (const step of chosen.run) console.log(`run   ${step.name}`);
+    for (const line of chosen.left) console.log(`left  ${line}`);
+    return 0;
+  }
+  return runAll(chosen, {
+    say: (line) => console.log(line),
+    version: () => agentVersionGate(mergeBase, ctx.rules),
+    exec: ({ cmd, cwd = "" }) => spawnSync(cmd[0], cmd.slice(1), { cwd: posix.join(ROOT, cwd), stdio: "inherit" }).status,
+  });
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (error) {
+    console.error(`✗ could not choose what to check, so nothing was checked: ${error.message}`);
+    process.exitCode = 2;
+  }
+}
