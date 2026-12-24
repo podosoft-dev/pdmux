@@ -906,6 +906,61 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** The session's output, back past the screen, as plain text rows; the newest `maxLines`. */
   sessionHistory(ref: SessionRef, maxLines: number): Promise<SessionHistory>;
   sessionLeaseRenew(leaseId: string, ttlSec: number): Promise<SessionLeaseInfo>;
+
+  /*
+   * The fleet settings page (`GET` and `PUT /fleet/settings`), with that route's own checks.
+   */
+  fleetSettings(): Promise<unknown>;
+  /** Read-only, like every plan here. Null when the change destroys nothing and sends no update. */
+  fleetSettingsSetPlan(change: FleetSettingsChange): Promise<DestroyPlan | null>;
+  /** Changes what `change` gives and leaves the rest. `mcpUserTokens` is refused (MCP_FLAG_LOCKED). */
+  fleetSettingsSet(change: FleetSettingsChange): Promise<unknown>;
+
+  /*
+   * The AI programs and the AIs of the scope, as their settings pages change them.
+   */
+  aiProgramCreate(input: AiProgramInput): Promise<unknown>;
+  /** By the id workflows name; fields left out stay. */
+  aiProgramUpdate(programId: string, change: Partial<Omit<AiProgramInput, "id">>): Promise<unknown>;
+  /** Answers with the definition that is gone, so it can be created again. */
+  aiProgramDelete(programId: string): Promise<unknown>;
+  aiCreate(input: AiRegistrationInput): Promise<unknown>;
+  /** Read-only. Null unless the change switches off an AI that is in use. */
+  aiUpdatePlan(key: string, change: AiRegistrationChange): Promise<DestroyPlan | null>;
+  aiUpdate(key: string, change: AiRegistrationChange, confirm: boolean): Promise<unknown>;
+  /** Read-only. Null when nothing uses it. */
+  aiDeletePlan(key: string): Promise<DestroyPlan | null>;
+  aiDelete(key: string, confirm: boolean): Promise<unknown>;
+  aiRested(key: string): Promise<unknown>;
+
+  /*
+   * What the run page and the workflow list show beside the other workflow tools.
+   */
+  /** What a running command has printed so far. Never for the read tier. */
+  workflowStepOutput(runId: string, stepId: string, since?: string): Promise<unknown>;
+  /** Read-only. */
+  workflowCleanupStopPlan(runId: string): Promise<DestroyPlan>;
+  workflowCleanupStop(runId: string): Promise<unknown>;
+  workflowGroups(): Promise<unknown>;
+
+  /*
+   * The token's person's own screens: language, saved layouts and host cards.
+   */
+  preferences(): Promise<unknown>;
+  layoutCreate(label: string, payload: Record<string, unknown>): Promise<unknown>;
+  layoutUpdate(name: string, change: LayoutChangeInput): Promise<unknown>;
+  /** Read-only. */
+  layoutDeletePlan(name: string): Promise<DestroyPlan>;
+  layoutDelete(name: string): Promise<{ name: string }>;
+  /** `null` widgets puts the host's card back to the default. */
+  hostWidgetsSet(hostId: string, widgets: Record<string, unknown> | null): Promise<unknown>;
+  languageSet(locale: string | null): Promise<{ locale: string | null }>;
+
+  /** The person's notices after a cursor, as `GET /notifications` answers them. Never for the read tier. */
+  notifications(after?: string): Promise<unknown>;
+
+  /** What a VM provider offers (templates, nodes, storage), as `GET /vm/providers/:id/catalog` answers. */
+  vmProviderCatalog(providerId: string): Promise<unknown>;
 }
 
 export interface NotesHistoryFilter {
@@ -926,4 +981,79 @@ export interface SessionHistory {
   reachedOldest: boolean;
   /** A full-screen program: what it showed before this screen is not kept by the host. */
   screenOnly: boolean;
+}
+
+/** The fields of `PUT /fleet/settings`; the server's own check names their ranges. */
+export interface FleetSettingsChange {
+  heartbeatSec?: number;
+  gitIntervalSec?: number;
+  gitRoots?: string[];
+  gitLimit?: number;
+  gitDetailBudget?: number;
+  usageProviders?: string[];
+  usageIntervalSec?: number;
+  probeTimeoutMs?: number;
+  statusFileCap?: number;
+  bodyMaxChars?: number;
+  terminalBufferBytes?: number;
+  metricStepSec?: number;
+  metricRetentionDays?: number;
+  workflowQuietRunRetentionDays?: number;
+  workflowRunsPerOwner?: number;
+  sessionNoteRetentionDays?: number;
+  staleHostRetentionDays?: number;
+  mcpUserTokens?: boolean;
+  agentAutoUpdate?: boolean;
+  automationPaused?: boolean;
+  agentHooks?: boolean;
+  automatedInputDefault?: boolean;
+  wakeOnNotesDefault?: boolean;
+}
+
+/** An AI program's definition, as `POST /ai-programs` takes it. */
+export interface AiProgramInput {
+  id: string;
+  label: string;
+  command: string;
+  modelArgs?: string[];
+  effortArgs?: string[];
+  efforts?: string[];
+  models?: string[];
+  acceptEditsArgs?: string[];
+  planArgs?: string[];
+  bypassArgs?: string[];
+  planBypassArgs?: string[];
+  autoArgs?: string[];
+  processNames?: string[];
+  listModels?: string[];
+  readyPattern?: string;
+  busyPattern?: string;
+  waitingPattern?: string;
+  promptPattern?: string;
+  paste?: boolean;
+  exitText?: string;
+}
+
+/** A new AI or list, as `POST /ais` takes it. */
+export interface AiRegistrationInput {
+  key: string;
+  kind: string;
+  label: string;
+  enabled?: boolean;
+  spec: Record<string, unknown>;
+}
+
+/** A change to an AI or a list; with `revision`, only while that is the present one. */
+export interface AiRegistrationChange {
+  label?: string;
+  enabled?: boolean;
+  spec?: Record<string, unknown>;
+  revision?: number;
+}
+
+/** A change to a saved layout. A `payload` needs the `baseRevision` it was made on. */
+export interface LayoutChangeInput {
+  label?: string;
+  payload?: Record<string, unknown>;
+  baseRevision?: number;
 }

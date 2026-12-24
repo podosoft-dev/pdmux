@@ -1,7 +1,8 @@
 import { DataSource } from "typeorm";
 
 import { AppException } from "../common/app-exception";
-import { assertCanManageFleet, isAdmin, mcpCeilingFor, type ScopedSession } from "../fleet/session-scope";
+
+import { assertCanManageFleet, assertMayReadFleetSetup, isAdmin, mcpCeilingFor, type ScopedSession } from "../fleet/session-scope";
 import type { McpTier } from "./mcp-tier";
 
 /**
@@ -118,6 +119,13 @@ export class McpAuthorityService {
     const session = await this.standing(key.userId, key.scopeId);
     if (!session) throw new AppException("FLEET_ADMIN_REQUIRED", "Fleet administrator access is required", 403);
     assertCanManageFleet({ ...session, apiKey: { keyId: key.keyId, tier: key.tier === "operate" ? "write" : key.tier } });
+  }
+
+  /** Refuses whoever `assertMayReadFleetSetup` refuses, over this person's standing now. */
+  async assertMayReadFleetSetup(userId: string, scopeId: string): Promise<void> {
+    const session = await this.standing(userId, scopeId);
+    if (!session) throw new AppException("FLEET_ADMIN_REQUIRED", "Fleet administrator access is required", 403);
+    assertMayReadFleetSetup(session);
   }
 
   private async compute(userId: string, scopeId: string): Promise<McpTier | null> {

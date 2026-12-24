@@ -544,6 +544,12 @@ const FLEET_READ_TOOLS = [
   "host_git_roots",
   "host_repo_graph",
   "host_repo_tree",
+  "fleet_settings_get",
+
+  "vm_provider_catalog",
+  "preferences_get",
+
+  "workflow_groups_list",
 ];
 const FLEET_OPERATE_ADDS = [
   "host_repo_commit",
@@ -595,6 +601,17 @@ const FLEET_OPERATE_ADDS = [
   "session_notes_exchanges",
   "session_notes_accepting",
   "session_notes_counts",
+  "workflow_step_output",
+
+  "workflow_cleanup_stop",
+  "layout_create",
+  "layout_update",
+
+  "layout_delete",
+  "host_widgets_set",
+  "language_set",
+
+  "notifications_list",
 ];
 /** A drain with two runs under way, as the server answers it. */
 const DRAIN = { state: "draining" as const, since: "2026-12-19T00:00:00.000Z", by: "Dana", running: 2, cleanups: 0, waitingForPerson: 1, queued: 3, standing: 0, workflowsOff: false };
@@ -649,6 +666,17 @@ const FLEET_ADMIN_ADDS = [
   "notifier_deliveries_list",
   "notify_targets_test",
   "auth_config_get",
+
+  "fleet_settings_set",
+
+  "ai_program_create",
+  "ai_program_update",
+  "ai_program_delete",
+
+  "ai_create",
+  "ai_update",
+  "ai_delete",
+  "ai_rested",
 ];
 const FLEET_SURFACE: Record<PdmuxTier, string[]> = {
   read: FLEET_READ_TOOLS,
@@ -1613,11 +1641,11 @@ describe("[TC-PDMCP-106] only a key allowed to approve decides an approval", () 
   });
 });
 
-it("[TC-PDAUTO-809] a read key lists the AIs a step can name, and no tool changes them", async () => {
+it("[TC-PDAUTO-809] a read key lists the AIs a step can name, and changes none of them", async () => {
   const { client, gateway } = await connectFleet("read");
   expect(JSON.parse(textOf(await client.callTool({ name: "ais_list", arguments: {} })))).toEqual({ ais: [{ key: "hard", kind: "list" }] });
   expect(gateway.calls).toEqual(["ais"]);
-  const names = (await (await connectFleet("admin")).client.listTools()).tools.map(({ name }) => name);
+  const names = (await (await connectFleet("operate")).client.listTools()).tools.map(({ name }) => name);
   expect(names.filter((name) => /^ais?_/.test(name))).toEqual(["ai_programs_list", "ais_list"]);
 });
 
@@ -1654,9 +1682,9 @@ describe("[TC-PDMCP-107] programs and connections are read, and no secret crosse
     };
     for (const tool of tools) walk(tool.inputSchema);
     expect(names).toContain("headerNames");
-    expect(names.filter((name) => /^headers?$|header_?values?|^values?$|secret|token|password|api_?key/i.test(name))).toEqual([]);
-    // The connection tools take names; the AI program tools still do not exist.
-    expect(tools.filter((tool) => /ai_program_/.test(tool.name))).toEqual([]);
+    // `mcpUserTokens` is the settings page's switch for tokens, a boolean the server refuses; it carries no token.
+    const carrying = names.filter((name) => name !== "mcpUserTokens");
+    expect(carrying.filter((name) => /^headers?$|header_?values?|^values?$|secret|token|password|api_?key/i.test(name))).toEqual([]);
   });
 });
 

@@ -46,6 +46,7 @@ import { AUDIT } from "../audit/audit.module";
 import type { AuditService } from "../audit/audit.service";
 import type { AuthService } from "../auth/auth.service";
 import { AUTH, SETTINGS } from "../auth/auth.module";
+import { getAuth } from "../auth/auth-provider";
 import { EVENTS, JOBS, OBJECT_STORAGE } from "@podosoft/podokit-runtime";
 import { guardedAudit, recordAudit } from "../common/audit-text";
 import type { AuditEntry } from "../audit/audit-events";
@@ -475,6 +476,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     connections: httpConnections,
     isServerAdmin: (userId) => authority.isServerAdmin(userId),
     assertMayManageFleet: (key) => authority.assertMayManageFleet(key),
+    assertMayReadFleetSetup: (userId, scopeId) => authority.assertMayReadFleetSetup(userId, scopeId),
+    programs: aiPrograms,
     fleetSettings,
     flags: services.tryResolve(SETTINGS) ?? null,
     notify: notifyAdminTools(services),
@@ -508,6 +511,21 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
       afterSec: envInteger(process.env.PDMUX_NOTIFY_OFFLINE_AFTER_SEC, 300, 60, 7 * 24 * 60 * 60),
       isConnected: (hostId) => agentRegistry.isConnected(hostId),
     });
+  // The person's own screens, language and notices, as `/prefs`, `/account/locale` and `/notifications` serve them.
+  mcp.setAccountTools({
+    prefs,
+    locale: {
+      read: async (userId) => {
+        const rows = (await dataSource.query('SELECT "locale" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { locale: string | null }[];
+        return rows[0]?.locale || null;
+      },
+      // Through Better Auth, as the route writes it, so sessions it keeps elsewhere see the change.
+      write: async (userId, locale) => {
+        await (await getAuth().$context).internalAdapter.updateUser(userId, { locale });
+      },
+    },
+    feed: personalFeed,
+  });
   // Work claims, on both runtimes: they need only the database and the notices.
   const claims = new ClaimsService(
     dataSource.getRepository(WorkClaim),

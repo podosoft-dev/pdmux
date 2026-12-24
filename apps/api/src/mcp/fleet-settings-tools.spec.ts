@@ -94,7 +94,10 @@ function setup(options: { tier?: McpUserIdentity["effectiveTier"]; serverAdmin?:
   const managers = new McpAuthorityService(authRows(options.role === undefined ? "admin" : options.role));
   const assertMayManageFleet: FleetAdminTools["assertMayManageFleet"] = (key) => managers.assertMayManageFleet(key);
   // The real channels: which setting is a secret is the notifier's answer, not this spec's.
-  const admin: FleetAdminTools = { connections, isServerAdmin, assertMayManageFleet, fleetSettings, flags: flags as never, notify: { service: notify as never, channels: notifyChannelBriefs() } };
+  const assertMayReadFleetSetup: FleetAdminTools["assertMayReadFleetSetup"] = (userId, scopeId) => managers.assertMayReadFleetSetup(userId, scopeId);
+  // No tool of this file defines an AI program.
+  const programs = {} as never;
+  const admin: FleetAdminTools = { connections, isServerAdmin, assertMayManageFleet, assertMayReadFleetSetup, programs, fleetSettings, flags: flags as never, notify: { service: notify as never, channels: notifyChannelBriefs() } };
   const audit = mock();
   const tier = options.tier ?? "admin";
   const gateway = new ApiFleetGateway({ ...IDENTITY, tier, effectiveTier: tier }, {

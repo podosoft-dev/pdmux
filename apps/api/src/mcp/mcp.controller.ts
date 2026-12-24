@@ -13,6 +13,7 @@ import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
 import {
   ApiFleetGateway,
+  type FleetAccountTools,
   type FleetAdminTools,
   type FleetSessionTools,
   type FleetTerminalTools,
@@ -197,6 +198,13 @@ export class McpController {
     this.serverAdminTools = tools;
   }
 
+  private accountTools: FleetAccountTools | null = null;
+
+  /** Screen settings, language and notices, for the person's own tools. Set once by the composition root. */
+  setAccountTools(tools: FleetAccountTools): void {
+    this.accountTools = tools;
+  }
+
   async handle(request: Request): Promise<Response> {
     this.assertOrigin(request);
 
@@ -309,6 +317,7 @@ export class McpController {
             claims: this.claimTools,
             notes: this.noteTools,
             ...(permissions ? { allowed: (permission, refusal) => permissions.require(permissionKeyOf(identity), permission, refusal) } : {}),
+            account: this.accountTools,
           }),
         ),
         scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,

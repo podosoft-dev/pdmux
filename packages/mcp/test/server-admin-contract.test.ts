@@ -109,7 +109,7 @@ describe("server administration tools", () => {
     for (const tier of ["read", "operate", "admin"] as const) {
       const { client } = await connect(tier);
       const names = (await client.listTools()).tools.map((tool) => tool.name);
-      expect(names.filter((name) => /auth|oauth|smtp|sign_?in|sign_?up|social|provider/i.test(name) && name !== "agent_auth_failures_list")).toEqual(
+      expect(names.filter((name) => /auth|oauth|smtp|sign_?in|sign_?up|social|provider/i.test(name) && !["agent_auth_failures_list", "vm_provider_catalog"].includes(name))).toEqual(
         tier === "admin" ? ["auth_config_get"] : [],
       );
     }

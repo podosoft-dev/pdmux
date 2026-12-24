@@ -15,7 +15,7 @@ describe("what an AI reads of the AI CLIs pdmux installs", () => {
       const read = async (organizationId: string, hostId?: string): Promise<unknown> => {
         const identity: McpUserIdentity = { keyId: "k", userId: "u", organizationId, tier: "read", effectiveTier: "read", keyName: "k", canApprove: false, credential: "mcp-token" };
         const hosts = { list: async () => [], get: async () => ({ id: hostId, label: "x" }) };
-        const tools = { programs: { catalog: async () => [] }, installs: h.service } as unknown as FleetWorkflowTools;
+        const tools = { programs: { catalog: async () => [], list: async () => [] }, installs: h.service } as unknown as FleetWorkflowTools;
         const gateway = new ApiFleetGateway(identity, { hosts, workflows: tools } as never);
         return ((await gateway.aiPrograms(hostId)) as { managed: unknown }).managed;
       };

@@ -50,8 +50,25 @@ import type {
   WorkflowRunStarted,
   WorkflowScheduleInput,
   WorkflowTraceInput,
+  AiProgramInput,
+  AiRegistrationChange,
+  AiRegistrationInput,
+  FleetSettingsChange,
+  LayoutChangeInput,
 } from "@pdmux/mcp";
 import type { MuxSession } from "@pdmux/protocol";
+import type { AiProgramSpec } from "@pdmux/core";
+import type { AgentRegistryService } from "../agents/agent-registry.service";
+import type { LiveOutputs } from "../agents/live-output";
+import { normalizeUserLocale } from "../auth/account-locale";
+import { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
+import type { AiProgramView } from "../ai-programs/ai-programs.service";
+import { UpdateFleetSettingsDto } from "../fleet/dto/update-fleet-settings.dto";
+import type { PersonalFeed } from "../notifications/personal-feed";
+import { DEFAULT_LAYOUT_NAME, layoutLabel, type LayoutView, type PrefsService } from "../prefs/prefs.service";
+import { liveStepView, type LiveStepView } from "../workflows/live-step";
+import { aiUseItems, fleetSettingsLosses } from "./destroy-items";
+import { layoutInScope } from "./layout-scope";
 import { assertStorable } from "../common/text-cut";
 import { hooksForTier, hostHooksReport } from "./host-hooks-report";
 import {
@@ -147,6 +164,9 @@ export interface FleetAdminTools {
   /** Refuses whoever may not save the fleet settings form (`PUT /fleet/settings`), by that route's own guard. */
   assertMayManageFleet: McpAuthorityService["assertMayManageFleet"];
   fleetSettings: Pick<FleetSettingsService, "resolve" | "update">;
+  /** Refuses whoever may not read what the fleet's administrators set up (`assertMayReadFleetSetup`). */
+  assertMayReadFleetSetup: McpAuthorityService["assertMayReadFleetSetup"];
+  programs: Pick<AiProgramsService, "list" | "create" | "update" | "remove">;
   /** `null` where the settings store is not configured. */
   flags: Pick<SettingsService, "flags" | "setMany"> | null;
   /** `null` where the notifier is not configured (and always on the desktop: `notify-admin.ts`). */
@@ -232,6 +252,18 @@ export interface FleetVmTools {
   create(scope: string, input: VmCreateRequest & { idempotencyKey: string }, actor: VmToolActor): Promise<{ hostId: string; label: string }>;
   deletePlan(scope: string, hostId: string): Promise<DestroyPlan>;
   remove(scope: string, hostId: string, confirmName: string, actor: VmToolActor): Promise<{ name: string }>;
+  /** What a provider offers; the provider is looked up in the scope. */
+  catalog(scope: string, providerId: string): Promise<unknown>;
+}
+
+/** The person's own screens, language and notices: what the `/prefs`, `/account/locale` and `/notifications` routes call. */
+export interface FleetAccountTools {
+  prefs: Pick<PrefsService, "read" | "createLayout" | "renameLayout" | "saveScreenLayout" | "removeLayout" | "putHostPref" | "deleteHostPref">;
+  locale: {
+    read: (userId: string) => Promise<string | null>;
+    write: (userId: string, locale: string | null) => Promise<void>;
+  };
+  feed: Pick<PersonalFeed, "page">;
 }
 
 /** Work claims for the claim tools: the service the REST routes call. */
@@ -253,20 +285,38 @@ export interface FleetWorkflowTools {
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
     | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "listRunsPage" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
-    | "decide" | "issues" | "forgetIssue" | "startNow" | "acknowledgeLease" | "overridePreview"
+    | "decide" | "issues" | "forgetIssue" | "startNow" | "acknowledgeLease" | "overridePreview" | "lockGroups" | "stepOfRun" | "stopCleanup"
   >;
+  /** What a running command has printed, as the run page reads it; absent where nothing relays it. */
+  liveOutput?: { live: Pick<LiveOutputs, "read">; registry: Pick<AgentRegistryService, "isConnected" | "commandAbility"> };
   /** Holding new runs back on the whole server (`workflow-drain.ts`); absent where nothing drains it. */
   drain?: Pick<WorkflowDrain, "view" | "turn">;
   /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
   enabled: () => Promise<boolean>;
-  programs: Pick<AiProgramsService, "catalog">;
+  programs: Pick<AiProgramsService, "catalog" | "list">;
   /** What pdmux installs, to read. ⚠ NO TOOL CHANGES IT (`assertMayManageAiClis`). Absent in the desktop app. */
   installs?: Pick<AiCliInstallsService, "list"> | null;
   connections: Pick<HttpConnectionsService, "list">;
   /** The AIs of a scope; absent where nothing manages them. */
-  ais?: Pick<WorkflowAisService, "list">;
+  ais?: Pick<WorkflowAisService, "list" | "uses" | "create" | "update" | "remove" | "rested">;
   /** A person's name as the dashboard shows it (name, else email); null when there is no such person. */
   nameOf: (userId: string) => Promise<string | null>;
+}
+
+/** How deep and wide a layout or a card setting may be before it is too much to check. */
+const LAYOUT_WALK = { depth: 32, count: 100_000 };
+
+/** A layout as a token may see it, marked `partial` when something was left out. */
+function scopedLayout(layout: LayoutView, reachable: ReadonlySet<string>): LayoutView & { partial?: true } {
+  const { payload, partial } = layoutInScope(layout.payload, reachable);
+  return { ...layout, payload, ...(partial ? { partial: true as const } : {}) };
+}
+
+/** A refused stale save carries the newer layout whole: the token is told the revision only. */
+function withoutStoredLayout(error: unknown): never {
+  if (!(error instanceof AppException) || error.code !== "LAYOUT_REVISION_CHANGED") throw error;
+  const revision = (error.details as { revision?: number } | undefined)?.revision;
+  throw new AppException(error.code, error.message, 409, { revision });
 }
 
 const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled", "handed-over"];
@@ -336,6 +386,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       allowed?: WorkflowActor["allowed"];
       /** `null` until the composition root provides it; the note tools then answer NOTES_UNAVAILABLE. */
       notes?: FleetNoteTools | null;
+      /** `null` until the composition root provides it; the screen and notice tools then answer ACCOUNT_TOOLS_UNAVAILABLE. */
+      account?: FleetAccountTools | null;
     },
   ) {}
 
@@ -1077,6 +1129,283 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.deps.notes;
   }
 
+  // ---------------------------------------------------------------- fleet settings, AI programs, AIs
+
+  /** The admin tier and the settings form's own guard; a refusal of the person or the key is audited. */
+  private async assertFleetAdmin(tool: string, what: string): Promise<void> {
+    this.assertTier("admin", what);
+    try {
+      await this.admin.assertMayManageFleet({ userId: this.identity.userId, scopeId: this.scope, keyId: this.identity.keyId, tier: this.tier });
+    } catch (error) {
+      if (error instanceof AppException) this.deps.audit({ tool, metadata: { refused: error.code } });
+      throw error;
+    }
+  }
+
+  /** As `GET /fleet/settings` answers any member. */
+  async fleetSettings(): Promise<FleetSettings> {
+    return this.admin.fleetSettings.resolve(this.scope);
+  }
+
+  private async checkedFleetSettings(change: FleetSettingsChange): Promise<Partial<FleetSettings>> {
+    await this.assertFleetAdmin("fleet_settings_set", "change the fleet settings");
+    // A token does not say who may hold tokens: refused whole, whatever the value, as app_flags_set refuses mcpEnabled.
+    if (change.mcpUserTokens !== undefined) {
+      this.deps.audit({ tool: "fleet_settings_set", target: { type: "fleet-settings" }, metadata: { refused: "MCP_FLAG_LOCKED" } });
+      throw new AppException("MCP_FLAG_LOCKED", "mcpUserTokens: only a person on the settings page switches fleet-wide MCP tokens", 403, { locked: ["mcpUserTokens"] });
+    }
+    if (Object.values(change).every((value) => value === undefined)) {
+      throw new AppException("VALIDATION_ERROR", "Give at least one setting", 400);
+    }
+    const update = dto(UpdateFleetSettingsDto, change);
+    assertStorable({ gitRoots: change.gitRoots ?? null, usageProviders: change.usageProviders ?? null });
+    return update;
+  }
+
+  async fleetSettingsSetPlan(change: FleetSettingsChange): Promise<DestroyPlan | null> {
+    const update = await this.checkedFleetSettings(change);
+    const items = fleetSettingsLosses(await this.admin.fleetSettings.resolve(this.scope), update);
+    if (items.length === 0) return null;
+    this.deps.audit({ tool: "fleet_settings_set", target: { type: "fleet-settings" }, metadata: { fields: Object.keys(change), dryRun: true, confirmed: false } });
+    return { willDestroy: items, reversible: false, retryWith: { ...change, confirm: true } };
+  }
+
+  async fleetSettingsSet(change: FleetSettingsChange): Promise<FleetSettings> {
+    const update = await this.checkedFleetSettings(change);
+    const settings = await this.admin.fleetSettings.update(this.scope, update);
+    this.deps.audit({ tool: "fleet_settings_set", target: { type: "fleet-settings" }, metadata: { fields: Object.keys(change), settings } });
+    return settings;
+  }
+
+  private async definedProgram(programId: string): Promise<AiProgramView> {
+    const row = (await this.admin.programs.list(this.scope)).find((candidate) => candidate.spec.id === programId);
+    if (!row) throw new AppException("AI_PROGRAM_NOT_FOUND", "AI program not found", 404);
+    return row;
+  }
+
+  async aiProgramCreate(input: AiProgramInput): Promise<AiProgramView> {
+    await this.assertFleetAdmin("ai_program_create", "define AI programs");
+    const made = await this.admin.programs.create(this.scope, dto(AiProgramDto, input));
+    this.deps.audit({ tool: "ai_program_create", target: { type: "ai-program", id: made.id, label: made.spec.id }, metadata: { command: made.spec.command } });
+    return made;
+  }
+
+  async aiProgramUpdate(programId: string, change: Partial<Omit<AiProgramInput, "id">>): Promise<AiProgramView> {
+    await this.assertFleetAdmin("ai_program_update", "change AI programs");
+    const row = await this.definedProgram(programId);
+    const saved = await this.admin.programs.update(this.scope, row.id, dto(AiProgramDto, { ...row.spec, ...change }));
+    this.deps.audit({ tool: "ai_program_update", target: { type: "ai-program", id: saved.id, label: saved.spec.id }, metadata: { command: saved.spec.command, fields: Object.keys(change) } });
+    return saved;
+  }
+
+  async aiProgramDelete(programId: string): Promise<{ deleted: AiProgramSpec }> {
+    await this.assertFleetAdmin("ai_program_delete", "delete AI programs");
+    const row = await this.definedProgram(programId);
+    await this.admin.programs.remove(this.scope, row.id);
+    this.deps.audit({ tool: "ai_program_delete", target: { type: "ai-program", id: row.id, label: row.spec.id } });
+    return { deleted: row.spec };
+  }
+
+  private get aiRegistry(): NonNullable<FleetWorkflowTools["ais"]> {
+    const { ais } = this.workflows;
+    if (!ais) throw new AppException("WORKFLOWS_UNAVAILABLE", "This server does not manage the AIs of workflows", 503);
+    return ais;
+  }
+
+  async aiCreate(input: AiRegistrationInput): Promise<unknown> {
+    await this.assertFleetAdmin("ai_create", "add an AI");
+    const { change, ...made } = await this.aiRegistry.create(this.scope, input, this.identity.userId);
+    this.deps.audit({ tool: "ai_create", target: { type: "ai", id: made.ai.id, label: made.ai.key }, metadata: { ...change } });
+    return made;
+  }
+
+  async aiUpdatePlan(key: string, change: AiRegistrationChange): Promise<DestroyPlan | null> {
+    await this.assertFleetAdmin("ai_update", "change an AI");
+    if (change.enabled !== false) return null;
+    const ai = (await this.aiRegistry.list(this.scope)).find((candidate) => candidate.key === key);
+    // Unknown, or off already: the change itself answers.
+    if (!ai?.enabled) return null;
+    const items = aiUseItems(await this.aiRegistry.uses(this.scope, key));
+    if (items.length === 0) return null;
+    this.deps.audit({ tool: "ai_update", target: { type: "ai", id: ai.id, label: key }, metadata: { dryRun: true, confirmed: false } });
+    return { willDestroy: items, reversible: true, retryWith: { key, ...change, confirm: true } };
+  }
+
+  async aiUpdate(key: string, change: AiRegistrationChange, confirm: boolean): Promise<unknown> {
+    await this.assertFleetAdmin("ai_update", "change an AI");
+    const { ai, change: changed } = await this.aiRegistry.update(this.scope, key, change, this.identity.userId, confirm);
+    this.deps.audit({ tool: "ai_update", target: { type: "ai", id: ai.id, label: ai.key }, metadata: { ...changed } });
+    return { ai };
+  }
+
+  async aiDeletePlan(key: string): Promise<DestroyPlan | null> {
+    await this.assertFleetAdmin("ai_delete", "delete an AI");
+    const items = aiUseItems(await this.aiRegistry.uses(this.scope, key));
+    if (items.length === 0) return null;
+    this.deps.audit({ tool: "ai_delete", target: { type: "ai", label: key }, metadata: { dryRun: true, confirmed: false } });
+    return { willDestroy: items, reversible: false, retryWith: { key, confirm: true } };
+  }
+
+  async aiDelete(key: string, confirm: boolean): Promise<unknown> {
+    await this.assertFleetAdmin("ai_delete", "delete an AI");
+    const { change, ...gone } = await this.aiRegistry.remove(this.scope, key, this.identity.userId, confirm);
+    this.deps.audit({ tool: "ai_delete", target: { type: "ai", id: gone.id, label: gone.key }, metadata: { ...change, lists: gone.lists } });
+    return gone;
+  }
+
+  async aiRested(key: string): Promise<unknown> {
+    await this.assertFleetAdmin("ai_rested", "let an AI be used again");
+    const woken = await this.aiRegistry.rested(this.scope, key);
+    this.deps.audit({ tool: "ai_rested", target: { type: "ai", id: woken.id, label: woken.key }, metadata: { hosts: woken.hosts } });
+    return woken;
+  }
+
+  // ---------------------------------------------------------------- a run's output and clean-up, lock groups
+
+  async workflowStepOutput(runId: string, stepId: string, since?: string): Promise<{ output: LiveStepView }> {
+    // As the REST route: a read credential does not get what a command printed.
+    this.assertTier("operate", "read a command's output");
+    const { service, liveOutput } = this.workflows;
+    if (!liveOutput) throw new AppException("WORKFLOWS_UNAVAILABLE", "This server cannot send a running command's output", 503);
+    const step = await service.stepOfRun(this.scope, runId, stepId);
+    return { output: liveStepView(step, liveOutput, { withheld: !readsHostPaths(this.tier), since }) };
+  }
+
+  async workflowCleanupStopPlan(runId: string): Promise<DestroyPlan> {
+    this.assertTier("operate", "stop a clean-up");
+    const run = await this.workflows.service.getRun(this.scope, runId);
+    const actor = await this.workflowActor();
+    // The service's own two refusals, so the dry run does not offer what the confirmed call refuses.
+    if (run.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
+    if (run.cleanup.status !== "running") throw new AppException("CLEANUP_NOT_RUNNING", "This run has no clean-up running", 409, { cleanupStatus: run.cleanup.status });
+    this.deps.audit({ tool: "workflow_cleanup_stop", target: { type: "workflow-run", id: runId }, metadata: { dryRun: true, confirmed: false } });
+    return {
+      willDestroy: [{ type: "cleanup", id: runId, note: "its open steps are cancelled; what the remaining steps would have removed or released stays" }],
+      reversible: false,
+      retryWith: { runId, confirm: true },
+    };
+  }
+
+  async workflowCleanupStop(runId: string): Promise<unknown> {
+    this.assertTier("operate", "stop a clean-up");
+    const run = await this.workflows.service.stopCleanup(this.scope, runId, await this.workflowActor());
+    this.deps.audit({ tool: "workflow_cleanup_stop", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId } });
+    return { run: runForReader(run, readsHostPaths(this.tier)) };
+  }
+
+  async workflowGroups(): Promise<unknown> {
+    return { groups: await this.workflows.service.lockGroups(this.scope) };
+  }
+
+  // ---------------------------------------------------------------- the person's own screens and notices
+
+  private get account(): FleetAccountTools {
+    if (!this.deps.account) throw new AppException("ACCOUNT_TOOLS_UNAVAILABLE", "Screen settings are not available from this server's MCP endpoint", 503);
+    return this.deps.account;
+  }
+
+  private async reachableHosts(): Promise<Set<string>> {
+    return new Set((await this.deps.hosts.list(this.scope)).map((host) => host.id));
+  }
+
+  /** A person's screens may name hosts of other scopes: what is given names the token's only. */
+  async preferences(): Promise<unknown> {
+    const { prefs, locale } = this.account;
+    const [view, reachable, language] = await Promise.all([
+      prefs.read(this.identity.userId),
+      this.reachableHosts(),
+      locale.read(this.identity.userId),
+    ]);
+    const hostPrefs = Object.fromEntries(Object.entries(view.hostPrefs).filter(([hostId]) => reachable.has(hostId)));
+    return { locale: language, layouts: view.layouts.map((layout) => scopedLayout(layout, reachable)), hostPrefs };
+  }
+
+  async layoutCreate(label: string, payload: Record<string, unknown>): Promise<LayoutView> {
+    this.assertTier("operate", "change your screens");
+    assertStorable({ payload }, LAYOUT_WALK);
+    const layout = await this.account.prefs.createLayout(this.identity.userId, label, payload);
+    // The layout's name only: what is on a screen is not the trail's.
+    this.deps.audit({ tool: "layout_create", target: { type: "layout", id: layout.name } });
+    return layout;
+  }
+
+  async layoutUpdate(name: string, change: LayoutChangeInput): Promise<LayoutView> {
+    this.assertTier("operate", "change your screens");
+    const { label, payload, baseRevision } = change;
+    const { prefs } = this.account;
+    // One write a call: a rename moves the revision the contents were made on.
+    if ((label === undefined) === (payload === undefined)) throw new AppException("VALIDATION_ERROR", "Give label or payload, one of the two", 400);
+    const reachable = await this.reachableHosts();
+    let layout: LayoutView;
+    if (label !== undefined) {
+      layout = await prefs.renameLayout(this.identity.userId, name, label);
+    } else {
+      if (baseRevision === undefined) throw new AppException("VALIDATION_ERROR", "A payload needs baseRevision, the revision preferences_get gave", 400);
+      assertStorable({ payload }, LAYOUT_WALK);
+      const stored = (await prefs.read(this.identity.userId)).layouts.find((row) => row.name === name);
+      // Saving over a layout that was not given whole would drop what was left out.
+      if (stored?.revision === baseRevision && layoutInScope(stored.payload, reachable).partial) {
+        throw new AppException("LAYOUT_OUT_OF_SCOPE", "This layout also holds hosts outside this token's scope; save its contents on the dashboard", 409);
+      }
+      layout = await prefs.saveScreenLayout(this.identity.userId, name, payload ?? {}, undefined, null, baseRevision).catch(withoutStoredLayout);
+    }
+    this.deps.audit({ tool: "layout_update", target: { type: "layout", id: name }, metadata: { fields: [label === undefined ? "payload" : "label"] } });
+    return scopedLayout(layout, reachable);
+  }
+
+  async layoutDeletePlan(name: string): Promise<DestroyPlan> {
+    this.assertTier("operate", "change your screens");
+    const { prefs } = this.account;
+    if (name === DEFAULT_LAYOUT_NAME) throw new AppException("LAYOUT_BUILT_IN", "The built-in layout cannot be deleted", 409);
+    const row = (await prefs.read(this.identity.userId)).layouts.find((layout) => layout.name === name);
+    if (!row) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
+    const { partial } = layoutInScope(row.payload, await this.reachableHosts());
+    const note = partial ? { note: "it also holds settings for hosts outside this token's scope, deleted with it" } : {};
+    this.deps.audit({ tool: "layout_delete", target: { type: "layout", id: name }, metadata: { dryRun: true, confirmed: false } });
+    return { willDestroy: [{ type: "layout", id: name, label: layoutLabel(row), ...note }], reversible: false, retryWith: { name, confirm: true } };
+  }
+
+  async layoutDelete(name: string): Promise<{ name: string }> {
+    this.assertTier("operate", "change your screens");
+    const gone = await this.account.prefs.removeLayout(this.identity.userId, name);
+    this.deps.audit({ tool: "layout_delete", target: { type: "layout", id: name } });
+    return gone;
+  }
+
+  async hostWidgetsSet(hostId: string, widgets: Record<string, unknown> | null): Promise<unknown> {
+    this.assertTier("operate", "change your screens");
+    const { prefs } = this.account;
+    // The service looks the host up in the scope first, so another scope's host is not found.
+    if (widgets === null) await prefs.deleteHostPref(this.identity.userId, this.scope, hostId);
+    else {
+      assertStorable({ widgets }, LAYOUT_WALK);
+      await prefs.putHostPref(this.identity.userId, this.scope, hostId, widgets);
+    }
+    this.deps.audit({ tool: "host_widgets_set", target: { type: "host", id: hostId }, metadata: { cleared: widgets === null } });
+    return { hostId, widgets };
+  }
+
+  async languageSet(locale: string | null): Promise<{ locale: string | null }> {
+    this.assertTier("operate", "change your language");
+    const next = normalizeUserLocale(locale);
+    await this.account.locale.write(this.identity.userId, next);
+    this.deps.audit({ tool: "language_set", metadata: { locale: next } });
+    return { locale: next };
+  }
+
+  async notifications(after?: string): Promise<unknown> {
+    // A notice holds text from terminal programs: not for a read credential.
+    this.assertTier("operate", "read notices");
+    // Who may answer an approval is who sees it, as on `GET /notifications`.
+    return this.account.feed.page(this.scope, after ?? null, { id: this.identity.userId, canManage: this.tier === "admin" });
+  }
+
+  async vmProviderCatalog(providerId: string): Promise<unknown> {
+    const { vm } = this;
+    await this.admin.assertMayReadFleetSetup(this.identity.userId, this.scope);
+    return vm.catalog(this.scope, providerId);
+  }
+
   private get claimTools(): FleetClaimTools {
     if (!this.deps.claims) {
       throw Object.assign(new Error("Work claims are not available on this server"), { code: "CLAIMS_UNAVAILABLE" });
@@ -1548,6 +1877,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const hosts = hostId ? [await this.deps.hosts.get(this.scope, hostId)] : await this.deps.hosts.list(this.scope);
     return {
       programs: await programs.catalog(this.scope),
+      // The organization's own definitions as saved, as `GET /ai-programs` gives every member.
+      defined: (await programs.list(this.scope)).map((row) => row.spec),
       hosts: hosts.map((host) => ({
         hostId: host.id,
         label: host.label,

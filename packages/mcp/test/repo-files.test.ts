@@ -43,7 +43,7 @@ describe("the repository and file tools", () => {
   });
 
   it("[TC-PDMCP-457] documents each tool with its tier and confirmation", () => {
-    const section = doc("MCP.md").split("## 18. A host's repositories and files")[1] ?? "";
+    const section = doc("MCP.md").split("## 18. A host's repositories and files")[1]?.split("\n## ")[0] ?? "";
     const rows = new Map(
       section.split("\n").filter((line) => line.startsWith("| `host_")).map((line) => {
         const [, name, tier, confirm] = line.split("|").map((cell) => cell.trim());

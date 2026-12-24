@@ -178,6 +178,7 @@ export const workflowModule: PodokitModule = {
       installs: isDesktopRuntime() ? null : pdmux.aiCliInstalls,
       connections: pdmux.httpConnections,
       ais,
+      liveOutput: { live: pdmux.agentExec.live, registry: pdmux.agentRegistry },
       // As `actorOf` names a signed-in person: the name, else the email. Read only.
       nameOf: async (userId) => {
         const rows = (await dataSource.query('SELECT "name", "email" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { name: string | null; email: string | null }[];

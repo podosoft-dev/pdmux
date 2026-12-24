@@ -79,6 +79,10 @@ export class VmFleetTools implements FleetVmTools {
     return this.vm.lifecycle.reenroll(scope, hostId, actor);
   }
 
+  catalog(scope: string, providerId: string): Promise<unknown> {
+    return this.vm.providers.discover(scope, providerId);
+  }
+
   async powerPlan(scope: string, hostId: string, action: VmPowerAction): Promise<DestroyPlan | null> {
     const host = await this.hosts.getView(scope, hostId);
     if (!host.vm) throw new AppException("VM_NOT_LINKED", "This host has no machine", 404);

@@ -314,6 +314,12 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `notify_targets_delete` | always | its rules go with it, and so do its stored secrets (a bot token, a webhook URL), which only a person can set again. The plan counts both |
 | `notify_rules_delete` | no | a rule holds no secret, and `notify_rules_create` puts it back |
 | `automation_defaults_set` | no | reversible by calling again; nothing is typed by it (§13) |
+| `fleet_settings_set` | when the change deletes or replaces something | turning stale-host removal on or shortening it, shortening the metric, session-note or quiet-run retention, and switching automatic agent updates on (§12) |
+| `ai_update` | when it switches off an AI in use | the plan names the lists and workflows that use it |
+| `ai_delete` | when the AI is in use | the plan names the lists that lose it and the workflows that name it; an unused one goes at once |
+| `ai_program_delete` | no | a definition holds no secret, and the answer returns it, so `ai_program_create` puts it back |
+| `layout_delete` | always | the saved screen is gone |
+| `workflow_cleanup_stop` | always | a stopped clean-up does not start again |
 | `app_flags_set` | no | reversible by calling again; the one switch that is not (`mcpEnabled`) is refused (§12) |
 | `workflow_drain_set` | no | reversible by calling again: new runs wait meanwhile and none is lost (§12) |
 | `host_update` | no | reversible by calling again, including `enabled: false` |
@@ -457,7 +463,8 @@ Two switches, because there are two questions.
 - **`mcpUserTokens`** (fleet Settings) — does *this fleet* accept fleet-wide
   credentials, account tokens and personal API keys alike? Per scope, ships **off**, for the reason `staleHostRetentionDays` already
   wrote down: a capability with a much larger blast radius must not arrive switched on
-  in fleets nobody consulted. Host keys are unaffected either way.
+  in fleets nobody consulted. Host keys are unaffected either way. No tool changes it:
+  `fleet_settings_set` refuses it with `MCP_FLAG_LOCKED`, whatever the value.
 
 ⚠ Turning either off **revokes nothing**. Tokens stop working immediately and work again
 when it is turned back on.
@@ -501,6 +508,11 @@ The settings tools (§12) record names, never secrets: a switch's name and value
 connection's origin and how many headers it has, the names of a target's settings that
 changed. The server administration tools (§17) record the site setting keys and the
 notification fields they changed and the channels a test went to, never a value or an address.
+`fleet_settings_set` records the settings it changed and their new values, and the code when
+it refuses the person or `mcpUserTokens`. The AI tools record what an AI was before and after. The AI
+program tools record what the settings page's routes record: the program, its command when it is
+created or changed, and the names of the fields an update named. The screen tools (§19) record which
+layout, host or language changed, never what a layout or a card holds.
 
 ---
 
@@ -654,9 +666,15 @@ A definition may carry a clean-up ([WORKFLOWS.md](WORKFLOWS.md) §5.3): one `cle
 `end.message` and `end.nodeId`. `workflow_create` and `workflow_update` say so in their definition's
 description. `workflow_run_get` and `workflow_runs_list` return the clean-up's outcome as
 `cleanup.status` beside the run's own `status`, which the clean-up never changes, and its steps
-with `cleanup: true`. No tool stops a clean-up; it ends at its time limit, or a person stops it on
-the run's page. Once one ran, `workflow_step_retry` is refused with `CLEANUP_RAN` and the run is
-continued instead.
+with `cleanup: true`. A clean-up ends at its time limit, or a person stops it on the run's page or a
+key does with `workflow_cleanup_stop`. Once one ran, `workflow_step_retry` is refused with
+`CLEANUP_RAN` and the run is continued instead.
+
+| Tool | Tier | Does |
+|---|---|---|
+| `workflow_cleanup_stop` | operate | stops a running clean-up, with `confirm: true`; another person's run needs an admin token, as the page needs an administrator. `CLEANUP_NOT_RUNNING` when none runs |
+| `workflow_step_output` | operate | what a running command has printed, as the run's page shows it |
+| `workflow_groups_list` | read | the lock groups: who holds each and who waits |
 
 When a person typed into a session of an ended run, while it ran or after, `workflow_step_retry`, `workflow_step_skip`
 and `workflow_run_continue` are refused with `LEASE_INTERVENED` and nothing is sent; `workflow_run_get` lists those sessions in
@@ -839,7 +857,26 @@ labels and the status of `issue.update` are templates while the labels of `issue
 `projects`, the list of repositories one `issue.find` goes round, and the refusal of `land: base` without a `check`.
 
 `ais_list` reads the AIs and lists of AIs that a workflow step can name ([WORKFLOWS.md](WORKFLOWS.md) §4.3), as `GET /ais` does and at every
-tier. No tool changes them.
+tier. An admin token changes them with `ai_create`, `ai_update`, `ai_delete` and `ai_rested`, and
+defines the programs they start with `ai_program_create`, `ai_program_update` and
+`ai_program_delete`, under the same checks and limits as the settings page. An update names only
+what it changes; `ai_update` with a `revision` is refused once somebody saved after it
+(`AI_CHANGED`). `ai_programs_list` gives the organization's own definitions as saved, in `defined`.
+
+**Fleet settings.** `fleet_settings_get` reads every setting of the fleet settings form, and
+`fleet_settings_set` changes the ones it names. An unknown item, a value out of range and an empty
+change are refused. `mcpUserTokens` is refused (§9).
+
+| Tool | Tier | Does |
+|---|---|---|
+| `fleet_settings_get` | read | every fleet setting |
+| `fleet_settings_set` | admin | changes the settings it names, after a plan when that deletes or replaces something (§5) |
+| `ai_program_create`, `ai_program_update`, `ai_program_delete` | admin | define, change and remove the organization's AI programs |
+| `ai_create`, `ai_update`, `ai_delete` | admin | define, change and remove AIs and lists of AIs |
+| `ai_rested` | admin | ends the rest an AI takes after a failure, so it can be used again |
+
+Like `automation_defaults_set`, the admin ones ask more than the tier: the person behind the key has to be
+someone who could change the settings page at that moment (`FLEET_ADMIN_REQUIRED` otherwise).
 
 **`mcpEnabled` cannot be turned off from here** (`MCP_FLAG_LOCKED`). A key that turns MCP off
 loses the surface it would need to turn it back on, and so does every other key. A person
@@ -1058,3 +1095,50 @@ are not tools (`docs/FILE-TRANSFERS.md`).
 
 Every call, reads included, is audited as `mcp.tool.<name>` (§10) with the host and the repository,
 commit, path and size asked about, never a file's content or a patch.
+
+---
+
+## 19. Screen settings: the token's person only
+
+These act on the screens of the person behind the token, never on another person's.
+
+| Tool | Tier | Does |
+|---|---|---|
+| `preferences_get` | read | the language, the saved layouts and the host card settings |
+| `layout_create` | operate | saves a new layout |
+| `layout_update` | operate | renames a layout, or saves its contents: one of the two per call |
+| `layout_delete` | operate | deletes a saved layout, with `confirm: true` |
+| `host_widgets_set` | operate | sets what one host's card shows; `null` goes back to the default |
+| `language_set` | operate | sets the language; `null` leaves it to the browser |
+
+Card settings are given and set only for hosts in the token's fleet (`HOST_NOT_FOUND` otherwise).
+A save of a layout's contents names the `baseRevision` it was made on, and is refused once the
+layout changed since (`LAYOUT_REVISION_CHANGED`). It never creates a layout that is not there.
+The built-in layout cannot be deleted.
+
+A layout is a person's, not one fleet's, so it may name hosts of another. Every layout a tool gives
+back leaves those out (the pane becomes an empty cell; the git and files targets and the host cards
+go) and is marked `partial`; a refused save says the current revision only. The contents of such a
+layout cannot be saved from MCP (`LAYOUT_OUT_OF_SCOPE`), so that nothing unseen is overwritten: save
+it on the dashboard. A removed host counts as outside too. Renaming it works, and the plan to delete
+it says that it holds more than was shown.
+
+## 20. Notices
+
+| Tool | Tier | Does |
+|---|---|---|
+| `notifications_list` | operate | the personal notices raised after a cursor |
+
+The first call, without `after`, returns no notices and a cursor; a later call with that cursor
+returns what came since, and `withdrawn` for what no longer needs an answer. The server keeps a
+limited number of recent notices, for a day. An approval is shown only to a token whose person
+can answer it. Linking Telegram and pressing a notice's button are a person's: no tool does either.
+
+## 21. The VM provider catalog
+
+| Tool | Tier | Does |
+|---|---|---|
+| `vm_provider_catalog` | read | what one VM provider offers for a new machine, as the create form lists it |
+
+It returns no credential. The person behind the token must be a fleet administrator, or the fleet
+their personal one (`FLEET_ADMIN_REQUIRED` otherwise).

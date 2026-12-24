@@ -1,8 +1,12 @@
 import { describe, expect, it, mock } from "bun:test";
 import "reflect-metadata";
+
+import type { DataSource } from "typeorm";
 import { AppException } from "../common/app-exception";
 import type { HostsService } from "../hosts/hosts.service";
 import { ApiFleetGateway, type FleetVmTools } from "../mcp/fleet-gateway";
+
+import { McpAuthorityService } from "../mcp/mcp-authority.service";
 import type { McpUserIdentity } from "../mcp/user-mcp-keys.service";
 import { VmFleetTools } from "./vm-mcp";
 import { ORG, linkedMachine, providerInput, vmHarness, type VmHarness } from "./testing/vm-harness";
@@ -42,6 +46,7 @@ function recordingTools(calls: string[]): FleetVmTools {
     create: async (scope, input) => { calls.push(`create ${scope} ${input.label} ${input.idempotencyKey.length > 0}`); return { hostId: "h9", label: input.label }; },
     deletePlan: async (scope, hostId) => { calls.push(`deletePlan ${scope} ${hostId}`); return { willDestroy: [], reversible: false, retryWith: {} }; },
     remove: async (scope, hostId, confirmName) => { calls.push(`remove ${scope} ${hostId} ${confirmName}`); return { name: "vm-1" }; },
+    catalog: async (scope, providerId) => { calls.push(`catalog ${scope} ${providerId}`); return {}; },
   };
 }
 
@@ -119,5 +124,41 @@ describe("[TC-PDVM-036] the VM tools behind MCP", () => {
     await harness.providers.create(ORG, providerInput({ name: "office" }));
     const tools = new VmFleetTools({ providers: harness.providers, machines: harness.machines, operations: harness.operations, lifecycle: harness.lifecycle }, harness.hosts);
     expect(await failure(tools.create(ORG, { label: "x", idempotencyKey: "key-12345678" }, alice))).toBe("VM_PROVIDER_REQUIRED");
+  });
+});
+
+/** The catalog tool over the real provider service, asked by a person with this server role. */
+async function catalogSetup(role: string, options: { scope?: string; vm?: boolean } = {}) {
+  const harness = vmHarness();
+  const provider = await harness.providers.create(ORG, providerInput({ name: "lab" }));
+  const tools = new VmFleetTools({ providers: harness.providers, machines: harness.machines, operations: harness.operations, lifecycle: harness.lifecycle }, harness.hosts);
+  const scope = options.scope ?? ORG;
+  const rows = {
+    query: async (sql: string) => (sql.includes('FROM "user"') ? [{ role, banned: false, banExpires: null }] : [{ one: 1 }]),
+  } as unknown as DataSource;
+  const authority = new McpAuthorityService(rows);
+  const admin = { assertMayReadFleetSetup: (userId: string, asked: string) => authority.assertMayReadFleetSetup(userId, asked) };
+  const who = { ...identity("read"), organizationId: scope };
+  const made = new ApiFleetGateway(who, { audit: mock(), admin, vm: options.vm === false ? null : tools, origin: "https://pdmux.example.test", scopeLabel: "lab" } as never);
+  return { gateway: made, harness, provider };
+}
+
+describe("[TC-PDVM-049] the catalog of a provider", () => {
+  it("[TC-PDVM-049] is what the create form reads, with no credential in it", async () => {
+    const { gateway: asAdmin, harness, provider } = await catalogSetup("admin");
+    const catalog = await asAdmin.vmProviderCatalog(provider.id);
+    expect(catalog).toEqual(await harness.providers.discover(ORG, provider.id));
+    expect(JSON.stringify(catalog)).not.toContain(providerInput({ name: "lab" }).tokenSecret);
+  });
+});
+
+describe("[TC-PDVM-050] who is not given a catalog", () => {
+  it("[TC-PDVM-050] refuses a member, another organization's provider and a server without VMs", async () => {
+    const member = await catalogSetup("user");
+    expect(await failure(member.gateway.vmProviderCatalog(member.provider.id))).toBe("FLEET_ADMIN_REQUIRED");
+    const elsewhere = await catalogSetup("admin", { scope: "org-elsewhere" });
+    expect(await failure(elsewhere.gateway.vmProviderCatalog(elsewhere.provider.id))).toBe("VM_PROVIDER_NOT_FOUND");
+    const without = await catalogSetup("admin", { vm: false });
+    expect(await failure(without.gateway.vmProviderCatalog(without.provider.id))).not.toBe("accepted");
   });
 });
