@@ -252,7 +252,7 @@ test.describe("[TC-PDWEB-083] a session row's actions", () => {
     await page.screenshot({ path: test.info().outputPath("row-hover.png"), clip: { x: 56, y: 0, width: 232, height: 300 } });
 
     await menu.click();
-    await expect(page.getByTestId("session-menu").getByRole("menuitem")).toHaveText([/Rename session/, /Open in a pane/, /Show output/, /^Notes/, /Open in a new window/, /Terminate session/]);
+    await expect(page.getByTestId("session-menu").getByRole("menuitem")).toHaveText([/Rename session/, /Open in a pane/, /Show output/, "AI chat", /^Notes/, /Open in a new window/, /Terminate session/]);
     await page.getByTestId("session-menu-rename").click();
     const input = page.getByTestId("session-list-rename-input");
     await expect(input).toBeFocused();
@@ -420,7 +420,7 @@ test.describe("[TC-PDWEB-085] the list's states, gone hosts, selection and row m
     const items = await menu.locator("[role='menuitem'], [role='separator']").evaluateAll((nodes) =>
       nodes.map((node) => (node.getAttribute("role") === "separator" ? "|" : (node as HTMLElement).dataset.testid ?? "")),
     );
-    expect(items).toEqual(["session-menu-rename", "session-menu-open", "session-menu-output", "session-menu-notes", "session-menu-window", "|", "session-menu-terminate"]);
+    expect(items).toEqual(["session-menu-rename", "session-menu-open", "session-menu-output", "session-menu-chat", "session-menu-notes", "session-menu-window", "|", "session-menu-terminate"]);
     await expect(menu.getByTestId("session-menu-open")).toHaveText(/Go to pane 2/);
     await page.keyboard.press("Escape");
     const shell = list.locator("[data-pdmux-session='st-shell']").locator("xpath=..");
