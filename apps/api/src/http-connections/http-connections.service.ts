@@ -1,6 +1,6 @@
-import { connectionTarget, HTTP_CONNECTION_LIMITS, httpConnectionProblems, type ConnectionTarget, type HttpConnectionInput, type HttpConnectionKind, type JiraDeployment } from "@pdmux/core";
+import { connectionTarget, HTTP_CONNECTION_LIMITS, httpConnectionProblems, sameAddress, type ConnectionTarget, type HttpConnectionInput, type HttpConnectionKind, type JiraDeployment } from "@pdmux/core";
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import type { Repository } from "typeorm";
+import { IsNull, type Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import type { HttpConnectionDto } from "./dto/http-connection.dto";
 import { HttpConnection } from "./http-connection.entity";
@@ -133,31 +133,42 @@ export class HttpConnectionsService {
 
   /**
    * Replaces a connection. Its headers are the ones the request lists; a header listed
-   * without a value keeps the value saved under that name, so an edit that changes the
-   * URL does not have to carry the API key again.
+   * without a value keeps the value saved under that name.
+   *
+   * ⚠ ONLY AT THE SAME ADDRESS (`sameAddress`), for a person as for a key. At another one every
+   * header needs its value again: the values were entered for the address that was there then.
    */
   async update(organizationId: string, id: string, dto: HttpConnectionDto): Promise<HttpConnectionView> {
     const row = await this.get(organizationId, id);
     const input = updateInputOf(dto, row);
-    const target = this.checked(input, row.headerNames);
+    const read = { baseUrl: row.baseUrl, headerSecret: row.headerSecret };
+    const target = this.checked(input, sameAddress(read.baseUrl, input.baseUrl) ? row.headerNames : []);
     if (input.name !== row.name) {
       // The name is what workflows call it by; renaming one would strand them.
       throw new AppException("CONNECTION_NAME_IMMUTABLE", "A connection's name does not change; define a new one instead", 400);
     }
-    const saved = headersOf(row.headerSecret);
+    const saved = headersOf(read.headerSecret);
     const savedByLower = new Map(Object.entries(saved).map(([name, value]) => [name.toLowerCase(), value]));
     const headers = Object.fromEntries(input.headers.map((header) => [header.name, header.value ?? savedByLower.get(header.name.toLowerCase()) ?? ""]));
-    row.baseUrl = `${target.origin}${target.basePath}`;
-    row.methods = [...input.methods];
-    row.headerNames = input.headers.map((header) => header.name);
-    row.headerSecret = input.headers.length > 0 ? encryptSecret(JSON.stringify(headers)) : null;
-    row.internal = input.internal;
-    // A kind can change (a plain connection to the tracker it always pointed at): the
-    // checks above held it to what the new kind asks.
-    row.kind = input.kind ?? "http";
-    row.deployment = input.deployment ?? null;
-    row.siteUrl = siteUrlOf(input.siteUrl);
-    return this.view(await this.connections.save(row));
+    // ⚠ WRITTEN ONLY OVER WHAT WAS READ. `save` writes the columns that differ, so two edits at the
+    // same time could leave the address of one with the header values of the other.
+    const { affected } = await this.connections.update(
+      { id: row.id, organizationId, baseUrl: read.baseUrl, headerSecret: read.headerSecret ?? IsNull() },
+      {
+        baseUrl: `${target.origin}${target.basePath}`,
+        methods: [...input.methods],
+        headerNames: input.headers.map((header) => header.name),
+        headerSecret: input.headers.length > 0 ? encryptSecret(JSON.stringify(headers)) : null,
+        internal: input.internal,
+        // A kind can change (a plain connection to the tracker it always pointed at): the
+        // checks above held it to what the new kind asks.
+        kind: input.kind ?? "http",
+        deployment: input.deployment ?? null,
+        siteUrl: siteUrlOf(input.siteUrl),
+      },
+    );
+    if (!affected) throw new AppException("CONNECTION_CHANGED", "The connection was changed meanwhile; open it again", 409);
+    return this.view(await this.get(organizationId, row.id));
   }
 
   async remove(organizationId: string, id: string): Promise<{ id: string; name: string }> {

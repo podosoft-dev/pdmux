@@ -576,7 +576,10 @@ the method, a path and a body.
   its headers would otherwise cross the network in the clear.
 - **Redirects are not followed.** A 3xx is the step's failure (`HTTP_REDIRECT_NOT_FOLLOWED`).
 - **Headers are secrets.** Their values are stored encrypted and never sent back by any route; an
-  edit lists them by name, and a header listed without a value keeps the saved one. `Host`,
+  edit lists them by name, and a header listed without a value keeps the saved one. Not at another
+  base URL: once the scheme, host, port or path changes, every header needs its value again
+  (`CONNECTION_HEADER_VALUE_REQUIRED`), so a saved value never goes to an address it was not
+  entered for. An edit that another one overtook is refused (`CONNECTION_CHANGED`). `Host`,
   `Content-Length` and the other framing headers are refused.
 - **Limits.** 30 seconds by default (the node's `timeoutMs`, 1 s to 120 s); at most 256 KiB of
   response, past which the body is cut and `truncated` is true. A JSON answer is parsed; anything

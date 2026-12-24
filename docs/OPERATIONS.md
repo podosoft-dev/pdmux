@@ -681,6 +681,11 @@ Notifications**: targets (Telegram, Slack, Discord, Teams, ntfy, a signed webhoo
 and rules (an event glob, a minimum severity, a throttle). The **pdmux events** tab beside it lists
 every event with its default severity; the names are a contract with saved rules and only grow.
 
+A target's stored secret goes only to the server it was entered for: another ntfy server is refused
+(`TARGET_SECRET_REQUIRED`) until its access token is entered again or removed, and another webhook URL
+until its signing secret is. The SMTP password is kept the same way: another host or port, or turning
+TLS off, is refused (`SMTP_PASSWORD_REQUIRED`) until it is entered again.
+
 | Event | Sent |
 |---|---|
 | `session.waiting` | once per wait, when a coding CLI asks a question |

@@ -1,4 +1,5 @@
 import { createHash, X509Certificate } from "node:crypto";
+import { sameAddress } from "@pdmux/core";
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { IsNull, LessThan, type Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
@@ -98,6 +99,15 @@ export function certificateFingerprint(pem: string): string {
   }
 }
 
+/**
+ * Whether two PEM texts are one, however their lines are broken. The whole text counts, not the fingerprint:
+ * that is of the first certificate only, and every certificate in the text is trusted.
+ */
+function samePem(one: string | null, other: string | null): boolean {
+  const text = (pem: string | null): string => (pem ?? "").replace(/\s+/g, "");
+  return text(one) === text(other);
+}
+
 function configOf(input: VmProviderInput): VmProviderConfig {
   if (input.vmidMin > input.vmidMax) {
     throw new AppException("VM_PROVIDER_VMID_RANGE_INVALID", "The id range is empty", 400);
@@ -175,6 +185,10 @@ export function unconfirmed(row: VmProvider, hostId?: string): AppException {
   return new AppException("VM_PROVIDER_UNCONFIRMED", "This machine would receive credentials: a signed-in fleet administrator has to open the VM provider and save it first", 409, { provider: row.name, ...(hostId ? { hostId } : {}) });
 }
 
+function changedMeanwhile(): AppException {
+  return new AppException("VM_PROVIDER_CHANGED", "The provider was changed meanwhile; open it again", 409);
+}
+
 /**
  * Fleet-scoped VM provider connections.
  *
@@ -222,6 +236,10 @@ export class VmProvidersService {
   /**
    * A blank `tokenSecret` keeps the stored one: the screen never had it to send back.
    *
+   * ⚠ ONLY AT THE SAME ADDRESS (`sameAddress`) AND WITH THE SAME CA, for a person as for a key. The CA says
+   * which server may answer at the address. Another one of either needs the secret again, and is refused
+   * before anything is sent.
+   *
    * `confirms` is the `settingsKey` of the view that somebody who may hand out credentials had before them. It confirms
    * what is stored then, so it is refused when that is no longer what they saw: the patch does not name all of it.
    */
@@ -229,26 +247,33 @@ export class VmProvidersService {
     assertStorable({ ...patch });
     const row = await this.row(organizationId, id);
     if (confirms !== null && confirms !== settingsKey(row)) {
-      throw new AppException("VM_PROVIDER_CHANGED", "The provider was changed meanwhile; open it again", 409);
+      throw changedMeanwhile();
     }
     const merged: VmProviderInput = { ...inputOf(row), ...patch, kind: row.kind };
     if (merged.name !== row.name && await this.providers.findOne({ where: { organizationId, name: merged.name } })) {
       throw new AppException("VM_PROVIDER_NAME_TAKEN", "A provider with this name already exists", 409);
     }
-    const secret = patch.tokenSecret ? patch.tokenSecret : decryptSecret(row.secret);
+    const read = row.secret;
+    if (!patch.tokenSecret && !(sameAddress(row.config.baseUrl, merged.baseUrl) && samePem(row.config.caCertificate, merged.caCertificate))) {
+      throw new AppException("VM_PROVIDER_SECRET_REQUIRED", "The address or the CA certificate changed: enter the token secret again", 400);
+    }
+    const secret = patch.tokenSecret ? patch.tokenSecret : decryptSecret(read);
     const config = configOf(merged);
     const reachChanged = config.baseUrl !== row.config.baseUrl || config.tokenId !== row.config.tokenId
       || config.caCertificate !== row.config.caCertificate || Boolean(patch.tokenSecret);
     if (reachChanged) await this.driverFactory(row.kind, config, secret).test();
-    row.name = merged.name;
-    row.config = config;
-    if (patch.tokenSecret) row.secret = encryptSecret(patch.tokenSecret);
-    if (confirms !== null) row.confirmedSettings = settingsKey(row);
-    if (reachChanged) {
-      row.lastTestedAt = new Date();
-      row.lastErrorCode = null;
-    }
-    return this.view(await this.providers.save(row));
+    const written = { kind: row.kind, config, secret: patch.tokenSecret ? encryptSecret(patch.tokenSecret) : read };
+    // ⚠ WRITTEN ONLY OVER THE SECRET THAT WAS READ. The provider was just asked, which takes a while, and
+    // the address and the CA never change without a new secret: with the same secret stored, they are the same.
+    const { affected } = await this.providers.update({ id: row.id, organizationId, secret: read }, {
+      name: merged.name,
+      config,
+      secret: written.secret,
+      ...(confirms !== null ? { confirmedSettings: settingsKey(written) } : {}),
+      ...(reachChanged ? { lastTestedAt: new Date(), lastErrorCode: null } : {}),
+    });
+    if (!affected) throw changedMeanwhile();
+    return this.get(organizationId, row.id);
   }
 
   async remove(organizationId: string, id: string): Promise<{ id: string; name: string }> {
@@ -263,14 +288,15 @@ export class VmProvidersService {
   /** Reach the provider now and remember the answer for the settings screen. */
   async test(organizationId: string, id: string): Promise<VmProviderView> {
     const row = await this.row(organizationId, id);
+    let lastErrorCode: string | null = null;
     try {
       await this.driver(row).test();
-      row.lastErrorCode = null;
     } catch (error) {
-      row.lastErrorCode = error instanceof AppException ? error.code : "VM_PROVIDER_UNAVAILABLE";
+      lastErrorCode = error instanceof AppException ? error.code : "VM_PROVIDER_UNAVAILABLE";
     }
-    row.lastTestedAt = new Date();
-    return this.view(await this.providers.save(row));
+    // The answer alone: the settings may have changed while the provider was asked.
+    await this.providers.update({ id: row.id, organizationId }, { lastErrorCode, lastTestedAt: new Date() });
+    return this.get(organizationId, row.id);
   }
 
   async discover(organizationId: string, id: string): Promise<VmCatalog> {

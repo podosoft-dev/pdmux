@@ -1,10 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { connectionRequestUrl, connectionTarget, httpConnectionProblems, ISSUE_TRACKER_METHODS, parseIssueKey, type HttpConnectionInput } from '../src/index.js';
+import { connectionRequestUrl, connectionTarget, httpConnectionProblems, ISSUE_TRACKER_METHODS, keepsMailPassword, parseIssueKey, sameAddress, type HttpConnectionInput } from '../src/index.js';
 
 const base: HttpConnectionInput = { name: 'tracker', baseUrl: 'https://tracker.example/api/v2/', methods: ['GET', 'POST'], headers: [{ name: 'Authorization', value: 'Bearer x' }], internal: false };
 const codes = (input: Partial<HttpConnectionInput>, saved: string[] = []): string[] => httpConnectionProblems({ ...base, ...input }, saved).map((problem) => `${problem.field} ${problem.code}`);
 
 describe('HTTP connections', () => {
+	it('[TC-PDMCP-199] two spellings of one address are the same, and another host, port, path or scheme is not', () => {
+		const home = 'https://tracker.example/api';
+		for (const same of ['https://tracker.example/api/', 'https://TRACKER.example:443/api', ' HTTPS://tracker.example/api// ']) expect([same, sameAddress(home, same)]).toEqual([same, true]);
+		for (const other of ['https://elsewhere.example/api', 'https://tracker.example:8443/api', 'https://tracker.example', 'https://tracker.example/API', 'http://tracker.example/api', '']) expect([other, sameAddress(home, other)]).toEqual([other, false]);
+		// What is not a plain address is compared as it is written: a sign-in or a query is part of where it goes.
+		expect(sameAddress('https://ntfy.example?up=1', 'https://ntfy.example?up=1')).toBe(true);
+		for (const other of ['https://ntfy.example', 'https://ntfy.example?up=2']) expect(sameAddress('https://ntfy.example?up=1', other)).toBe(false);
+		expect(sameAddress('https://a@ntfy.example', 'https://ntfy.example')).toBe(false);
+	});
+
+	it('[TC-PDMCP-203] knows one mail server however its name is written', () => {
+		const home = { host: 'mail.example', port: 587, secure: false };
+		for (const host of ['mail.example', 'MAIL.example', ' mail.example ']) expect([host, keepsMailPassword(home, { ...home, host })]).toEqual([host, true]);
+		for (const other of [{ host: 'mail.example', port: 25 }, { host: 'mail.example.net', port: 587 }, { host: '', port: 587 }]) expect([other, keepsMailPassword(home, { ...home, ...other })]).toEqual([other, false]);
+	});
+
+	it('[TC-PDMCP-341] a mail password stays when TLS is turned on, and not when it is turned off', () => {
+		const at = (secure: boolean) => ({ host: 'mail.example', port: 465, secure });
+		expect([keepsMailPassword(at(true), at(true)), keepsMailPassword(at(false), at(true)), keepsMailPassword(at(true), at(false))]).toEqual([true, true, false]);
+	});
+
 	it('[TC-PDFLOW-030] a connection is a name, an https base URL, methods and named headers', () => {
 		expect(codes({})).toEqual([]);
 		expect(connectionTarget(base.baseUrl)).toEqual({ origin: 'https://tracker.example', basePath: '/api/v2' });

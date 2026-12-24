@@ -55,13 +55,15 @@ for (const [size, viewport] of Object.entries({ wide: { width: 1440, height: 900
       // It follows the fields, and an empty one means this server.
       await page.getByTestId("vm-p-url").fill("https://pve2.example.com:8006");
       await expect(shows("url")).toHaveText("https://pve2.example.com:8006");
+      // Another address needs its secret again.
+      await page.getByTestId("vm-p-token-secret").fill("again");
       await page.getByTestId("vm-p-advanced-toggle").click();
       await page.getByTestId("vm-p-enroll-url").fill("");
       await expect(shows("enroll")).toHaveText(new URL(page.url()).origin);
 
       await page.getByTestId("vm-p-save").click();
       await expect(page.getByText(error.VM_PROVIDER_CHANGED!)).toBeVisible();
-      expect(sent[0]).toMatchObject({ confirms: "1".repeat(64), baseUrl: "https://pve2.example.com:8006", enrollUrl: null });
+      expect(sent[0]).toMatchObject({ confirms: "1".repeat(64), baseUrl: "https://pve2.example.com:8006", tokenSecret: "again", enrollUrl: null });
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("vm-provider-form")).toBeHidden();
       if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `vm-unconfirmed-${size}-${lang}.png`) });

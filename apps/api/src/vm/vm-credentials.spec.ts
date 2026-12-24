@@ -357,7 +357,7 @@ describe("a provider whose settings no administrator confirmed", () => {
   const make = (at: Server, name: string, tags: string[], as: unknown = person): Promise<Answer> => at.ask("/vm/machines", { label: name, tags, idempotencyKey: `create-${name}` }, "POST", as);
   /** Every setting that decides what a new host becomes and to whom it gives its code. */
   const DECIDING: [string, Record<string, unknown>][] = [
-    ["enrollUrl", { enrollUrl: "https://elsewhere.example.test" }], ["baseUrl", { baseUrl: "https://other.example.test:8006" }],
+    ["enrollUrl", { enrollUrl: "https://elsewhere.example.test" }], ["baseUrl", { baseUrl: "https://other.example.test:8006", tokenSecret: "for-the-other" }],
     ["tokenId", { tokenId: "other@pve!token" }], ["tokenSecret", { tokenSecret: "another-secret" }],
     ["template", { defaultTemplateNode: "n1", defaultTemplateVmid: 9002 }], ["no template", { defaultTemplateNode: null, defaultTemplateVmid: null }],
   ];
@@ -376,6 +376,20 @@ describe("a provider whose settings no administrator confirmed", () => {
       expect((await make(at, "carries", ["vault"], key)).code).toBe("TAG_GRANTS_CREDENTIALS");
       await at.harness.operations.settled();
     }
+  });
+
+  it("[TC-PDMCP-202] moves to no other address with the stored secret, for a person as for a key, and sends nothing there", async () => {
+    const at = await server(person);
+    const before = structuredClone(await row(at));
+    const calls = at.harness.factorySecrets.length;
+    for (const as of [person, key]) {
+      for (const patch of [{ baseUrl: "https://other.example.test:8006" }, { baseUrl: "https://other.example.test:8006", tokenSecret: "" }]) {
+        const answer = await at.ask(PATH(at), { ...patch, confirms: await seen(at) }, "PATCH", as);
+        expect([patch, answer.status, answer.code]).toEqual([patch, 400, "VM_PROVIDER_SECRET_REQUIRED"]);
+      }
+    }
+    expect(at.harness.factorySecrets.length).toBe(calls);
+    expect(await row(at)).toEqual(before);
   });
 
   it("[TC-PDHOST-122] a CA is one of these settings too", async () => {

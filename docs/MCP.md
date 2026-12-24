@@ -1134,6 +1134,13 @@ reaches. So:
 - a connection is edited by header **name**. A name the edit keeps keeps its saved value, a
   name it leaves out is removed, and a new name has no value to keep, so the service refuses
   it (`CONNECTION_HEADER_VALUE_REQUIRED`);
+- **a saved secret goes only to the address it was entered for.** Another base URL is refused
+  while the connection keeps a header (`CONNECTION_HEADER_VALUE_REQUIRED`), and another server
+  while a target has a stored token (`TARGET_SECRET_REQUIRED`); a webhook's URL is itself a secret, so
+  only a person changes it, with the signing secret again. The same holds over REST and on
+  the settings screen, for a person as for a key: whoever changes the address enters the secret
+  again or removes it. The whole address counts (scheme, host, port and path), not how it is
+  written;
 - a target's secret settings are **refused, not dropped** (`NOTIFY_SECRET_NOT_ACCEPTED`): a
   model that sent one learns it did not land. Removing one is touching one, so `null` is
   refused too. A key that is a secret in any channel is refused in all of them;

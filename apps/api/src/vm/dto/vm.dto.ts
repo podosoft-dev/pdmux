@@ -96,7 +96,7 @@ export class VmProviderDto {
   enrollUrl: string | null = null;
 }
 
-/** Every field optional; a missing or blank `tokenSecret` keeps the stored one. */
+/** Every field optional; a missing or blank `tokenSecret` keeps the stored one, at the same address and with the same CA. */
 export class UpdateVmProviderDto {
   @IsOptional() @IsString() @IsNotEmpty() @MaxLength(64) @Matches(NAME) @Transform(trim)
   name?: string;

@@ -240,8 +240,8 @@ describe("[TC-PDMCP-075] HTTP connections, by header name", () => {
     // A person set two header values on the settings screen.
     const made = await connections.create(SCOPE, { name: "tracker", baseUrl: "https://tracker.example/api", methods: ["GET"], headers: [{ name: "Authorization", value: "Bearer s3cret" }, { name: "X-Team", value: "ops" }] } as never);
 
-    const moved = await gateway.httpConnectionUpdate("tracker", { baseUrl: "https://tracker.example/v3" });
-    expect(moved).toMatchObject({ baseUrl: "https://tracker.example/v3", headerNames: ["Authorization", "X-Team"], methods: ["GET"] });
+    const moved = await gateway.httpConnectionUpdate("tracker", { baseUrl: "https://tracker.example/api/", methods: ["GET", "POST"] });
+    expect(moved).toMatchObject({ baseUrl: "https://tracker.example/api", headerNames: ["Authorization", "X-Team"], methods: ["GET", "POST"] });
     expect((await connections.resolve(SCOPE, "tracker"))?.headers).toEqual({ Authorization: "Bearer s3cret", "X-Team": "ops" });
     expect(JSON.stringify(moved)).not.toContain("s3cret");
 

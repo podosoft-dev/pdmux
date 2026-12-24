@@ -3,6 +3,11 @@ import type { Page } from "@playwright/test";
 /** What the pages ask for when they open. A request none of these answers gets 404, and the spec says which. */
 const HOST = "11111111-1111-4111-8111-111111111111";
 const FLEET = { heartbeatSec: 5, gitIntervalSec: 120, gitRoots: ["/srv"], gitLimit: 200, gitDetailBudget: 20, usageProviders: ["claude", "codex"], usageIntervalSec: 300, probeTimeoutMs: 2000, statusFileCap: 500, bodyMaxChars: 4000, terminalBufferBytes: 262144, metricStepSec: 30, metricRetentionDays: 30 };
+export const PROVIDER = {
+  id: "p1", kind: "proxmox", name: "lab-cluster", baseUrl: "https://pve.example.com:8006", tokenId: "pdmux@pve!vm-provider", caFingerprint: null,
+  defaults: { node: null, template: null, storage: null, pool: null, vmidMin: 9100, vmidMax: 9199, cores: 4, memoryMb: 8192, diskGb: 60, fullClone: false },
+  sleepRequiresTag: null, backupBeforeSleep: null, enrollUrl: null, lastTestedAt: "2026-12-18T01:00:00Z", lastErrorCode: null, machineCount: 2, confirmed: true, settingsKey: "a".repeat(64),
+};
 const ANSWERS: Record<string, unknown> = {
   "GET /desktop/status": { local: true, connected: false, serverUrl: null },
   "GET /desktop/agents": { version: "0.1.54", artifacts: [] },
@@ -19,13 +24,7 @@ const ANSWERS: Record<string, unknown> = {
   "GET /host-credentials": { credentials: [], withdrawing: [] },
   "GET /integrations/cloudflare": null,
   "GET /vm/provider-kinds": ["proxmox"],
-  "GET /vm/providers": [
-    {
-      id: "p1", kind: "proxmox", name: "lab-cluster", baseUrl: "https://pve.example.com:8006", tokenId: "pdmux@pve!vm-provider", caFingerprint: null,
-      defaults: { node: null, template: null, storage: null, pool: null, vmidMin: 9100, vmidMax: 9199, cores: 4, memoryMb: 8192, diskGb: 60, fullClone: false },
-      sleepRequiresTag: null, backupBeforeSleep: null, enrollUrl: null, lastTestedAt: "2026-12-18T01:00:00Z", lastErrorCode: null, machineCount: 2, confirmed: true, settingsKey: "a".repeat(64),
-    },
-  ],
+  "GET /vm/providers": [PROVIDER],
   "GET /shares": { shares: [], canManage: true },
   "GET /shares/mine": { shares: [] },
   "GET /shares/resources": { hosts: [{ id: HOST, label: "build-01" }], workflows: [{ id: "w1", name: "Nightly checks" }] },

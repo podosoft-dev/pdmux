@@ -53,6 +53,8 @@
         "tokenIdHint": "user@realm!token",
         "tokenSecret": "API 토큰 시크릿",
         "tokenSecretKeep": "비워 두면 저장된 시크릿을 그대로 씁니다",
+        "tokenSecretMoved": "주소가 바뀌었습니다. 토큰 시크릿을 다시 입력하세요.",
+        "tokenSecretCaChanged": "CA 인증서가 바뀌었습니다. 토큰 시크릿을 다시 입력하세요.",
         "ca": "CA 인증서(PEM)",
         "caHint": "클러스터 자체 CA(/etc/pve/pve-root-ca.pem). 공인 CA 인증서면 비워 둡니다.",
         "fingerprint": "신뢰하는 CA 지문",
@@ -232,6 +234,7 @@
       "VM_PROVIDER_CA_INVALID": "CA 인증서를 PEM 인증서로 읽을 수 없습니다",
       "VM_PROVIDER_UNCONFIRMED": "이 VM은 자격증명을 받게 되는데 VM 제공자가 아직 확인되지 않았습니다. 관리자가 설정에서 제공자를 열어 확인하고 저장해야 합니다.",
       "VM_PROVIDER_CHANGED": "그사이 제공자 설정이 바뀌었습니다. 창을 닫고 다시 여세요.",
+      "VM_PROVIDER_SECRET_REQUIRED": "주소나 CA 인증서가 바뀌어 토큰 시크릿을 다시 입력해야 합니다.",
       "generic": "VM 작업에 실패했습니다."
     },
     "badge": "VM",
@@ -1673,12 +1676,20 @@
     }
   },
   "settings": {
+    "notifier": {
+      "channelHints": {
+        "ntfy": "ntfy 앱에서 토픽을 구독하세요. 사설망의 서버는 NOTIFY_PRIVATE_HOSTS에 있어야 합니다. 서버를 바꾸면 접근 토큰을 다시 입력하세요.",
+        "webhook": "JSON POST를 받습니다. 서명 비밀 값이 있으면 타임스탬프와 본문으로 X-Podokit-Signature를 확인하세요. URL을 바꾸면 서명 비밀 값을 다시 입력하세요."
+      }
+    },
     "phoneNumberNeeds": "실제로 보내려면 SMS 제공자를 연결해야 합니다.",
     "teamsNeeds": "조직 기능이 켜져 있어야 합니다.",
     "socialDialogAbout": "제공자 콘솔의 OAuth client ID와 secret을 붙여넣고 사용을 켜세요.",
     "appliesNow": "바로 적용됩니다.",
     "socialAbout": "OAuth 자격증명을 붙여넣으면 그 제공자로 로그인할 수 있습니다. 비밀은 암호화해 저장합니다.",
     "autoLogoutDialogReach": "모든 계정과 열린 브라우저 탭에 적용됩니다.",
+    "smtpPassMoved": "메일 서버를 바꾸거나 TLS를 껐습니다. 비밀번호를 다시 입력하세요.",
+    "smtpChanged": "그사이 SMTP 설정이 바뀌었습니다. 지금 보이는 값을 확인하고 다시 저장하세요.",
     "smtpAbout": "로그인 링크, 인증, 초대 메일을 보낼 때 씁니다.",
     "mcpEnabled": "MCP (Model Context Protocol)",
     "mcpEnabledDesc": "코딩 CLI가 토큰으로 /mcp를 통해 PDMux에 연결하도록 허용합니다. 끄면 모든 호출에 404로 응답하며, 다시 켜면 기존 토큰이 다시 동작합니다.",
@@ -6115,7 +6126,8 @@
       "CONNECTION_METHODS_INVALID": "메서드를 하나 이상 허용하세요.",
       "CONNECTION_HEADERS_INVALID": "헤더 이름은 한 단어로 한 번씩만, 값에는 줄바꿈을 쓸 수 없습니다.",
       "CONNECTION_HEADER_RESERVED": "요청이 직접 정하는 헤더입니다.",
-      "CONNECTION_HEADER_VALUE_REQUIRED": "새 헤더에는 값이 필요합니다.",
+      "CONNECTION_HEADER_VALUE_REQUIRED": "새 헤더에는 값이 필요합니다. 주소를 바꾸면 저장된 헤더도 값을 다시 입력해야 합니다.",
+      "CONNECTION_CHANGED": "그사이 연결 설정이 바뀌었습니다. 창을 닫고 다시 여세요.",
       "CONNECTION_NAME_TAKEN": "같은 이름의 연결이 이미 있습니다.",
       "CONNECTION_NAME_IMMUTABLE": "연결의 이름은 바꿀 수 없습니다.",
       "CONNECTION_LIMIT": "이 플릿이 가질 수 있는 연결 수를 다 썼습니다.",
@@ -6141,6 +6153,8 @@
       "headerValue": "{name} 값",
       "headerValuePlaceholder": "값",
       "headerKept": "저장됨 — 입력하면 바꿉니다",
+      "headerAgain": "값을 다시 입력하세요",
+      "headersMoved": "주소가 바뀌었습니다. 저장된 값을 다시 입력하거나 그 헤더를 지우세요.",
       "removeHeader": "{name} 지우기",
       "addHeader": "헤더 추가",
       "internal": "내부 연결: 사설 주소 허용",

@@ -617,7 +617,7 @@ export interface HttpConnectionUpdateInput {
   /**
    * The header names to keep, each with the value already saved under it. Omitted: keep every
    * header as it is. A name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED):
-   * a person sets the value first.
+   * a person sets the value first. With another `baseUrl` no saved value is kept.
    */
   headerNames?: string[];
 }

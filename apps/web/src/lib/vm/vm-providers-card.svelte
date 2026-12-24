@@ -8,11 +8,12 @@
    * opened and changed. A provider is saved only once its credentials reached it (the server
    * tests before it stores), so a typo is a refusal on this form rather than a power button that
    * fails later. The token secret is write-only: the form never shows it back, and leaving it
-   * empty on edit keeps the stored one.
+   * empty on edit keeps the stored one, at the same address and with the same CA: another one needs it again.
    *
    * Saving also confirms where new machines come from and report to, which a machine that receives host credentials
    * needs. While nobody has, the form says it first and shows what is confirmed, also what is folded away below.
    */
+  import { sameAddress } from "@pdmux/core";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
@@ -34,6 +35,7 @@
   import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import { vmApi } from "./api";
+  import { certificateFingerprint } from "./certificate";
   import { useVmPower } from "./power-controller.svelte";
   import type { VmProviderInput, VmProviderKind, VmProviderView } from "./types";
 
@@ -289,9 +291,22 @@
   });
 
   const whole = (value: string, min: number): boolean => /^\d+$/.test(value.trim()) && Number(value) >= min;
+  /** SHA-256 of the certificate that was pasted, as the server writes it; null while it is not one certificate, or cannot be told. */
+  let pastedFingerprint = $state<string | null>(null);
+  $effect(() => {
+    const pasted = caCertificate;
+    pastedFingerprint = null;
+    void certificateFingerprint(pasted).then((fingerprint) => { if (caCertificate === pasted) pastedFingerprint = fingerprint; });
+  });
+  /** An empty field keeps the stored certificate, and so does the same one pasted again. */
+  const caChanged = $derived(editing !== null && caCertificate.trim() !== "" && (pastedFingerprint === null || pastedFingerprint !== editing.caFingerprint));
+  /** The stored secret goes only to the address it was entered for, and to a server the same CA vouches for. */
+  const moved = $derived(editing !== null && !sameAddress(editing.baseUrl, baseUrl));
+  const asksAgain = $derived((moved || caChanged) && tokenSecret.trim() === "");
+  const asksWords = $derived(moved ? i18n.t.vm.settings.form.tokenSecretMoved : i18n.t.vm.settings.form.tokenSecretCaChanged);
   const canSave = $derived(
     platform === "proxmox" && /^https:\/\/\S+$/.test(baseUrl.trim()) && tokenId.includes("!")
-      && (editing !== null || tokenSecret.trim() !== "")
+      && ((editing !== null && !moved && !caChanged) || tokenSecret.trim() !== "")
       && whole(vmidMin, 100) && whole(vmidMax, 100) && Number(vmidMin) <= Number(vmidMax)
       && whole(cores, 1) && Number(memoryGb) >= 0.5 && (diskGb.trim() === "" || whole(diskGb, 8))
       && (enrollUrl.trim() === "" || /^https?:\/\/\S+$/.test(enrollUrl.trim())),
@@ -424,8 +439,12 @@
         </div>
         <div class="grid gap-1.5">
           <Label for="vm-p-token-secret">{i18n.t.vm.settings.form.tokenSecret}</Label>
-          <Input id="vm-p-token-secret" type="password" bind:value={tokenSecret} autocomplete="off" data-testid="vm-p-token-secret" />
-          {#if editing}<p class="text-muted-foreground text-xs">{i18n.t.vm.settings.form.tokenSecretKeep}</p>{/if}
+          <Input id="vm-p-token-secret" type="password" bind:value={tokenSecret} autocomplete="off" aria-invalid={asksAgain || undefined} aria-describedby={asksAgain ? "vm-p-token-secret-moved" : undefined} data-testid="vm-p-token-secret" />
+          {#if asksAgain}
+            <p id="vm-p-token-secret-moved" class="text-status-danger text-xs" role="status" data-testid="vm-p-token-secret-moved">{asksWords}</p>
+          {:else if editing && !moved && !caChanged}
+            <p class="text-muted-foreground text-xs">{i18n.t.vm.settings.form.tokenSecretKeep}</p>
+          {/if}
         </div>
       </div>
 
@@ -453,6 +472,8 @@
           <div class="grid gap-1.5">
             <Label for="vm-p-ca">{i18n.t.vm.settings.form.ca}</Label>
             <Textarea id="vm-p-ca" rows={3} class="font-mono text-xs" bind:value={caCertificate} placeholder="-----BEGIN CERTIFICATE-----" data-testid="vm-p-ca" />
+            <!-- Said here as well: the field for the secret may be out of view. -->
+            {#if caChanged && asksAgain}<p class="text-status-danger text-xs" data-testid="vm-p-ca-changed">{i18n.t.vm.settings.form.tokenSecretCaChanged}</p>{/if}
             <p class="text-muted-foreground text-xs break-all">{editing?.caFingerprint ? `${i18n.t.vm.settings.form.fingerprint}: ${editing.caFingerprint}` : i18n.t.vm.settings.form.caHint}</p>
           </div>
         </Collapsible.Content>

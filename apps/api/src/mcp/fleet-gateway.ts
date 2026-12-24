@@ -2356,7 +2356,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
 
   /**
    * ⚠ HEADERS BY NAME. The service keeps a saved header's value when an edit names the header
-   * without one, and refuses a name it has no value for (CONNECTION_HEADER_VALUE_REQUIRED).
+   * without one, and refuses a name it has no value for (CONNECTION_HEADER_VALUE_REQUIRED): a new
+   * one, or any of them at another address.
    * Sending every kept name without a value is therefore all this needs: a name left out is
    * dropped with its value, and a new name waits for a person to give it one.
    */

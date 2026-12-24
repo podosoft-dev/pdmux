@@ -1363,7 +1363,7 @@ function registerAdminTools(server: McpServer, gateway: PdmuxFleetGateway): void
     "http_connection_update",
     {
       description:
-        "Change a connection's base URL, methods, internal switch or tracker kind, or drop headers it sends. Omitted fields stay as they are. headerNames lists the headers to keep, each with the value already saved; a name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED), because only a person sets a header's value.",
+        "Change a connection's base URL, methods, internal switch or tracker kind, or drop headers it sends. Omitted fields stay as they are. headerNames lists the headers to keep, each with the value already saved; a name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED), because only a person sets a header's value. Another baseUrl is refused the same way while the connection keeps a header: saved values go only to the address they were entered for. A person moves it on the settings screen, or pass headerNames: [] to drop the headers and have a person set them afterwards.",
       inputSchema: {
         name: z.string().min(1).max(48).describe("The connection's name, from http_connections_list"),
         baseUrl: z.string().min(1).max(2048).optional(),
@@ -1418,7 +1418,7 @@ function registerAdminTools(server: McpServer, gateway: PdmuxFleetGateway): void
   server.registerTool(
     "notify_targets_update",
     {
-      description: "Rename a target, turn it on or off, or change its non-secret settings. Settings left out stay; a stored secret stays as it is.",
+      description: "Rename a target, turn it on or off, or change its non-secret settings. Settings left out stay; a stored secret stays as it is. A new server address is refused while a secret is stored (TARGET_SECRET_REQUIRED): only a person can enter it again.",
       inputSchema: {
         targetId: z.string().uuid(),
         name: z.string().min(1).max(80).optional(),

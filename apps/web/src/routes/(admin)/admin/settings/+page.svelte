@@ -25,7 +25,9 @@
   import { moduleSettingsSections } from "#lib/admin/registry.svelte.js";
   import WorkflowDrain from "#lib/workflows/components/workflow-drain.svelte";
   import { toast } from "svelte-sonner";
+  import { keepsMailPassword } from "@pdmux/core";
   import { api } from "#lib/api.js";
+  import { errorCode } from "#lib/dashboard/api.js";
   import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { Capabilities } from "@podosoft/podokit-api-client";
@@ -66,8 +68,14 @@
       await invalidateAll();
       toast.success(i18n.t.settings.saved);
       ok = true;
-    } catch {
-      toast.error(i18n.t.settings.saveFailed);
+    } catch (cause) {
+      const code = errorCode(cause);
+      if (code === "SMTP_PASSWORD_REQUIRED") toast.error(i18n.t.settings.smtpPassMoved);
+      else if (code === "SMTP_SETTINGS_CHANGED") {
+        // The window then shows what is stored now, as the sentence says.
+        await invalidateAll();
+        toast.error(i18n.t.settings.smtpChanged);
+      } else toast.error(i18n.t.settings.saveFailed);
     }
     saving = false;
     return ok;
@@ -117,6 +125,10 @@
     smtp = { enabled: ac.smtp.enabled, host: ac.smtp.host, port: ac.smtp.port, secure: ac.smtp.secure, user: ac.smtp.user, from: ac.smtp.from, pass: "" };
     sessionIdleTimeoutMinutes = ac.server.sessionIdleTimeoutMinutes ?? 30;
   });
+  /** The stored password goes only to the server it was entered for: another host or port, or turning TLS off, needs it again. */
+  const smtpMoved = $derived(Boolean(ac?.smtp.hasSecret) && !keepsMailPassword(ac!.smtp, { host: smtp.host, port: Number(smtp.port), secure: smtp.secure }));
+  // The server drops the password itself when there is no host, or no user name, to send it with.
+  const smtpAsksPass = $derived(smtpMoved && !smtp.pass && smtp.host.trim() !== "" && smtp.user !== "");
   const sessionIdleTimeoutValid = $derived(
     Number.isInteger(Number(sessionIdleTimeoutMinutes))
       && Number(sessionIdleTimeoutMinutes) >= 5
@@ -459,14 +471,16 @@
         <div class="flex flex-col gap-1"><Label for="smtp-host">{i18n.t.settings.smtpHost}</Label><Input id="smtp-host" bind:value={smtp.host} autocomplete="off" /></div>
         <div class="flex flex-col gap-1"><Label for="smtp-port">{i18n.t.settings.smtpPort}</Label><Input id="smtp-port" type="number" bind:value={smtp.port} /></div>
         <div class="flex flex-col gap-1"><Label for="smtp-user">{i18n.t.settings.smtpUser}</Label><Input id="smtp-user" bind:value={smtp.user} autocomplete="off" /></div>
-        <div class="flex flex-col gap-1"><Label for="smtp-pass">{i18n.t.settings.smtpPass}</Label><Input id="smtp-pass" type="password" bind:value={smtp.pass} autocomplete="off" placeholder={ac?.smtp.hasSecret ? i18n.t.settings.secretSet : ""} /></div>
+        <div class="flex flex-col gap-1"><Label for="smtp-pass">{i18n.t.settings.smtpPass}</Label><Input id="smtp-pass" type="password" bind:value={smtp.pass} autocomplete="off" placeholder={ac?.smtp.hasSecret && !smtpMoved ? i18n.t.settings.secretSet : ""}
+            aria-invalid={smtpAsksPass || undefined} aria-describedby={smtpAsksPass ? "smtp-pass-moved" : undefined} />
+          {#if smtpAsksPass}<p id="smtp-pass-moved" class="text-status-danger text-xs" role="status" data-testid="smtp-pass-moved">{i18n.t.settings.smtpPassMoved}</p>{/if}</div>
         <div class="flex flex-col gap-1"><Label for="smtp-from">{i18n.t.settings.smtpFrom}</Label><Input id="smtp-from" bind:value={smtp.from} autocomplete="off" /></div>
         <label class="flex items-center gap-2 self-end pb-2 text-sm"><Switch aria-label={i18n.t.settings.smtpSecure} bind:checked={smtp.secure} />{i18n.t.settings.smtpSecure}</label>
       </div>
     </div>
     <Dialog.Footer>
       <Button variant="outline" onclick={() => (openDialog = null)}>{i18n.t.settings.cancel}</Button>
-      <Button disabled={saving} onclick={saveSmtp}>{i18n.t.settings.save}</Button>
+      <Button disabled={saving || smtpAsksPass} onclick={saveSmtp}>{i18n.t.settings.save}</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>

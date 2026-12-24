@@ -9,7 +9,9 @@ import { CLAIMS_BUDGET } from "./claims/claims.contract";
 import { API_KEY_SCOPES, LOGGER, REQUEST_GUARDS, type PodokitModule, type ServiceRegistry } from "./core/services";
 import { surviveConnectionLoss } from "./database/connection-loss";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
+import { registerSmtpAddressRule } from "./mail/smtp-address";
 import { registerPdmuxKeyScopes } from "./mcp/podokit-key-identity";
+import { registerTargetAddressRule } from "./notifications/target-address";
 import { CONNECTION_BUDGETS } from "./pdmux/connection-budgets";
 import { pdmuxModule } from "./pdmux/pdmux.module";
 import { SESSION_PICTURE_BUDGET } from "./terminal/session-picture";
@@ -41,6 +43,8 @@ export function configureServices(services: ServiceRegistry): void {
   const keyScopes = services.tryResolve(API_KEY_SCOPES);
   if (keyScopes) registerPdmuxKeyScopes(keyScopes);
   registerPersonOnlyRoutes(services.resolve(REQUEST_GUARDS));
+  registerTargetAddressRule(services);
+  registerSmtpAddressRule(services);
 }
 
 export const extensionModules: PodokitModule[] = [pdmuxModule, desktopModule, vmModule, workflowModule];

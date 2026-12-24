@@ -5,7 +5,8 @@
    *
    * ⚠ A SAVED HEADER'S VALUE IS NEVER SHOWN, BECAUSE IT IS NEVER SENT HERE. An edit lists
    * the saved headers by name with an empty value, which means "keep it"; typing a value
-   * replaces it. The form checks what the server checks (`httpConnectionProblems`).
+   * replaces it. Only at the same address: once it changes, each saved header needs its value
+   * again (`sameAddress`), and the form says so before Save. The form checks what the server checks (`httpConnectionProblems`).
    */
   import {
     HTTP_CONNECTION_KINDS,
@@ -14,6 +15,7 @@
     ISSUE_TRACKER_DEFAULT_BASE_URL,
     ISSUE_TRACKER_METHODS,
     JIRA_DEPLOYMENTS,
+    sameAddress,
     WORKFLOW_HTTP_METHODS,
     type HttpConnectionKind,
     type JiraDeployment,
@@ -42,6 +44,7 @@
     inline = false,
     row,
     onSaved,
+    onStale,
   }: {
     open?: boolean;
     /**
@@ -53,6 +56,8 @@
     /** The connection being edited; null adds a new one. */
     row: HttpConnectionRow | null;
     onSaved?: (row: HttpConnectionRow) => void;
+    /** Somebody else changed the connection meanwhile: `row` is not what is stored any more. */
+    onStale?: () => void;
   } = $props();
 
   const i18n = getI18n();
@@ -78,6 +83,7 @@
   let failure = $state<string | null>(null);
   let touched = $state(false);
   let content = $state<HTMLElement | null>(null);
+  let form = $state<HTMLElement | null>(null);
 
   function blank(): Draft {
     return { name: "", baseUrl: "https://", methods: ["GET", "POST"], headers: [{ name: "Authorization", value: "", saved: false }], internal: false, kind: "http", deployment: "cloud", siteUrl: "" };
@@ -139,12 +145,16 @@
     siteUrl: draft.kind === "jira" && draft.siteUrl.trim() !== "" ? draft.siteUrl.trim() : null,
   }));
   const title = $derived(row ? fmt(copy.dialog.titleEdit, { name: row.name }) : copy.dialog.titleNew);
-  const savedNames = $derived(row?.headerNames ?? []);
+  const moved = $derived(row !== null && !sameAddress(row.baseUrl, draft.baseUrl));
+  const savedNames = $derived(moved ? [] : (row?.headerNames ?? []));
+  const missing = (header: HeaderDraft): boolean => moved && header.saved && header.value === "";
+  const asksAgain = $derived(draft.headers.some(missing));
   const problems = $derived(httpConnectionProblems(body, savedNames));
 
   function problemOf(field: string): string | null {
     if (!touched) return null;
-    const problem = problems.find((entry) => entry.field === field);
+    // A saved header without its value is said above the headers, as soon as the address changes.
+    const problem = problems.find((entry) => entry.field === field && entry.code !== "CONNECTION_HEADER_VALUE_REQUIRED");
     return problem ? ((copy.errors as Record<string, string>)[problem.code] ?? copy.errors.other) : null;
   }
 
@@ -155,7 +165,11 @@
   async function save(event: Event): Promise<void> {
     event.preventDefault();
     touched = true;
-    if (problems.length > 0 || saving) return;
+    if (problems.length > 0 || saving) {
+      // The headers can be below what is in view: go to the first one that waits for its value.
+      if (problems.every((entry) => entry.code === "CONNECTION_HEADER_VALUE_REQUIRED")) form?.querySelector<HTMLElement>("[data-asks-again]")?.focus();
+      return;
+    }
     saving = true;
     failure = null;
     try {
@@ -165,6 +179,7 @@
       onSaved?.(saved);
     } catch (cause) {
       const code = errorCode(cause);
+      if (code === "CONNECTION_CHANGED") onStale?.();
       failure = (copy.errors as Record<string, string>)[code] ?? copy.errors.other;
     } finally {
       saving = false;
@@ -211,7 +226,7 @@
 {/if}
 
 {#snippet formBody()}
-    <form id="http-connection-form" class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" onsubmit={save}>
+    <form bind:this={form} id="http-connection-form" class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" onsubmit={save}>
       {#if failure}<p class="border-status-danger/40 bg-status-danger/5 text-status-danger rounded-md border p-2 text-sm" role="alert" data-testid="http-connection-failure">{failure}</p>{/if}
       <div class="grid content-start gap-1.5" data-testid="http-connection-field-name">
         <Label for="http-connection-name">{copy.dialog.name}</Label>
@@ -275,14 +290,19 @@
       </fieldset>
       <fieldset class="grid gap-2" data-testid="http-connection-field-headers">
         <legend class="text-sm font-medium">{copy.dialog.headers}</legend>
-        <p class="text-muted-foreground text-xs">{copy.dialog.headersStored}</p>
+        {#if asksAgain}
+          <p id="http-connection-headers-moved" class="text-status-danger text-xs" role="status" data-testid="http-connection-headers-moved">{copy.dialog.headersMoved}</p>
+        {:else}
+          <p class="text-muted-foreground text-xs">{copy.dialog.headersStored}</p>
+        {/if}
         {#if authHint}<p class="text-muted-foreground text-xs" data-testid="http-connection-auth-hint">{authHint}</p>{/if}
         {#each draft.headers as header, index (index)}
           <div class="flex items-center gap-2" data-testid="http-connection-header-row">
             <Input class="w-40 shrink-0 font-mono text-xs" aria-label={copy.dialog.headerName} value={header.name} disabled={header.saved}
               oninput={(event) => { header.name = event.currentTarget.value; }} />
             <Input class="min-w-0 flex-1 font-mono text-xs" type="password" autocomplete="off" aria-label={fmt(copy.dialog.headerValue, { name: header.name || "…" })}
-              placeholder={header.saved ? copy.dialog.headerKept : copy.dialog.headerValuePlaceholder} value={header.value}
+              placeholder={missing(header) ? copy.dialog.headerAgain : header.saved ? copy.dialog.headerKept : copy.dialog.headerValuePlaceholder} value={header.value}
+              data-asks-again={missing(header) || undefined} aria-invalid={missing(header) || undefined} aria-describedby={missing(header) ? "http-connection-headers-moved" : undefined}
               oninput={(event) => { header.value = event.currentTarget.value; }} />
             <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.dialog.removeHeader, { name: header.name || "…" })}
               onclick={() => { draft.headers = draft.headers.filter((_, at) => at !== index); }}>

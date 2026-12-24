@@ -91,7 +91,7 @@
 </script>
 
 {#if editing && dialogOpen}
-  <HttpConnectionDialog inline bind:open={dialogOpen} row={editing.row} onSaved={() => void load()} />
+  <HttpConnectionDialog inline bind:open={dialogOpen} row={editing.row} onSaved={() => void load()} onStale={() => void load()} />
 {:else}
 <div class="flex min-h-0 flex-col gap-4 p-4 sm:p-6" data-testid="http-connections">
   <PageHeading icon={GlobeIcon} title={copy.title}>

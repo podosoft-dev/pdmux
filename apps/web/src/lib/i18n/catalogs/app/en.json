@@ -53,6 +53,8 @@
         "tokenIdHint": "user@realm!token",
         "tokenSecret": "API token secret",
         "tokenSecretKeep": "Leave empty to keep the stored secret",
+        "tokenSecretMoved": "The address changed. Enter the token secret again.",
+        "tokenSecretCaChanged": "The CA certificate changed. Enter the token secret again.",
         "ca": "CA certificate (PEM)",
         "caHint": "The cluster's own CA (/etc/pve/pve-root-ca.pem). Leave empty for a certificate from a public CA.",
         "fingerprint": "Trusted CA fingerprint",
@@ -232,6 +234,7 @@
       "VM_PROVIDER_CA_INVALID": "The CA certificate is not a readable PEM certificate",
       "VM_PROVIDER_UNCONFIRMED": "This machine would receive credentials, and the VM provider is not confirmed for that. An administrator has to open it in Settings, check it and save.",
       "VM_PROVIDER_CHANGED": "This provider was changed meanwhile. Close the form and open it again.",
+      "VM_PROVIDER_SECRET_REQUIRED": "The address or the CA certificate changed, so the token secret has to be entered again.",
       "generic": "The machine change failed."
     },
     "badge": "VM",
@@ -1673,12 +1676,20 @@
     }
   },
   "settings": {
+    "notifier": {
+      "channelHints": {
+        "ntfy": "Subscribe to the topic in the ntfy app. A server on a private network must be listed in NOTIFY_PRIVATE_HOSTS. If you change the server, enter the access token again.",
+        "webhook": "Receives a JSON POST. With a signing secret, check X-Podokit-Signature over the timestamp and body. If you change the URL, enter the signing secret again."
+      }
+    },
     "phoneNumberNeeds": "Connect an SMS provider for real delivery.",
     "teamsNeeds": "Needs Organizations on.",
     "socialDialogAbout": "Paste the OAuth client ID and secret from the provider's console, then enable it.",
     "appliesNow": "Applied immediately.",
     "socialAbout": "Paste OAuth credentials to enable sign-in with a provider. Secrets are stored encrypted.",
     "autoLogoutDialogReach": "The policy applies to every account and open browser tab.",
+    "smtpPassMoved": "The mail server changed, or TLS was turned off. Enter the password again.",
+    "smtpChanged": "The SMTP settings were changed meanwhile. Check the values shown now and save again.",
     "smtpAbout": "Outgoing mail for sign-in links, verification, and invitations.",
     "mcpEnabled": "MCP (Model Context Protocol)",
     "mcpEnabledDesc": "Lets a coding CLI reach PDMux over /mcp with a token. Turning this off makes /mcp answer 404 for every caller. Existing tokens work again when it is re-enabled.",
@@ -6115,7 +6126,8 @@
       "CONNECTION_METHODS_INVALID": "Allow at least one method.",
       "CONNECTION_HEADERS_INVALID": "Header names are single words, each once; values have no line breaks.",
       "CONNECTION_HEADER_RESERVED": "That header is set by the request itself.",
-      "CONNECTION_HEADER_VALUE_REQUIRED": "A new header needs a value.",
+      "CONNECTION_HEADER_VALUE_REQUIRED": "A new header needs a value. So does a saved one after the address changed.",
+      "CONNECTION_CHANGED": "This connection was changed meanwhile. Close the form and open it again.",
       "CONNECTION_NAME_TAKEN": "A connection with this name already exists.",
       "CONNECTION_NAME_IMMUTABLE": "A connection keeps its name.",
       "CONNECTION_LIMIT": "This fleet has as many connections as it may have.",
@@ -6141,6 +6153,8 @@
       "headerValue": "Value of {name}",
       "headerValuePlaceholder": "Value",
       "headerKept": "Saved — type to replace",
+      "headerAgain": "Enter the value again",
+      "headersMoved": "The address changed. Enter the saved values again, or remove those headers.",
       "removeHeader": "Remove {name}",
       "addHeader": "Add header",
       "internal": "Internal: may reach private addresses",

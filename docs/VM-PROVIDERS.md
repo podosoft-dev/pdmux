@@ -38,7 +38,7 @@ Proxmox VE defaults:
 | field | meaning |
 |---|---|
 | API address | `https://host:8006` |
-| API token id / secret | a Proxmox API token, `user@realm!tokenid`. The secret is write-only: the form never shows it back, and leaving it empty on edit keeps the stored one. It is stored encrypted |
+| API token id / secret | a Proxmox API token, `user@realm!tokenid`. The secret is write-only: the form never shows it back, and leaving it empty on edit keeps the stored one. Another API address or CA certificate needs it again (`VM_PROVIDER_SECRET_REQUIRED`), and nothing is sent before. It is stored encrypted |
 | CA certificate | the cluster's own CA (`/etc/pve/pve-root-ca.pem`), so pdmux verifies the certificate without trusting every self-signed one. Empty for a certificate from a public CA. The row shows its SHA-256 fingerprint to compare with the server |
 | Defaults | node, template, storage, pool, the **id range** pdmux may use for new machines, cores, memory, linked or full clone |
 | Only hibernate machines tagged | see §3 |

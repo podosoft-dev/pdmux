@@ -24,7 +24,7 @@ const RESERVED_HEADERS = new Set(['host', 'content-length', 'transfer-encoding',
 
 export interface HttpConnectionHeaderInput {
 	name: string;
-	/** Absent on an edit: keep the value saved under this name. */
+	/** Absent on an edit: keep the value saved under this name, while the base URL stays the same (`sameAddress`). */
 	value?: string;
 }
 
@@ -76,8 +76,40 @@ export function connectionTarget(baseUrl: string): ConnectionTarget | null {
 }
 
 /**
+ * Whether two addresses are one: the same scheme, host, port and path, however they are written.
+ *
+ * ⚠ A STORED SECRET GOES ONLY TO THE ADDRESS IT WAS ENTERED FOR. Whoever may change the address
+ * could otherwise have the secret sent to a server of their own, without ever reading it. So a
+ * change of address asks for the secret again, and this says what a change is. The whole address
+ * counts, not the host alone: some services keep their customers apart by path.
+ */
+export function sameAddress(one: string, other: string): boolean {
+	const [a, b] = [connectionTarget(one.trim()), connectionTarget(other.trim())];
+	if (!a || !b) return one.trim() === other.trim();
+	return a.origin === b.origin && a.basePath === b.basePath;
+}
+
+export interface MailServer {
+	host: string;
+	port: number;
+	/** TLS from the first byte. Without it the password may cross the network readable. */
+	secure: boolean;
+}
+
+/**
+ * Whether the stored mail password may stay when the settings go from one server to another, for the same
+ * reason: the same host, whatever its letter case, the same port, and TLS not turned off. Without TLS a
+ * server that offers no STARTTLS is sent the password in the clear. Turning TLS on keeps it.
+ */
+export function keepsMailPassword(from: MailServer, to: MailServer): boolean {
+	return from.host.trim().toLowerCase() === to.host.trim().toLowerCase() && from.port === to.port && (to.secure || !from.secure);
+}
+
+/**
  * What is wrong with a connection, by field. A plain `http://` base URL is refused unless
  * the connection is internal: its secret headers would cross the internet readable.
+ *
+ * `saved` names the headers whose saved value may be kept: none once the base URL changes.
  */
 export function httpConnectionProblems(input: HttpConnectionInput, saved: readonly string[] = []): HttpConnectionProblem[] {
 	const problems: HttpConnectionProblem[] = [];

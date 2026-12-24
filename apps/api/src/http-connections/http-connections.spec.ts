@@ -44,9 +44,9 @@ describe("[TC-PDFLOW-030] HTTP connections are defined once and their secrets ne
     expect(await connections.resolveById(ORG, created.id)).toMatchObject({ id: created.id, name: "tracker" });
     expect(await codeOf(connections.resolveById("org-b", created.id))).toBe("CONNECTION_NOT_FOUND");
 
-    // An edit that names the header without a value keeps it; a new header needs one.
-    const edited = await connections.update(ORG, created.id, input({ baseUrl: "https://tracker.example/v3", headers: [{ name: "Authorization" }, { name: "X-Team", value: "ops" }] }));
-    expect(edited).toMatchObject({ baseUrl: "https://tracker.example/v3", headerNames: ["Authorization", "X-Team"] });
+    // An edit that names the header without a value keeps it, at the same address; a new header needs one.
+    const edited = await connections.update(ORG, created.id, input({ methods: ["GET"], headers: [{ name: "Authorization" }, { name: "X-Team", value: "ops" }] }));
+    expect(edited).toMatchObject({ baseUrl: "https://tracker.example/api", methods: ["GET"], headerNames: ["Authorization", "X-Team"] });
     expect((await connections.resolve(ORG, "tracker"))?.headers).toEqual({ Authorization: "Bearer s3cret", "X-Team": "ops" });
     expect(await codeOf(connections.update(ORG, created.id, input({ headers: [{ name: "X-New" }] })))).toBe("CONNECTION_INVALID");
     // The name is what workflows call it by.
@@ -80,7 +80,7 @@ describe("[TC-PDFLOW-032] a connection says which tracker it reaches", () => {
   it("keeps the kind, the Jira deployment and site, and gives them to the engine with the secrets", async () => {
     const repository = new FakeRepository<HttpConnection>();
     const connections = new HttpConnectionsService(repository.asRepository());
-    const plain = await connections.create(ORG, input());
+    const plain = await connections.create(ORG, input({ baseUrl: "https://api.github.com" }));
     expect(plain).toMatchObject({ kind: "http", deployment: null, siteUrl: null });
     const jira = await connections.create(ORG, input({ name: "jira", baseUrl: "https://api.atlassian.com/ex/jira/c-1", methods: ["GET", "POST", "PUT"], kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net/" }));
     expect(jira).toMatchObject({ kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" });
