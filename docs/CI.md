@@ -11,7 +11,7 @@ to accept** — but a speed-up must never drop something the release proves.
 | `ci.yml` | push to `main`, every pull request (superseded runs cancelled) | Linux plus the native terminal matrix when required | build, lint, unit tests, the web app's component suites in a browser, migrations, database recovery, native migration images, agent version bump, reproducible agent binaries against the committed `SHA256SUMS` |
 | `native-terminal.yml` | called by `ci.yml` and `desktop.yml` | Linux, macOS, Windows | real PTYs and persistent sessions without installer packaging |
 | `readiness.yml` | pull request, manual | `ubuntu-24.04` | the production runtime with a real agent on SQLite and PostgreSQL |
-| `desktop.yml` | explicit manual run or called by `release.yml` | one shared agent job, four native installer runners, four clean verification runners | installers for macOS Intel and Apple Silicon, Windows x64, Linux x64, verified on fresh machines |
+| `desktop.yml` | explicit manual run or called by `release.yml` | one shared agent job, four native installer runners, four clean verification runners (Apple Silicon in jobs of its own) | installers for macOS Intel and Apple Silicon, Windows x64, Linux x64, verified on fresh machines |
 | `release.yml` | `vX.Y.Z` tag, manual rebuild of an existing tag | Linux amd64 and arm64, plus `desktop.yml` | verified multi-architecture images, signed installers, agent binaries, checksums, the GitHub release |
 | `macos-update-probe.yml` | explicit manual run | `macos-26` | self-signed update and relaunch between two disposable app versions |
 
@@ -19,6 +19,27 @@ All jobs use GitHub-hosted standard runners. They are free and unmetered for a p
 so the cost that matters is wall time and the plan's concurrent-job limit, which is smaller for macOS.
 Do not move these workflows to self-hosted runners: on a public repository a pull request from a
 fork would run its code on that machine.
+
+### Testing on your own Mac without exposing it
+
+Apple Silicon machines are sometimes not to be had: the job waits, then GitHub cancels it before a
+step has run. A maintainer who owns a Mac can get the same evidence from it, as long as nothing in
+this repository can reach that machine:
+
+- **Register the runner for private repositories only.** Keep "allow public repositories" off for its
+  runner group, register none on this repository, and never write its labels into these workflows.
+- **Start the test from a private repository**, with a manual workflow that takes a branch and a commit.
+  Fetch the branch from this repository and refuse unless its tip is that commit. A hash alone is not
+  enough: a fork's commit can be fetched from here by its hash.
+- **Read the commands from this repository's workflow at that commit** instead of copying them, so the
+  two cannot drift apart. The names of the steps in `native-terminal.yml` and `ios.yml` are what
+  such a workflow looks up. The installer checks refuse any machine but GitHub's.
+- **Use a fresh virtual machine for every job**, without access to the local network or to the Mac
+  itself, and give the job no secret.
+
+Such a result may stand in only for a check that never started, on exactly the same commit, and only
+for unsigned tests. A check that ran and failed has failed. Signing, notarization and the published
+installers stay on GitHub's machines.
 
 ### Source validation and installer packaging
 
@@ -320,10 +341,15 @@ workspace operations record.
 `agent` job of `desktop.yml` is skipped and `package` runs through its own `!cancelled()` condition.
 GitHub's implicit `success()` checks every ancestor, not only `needs`, so `verify-macos` and
 `verify-platforms` were skipped on every release from 0.17.1 to 0.17.5. They now state
-`!cancelled() && needs.package.result == 'success'`. A replay of the job graph with echo steps in
+`!cancelled() && needs.<their package job>.result == 'success'`. A replay of the job graph with echo steps in
 place of the real work (run 39229613862) skipped both under the old conditions and ran both under the
 new ones. The release's critical path grows again by the macOS Intel verification (2.7 minutes on
 v0.16.0, before notarization).
+
+**Apple Silicon apart.** The four installers were one matrix. When no Apple Silicon machine came, its
+entry was cancelled, the matrix counted as failed, and the checks of the three finished installers were
+skipped too. `package-apple-silicon` and `verify-apple-silicon` now run the same steps in jobs of their
+own (`[TC-PDDESKTOP-069]`). A release still needs all four.
 
 **Stapler retries.** Apple's ticket lookup loses its connection (`NSURLErrorDomain -1005`) for
 minutes at a time: on 2026-10-19 the 0.17.5 macOS Intel DMG exhausted six `stapler validate` tries

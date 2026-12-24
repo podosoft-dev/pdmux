@@ -56,10 +56,6 @@ jobs:
             runner: macos-15-intel
             command: --mac --x64
             artifact: macos-intel
-          - name: macOS Apple Silicon
-            runner: macos-26
-            command: --mac --arm64
-            artifact: macos-apple-silicon
           - name: Windows x64
             runner: windows-2025
             command: --win --x64
@@ -71,7 +67,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     environment: ${{ inputs.signed && startsWith(matrix.artifact, 'macos-') && 'desktop-signing' || 'desktop-build' }}
     timeout-minutes: 30
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_ref || github.ref }}
@@ -176,6 +172,24 @@ jobs:
           # Installers, archives, and blockmaps are already compressed.
           compression-level: 0
 
+  # Apart from the other three: a macos-26 machine is often not to be had, and one cancelled entry of a
+  # matrix fails the whole matrix, which skipped the checks of installers that were already built.
+  package-apple-silicon:
+    name: ${{ matrix.name }}
+    needs: agent
+    if: ${{ !cancelled() && (needs.agent.result == 'success' || (needs.agent.result == 'skipped' && inputs.agent_artifact != '')) }}
+    strategy:
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            runner: macos-26
+            command: --mac --arm64
+            artifact: macos-apple-silicon
+    runs-on: ${{ matrix.runner }}
+    environment: ${{ inputs.signed && 'desktop-signing' || 'desktop-build' }}
+    timeout-minutes: 30
+    steps: *package-steps
+
   prepare-update-probe:
     if: ${{ inputs.signed }}
     runs-on: macos-26
@@ -246,11 +260,9 @@ jobs:
         include:
           - runner: macos-15-intel
             artifact: macos-intel
-          - runner: macos-26
-            artifact: macos-apple-silicon
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
-    steps:
+    steps: &verify-macos-steps
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_ref || github.ref }}
@@ -293,6 +305,18 @@ jobs:
           path: ${{ runner.temp }}/desktop-verify/*.png
           if-no-files-found: ignore
           retention-days: 3
+
+  verify-apple-silicon:
+    needs: package-apple-silicon
+    if: ${{ !cancelled() && needs.package-apple-silicon.result == 'success' }}
+    strategy:
+      matrix:
+        include:
+          - runner: macos-26
+            artifact: macos-apple-silicon
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps: *verify-macos-steps
 
   verify-platforms:
     needs: package
