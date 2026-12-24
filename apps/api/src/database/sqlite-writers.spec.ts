@@ -17,8 +17,15 @@ const API = join(__dirname, "..", "..");
 /**
  * ⚠ ABOVE WHAT A BUSY MACHINE TAKES, BELOW WHAT SLEEPING ON THE THREAD TAKES. On a quiet machine the longest pause was
  * 11 ms (2026-12-20), and 10 s before the waits were on a timer: two of SQLite's own, one after the other.
+ *
+ * One time over the limit says little: a machine that stops the whole process for a moment reads the same (327 ms in a
+ * release run). A wait on the thread shows in every run, so each time counts with its smallest value over the runs.
+ * Measured 2026-12-24: the process suspended for 350 ms at a time, 352 to 363 ms; one connection waiting 500 ms on the
+ * thread, 1008 and about 510 ms in both runs.
  */
 const LONGEST_PAUSE_MS = 300;
+/** Runs at most while a time is not below the limit. */
+const RUNS_AT_MOST = 3;
 
 interface Beside { found: { refused: string[]; kept: string[]; readMs: number }; longestPauseMs: number }
 interface Found {
@@ -29,56 +36,79 @@ interface Found {
 }
 
 let root: string;
-let found: Found;
+let runs: Found[];
 
-beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), "pdmux-sqlite-writers-"));
+/** The times of a run that a busy machine can raise. */
+const TIMES = {
+  typeormPause: (run: Found): number => run.typeorm.longestPauseMs,
+  typeormRead: (run: Found): number => run.typeorm.found.readMs,
+  ownPause: (run: Found): number => run.own.longestPauseMs,
+  ownRead: (run: Found): number => run.own.found.readMs,
+  bothPause: (run: Found): number => run.both.longestPauseMs,
+};
+const least = (time: (run: Found) => number): number => Math.min(...runs.map(time));
+
+/** One run of the writers, in a process and with a database of its own. */
+async function writers(): Promise<Found> {
+  const home = mkdtempSync(join(root, "run-"));
   const child = Bun.spawn([process.execPath, "src/testing/sqlite-writers.main.ts"], {
     cwd: API,
     env: {
-      PATH: process.env.PATH ?? "", HOME: root, NODE_ENV: "production",
-      DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${join(root, "pdmux.sqlite")}`, JOBS_PROVIDER: "local",
+      PATH: process.env.PATH ?? "", HOME: home, NODE_ENV: "production",
+      DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${join(home, "pdmux.sqlite")}`, JOBS_PROVIDER: "local",
       BETTER_AUTH_SECRET: "sqlite-writers-test-secret-of-32-characters", BETTER_AUTH_URL: "http://127.0.0.1:5002", CORS_ORIGIN: "http://127.0.0.1:5001",
     },
     stdout: "pipe", stderr: "pipe",
   });
   const [code, out, errors] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   if (code !== 0) throw new Error(`The writers ended with ${code}\n${out}\n${errors}`);
-  found = JSON.parse(out) as Found;
-}, 60_000);
+  return JSON.parse(out) as Found;
+}
+
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "pdmux-sqlite-writers-"));
+  runs = [await writers()];
+  while (runs.length < RUNS_AT_MOST && Object.values(TIMES).some((time) => least(time) >= LONGEST_PAUSE_MS)) runs.push(await writers());
+}, 120_000);
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("writes that meet an open transaction on the desktop's database", () => {
   it("[TC-PDAUTO-550] are kept when a transaction of the product's own connection is taken back", () => {
-    expect(found.typeorm.found.refused).toEqual([]);
-    expect(found.typeorm.found.kept).toEqual(["insert product", "job product", "save product", "sql product"]);
+    for (const { typeorm } of runs) {
+      expect(typeorm.found.refused).toEqual([]);
+      expect(typeorm.found.kept).toEqual(["insert product", "job product", "save product", "sql product"]);
+    }
   });
 
   it("[TC-PDAUTO-550] are kept when a transaction of the settings, jobs and notifications is taken back", () => {
-    expect(found.own.found.refused).toEqual([]);
-    expect(found.own.found.kept).toEqual(["insert settings", "job settings", "save settings", "sql settings"]);
+    for (const { own } of runs) {
+      expect(own.found.refused).toEqual([]);
+      expect(own.found.kept).toEqual(["insert settings", "job settings", "save settings", "sql settings"]);
+    }
   });
 
   it("[TC-PDAUTO-550] wait without stopping the server, and what only reads does not wait", () => {
-    const { typeorm, own } = found;
-    for (const one of [typeorm, own]) {
-      expect(one.longestPauseMs).toBeLessThan(LONGEST_PAUSE_MS);
-      expect(one.found.readMs).toBeLessThan(LONGEST_PAUSE_MS);
+    for (const time of [TIMES.typeormPause, TIMES.typeormRead, TIMES.ownPause, TIMES.ownRead]) {
+      expect(least(time)).toBeLessThan(LONGEST_PAUSE_MS);
     }
   });
 });
 
 describe("two callers that each store what follows from what they read", () => {
   it("[TC-PDAUTO-550] lose nothing, and the server goes on meanwhile", () => {
-    expect(found.both.found.refused).toEqual([]);
-    expect(found.both.found.counted).toBe(2 * found.rounds);
-    expect(found.both.longestPauseMs).toBeLessThan(LONGEST_PAUSE_MS);
+    for (const { both, rounds } of runs) {
+      expect(both.found.refused).toEqual([]);
+      expect(both.found.counted).toBe(2 * rounds);
+    }
+    expect(least(TIMES.bothPause)).toBeLessThan(LONGEST_PAUSE_MS);
   });
 
   it("[TC-PDAUTO-465] a job put in beside them is taken and runs once", () => {
-    const { refused, jobsRun, jobsNamed } = found.both.found;
-    expect(refused).toEqual([]);
-    expect([jobsRun, jobsNamed]).toEqual([found.rounds, found.rounds]);
+    for (const { both, rounds } of runs) {
+      const { refused, jobsRun, jobsNamed } = both.found;
+      expect(refused).toEqual([]);
+      expect([jobsRun, jobsNamed]).toEqual([rounds, rounds]);
+    }
   });
 });
 
