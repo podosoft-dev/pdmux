@@ -17,14 +17,14 @@ export interface HeadFit {
 
 export const HEAD_FIT_MAX = 2;
 
-export function headFitter(fit: HeadFit): () => Promise<void> {
+export function headFitter(fit: HeadFit, max = HEAD_FIT_MAX): () => Promise<void> {
   let latest = 0;
   return async () => {
     const mine = ++latest;
     let level = 0;
     fit.set(level);
     await fit.flush();
-    while (mine === latest && level < HEAD_FIT_MAX && fit.overflows()) {
+    while (mine === latest && level < max && fit.overflows()) {
       level += 1;
       fit.set(level);
       await fit.flush();

@@ -14,7 +14,7 @@
    */
   import { beforeNavigate, goto, invalidate, pushState } from "$app/navigation";
   import { page, updated } from "$app/state";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { CLEANUP_ENTRY_TYPE, crowdedCards, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH, WORKFLOW_LAYOUT_AUTO } from "@pdmux/core";
   import { toast } from "svelte-sonner";
@@ -32,6 +32,9 @@
   import PlayIcon from "@lucide/svelte/icons/play";
   import RouteIcon from "@lucide/svelte/icons/route";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import SaveOffIcon from "@lucide/svelte/icons/save-off";
+  import EyeIcon from "@lucide/svelte/icons/eye";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import type { WorkflowBlock, WorkflowDefinition, WorkflowIssue } from "@pdmux/core";
   import ListToggle from "#lib/workflows/components/list-toggle.svelte";
   import WorkflowListColumn from "#lib/workflows/components/workflow-list-column.svelte";
@@ -44,6 +47,8 @@
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { leftApprovers, namesApprovers, withoutApprovers } from "#lib/workflows/approval-facts.js";
   import { editorWarnings, warningName } from "#lib/workflows/save-warnings.js";
+  import { headFitter } from "#lib/workflows/frame-fit.js";
+  import { HEADER_FOLD, headerTight } from "#lib/workflows/header-fit.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "#lib/workflows/api.js";
   import JsonDialog from "#lib/workflows/components/json-dialog.svelte";
@@ -187,6 +192,35 @@
   let traceResult = $state<TraceView | null>(null);
   const marks = $derived(traceOpen && traceResult ? traceMarks(traceResult, copy) : undefined);
   let saving = $state(false);
+  // The header is one row from 900px. It is drawn and measured, then folded a step at a time (`HEADER_FOLD`),
+  // so it always starts from the words: room that comes back brings them back.
+  let headerEl = $state<HTMLElement | null>(null);
+  let titleEl = $state<HTMLElement | null>(null);
+  let fold = $state(0);
+  const refit = headFitter({
+    set: (next) => (fold = next),
+    overflows: () => !phone.current && headerEl !== null && titleEl !== null && headerTight(headerEl, titleEl),
+    flush: tick,
+  }, HEADER_FOLD.actions);
+  // A button left to its icon: square, 44px under a finger, its words kept as its name.
+  const BARE = "w-8 px-0 pointer-coarse:size-11";
+  // No transition of its size: the fit reads the width the moment it changes a button.
+  const ACTION = "max-[899px]:hidden transition-colors";
+  const bare = $derived(fold >= HEADER_FOLD.actions);
+  const SHARE_ICON = "[&_[data-pdmux-share]>span]:sr-only pointer-coarse:[&_[data-pdmux-share]]:min-w-11 pointer-coarse:[&_[data-pdmux-share]]:justify-center";
+  // Whatever changes the width of something in the row is read here; a change of the row's own width is watched below.
+  $effect(() => {
+    void [editor.draft.name, detail.name, detail.enabled, detail.paused, detail.sharing, issues.length, warnings.length, editor.dirty];
+    void [editable, team, access.run, access.trace, withIssues, shownIndex.general.length, saving, phone.current, copy];
+    void refit();
+  });
+  onMount(() => {
+    if (!headerEl) return;
+    const watch = new ResizeObserver(() => void refit());
+    watch.observe(headerEl);
+    void document.fonts.ready.then(refit);
+    return () => watch.disconnect();
+  });
   let fitKey = $state(0);
   let runsKey = $state(0);
   let leaveOpen = $state(false);
@@ -450,6 +484,7 @@
 <WorkflowListColumn current={detail.id} reloadKey={runsKey + listKey} view={tab === "editor" ? null : tab} />
 <Tabs.Root bind:value={() => tab, (next) => show(next as EditorTab)} class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-0" data-testid="workflow-editor-page">
   <header
+    bind:this={headerEl}
     class="flex shrink-0 flex-wrap items-center gap-x-1 border-b pl-1 min-[900px]:h-12 min-[900px]:flex-nowrap min-[900px]:gap-x-2 min-[900px]:pr-3 min-[900px]:pl-2"
     data-testid="workflow-editor-header"
   >
@@ -457,7 +492,7 @@
     <Button href="/workflows" variant="ghost" size="icon" class="size-11 shrink-0 min-[900px]:size-8" aria-label={copy.editor.back} title={copy.editor.back} data-testid="workflow-back">
       <ChevronLeftIcon class="size-5 min-[900px]:size-4" aria-hidden="true" />
     </Button>
-    <h1 class="h-11 min-w-0 flex-1 truncate text-base leading-[2.75rem] font-semibold min-[900px]:h-auto min-[900px]:flex-initial min-[900px]:leading-normal" title={editor.draft.name || detail.name} data-testid="workflow-editor-title">{editor.draft.name || detail.name}</h1>
+    <h1 bind:this={titleEl} class="h-11 min-w-0 flex-1 truncate text-base leading-[2.75rem] font-semibold min-[900px]:h-auto min-[900px]:flex-initial min-[900px]:leading-normal" title={editor.draft.name || detail.name} data-testid="workflow-editor-title">{editor.draft.name || detail.name}</h1>
     <span class="sr-only" data-testid="workflow-version">{fmt(copy.editor.version, { version: detail.currentVersion })}</span>
     <StatusChip kind={detail.enabled ? "success" : detail.paused ? "warning" : "idle"} class="hidden min-[900px]:inline-flex"><span data-testid="workflow-enabled-chip">{detail.enabled ? copy.editor.stateOn : detail.paused ? copy.selfPause.title : copy.editor.stateOff}</span></StatusChip>
     <div class="order-last flex h-[35px] w-full items-stretch border-t px-3 min-[900px]:order-none min-[900px]:ml-3 min-[900px]:h-12 min-[900px]:w-auto min-[900px]:border-0 min-[900px]:px-0">
@@ -470,24 +505,25 @@
       </Tabs.List>
     </div>
     {#if !phone.current}
-      <div class="flex min-w-0 items-center gap-1.5">
+      <!-- Never narrower than its chips: what does not fit shows on the row, and the row folds it. -->
+      <div class="flex min-w-0 items-center gap-1.5 min-[900px]:shrink-0">
         {@render notices()}
       </div>
     {/if}
     <div class="ml-auto flex shrink-0 items-center gap-1 min-[900px]:gap-2">
       {#if access.trace}
-        <Button variant="outline" class="max-[899px]:hidden" onclick={() => (traceOpen ? closeTrace() : openTrace())} aria-pressed={traceOpen} data-testid="workflow-trace">
-          <RouteIcon class="size-4" aria-hidden="true" />{copy.trace.open}
+        <Button variant="outline" class={[ACTION, bare && BARE]} title={bare ? copy.trace.open : undefined} onclick={() => (traceOpen ? closeTrace() : openTrace())} aria-pressed={traceOpen} data-testid="workflow-trace">
+          <RouteIcon class="size-4" aria-hidden="true" /><span class={bare ? "sr-only" : ""}>{copy.trace.open}</span>
         </Button>
       {/if}
       {#if access.run && !editable}
-        <Button variant="outline" class="max-[899px]:hidden" onclick={() => (runOpen = true)} data-testid="workflow-start-run">
-          <PlayIcon class="size-4" aria-hidden="true" />{copy.actions.run}
+        <Button variant="outline" class={[ACTION, bare && BARE]} title={bare ? copy.actions.run : undefined} onclick={() => (runOpen = true)} data-testid="workflow-start-run">
+          <PlayIcon class="size-4" aria-hidden="true" /><span class={bare ? "sr-only" : ""}>{copy.actions.run}</span>
         </Button>
       {/if}
       {#if editable}
-        <Button variant="outline" class="max-[899px]:hidden" disabled={editor.dirty} title={editor.dirty ? copy.editor.saveFirst : undefined} onclick={() => (runOpen = true)} data-testid="workflow-test-run">
-          <PlayIcon class="size-4" aria-hidden="true" />{copy.editor.testRun}
+        <Button variant="outline" class={[ACTION, bare && BARE]} disabled={editor.dirty} title={editor.dirty ? copy.editor.saveFirst : bare ? copy.editor.testRun : undefined} onclick={() => (runOpen = true)} data-testid="workflow-test-run">
+          <PlayIcon class="size-4" aria-hidden="true" /><span class={bare ? "sr-only" : ""}>{copy.editor.testRun}</span>
         </Button>
         <!--
           Save is the page's one filled button, and only when there is something to save: idle it
@@ -644,11 +680,13 @@
 {/snippet}
 
 {#snippet findings(testid: string, kind: "danger" | "warning", label: string, found: Array<{ issue: WorkflowIssue; words: string }>, open: { get: () => boolean; set: (next: boolean) => void })}
+  <!-- Folded, the count stays and the words are the button's name; a warning then needs a shape of its own. -->
+  {@const short = fold >= HEADER_FOLD.counts}
   <Popover.Root bind:open={open.get, open.set}>
     <Popover.Trigger>
       {#snippet child({ props })}
-        <button {...props} class="rounded-md focus-visible:ring-ring/50 outline-none focus-visible:ring-3 pointer-coarse:min-h-11" aria-label={label} data-testid={testid} data-count={found.length}>
-          <StatusChip {kind} icon={CircleAlertIcon}>{label}</StatusChip>
+        <button {...props} class={["rounded-md focus-visible:ring-ring/50 outline-none focus-visible:ring-3 pointer-coarse:min-h-11", short && "pointer-coarse:min-w-11"]} aria-label={label} title={short ? label : undefined} data-testid={testid} data-count={found.length}>
+          <StatusChip {kind} icon={short && kind === "warning" ? TriangleAlertIcon : CircleAlertIcon}>{#if short}<span aria-hidden="true">{found.length}</span>{:else}{label}{/if}</StatusChip>
         </button>
       {/snippet}
     </Popover.Trigger>
@@ -682,9 +720,15 @@
   {#if warnings.length > 0}
     {@render findings("workflow-warnings", "warning", warningsLabel, warnings.map((one) => ({ issue: { path: "", code: one.code, message: "", nodeId: one.nodeId }, words: fmt(copy.editor.warningText[one.code], { name: warningName(one, editor.expanded, i18n.locale) }) })), { get: () => warningsOpen, set: (next) => (warningsOpen = next) })}
   {/if}
-  {#if editor.dirty}<StatusChip kind="warning"><span data-testid="workflow-dirty">{copy.editor.unsaved}</span></StatusChip>{/if}
-  {#if !editable}<span title={copy.editor.readOnly} data-testid="workflow-readonly"><StatusChip kind="idle">{copy.editor.readOnlyChip}</StatusChip></span>{/if}
-  {#if team}<ShareBadge sharing={sharingOf(detail)} testId="workflow-share" />{/if}
+  {#if editor.dirty}
+    {@const short = fold >= HEADER_FOLD.unsaved}
+    <span class="inline-flex" title={short ? copy.editor.unsaved : undefined}><StatusChip kind="warning" icon={short ? SaveOffIcon : undefined}><span class={short ? "sr-only" : ""} data-testid="workflow-dirty">{copy.editor.unsaved}</span></StatusChip></span>
+  {/if}
+  {#if !editable}
+    {@const short = fold >= HEADER_FOLD.reader}
+    <span title={copy.editor.readOnly} data-testid="workflow-readonly"><StatusChip kind="idle" icon={short ? EyeIcon : undefined}><span class={short ? "sr-only" : ""}>{copy.editor.readOnlyChip}</span></StatusChip></span>
+  {/if}
+  {#if team}<span class={["contents", fold >= HEADER_FOLD.reader && SHARE_ICON]}><ShareBadge sharing={sharingOf(detail)} testId="workflow-share" /></span>{/if}
 {/snippet}
 
 <!-- The graph's own tools: a floating card at the canvas's top-left. -->
