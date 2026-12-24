@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
@@ -57,6 +58,15 @@ func TestTmuxOutputWithoutLocale(t *testing.T) {
 	t.Cleanup(func() { _ = server("kill-server").Run() })
 
 	id := strings.TrimSpace(mustRun(t, server("-u", "display-message", "-p", "-t", "\uC138\uC158", "#{session_id}")))
+	// A pane is in its folder a moment after its session exists: until then tmux 3.6 answers with
+	// the folder of its server, or with nothing.
+	at := ""
+	for end := time.Now().Add(waitFor); at != work && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		at = strings.TrimSpace(mustRun(t, server("-u", "display-message", "-p", "-t", id, "#{pane_current_path}")))
+	}
+	if at != work {
+		t.Fatalf("the pane is in %q, want %q", at, work)
+	}
 	ctx := context.Background()
 
 	t.Run("[TC-PDAGENT-172] a path inside the home resolves", func(t *testing.T) {
