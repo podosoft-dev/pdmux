@@ -113,6 +113,10 @@
     read();
     const observer = new ResizeObserver(read);
     observer.observe(element);
+    // The probes too: the web font can arrive after the first reading (and text can be resized), which
+    // changes what the chips need and not the line's room. The tags' box kept the fallback font's width.
+    const measure = element.querySelector<HTMLElement>("[data-tags-measure]");
+    if (measure) observer.observe(measure);
     return () => observer.disconnect();
   });
 </script>

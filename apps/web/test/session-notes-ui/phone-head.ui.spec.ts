@@ -45,3 +45,32 @@ for (const [lang, copy] of [["en", en.notes], ["ko", ko.notes]] as const) {
     }
   });
 }
+
+test("[TC-PDUI-349] a font that arrives after the header was measured is measured again, so no chip is cut", async ({ page }) => {
+  // Before the fix (Linux Chromium headless, dpr 1): a box of 84px kept for chips that had grown to 93px, for good.
+  // The page is drawn, measured and settled in the fallback font; the web font comes only then.
+  let release = (): void => undefined;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = 0;
+  await page.route("**/*.woff2", async (route) => {
+    held += 1;
+    await released;
+    await route.continue();
+  });
+  await page.goto(head({ label: "Shop", tags: "on-call,canary" }), { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("phone-session-tags")).toHaveAttribute("data-tags-ready", "true");
+  await expect.poll(() => held).toBeGreaterThan(0);
+  // Let the page's own late changes (its words, the notes' counts) pass: each measures the line again, and one
+  // that came after the font would hide a header that never does so for the font.
+  await page.waitForTimeout(500);
+  const before = await tagLine(page);
+  expect(before.chips).toHaveLength(2);
+  expect(Math.abs(before.box - before.row), "the box fits its chips in the fallback font").toBeLessThanOrEqual(0.5);
+
+  release();
+  await expect.poll(async () => (await tagLine(page)).row, { message: "the web font draws the chips in another width" }).not.toBe(before.row);
+  await page.evaluate(async () => { await document.fonts.ready; });
+  await expect.poll(async () => { const now = await tagLine(page); return Math.abs(now.box - now.row); }, { message: "the box fits its chips in the web font" }).toBeLessThanOrEqual(0.5);
+  const after = await tagLine(page);
+  for (const chip of after.chips) expect(chip.right, `chip ${chip.text} is whole inside its box`).toBeLessThanOrEqual(after.box + 0.5);
+});
