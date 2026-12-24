@@ -84,3 +84,4 @@ export type {
 	RepoHead,
 	SelectMode,
 } from './types.js';
+export { default as IdentityIcon } from './components/IdentityIcon.svelte';

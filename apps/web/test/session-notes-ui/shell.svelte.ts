@@ -4,6 +4,11 @@ import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
 
 /** What a spec says about the panel's host and the fixture's first session on it; the rest stays as it was. */
 export interface HostState {
+  os?: string;
+  distributionId?: string;
+  iconMode?: string;
+  iconKey?: string;
+  iconImageId?: string;
   connected?: boolean;
   sharing?: unknown;
   /** Another server's host in the desktop app. */
@@ -26,6 +31,7 @@ const hosts = $derived([
   {
     id: "11111111-1111-4111-8111-111111111111",
     label: "build-01",
+    os: given.os, distributionId: given.distributionId, iconMode: given.iconMode, iconKey: given.iconKey, iconImageId: given.iconImageId,
     enabled: true,
     online: true,
     connected: given.connected ?? true,

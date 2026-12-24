@@ -87,7 +87,8 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
     // the comparison still proves every existing row survived unchanged.
     async function snapshot(seeded: string[] = []): Promise<unknown> {
       return source.query(`SELECT jsonb_build_object(
-        'hosts', (SELECT jsonb_agg(to_jsonb(h) - 'connectorCapabilities' - 'aiPrograms' - 'accountLabels' - 'hookState' ORDER BY h.id) FROM hosts h),
+        'hosts', (SELECT jsonb_agg(to_jsonb(h) - 'connectorCapabilities' - 'aiPrograms' - 'accountLabels' - 'hookState'
+          - 'distributionId' - 'iconMode' - 'iconKey' - 'iconImageId' - 'iconImage' ORDER BY h.id) FROM hosts h),
         'services', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM host_services s),
         'tokens', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM agent_tokens t),
         'layouts', (SELECT jsonb_agg(to_jsonb(l) - 'revision' ORDER BY l.id) FROM user_layouts l),
@@ -190,6 +191,11 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
       // "absent". The column is left out of the snapshot above, so it is pinned here, for
       // every row the upgrade carried over.
       expect(host.hookState).toBeNull();
+      // Every existing host starts with automatic selection and no stored image.
+      // Check the hidden image column directly as the entity never selects it.
+      expect(await count(`SELECT count(*) FROM hosts WHERE "iconMode" IS DISTINCT FROM 'auto'
+        OR "distributionId" IS NOT NULL OR "iconKey" IS NOT NULL
+        OR "iconImageId" IS NOT NULL OR "iconImage" IS NOT NULL`)).toBe(0);
       // A layout carried over starts its write counter at 0. The column is left out of the
       // snapshot above (it is the only one a later migration added to user_layouts), so it is
       // pinned here, for every row the upgrade carried over.

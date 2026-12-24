@@ -27,7 +27,8 @@
 		emptyCellKind,
 		isSlotReachable,
 		slotAgentUpdate,
-		slotActivity,
+		slotSession,
+		sessionIconKey,
 		slotRun,
 		orphanPaneIds,
 		soloIndex,
@@ -304,6 +305,8 @@
 	aria-label={tr('pdmux.grid.label', 'terminals')}
 >
 	{#each mounted as slot (slot.id)}
+		{@const sessionHost = hosts.find((host) => host.id === slot.hostId)}
+		{@const session = slotSession(slot, hosts)}
 		<TerminalPane
 			slot={presentedSlot(slot)}
       sessionName={resolveSessionSlot(layout.slots.find(current => current?.id === slot.id) ?? slot, hosts).session}
@@ -315,8 +318,10 @@
 			{t}
 			reachable={isSlotReachable(slot, hosts)}
 			agentUpdate={slotAgentUpdate(slot, hosts)}
-			activity={slotActivity(slot, hosts)}
-			reportedAt={hosts.find((host) => host.id === slot.hostId)?.reportedAt ?? null}
+			activity={session?.activity ?? null}
+			sessionIcon={sessionIconKey(session, sessionHost?.online ?? false)}
+			hostIdentity={sessionHost?.identity}
+			reportedAt={sessionHost?.reportedAt ?? null}
 			run={slotRun(slot, hosts)}
 			zoomed={layout.zoomId === slot.id}
 			focused={layout.focusId === slot.id}

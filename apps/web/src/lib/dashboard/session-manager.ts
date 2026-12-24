@@ -1,4 +1,5 @@
-import { type ActivityTone, type ActivityView, type BackgroundCount, type SessionActivity, type SessionRun, type TerminalSlot, backgroundLeft, describeActivity, hostNow, sessionRun } from "@pdmux/core";
+import { hostIdentity } from "./identity";
+import { sessionIconKey, type ActivityTone, type ActivityView, type BackgroundCount, type SessionActivity, type SessionRun, type TerminalSlot, backgroundLeft, describeActivity, hostNow, sessionRun } from "@pdmux/core";
 import type { HostView } from "./types";
 import { ownerOffline } from "./map";
 
@@ -25,6 +26,8 @@ export interface ManagedSession {
   key: string;
   hostId: string;
   hostName: string;
+  icon?: string;
+  identity?: ReturnType<typeof hostIdentity>;
   name: string;
   backend: "native" | "tmux";
   attached: number;
@@ -50,6 +53,7 @@ export function managedSessions(hosts: readonly HostView[], search = "", status:
     const activity = online ? describeActivity(session.activity, hostNow(host.reportedAt, now)) : null;
     return {
       key, hostId: host.id, hostName: host.label, name: session.name, backend,
+      icon: sessionIconKey(session, online), identity: hostIdentity(host),
       attached: session.attached ?? 0,
       online,
       slot: { id: key, hostId: host.id, kind: "attach" as const, session: session.name, backend, ...(session.sessionId ? { sessionId: session.sessionId } : {}), ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}) },

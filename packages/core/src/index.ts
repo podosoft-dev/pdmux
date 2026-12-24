@@ -94,3 +94,4 @@ export * from './unsafe-text.js';
 export * from './ai-conversation.js';
 export * from './conversation-pages.js';
 export * from './seen-overlaps.js';
+export * from './identity-icons.js';

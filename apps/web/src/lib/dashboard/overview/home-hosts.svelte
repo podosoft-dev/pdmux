@@ -16,7 +16,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
-  import ReachDot from "../components/reach-dot.svelte";
+  import HostIdentity from "#lib/dashboard/components/host-identity.svelte";
   import NeverConnectedFold from "../components/never-connected-fold.svelte";
   import UpdateFailureChip from "../components/update-failure-chip.svelte";
   import HostHooksChip from "../components/host-hooks-chip.svelte";
@@ -77,7 +77,7 @@
         ]}
         data-testid={phone ? undefined : "home-host-link"}
       >
-        <ReachDot state={row.host.state ?? "unknown"} label={standingWords(row)} class="size-3.5 shrink-0" />
+        <HostIdentity host={row.view} state={row.host.state ?? "unknown"} label={standingWords(row)} />
         <span class="min-w-0 flex-1">
           {#if phone}
             <a {href} class="block min-w-0 outline-none after:absolute after:inset-0" data-testid="home-host-link" data-pdmux-row-link><span class={nameClass}>{row.host.name}</span></a>

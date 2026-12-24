@@ -144,7 +144,7 @@ test.describe('pane head', () => {
 		const order = await page.locator('[data-pdmux-pane="p4"] .pdmux-pane-label').evaluate((label) =>
 			[...label.children].map((node) => {
 				const names = node.getAttribute('class') ?? '';
-				return names.includes('pdmux-pane-number') ? 'number' : node.tagName === 'svg' ? 'icon' : names.replace('pdmux-pane-', '').split(' ')[0];
+				return names.includes('pdmux-pane-number') ? 'number' : node.classList.contains('pdmux-pane-title-icon') ? 'icon' : names.replace('pdmux-pane-', '').split(' ')[0];
 			}),
 		);
 		expect(order).toEqual(['number', 'icon', 'alias', 'target', 'host']);

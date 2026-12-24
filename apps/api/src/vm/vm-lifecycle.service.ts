@@ -1,3 +1,4 @@
+import type { HostIconDto } from "../hosts/dto/host-icon.dto";
 import type { Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { NOBODY } from "../fleet/credential-grant";
@@ -29,7 +30,7 @@ export interface VmEnrollment {
   state(organizationId: string, hostId: string): Promise<"enrolled" | "waiting" | "expired">;
 }
 
-export interface CreateVmInput {
+export interface CreateVmInput extends HostIconDto {
   providerId: string;
   /** The host's label; the machine's name is derived from it. */
   label: string;
@@ -217,7 +218,7 @@ export class VmLifecycleService implements VmLifecycleRunner {
     const ours = new Set((await this.rows.find({ where: { providerId: provider.id } })).map((row) => row.externalId));
 
     let vmid = await this.nextFree(driver, defaults.vmidMin, defaults.vmidMax, template.node, backupStores, ours);
-    const host = await this.hosts.create(organizationId, { label: input.label, tags: input.tags ?? [] }, actor.granter ? { granter: actor.granter } : {});
+    const host = await this.hosts.create(organizationId, { label: input.label, tags: input.tags ?? [], iconMode: input.iconMode, iconKey: input.iconKey, iconImage: input.iconImage }, actor.granter ? { granter: actor.granter } : {});
     const now = new Date();
     for (;;) {
       try {

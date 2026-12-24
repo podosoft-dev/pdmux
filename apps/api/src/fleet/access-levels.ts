@@ -27,6 +27,7 @@ const home: RouteNeed = { need: "home" };
 export const ROUTE_LEVELS: Readonly<Record<string, RouteNeed>> = {
   // A host and what the host's card shows.
   "GET /hosts/:hostId": view,
+  "GET /hosts/:hostId/icon/:imageId": view,
   "GET /hosts/:hostId/services": view,
   "GET /hosts/:hostId/exposures": view,
   "GET /hosts/:hostId/metrics": view,

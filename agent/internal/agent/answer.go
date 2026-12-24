@@ -152,7 +152,7 @@ func lookAtSessions(ctx context.Context, observer *activity.Observer, ids []stri
 		var judged *protocol.MuxActivity
 		boxText, field := false, false
 		if panes, ok := activity.ListSessionPanes(ctx, tmux, id); ok {
-			judged, boxText, field = judgeTmuxSession(ctx, observer, pass, tmux, id, panes)
+			judged, boxText, field, _ = judgeTmuxSession(ctx, observer, pass, tmux, id, panes)
 		}
 		noteAnswers(observer, id, judged, boxText, field, began)
 	}

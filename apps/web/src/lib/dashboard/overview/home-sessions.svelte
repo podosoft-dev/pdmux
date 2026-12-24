@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { IdentityIcon } from "@pdmux/ui";
   /**
    * The sessions that are not waiting for anyone, by phase (`sessionGroups`): working, done (most
    * recent first) and idle. The PC home lists idle sessions; a phone folds them into one line,
@@ -47,12 +48,12 @@
   {@const age = session.activity && kind !== "idle" ? activityElapsed(session.activity, t) : ""}
   <li>
     <button type="button" class={ROW} onclick={() => onOpenSession(session.slot)} data-pdmux-home-session={session.name} data-pdmux-phase={kind}>
+      <IdentityIcon icon={session.icon ?? "terminal"} class="text-muted-foreground size-4 shrink-0" />
       {#if kind === "working"}
         <LoaderCircleIcon class="text-status-info size-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
       {:else if kind === "done"}
         <CircleCheckIcon class="text-status-success size-4 shrink-0" aria-hidden="true" />
-      {:else}
-        <SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+
       {/if}
       <span class={["min-w-0 flex-1", phone ? "" : "flex items-baseline gap-2"]}>
         <span class={["truncate font-medium", phone ? "block text-sm" : "text-ui"]}>{session.name}</span>

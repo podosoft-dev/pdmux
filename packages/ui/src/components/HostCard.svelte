@@ -25,6 +25,7 @@
 	 * SHAPE is still the channel: filled (reachable), a ring (no answer), a dashed ring (not
 	 * asked). Colour is the accent on top.
 	 */
+	import IdentityIcon from './IdentityIcon.svelte';
 	import ActivityIcon from './ActivityIcon.svelte';
 	import {
 		type ActivityCounts,
@@ -236,6 +237,7 @@
 				<circle cx="5" cy="5" r="3.5" fill={reach === 'online' ? 'currentColor' : 'none'} />
 			</svg>
 		</span>
+		{#if host.identity}<IdentityIcon {...host.identity} />{/if}
 		<span data-pdmux-name title={host.name}>{host.name}</span>
 		<!--
 			The gear is drawn, not typed: `⚙` is an emoji-presentation codepoint, a flat glyph here

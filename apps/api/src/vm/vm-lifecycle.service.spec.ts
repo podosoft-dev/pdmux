@@ -28,6 +28,13 @@ async function hostGone(harness: VmHarness, hostId: string): Promise<boolean> {
 }
 
 describe("VmLifecycleService — create", () => {
+  it("[TC-PDHOST-128] keeps the chosen icon with the VM's host", async () => {
+    const harness = vmHarness();
+    const created = await harness.lifecycle.create(ORG, { ...request(await provider(harness)), iconMode: "preset", iconKey: "vm" }, alice);
+    await harness.operations.settled();
+    expect(await harness.hosts.getView(ORG, created.hostId)).toMatchObject({ iconMode: "preset", iconKey: "vm", iconImageId: null });
+  });
+
   it("[TC-PDVM-028] takes the first id with no machine and no backup, clones, configures, hands over the code, starts, waits for the agent and clears the code", async () => {
     const harness = vmHarness();
     // 500 is another host's machine, 501 is held by a machine these credentials cannot see,

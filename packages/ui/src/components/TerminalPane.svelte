@@ -44,8 +44,8 @@
 	import MinimizeIcon from '@lucide/svelte/icons/minimize-2';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import XIcon from '@lucide/svelte/icons/x';
-	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
-	import SparklesIcon from '@lucide/svelte/icons/sparkles';
+	import IdentityIcon from './IdentityIcon.svelte';
+	import type { HostIdentity } from '@pdmux/core';
 	import WorkflowIcon from '@lucide/svelte/icons/workflow';
 	import FocusIcon from '@lucide/svelte/icons/focus';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
@@ -90,6 +90,8 @@
 		sessionTmuxId?: string;
 		index: number;
 		hostName: string;
+		sessionIcon?: string;
+		hostIdentity?: HostIdentity;
 		adapter: TerminalAdapter;
 		/** Injectable so the wiring is testable without a canvas. */
 		createSurface?: TerminalSurfaceFactory;
@@ -283,6 +285,8 @@
 		sessionTmuxId,
 		index,
 		hostName,
+		sessionIcon,
+		hostIdentity,
 		adapter,
 		createSurface = createXtermSurface,
 		reachable = true,
@@ -474,7 +478,7 @@
 		// A surface resize can change the size offer in the same delivery. Refit the
 		// content without disconnecting and observing the same heading again.
 		$effect(() => {
-			void [headChips, run, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta, sizeControl !== null, fitLabel];
+			void [headChips, run, slot.label, targetName, hostName, hostIdentity?.icon, zoomed, focused, ephemeral, slab, activityWord, activityMeta, sizeControl !== null, fitLabel];
 			// The measurement reads its own results (headFit and sparedMarks).
 			untrack(read);
 		});
@@ -1352,12 +1356,12 @@
 				{#if slab}
 					<!-- The same number the list's row shows, so that number has something to point at. -->
 					<span class="pdmux-pane-number" data-pdmux-pane-number>{index + 1}</span>
-					{#if activityView?.ai}<SparklesIcon class="pdmux-pane-title-icon" aria-hidden="true" />{:else}<SquareTerminalIcon class="pdmux-pane-title-icon" aria-hidden="true" />{/if}
-					{@render paneName()}<span class="pdmux-pane-host" style:max-width={headFit ? `${headFit.hostMax + 1}px` : undefined}>{hostName}</span>
+					<IdentityIcon class="pdmux-pane-title-icon" icon={sessionIcon ?? (activityView?.ai ? 'ai' : 'terminal')} />
+					{@render paneName()}<span class="pdmux-pane-host" style:max-width={headFit ? `${headFit.hostMax + 1}px` : undefined}>{#if hostIdentity}<IdentityIcon {...hostIdentity} class="pdmux-pane-host-icon" />{/if}{hostName}</span>
 				{:else}
-				<SquareTerminalIcon class="pdmux-pane-title-icon" aria-hidden="true" />
+				<IdentityIcon class="pdmux-pane-title-icon" icon={sessionIcon ?? (activityView?.ai ? 'ai' : 'terminal')} />
 				<span class="pdmux-pane-index">#{index + 1}</span>
-				<span class="pdmux-pane-host" style:max-width={headFit ? `${headFit.hostMax + 1}px` : undefined}>{hostName}</span><span class="pdmux-pane-separator" aria-hidden="true"
+				<span class="pdmux-pane-host" style:max-width={headFit ? `${headFit.hostMax + 1}px` : undefined}>{#if hostIdentity}<IdentityIcon {...hostIdentity} class="pdmux-pane-host-icon" />{/if}{hostName}</span><span class="pdmux-pane-separator" aria-hidden="true"
 					>·</span
 				>{@render paneName()}
 				{/if}
@@ -1446,7 +1450,7 @@
 			<span class="pdmux-pane-measure" data-pdmux-measure aria-hidden="true">
 				<span data-probe="name">{slot.label || targetName}</span>
 				<span data-probe="original">{targetName}</span>
-				<span data-probe="host">{hostName}</span>
+				<span data-probe="host">{#if hostIdentity}<IdentityIcon {...hostIdentity} class="pdmux-pane-host-icon" />{/if}{hostName}</span>
 				{#each headChips as tag (tag.key)}
 					{#if tag.run}<span class="pdmux-pane-tag-probe pdmux-pane-tag-run" data-probe="chip"><WorkflowIcon aria-hidden="true" /><span class="pdmux-pane-tag-text">{tag.name}</span></span>{:else}<span class="pdmux-pane-tag-probe" data-probe="chip">{tag.name}</span>{/if}
 				{/each}

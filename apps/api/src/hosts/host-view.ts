@@ -78,6 +78,10 @@ export interface HostView {
   /** Progress or outcome of the last remote update, straight from the agent. */
   lastUpdate: UpdateStatus | null;
   os: string | null;
+  distributionId: string | null;
+  iconMode: Host["iconMode"];
+  iconKey: string | null;
+  iconImageId: string | null;
   arch: string | null;
   capabilities: string[];
   connectorCapabilities: { cloudflared: boolean };
@@ -250,6 +254,10 @@ export function toHostView(
     }),
     lastUpdate: host.lastUpdate ?? null,
     os: host.os,
+    distributionId: host.distributionId ?? null,
+    iconMode: host.iconMode ?? "auto",
+    iconKey: host.iconKey ?? null,
+    iconImageId: host.iconImageId ?? null,
     arch: host.arch,
     capabilities: host.capabilities ?? [],
     connectorCapabilities: { cloudflared: host.connectorCapabilities?.cloudflared === true },

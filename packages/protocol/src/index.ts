@@ -270,6 +270,9 @@ export const muxActivitySchema = z.object({
 export type MuxActivity = z.infer<typeof muxActivitySchema>;
 
 export const muxSessionSchema = z.object({
+	/** Display hints only. Neither the shell nor an icon is evidence of readiness for input. */
+	shell: z.string().min(1).max(64).optional(),
+	foregroundProgram: z.string().min(1).max(64).optional(),
 	name: z.string().min(1).max(128),
 	backend: z.enum(['native', 'tmux']).optional(),
 	sessionId: z.guid().optional(),
@@ -1586,6 +1589,8 @@ export const agentAiCliStateSchema = z.object({
 export type AgentAiCliState = z.infer<typeof agentAiCliStateSchema>;
 
 export const agentHelloSchema = z.object({
+	/** Linux os-release ID only, when known. Never used for OS compatibility checks. */
+	distributionId: z.string().regex(/^[a-z0-9._-]{1,64}$/).optional(),
 	protocolVersion: z.number().int().positive(),
 	/**
 	 * ⚠ FREE-FORM ON PURPOSE — do not tighten this to a SemVer pattern. This is

@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 export default defineConfig({
   root: here("."),
+  publicDir: here("../../static"),
   // Keep fixture optimization separate from the live application.
   cacheDir: "node_modules/.vite-session-notes",
   optimizeDeps: { force: true },

@@ -1,3 +1,5 @@
+import type { HostIconInput } from "#lib/dashboard/types.js";
+
 /**
  * The VM provider API as the web app reads it. Mirrors `apps/api/src/vm` — the server is
  * the authority; these are the shapes it sends.
@@ -102,7 +104,7 @@ export interface VmProviderKind {
 /** A template carrying this tag is used when a provider names none. */
 export const TEMPLATE_TAG = "pdmux-template";
 
-export interface CreateVmInput {
+export interface CreateVmInput extends HostIconInput {
   providerId: string;
   label: string;
   templateNode: string | null;

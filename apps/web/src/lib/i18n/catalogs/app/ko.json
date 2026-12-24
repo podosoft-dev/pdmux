@@ -5899,6 +5899,33 @@
       "datacenter": "Jira Data Center"
     }
   },
+  "hostIcons": {
+    "title": "호스트 아이콘",
+    "auto": "자동",
+    "preset": "아이콘 선택",
+    "upload": "이미지 올리기",
+    "picture": "직접 올린 이미지",
+    "preview": "아이콘 미리보기",
+    "reading": "이미지 준비 중…",
+    "hint": "PNG, JPEG, WebP 형식으로 2MB, 4096 × 4096픽셀까지 올릴 수 있습니다.",
+    "format": "PNG, JPEG 또는 WebP 이미지를 선택하세요.",
+    "size": "2MB 이하의 이미지를 선택하세요.",
+    "dimensions": "가로와 세로가 각각 4096픽셀 이하인 이미지를 선택하세요.",
+    "decode": "이미지를 읽지 못했습니다. 다른 파일을 선택하세요.",
+    "devices": {
+      "server": "서버",
+      "desktop": "데스크톱",
+      "laptop": "노트북",
+      "mini-pc": "미니 PC",
+      "nas": "NAS",
+      "raspberry-pi": "라즈베리 파이",
+      "vm": "가상 머신",
+      "container": "컨테이너",
+      "cloud": "클라우드",
+      "database": "데이터베이스",
+      "network": "네트워크"
+    }
+  },
   "hostCredentials": {
     "title": "호스트 자격증명",
     "description": "값을 pdmux에 암호화해 두고, 태그나 호스트에 지정해 전달합니다. 호스트마다 접속해 로그인하지 않아도 됩니다.",

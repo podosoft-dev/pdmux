@@ -1510,6 +1510,10 @@
         "credentials": {
           "$ref": "#/$defs/agentCredentialAbility"
         },
+        "distributionId": {
+          "pattern": "^[a-z0-9._-]{1,64}$",
+          "type": "string"
+        },
         "hostname": {
           "maxLength": 255,
           "type": "string"
@@ -5338,6 +5342,11 @@
         "createdAt": {
           "$ref": "#/$defs/epochSeconds"
         },
+        "foregroundProgram": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
         "name": {
           "maxLength": 128,
           "minLength": 1,
@@ -5345,6 +5354,11 @@
         },
         "sessionId": {
           "format": "uuid",
+          "type": "string"
+        },
+        "shell": {
+          "maxLength": 64,
+          "minLength": 1,
           "type": "string"
         },
         "tmuxId": {

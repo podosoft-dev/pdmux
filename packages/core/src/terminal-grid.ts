@@ -214,6 +214,8 @@ export interface TerminalLayout {
 
 /** A multiplexer session on a host, as the picker needs it. */
 export interface GridSession {
+	shell?: string;
+	foregroundProgram?: string;
 	backend?: 'native' | 'tmux';
 	sessionId?: string;
 	tmuxId?: string;
@@ -230,6 +232,7 @@ export interface GridSession {
 
 /** A host, reduced to what the grid needs. Structurally a subset of the API's host. */
 export interface GridHost {
+	identity?: import('./identity-icons.js').HostIdentity;
 	id: string;
 	name: string;
 	/** Reachable right now. A slot on an offline host is kept — it works again later. */

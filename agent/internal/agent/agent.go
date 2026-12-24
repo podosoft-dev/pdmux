@@ -821,6 +821,7 @@ func BuildHello(hostname, version, serverURL string, ability protocol.AgentUpdat
 	// answer, and the contract defaults it, so nothing here can fail the frame.
 	hello.Address = clip(PrimaryAddress(serverURL), maxHostname)
 	hello.OS = runtime.GOOS
+	hello.DistributionID = distributionID(hello.OS, "/")
 	hello.Arch = runtime.GOARCH
 	// Lets the server see that a host restarted between two connections. The
 	// session helper reads the same value to decide what may be reopened. Absent

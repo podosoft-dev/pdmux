@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { IdentityIcon } from "@pdmux/ui";
   /**
    * The phone's terminal header (2026-12 redesign, B): which session is on screen, and the Git and
    * Files toggles. It replaces the page arrows and the add button: on a phone the grid shows one
@@ -12,8 +13,6 @@
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
-  import SparklesIcon from "@lucide/svelte/icons/sparkles";
-  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
@@ -134,7 +133,7 @@
     data-testid="phone-session-button"
     onclick={() => (open = true)}
   >
-    {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0 @max-[376px]/phonebar:hidden" aria-hidden="true" data-testid="phone-session-kind" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0 @max-[376px]/phonebar:hidden" aria-hidden="true" data-testid="phone-session-kind" />{/if}
+    <span class="inline-flex size-4 shrink-0 @max-[376px]/phonebar:hidden" data-testid="phone-session-kind"><IdentityIcon icon={current?.icon ?? "terminal"} class="text-muted-foreground size-4" /></span>
     {#if detailed}
       <!-- With tags or a notice the fit function shares the line: the name keeps its floor, the chips are
            whole or "+N", the notice steps down to a word or its icon. With tags the host is left to the
@@ -143,7 +142,7 @@
     {:else}
       <span class="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden" data-testid="phone-session-label">
         <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || pane?.name || copy.phone.noSession}</span>
-        {#if current || pane}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current?.hostName ?? pane?.host}</span>{/if}
+        {#if current || pane}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{#if current?.identity}<IdentityIcon {...current.identity} class="me-1 size-3 @max-[407px]/phonebar:hidden" />{/if}{current?.hostName ?? pane?.host}</span>{/if}
       </span>
       <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 @max-[248px]/phonebar:hidden" aria-hidden="true" />
     {/if}
@@ -187,11 +186,10 @@
       {#each sessions as session (session.key)}
         {@const rowPhase = sessionPhase(session.activity)}
         {@const notes = shell.notes.unread(session.slot)}
-        {@const Icon = session.activity?.ai ? SparklesIcon : SquareTerminalIcon}
         <li class={["flex min-w-0 items-center pe-1", session.selected ? "bg-state-selected" : ""]}>
           {#if rowActions.renaming === session.key}
             <div class="min-w-0 flex-1">
-              <SessionRenameForm {session} actions={rowActions} icon={Icon} class="flex h-14 items-center gap-3 px-4" noteClass="px-4 pb-2 text-xs" inputClass="h-11 text-base" />
+              <SessionRenameForm {session} actions={rowActions} class="flex h-14 items-center gap-3 px-4" noteClass="px-4 pb-2 text-xs" inputClass="h-11 text-base" />
             </div>
           {:else}
             <button
@@ -204,10 +202,10 @@
                 onPick(session);
               }}
             >
-              <Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+              <IdentityIcon icon={session.icon ?? "terminal"} class="text-muted-foreground size-4 shrink-0" />
               <span class="flex min-w-0 flex-1 flex-col">
                 <span class={["truncate text-ui font-medium", session.online ? "text-foreground" : "text-muted-foreground"]}>{session.name}</span>
-                <span class="text-muted-foreground truncate text-xs">{session.hostName}{session.pane ? ` · ${fmt(copy.list.pane, { n: session.pane })}` : ""}</span>
+                <span class="text-muted-foreground truncate text-xs">{#if session.identity}<IdentityIcon {...session.identity} class="me-1 size-3" />{/if}{session.hostName}{session.pane ? ` · ${fmt(copy.list.pane, { n: session.pane })}` : ""}</span>
               </span>
               {#if rowPhase !== "idle"}<SessionPhaseMark phase={rowPhase} age={session.activity?.age} />{/if}
               {#if notes > 0}
@@ -225,7 +223,7 @@
         </li>
       {/each}
       {#if neverConnected > 0}
-        <li><NeverConnectedFold count={neverConnected} class="h-14 gap-3 px-4 text-ui" /></li>
+        <li><NeverConnectedFold align="session" count={neverConnected} class="h-14 gap-3 px-4 text-ui" /></li>
       {/if}
     </ul>
     {#if layouts && layouts.presets.length > 1}

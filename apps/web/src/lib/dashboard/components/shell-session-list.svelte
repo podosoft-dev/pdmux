@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { IdentityIcon } from "@pdmux/ui";
   /**
    * The terminal page's list column at desktop widths (2026-12 redesign, B): find a session, the
    * sessions that need a person, then each host with its load and the rest of its sessions.
@@ -37,8 +38,6 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PencilLineIcon from "@lucide/svelte/icons/pencil-line";
-  import SparklesIcon from "@lucide/svelte/icons/sparkles";
-  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
@@ -65,7 +64,7 @@
   import AllNotesLink from "#lib/notes/components/all-notes-link.svelte";
   import { CONVERSATIONS_PATH, NOTES_PATH } from "../shell-paths.js";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
-  import ReachDot from "./reach-dot.svelte";
+  import HostIdentity from "#lib/dashboard/components/host-identity.svelte";
   import { barTone, pctWords } from "../load-bar";
   import { disconnectedFor, disconnectedWords } from "../disconnected.js";
   import { sessionPhase } from "../session-phase.js";
@@ -289,7 +288,6 @@
 {/snippet}
 
 {#snippet sessionRow(session: ListedSession, waiting: boolean)}
-  {@const Icon = session.activity?.ai ? SparklesIcon : SquareTerminalIcon}
   {@const run = session.run ? sessionRun({ run: session.run }) : null}
   {@const rowClass = [
     "group/row relative flex w-full items-center rounded-md",
@@ -297,7 +295,7 @@
     chosen(session) ? "bg-state-selected" : "hover:bg-state-hover",
   ]}
   {#if rowActions.renaming === session.key}
-    <SessionRenameForm {session} actions={rowActions} icon={Icon} class={[...rowClass, "gap-2 ps-5 pe-1"]} noteClass="ps-10.5 pe-2 text-2xs" />
+    <SessionRenameForm {session} actions={rowActions} class={[...rowClass, "gap-2 ps-5 pe-1"]} noteClass="ps-10.5 pe-2 text-2xs" />
   {:else}
     <div class={rowClass}>
       <!-- A button: an `<a>` without an address is not reachable by keyboard. F2 renames, as a file list does. -->
@@ -317,7 +315,7 @@
         data-pdmux-item="session"
         data-pdmux-selected={chosen(session) ? "true" : "false"}
       >
-        <Icon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+        <IdentityIcon icon={session.icon ?? "terminal"} class="text-muted-foreground size-4 shrink-0" />
         <span class="flex min-w-0 flex-1 flex-col" data-pdmux-session-text>
           <span class="flex min-w-0 items-center gap-1.5">
             <span class={["min-w-0 truncate text-ui", chosen(session) || waiting || session.pane ? "font-medium" : ""]} title={session.name} data-pdmux-session-name>{session.name}</span>
@@ -378,7 +376,7 @@
         data-pdmux-item="host"
       >
         <ChevronDownIcon class={["text-muted-foreground size-3.5 shrink-0 transition-transform", row.collapsed ? "-rotate-90" : ""]} aria-hidden="true" />
-        <ReachDot {state} label={standingWords(view)} class="size-3.5" />
+        <HostIdentity host={view} {state} label={standingWords(view)} />
         <span class={["min-w-0 flex-auto truncate text-ui font-medium", state === "online" ? "text-foreground" : "text-muted-foreground"]} data-pdmux-name title={host.name}>{host.name}</span>
         {#if state === "offline"}
           {@const gone = disconnectedFor(view.lastSeenAt, shell.feed.now)}

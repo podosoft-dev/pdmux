@@ -78,6 +78,22 @@ export class Host {
   @Column({ type: "varchar", length: 64, nullable: true })
   os!: string | null;
 
+  @Column({ type: "varchar", length: 64, nullable: true })
+  distributionId!: string | null;
+
+  @Column({ type: "varchar", length: 8, default: "auto" })
+  iconMode!: "auto" | "preset" | "upload";
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  iconKey!: string | null;
+
+  @Column({ type: "uuid", nullable: true })
+  iconImageId!: string | null;
+
+  /** Clean PNG in base64. Only the authorized image route reads it. */
+  @Column({ type: "text", nullable: true, select: false })
+  iconImage?: string | null;
+
   @Column({ type: "varchar", length: 32, nullable: true })
   arch!: string | null;
 

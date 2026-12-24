@@ -474,10 +474,12 @@ type Target struct {
 
 // Pass is one heartbeat's observation, over one snapshot of the processes.
 type Pass struct {
-	o     *Observer
-	table Table
-	ok    bool
-	at    time.Time
+	display     *displayTree
+	displayRead bool
+	o           *Observer
+	table       Table
+	ok          bool
+	at          time.Time
 }
 
 // Begin takes the process snapshot a pass judges every terminal against.

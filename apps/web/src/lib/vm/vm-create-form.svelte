@@ -20,6 +20,9 @@
   import SelectName from "#lib/components/select-name.svelte";
   import { causeMessage } from "#lib/dashboard/wording.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import type { HostIconInput } from "#lib/dashboard/types.js";
+  import HostIconPicker from "#lib/hosts/host-icon-picker.svelte";
+  import { iconChange } from "#lib/hosts/host-icon.js";
   import { vmApi } from "./api";
   import { readTags } from "./create-tags";
   import TagGrantNote from "#lib/host-credentials/tag-grant-note.svelte";
@@ -50,6 +53,8 @@
   const power = useVmPower();
   const idempotencyKey = crypto.randomUUID();
 
+  let icon = $state<HostIconInput>({});
+  let readingIcon = $state(false);
   let label = $state("");
   let providerId = $state("");
   let catalog = $state<VmCatalog | null>(null);
@@ -112,12 +117,12 @@
     label.trim() !== "" && provider !== null && (template !== DEFAULT || fallback !== null)
       && /^\d+$/.test(cores) && Number(cores) >= 1 && Number(memoryGb) >= 0.5
       && (diskGb.trim() === "" || (/^\d+$/.test(diskGb.trim()) && Number(diskGb) >= 8))
-      && tags.problem === null && !checkingTags,
+      && tags.problem === null && !checkingTags && !readingIcon,
   );
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (!canSave || !provider) return;
+    if (!canSave || !provider || saving) return;
     saving = true;
     const [node, vmid] = template !== DEFAULT ? template.split("/") : [null, null];
     try {
@@ -130,6 +135,7 @@
         memoryMb: Math.round(Number(memoryGb) * 1024),
         diskGb: diskGb.trim() ? Number(diskGb) : null,
         tags: tags.tags,
+        ...iconChange(icon),
         idempotencyKey,
       });
       toast.success(fmt(i18n.t.vm.create.accepted, { name: created.vm.name }));
@@ -213,6 +219,7 @@
       <TagGrantNote hostId={null} before={[]} after={tags.tags} refused={tagsRefused} bind:checking={checkingTags} />
     {/if}
   </div>
+  <HostIconPicker bind:value={icon} bind:busy={readingIcon} disabled={saving} />
   {#if !formId}
     <Dialog.Footer>
       <Button type="button" variant="outline" onclick={onCancel}>{i18n.t.dash.form.cancel}</Button>

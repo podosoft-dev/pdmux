@@ -46,6 +46,7 @@ export const PDMUX_HTTP_ROUTES = [
   "DELETE /integrations/cloudflare",
   "GET /hosts",
   "GET /hosts/:hostId",
+  "GET /hosts/:hostId/icon/:imageId",
   "POST /hosts",
   "PATCH /hosts/:hostId",
   "DELETE /hosts/:hostId",

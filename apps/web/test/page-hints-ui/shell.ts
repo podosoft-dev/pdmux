@@ -43,6 +43,7 @@ export const PROVIDERS = told ? ["claude", "codex", "gemini"] : [];
 /** What `GET /hosts` answers for one connected host with sessions, ports and a machine behind it. */
 export const host = {
   id: HOST,
+  ...(query.has("uploadedIcon") ? { iconMode: "upload", iconImageId: "22222222-2222-4222-8222-222222222222" } : {}),
   label: "build-01",
   address: "10.20.0.14",
   agentAddress: "10.20.0.14",

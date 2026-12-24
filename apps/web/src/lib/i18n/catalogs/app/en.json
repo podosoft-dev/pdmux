@@ -5899,6 +5899,33 @@
       "datacenter": "Jira Data Center"
     }
   },
+  "hostIcons": {
+    "title": "Host icon",
+    "auto": "Automatic",
+    "preset": "Choose icon",
+    "upload": "Upload image",
+    "picture": "Custom image",
+    "preview": "Icon preview",
+    "reading": "Preparing image…",
+    "hint": "PNG, JPEG or WebP up to 2 MB and 4096 × 4096 pixels.",
+    "format": "Choose a PNG, JPEG or WebP image.",
+    "size": "Choose an image no larger than 2 MB.",
+    "dimensions": "Choose an image up to 4096 pixels on each side.",
+    "decode": "Could not read this image. Choose another file.",
+    "devices": {
+      "server": "Server",
+      "desktop": "Desktop",
+      "laptop": "Laptop",
+      "mini-pc": "Mini PC",
+      "nas": "NAS",
+      "raspberry-pi": "Raspberry Pi",
+      "vm": "VM",
+      "container": "Container",
+      "cloud": "Cloud",
+      "database": "Database",
+      "network": "Network"
+    }
+  },
   "hostCredentials": {
     "title": "Host credentials",
     "description": "pdmux keeps a value encrypted and hands it to the hosts you assign it to, by tag or one by one. Nobody has to sign in on each machine.",

@@ -122,8 +122,9 @@ func (w *tmuxServerWatch) read(reading *collect.SessionReading, tmux []protocol.
 	}
 	reading.TmuxServer = w.lastServer
 	replay := append([]protocol.MuxSession(nil), w.last...)
-	if now != w.lastAnswered {
-		for i := range replay {
+	for i := range replay {
+		replay[i].Shell, replay[i].ForegroundProgram = nil, nil
+		if now != w.lastAnswered {
 			replay[i].Activity = nil
 		}
 	}
@@ -192,6 +193,7 @@ func (w *tmuxServerWatch) save(sessions []protocol.MuxSession) {
 	plain := make([]protocol.MuxSession, len(sessions))
 	for i, session := range sessions {
 		session.Activity = nil
+		session.Shell, session.ForegroundProgram = nil, nil
 		plain[i] = session
 	}
 	data, err := json.Marshal(tmuxServerRecord{Server: w.sent, Sessions: plain})

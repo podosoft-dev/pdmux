@@ -17,6 +17,7 @@ import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "./text-cut";
 /** Columns without a transformer, and why none is needed. A reason names the place that keeps the text out. */
 const EXCEPTIONS: Record<string, string> = {
   // Typed by a person: refused at the service (`assertStorable`, 400 TEXT_NOT_STORABLE), never changed.
+  "Host.iconImage": "base64: the server rebuilds a bounded PNG before encoding it",
   "Host.tags": "typed: HostsService.create/update refuse it",
   // An agent's words: SessionDispatchService keeps only those of FOLDER_TRUST_DECLARES (knownDeclares).
   "SessionDispatch.folderTrustDeclares": "words of ours: knownDeclares keeps only the contract's closed list",
@@ -118,6 +119,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "ResourceShare.sessionKey",
   ],
   "a word of ours (a status, a kind, a mode)": [
+    "Host.iconMode", "Host.iconKey",
     // The share schemas' closed lists (`@pdmux/protocol/shares`), and the migration's check.
     "ResourceShare.resourceType", "ResourceShare.level",
     "HostService.probe", "AgentAuthFailure.sourceIp", "AgentEnrollment.consumedIp",
@@ -216,6 +218,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "DesktopRecord.id", "DesktopRecord.key", "DesktopRecord.connectionKey",
     "DesktopLink.recordKey",
   ],
+  "a distribution id checked against the os-release ID alphabet on hello": ["Host.distributionId"],
   "a hostname checked against the hostname pattern": [
     "ServiceExposure.hostname",
   ],

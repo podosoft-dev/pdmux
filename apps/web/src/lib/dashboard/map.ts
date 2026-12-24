@@ -34,6 +34,7 @@ import {
   serviceOptions,
   uncommittedSummary,
 } from "@pdmux/core";
+import { hostIdentity } from "./identity";
 import type { HostDetail, HostPowerMark, HostResources, HostState, HostSummary, HostUpdateMark, PickerHost, RepoHead } from "@pdmux/ui";
 import { sharingOf } from "#lib/team-shares/list-origin.js";
 import { vmReachable } from "#lib/vm/power.js";
@@ -105,7 +106,7 @@ export function hostState(host: Pick<HostView, "enabled" | "online" | "origin">)
  * no row at all.
  */
 export function hostSummary(host: HostView, update: HostUpdateMark | null = null, power: HostPowerMark | null = null): HostSummary {
-  return { id: host.id, name: host.label, state: hostState(host), update, power };
+  return { id: host.id, identity: hostIdentity(host), name: host.label, state: hostState(host), update, power };
 }
 
 /** Hosts as the terminal grid needs them (label -> name, sessions passed through). */
@@ -113,6 +114,7 @@ export function gridHosts(hosts: readonly HostView[]): GridHost[] {
   return hosts.map((host) => ({
     id: host.id,
     name: host.label,
+    identity: hostIdentity(host),
     // A disabled host cannot answer a terminal open, so it is not "online" here
     // even if its last heartbeat is recent. Neither is a machine that is asleep, off or on
     // its way there: its own state says so before three heartbeats are missed.

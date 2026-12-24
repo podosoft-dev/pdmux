@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { IdentityIcon } from "@pdmux/ui";
   /**
    * What is blocked on a person (`needsYou`): approvals with their answers inline and sessions
    * waiting for input, each with the one action that answers it. The same items on the PC home
@@ -11,8 +12,6 @@
    */
   import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
-  import SparklesIcon from "@lucide/svelte/icons/sparkles";
-  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { activityElapsed } from "@pdmux/ui";
   import type { TerminalSlot } from "@pdmux/core";
@@ -119,10 +118,9 @@
           <Button size="sm" variant="ghost" class={ACTION} href={`/workflows/runs/${encodeURIComponent(item.approval.runId)}`} data-testid="home-approval-run">{copy.viewRun}</Button>
         </div>
       {:else}
-        {@const Icon = item.session.activity?.ai ? SparklesIcon : SquareTerminalIcon}
         {@const age = item.session.activity ? activityElapsed(item.session.activity, t) : ""}
         <div class="flex min-w-0 items-start gap-2">
-          <Icon class="text-muted-foreground mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <IdentityIcon icon={item.session.icon ?? "terminal"} class="text-muted-foreground mt-0.5 size-4 shrink-0" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm"><span class="font-medium" data-pdmux-home-title>{item.session.name}</span> <span class="text-muted-foreground">{item.session.hostName}</span></p>
             <p class="text-status-warning flex items-center gap-1 truncate text-xs" data-pdmux-phase-word>

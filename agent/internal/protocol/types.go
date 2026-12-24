@@ -198,12 +198,15 @@ const (
 // shape is generic on purpose — `attached` and `windows` are what a target
 // picker needs to show).
 type MuxSession struct {
-	TmuxID    *string `json:"tmuxId,omitempty"`
-	Backend   *string `json:"backend,omitempty"`
-	SessionID *string `json:"sessionId,omitempty"`
-	Name      string  `json:"name"`
-	Attached  int     `json:"attached"`
-	Windows   int     `json:"windows"`
+	// Display hints only. These never establish that a session accepts input.
+	Shell             *string `json:"shell,omitempty"`
+	ForegroundProgram *string `json:"foregroundProgram,omitempty"`
+	TmuxID            *string `json:"tmuxId,omitempty"`
+	Backend           *string `json:"backend,omitempty"`
+	SessionID         *string `json:"sessionId,omitempty"`
+	Name              string  `json:"name"`
+	Attached          int     `json:"attached"`
+	Windows           int     `json:"windows"`
 	// CreatedAt is when the session was created, in seconds: it tells a session from one
 	// that has the same id after the tmux server or, for a native session, the machine
 	// started again. nil where the tmux server or the session engine does not say.
@@ -1001,7 +1004,8 @@ type AgentCommandAbility struct {
 
 // AgentHello is the first frame on every connection.
 type AgentHello struct {
-	Conversation *bool `json:"conversation,omitempty"`
+	DistributionID *string `json:"distributionId,omitempty"`
+	Conversation   *bool   `json:"conversation,omitempty"`
 	// BootID is this host's current boot identity; empty (omitted) where the
 	// platform has none or it could not be read.
 	BootID          *string              `json:"bootId,omitempty"`

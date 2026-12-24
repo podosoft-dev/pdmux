@@ -14,7 +14,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { NEVER_CONNECTED_HREF } from "../session-list.js";
 
-  let { count, class: className = "" }: { count: number; class?: string } = $props();
+  let { count, align = "host", class: className = "" }: { count: number; align?: "host" | "session"; class?: string } = $props();
   const i18n = getI18n();
   const words = $derived(count === 1 ? i18n.t.shellNav.list.neverFoldOne : fmt(i18n.t.shellNav.list.neverFold, { count }));
 </script>
@@ -26,7 +26,7 @@
   data-testid="session-list-never"
   data-pdmux-never-count={count}
 >
-  <ServerOffIcon class="size-4 shrink-0" aria-hidden="true" />
+  <ServerOffIcon class={["shrink-0", align === "host" ? "size-[18px]" : "size-4"]} aria-hidden="true" />
   <span class="min-w-0 flex-1 truncate" data-pdmux-never-words>{words}</span>
   <ChevronRightIcon class="size-4 shrink-0" aria-hidden="true" />
 </a>

@@ -8,6 +8,7 @@
  */
 import { ApiError, createApiClient } from "@podosoft/podokit-api-client";
 import type { CommitDetail, GitBlob, GitTree, WorkingDiff } from "@pdmux/protocol";
+import { hostIconUrl } from "./identity";
 import { api } from "#lib/api.js";
 import type { TerminalSlot } from "@pdmux/core";
 import type { FsDirView, PictureSending } from "@pdmux/ui";
@@ -27,6 +28,7 @@ import type {
   HostGitRootView,
   HostServiceView,
   HostView,
+  HostIconInput,
   MetricsResponse,
   MintedAgentEnrollment,
   MintedAgentToken,
@@ -40,7 +42,7 @@ import type {
   ServiceExposureView,
 } from "./types";
 
-export interface HostInput {
+export interface HostInput extends HostIconInput {
   label: string;
   address?: string | null;
   description?: string | null;
@@ -70,6 +72,7 @@ export function errorCode(cause: unknown): string {
 }
 
 export const hostsApi = {
+  iconUrl: hostIconUrl,
   list: (): Promise<HostView[]> => api.get<HostView[]>("/hosts"),
   get: (id: string): Promise<HostView> => api.get<HostView>(`/hosts/${id}`),
   /**

@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { IdentityIcon } from "@pdmux/ui";
   /** A session's row while it is renamed in place: the desktop list's and the phone sheet's. */
-  import type { Component } from "svelte";
   import { getI18n } from "#lib/i18n/index.js";
   import type { ListedSession } from "../session-list.js";
   import type { SessionRowActions } from "./session-row-actions.svelte.js";
@@ -8,14 +8,12 @@
   let {
     session,
     actions,
-    icon: Icon,
     class: className,
     noteClass,
     inputClass = "h-6 pointer-coarse:h-9",
   }: {
     session: ListedSession;
     actions: SessionRowActions;
-    icon: Component<{ class?: string; "aria-hidden"?: "true" }>;
     class: string | (string | false | null | undefined)[];
     noteClass: string;
     inputClass?: string;
@@ -26,7 +24,7 @@
 </script>
 
 <form class={className} onsubmit={(event) => void actions.saveRename(event, session)} data-pdmux-session-rename={session.name}>
-  <Icon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+  <IdentityIcon icon={session.icon ?? "terminal"} class="text-muted-foreground size-4 shrink-0" />
   <input
     class={["border-input bg-background focus-visible:ring-ring/50 min-w-0 flex-1 rounded-sm border px-1 text-ui outline-none focus-visible:ring-2", inputClass]}
     bind:value={actions.draft}

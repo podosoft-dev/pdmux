@@ -86,6 +86,7 @@ export interface HostUpdateMark {
 }
 
 export interface HostSummary {
+	identity?: import('@pdmux/core').HostIdentity;
 	id: string;
 	name: string;
 	state?: HostState;
@@ -136,6 +137,7 @@ export interface HostDetail {
 
 /** A host as the terminal target picker needs it. */
 export interface PickerHost {
+	identity?: import('@pdmux/core').HostIdentity;
 	nativeSessions?: boolean;
 	/** When the host made its last report, in epoch seconds by its own clock (`hostNow`). */
 	reportedAt?: number | null;

@@ -85,7 +85,18 @@ export interface ServiceExposureView {
 /** The desktop app's word on a host. Team sharing's word is `HostView.sharing`, a field of its own. */
 export type DeviceOrigin = { kind: "local" | "server" | "desktop"; readOnly: boolean; deviceId?: string; direct?: boolean; link?: "none" | "ready" | "blocked" };
 
+/** Omit the entire icon choice to retain the current picture. */
+export interface HostIconInput {
+  iconMode?: "auto" | "preset" | "upload";
+  iconKey?: string;
+  iconImage?: string;
+}
+
 export interface HostView {
+  iconMode?: HostIconInput["iconMode"] | null;
+  iconKey?: string | null;
+  iconImageId?: string | null;
+  distributionId?: string | null;
   terminal?: { nativeSessions: boolean; screenProtocol: number };
   /**
    * `readOnly`: the desktop app is away, so SETTINGS cannot be changed. `direct`: the host's own agent

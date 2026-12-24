@@ -34,7 +34,7 @@
   import { causeMessage, codeMessage } from "#lib/dashboard/wording.js";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
-  import type { CreatedHostEnrollment } from "#lib/dashboard/types.js";
+  import type { CreatedHostEnrollment, HostIconInput } from "#lib/dashboard/types.js";
   import EditPanel from "#lib/popups/edit-panel.svelte";
   import { vmApi } from "#lib/vm/api.js";
   import type { VmProviderView } from "#lib/vm/types.js";
@@ -44,6 +44,8 @@
   import { sayLeftBehind } from "#lib/host-credentials/left-behind.js";
   import { credentialFailure } from "#lib/host-credentials/words.js";
   import { errorCode } from "#lib/dashboard/api.js";
+  import HostIconPicker from "./host-icon-picker.svelte";
+  import { iconChange } from "./host-icon";
   import HostInstallStep from "./host-install-step.svelte";
   import type { HostEditor } from "./host-editor.svelte.js";
 
@@ -65,6 +67,8 @@
   const editing = $derived(!adding && step === "info" && hostId !== null);
 
   let form = $state({ label: "", address: "", description: "", tags: "" });
+  let icon = $state<HostIconInput>({});
+  let readingIcon = $state(false);
   let saving = $state(false);
   const tagsOf = (text: string): string[] => text.split(",").map((tag) => tag.trim()).filter(Boolean);
   /** The tags the host had when the panel opened: what is added to them may carry credentials. */
@@ -98,6 +102,7 @@
     untrack(() => {
       if (!next) return;
       seed = null;
+      icon = {};
       mode = "install";
       [tagsBefore, tagsRefused] = [[], null];
       if (next.kind === "add") {
@@ -138,13 +143,14 @@
       toast.error(i18n.t.dash.error.hostLabel);
       return;
     }
-    if (checkingTags) return;
+    if (checkingTags || readingIcon || saving) return;
     saving = true;
     const input = {
       label: form.label.trim(),
       address: form.address.trim() || null,
       description: form.description.trim() || null,
       tags: tagsOf(form.tags),
+      ...iconChange(icon, host),
     };
     try {
       if (hostId && !adding) {
@@ -199,7 +205,7 @@
     if (step === "install") return undefined;
     // The VM form has no buttons of its own here: the panel's footer submits it.
     if (mode === "vm" && adding) return { label: i18n.t.vm.create.submit, form: VM_FORM_ID, disabled: !vmReady, testId: "vm-create-submit" };
-    return { label: editing ? i18n.t.dash.form.save : i18n.t.dash.form.create, form: FORM_ID, disabled: saving || checkingTags, testId: "host-save" };
+    return { label: editing ? i18n.t.dash.form.save : i18n.t.dash.form.create, form: FORM_ID, disabled: saving || checkingTags || readingIcon, testId: "host-save" };
   });
 </script>
 
@@ -274,6 +280,9 @@
           <p class="text-muted-foreground text-xs">{i18n.t.dash.hosts.tagsHint}</p>
           {#key editor.mode}<TagGrantNote hostId={adding ? null : hostId} before={tagsBefore} after={tagsOf(form.tags)} refused={tagsRefused} bind:checking={checkingTags} />{/key}
         </div>
+        {#key editor.mode}
+          <HostIconPicker {host} bind:value={icon} bind:busy={readingIcon} disabled={saving} />
+        {/key}
       </form>
     {/if}
   {/if}

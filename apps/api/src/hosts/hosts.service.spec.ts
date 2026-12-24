@@ -57,6 +57,29 @@ describe("HostsService", () => {
     ctx = build();
   });
 
+  it("[TC-PDHOST-130] older agents leave automatic icons and no stale Linux distribution; session hints pass through", async () => {
+    const host = await ctx.service.create(ORG_A, { label: "server" });
+    const read = () => ctx.service.getView(ORG_A, host.id);
+    expect(await read()).toMatchObject({ iconMode: "auto", iconKey: null, iconImageId: null, distributionId: null });
+    const hello: AgentHello & { distributionId?: string } = {
+      terminal: { nativeSessions: false, screenProtocol: 0 }, commands: { execOutput: false, jobs: false },
+      protocolVersion: 1, agentVersion: "1.2.0", hostname: "server", address: "", os: "linux", arch: "amd64",
+      capabilities: [], update: { canRestart: true, restartMode: "systemd" }, connectors: { cloudflared: false },
+    };
+    const linux = { ...hello, distributionId: "ubuntu" };
+    await ctx.service.applyHello(host.id, linux);
+    const session = { name: "work", attached: 1, windows: 1, shell: "bash", foregroundProgram: "vim" };
+    await ctx.service.applyHeartbeat(host.id, {
+      ts: Math.floor(Date.now() / 1000), resource: {}, sessions: [session], usage: [], services: [], diagnostics: [],
+    } as unknown as Heartbeat);
+    expect(await read()).toMatchObject({ distributionId: "ubuntu", sessions: [session] });
+    expect(await ctx.service.list(ORG_A)).toMatchObject([{ distributionId: "ubuntu", sessions: [session] }]);
+    for (const old of [hello, { ...linux, os: "darwin" }, { ...linux, distributionId: "not/a/path" }]) {
+      await ctx.service.applyHello(host.id, old);
+      expect((await read()).distributionId).toBeNull();
+    }
+  });
+
   it("[TC-PDHOST-001] creates a host in the caller's scope with sane defaults", async () => {
     const host = await ctx.service.create(ORG_A, { label: "build-01" });
 

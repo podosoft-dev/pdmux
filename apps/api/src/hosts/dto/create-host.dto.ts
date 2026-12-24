@@ -1,3 +1,4 @@
+import { HostIconDto } from "./host-icon.dto";
 import { Transform } from "class-transformer";
 import {
   ArrayMaxSize,
@@ -17,7 +18,7 @@ import {
 const trim = ({ value }: { value: unknown }): unknown =>
   typeof value === "string" ? value.trim() : value;
 
-export class CreateHostDto {
+export class CreateHostDto extends HostIconDto {
   @Transform(trim)
   @IsString()
   @Length(1, 64)

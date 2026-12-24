@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HostIdentity from "#lib/dashboard/components/host-identity.svelte";
   import ActivityIcon from "@lucide/svelte/icons/activity";
   import CalendarIcon from "@lucide/svelte/icons/calendar";
   import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
@@ -789,6 +790,7 @@
   <div class="flex flex-col gap-1" data-testid="host-header">
     <PageHeader title={host.label} back={{ href: "/hosts", label: i18n.t.dash.hosts.title }}>
       {#snippet status()}
+        <HostIdentity {host} />
         <StatusChip kind={stateKind}><span data-testid="host-state">{stateLabel}</span></StatusChip>
       {/snippet}
       {#snippet actions()}

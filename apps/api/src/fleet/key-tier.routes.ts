@@ -123,6 +123,7 @@ const READS = lines(`
   GET /fleet/settings
   GET /hosts
   GET /hosts/:hostId
+  GET /hosts/:hostId/icon/:imageId
   GET /hosts/:hostId/exposures
   GET /hosts/:hostId/git-roots
   GET /hosts/:hostId/metrics

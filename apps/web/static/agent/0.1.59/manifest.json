@@ -1,0 +1,41 @@
+{
+  "version": "0.1.59",
+  "builtAt": "2026-12-24T07:01:01.039Z",
+  "artifacts": [
+    {
+      "os": "linux",
+      "arch": "amd64",
+      "path": "/agent/0.1.59/pdmux-agent-linux-amd64",
+      "sha256": "0c5312847d84602b482cbe045e7a503d759c6d56718fe0dd4486033be91d896b",
+      "bytes": 12406946
+    },
+    {
+      "os": "linux",
+      "arch": "arm64",
+      "path": "/agent/0.1.59/pdmux-agent-linux-arm64",
+      "sha256": "031c3ed5584b04d007417770d5c8010c70d8f03a4d0048c58aa762b826e340a4",
+      "bytes": 11403426
+    },
+    {
+      "os": "darwin",
+      "arch": "amd64",
+      "path": "/agent/0.1.59/pdmux-agent-darwin-amd64",
+      "sha256": "500e7b944ba0928bae50dac629808487898f46d1c979150fadc7dcaea33f9ac5",
+      "bytes": 12682048
+    },
+    {
+      "os": "darwin",
+      "arch": "arm64",
+      "path": "/agent/0.1.59/pdmux-agent-darwin-arm64",
+      "sha256": "600a938f75f6e23985f52992d686fb2282056cf79d3bdfa193db14fc186071f6",
+      "bytes": 11694962
+    },
+    {
+      "os": "windows",
+      "arch": "amd64",
+      "path": "/agent/0.1.59/pdmux-agent-windows-amd64",
+      "sha256": "04255bf5743a6b9602bcf44490ccd5d095f5dcaf4b7c2e8723cb4020f8e6b3d5",
+      "bytes": 12691456
+    }
+  ]
+}

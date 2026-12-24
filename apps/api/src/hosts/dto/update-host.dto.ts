@@ -1,3 +1,4 @@
+import { HostIconDto } from "./host-icon.dto";
 import { Transform } from "class-transformer";
 import {
   ArrayMaxSize,
@@ -43,7 +44,7 @@ function IsAccountLabels(options?: ValidationOptions): PropertyDecorator {
 }
 
 /** Every field optional; `null` clears the optional text columns. */
-export class UpdateHostDto {
+export class UpdateHostDto extends HostIconDto {
   @IsOptional()
   @Transform(trim)
   @IsString()

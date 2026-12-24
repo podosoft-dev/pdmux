@@ -13,6 +13,8 @@
 	import { describeActivity, hostNow, isFreeSession, nextSessionName } from '@pdmux/core';
 	import { activityLabel } from '../activity.js';
 	import { type Translate, translator } from '../i18n.js';
+	import { sessionIconKey } from '@pdmux/core';
+	import IdentityIcon from './IdentityIcon.svelte';
 	import ActivityIcon from './ActivityIcon.svelte';
 	import type { Snippet } from 'svelte';
 	import type { PickerHost, PickerTarget } from '../types.js';
@@ -136,7 +138,7 @@
 				data-pdmux-host={candidate.id}
 				data-pdmux-shared={candidate.badge ? 'true' : undefined}
 				onclick={() => (selectedHost = candidate.id)}
-				>{candidate.name}{#if candidate.badge}<small class="pdmux-chip-badge"> · {candidate.badge.label}</small>{/if}</button
+				>{#if candidate.identity}<IdentityIcon {...candidate.identity} class="pdmux-picker-icon" />{/if}{candidate.name}{#if candidate.badge}<small class="pdmux-chip-badge"> · {candidate.badge.label}</small>{/if}</button
 			>
 		{/each}
 	</div>
@@ -162,7 +164,7 @@
 			data-pdmux-backend={session.backend ?? 'tmux'}
 			onclick={() => host && apply({ hostId: host.id, kind: 'attach', session: session.name, ...(session.backend ? { backend: session.backend } : {}), ...(session.sessionId ? { sessionId: session.sessionId } : {}), ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}) })}
 		>
-			<span>{session.name}{#if host?.nativeSessions}<small> · {session.backend === 'native' ? 'PDMux' : 'tmux'}</small>{/if}</span>
+			<span><IdentityIcon icon={sessionIconKey(session, host?.online ?? false)} class="pdmux-picker-icon" />{session.name}{#if host?.nativeSessions}<small> · {session.backend === 'native' ? 'PDMux' : 'tmux'}</small>{/if}</span>
 			<span class="pdmux-meta"
 				>{session.attached ?? 0} {tr('pdmux.picker.clients', 'clients')} · {session.windows ?? 0}
 				{tr('pdmux.picker.windows', 'windows')}</span

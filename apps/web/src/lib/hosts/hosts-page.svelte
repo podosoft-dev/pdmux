@@ -49,7 +49,7 @@
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { sayLeftBehind } from "#lib/host-credentials/left-behind.js";
   import HostDeleteNote from "#lib/host-credentials/host-delete-note.svelte";
-  import ReachDot from "#lib/dashboard/components/reach-dot.svelte";
+  import HostIdentity from "#lib/dashboard/components/host-identity.svelte";
   import { disconnectedFor } from "#lib/dashboard/disconnected.js";
   import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
   import { hostAddress, hostState } from "#lib/dashboard/map.js";
@@ -430,7 +430,7 @@
            other cells blank. Colour is kept for what needs somebody to act (2026-12 review). -->
       <Table.Cell class="max-w-0 min-[900px]:max-w-none pointer-coarse:relative {marked}" data-pdmux-host-row={host.id} data-pdmux-standing={where} aria-selected={editing === host.id ? "true" : undefined}>
         <div class="flex min-w-0 items-center gap-2">
-          <ReachDot {state} label={standingWords(host)} class="size-3.5 shrink-0" />
+          <HostIdentity host={host} {state} label={standingWords(host)} />
           <!-- On touch the name's link takes its whole cell: the 20px name is not a fingertip, the row is. -->
           <a class={["min-w-0 truncate hover:underline pointer-coarse:after:absolute pointer-coarse:after:inset-0", where === "never" ? "text-muted-foreground" : "font-medium"]} href={`/hosts/${host.id}`} data-testid={`host-open-${host.label}`}>{host.label}</a>
           {#if !host.enabled}<StatusChip>{i18n.t.dash.hosts.disabled}</StatusChip>{/if}

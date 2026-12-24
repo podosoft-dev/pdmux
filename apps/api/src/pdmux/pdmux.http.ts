@@ -1,3 +1,4 @@
+import { changesIcon } from "../hosts/host-icon";
 import type { ListSharing } from "@pdmux/protocol/shares";
 import { DESKTOP } from "../desktop/desktop.module";
 import { isDesktopRuntime } from "../desktop/local-auth";
@@ -694,6 +695,16 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const paths = hostPathsFor(session);
       return hostViewForBrowser(await services.hosts.getView(access.homeScope, params.hostId), access.via === "team" ? sharedPaths(access.level, paths) : paths);
     })
+    .get("/hosts/:hostId/icon/:imageId", async ({ request, params }) => {
+      const session = await sessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/icon/:imageId");
+      const image = await services.hosts.icon(access.homeScope, params.hostId, params.imageId);
+      return new Response(new Uint8Array(image), { headers: {
+        "content-type": "image/png",
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      } });
+    })
     // Names and states only, and still the administrator's alone; never through a share.
     .get("/hosts/:hostId/credentials", async ({ request, params }) => {
       const { session } = await credentialScope(services, request);
@@ -722,7 +733,8 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .post("/hosts", async ({ request, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanOperateFleet(session);
+      if (changesIcon(body)) assertCanManageFleet(session);
+      else assertCanOperateFleet(session);
       const input = dto(CreateHostDto, body);
       set.status = 201;
       return audit(services, request, session, "host.create", () =>
@@ -740,7 +752,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .patch("/hosts/:hostId", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      const access = await hostAccess(services, session, params.hostId, "PATCH /hosts/:hostId", { ownGuard: assertCanOperateFleet });
+      const access = await hostAccess(services, session, params.hostId, "PATCH /hosts/:hostId", { ownGuard: changesIcon(body) ? assertCanManageFleet : assertCanOperateFleet });
       let tags: { before: string[]; after: string[] } | undefined;
       return audit(services, request, session, "host.update", () =>
         services.hosts.update(access.homeScope, params.hostId, dto(UpdateHostDto, body), { granter: granterOf(session), tagsChanged: (change) => { tags = change; } }),

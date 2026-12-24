@@ -1,3 +1,5 @@
+import { isUUID } from "class-validator";
+import { iconFields } from "./host-icon";
 import { ProductLogger } from "../logging/product-logger";
 import { DataSource, In, Repository } from "typeorm";
 import { normalizeAccountLabels } from "@pdmux/core";
@@ -346,6 +348,15 @@ export class HostsService {
     ));
   }
 
+  async icon(organizationId: string, id: string, imageId: string): Promise<Buffer> {
+    const host = isUUID(imageId) ? await this.hosts.findOne({
+      where: { id, organizationId, iconMode: "upload", iconImageId: imageId },
+      select: { id: true, iconImage: true },
+    }) : null;
+    if (!host?.iconImage) throw new AppException("HOST_ICON_NOT_FOUND", "Host icon not found", 404);
+    return Buffer.from(host.iconImage, "base64");
+  }
+
   async getView(organizationId: string, id: string): Promise<HostView> {
     const host = await this.get(organizationId, id);
     const services = await this.services.find({ where: { hostId: host.id }, order: { sortOrder: "ASC" } });
@@ -454,6 +465,7 @@ export class HostsService {
     const host = this.hosts.create({
       organizationId,
       label: dto.label,
+      ...iconFields(dto),
       address: dto.address ?? null,
       description: dto.description ?? null,
       tags,
@@ -463,6 +475,7 @@ export class HostsService {
       connectorCapabilities: { cloudflared: false },
     });
     const saved = await this.hosts.save(host);
+    delete saved.iconImage;
     if (tags.length > 0) await this.credentialGate?.settled(organizationId);
     return saved;
   }
@@ -544,8 +557,10 @@ export class HostsService {
     if (dto.tags !== undefined) host.tags = dto.tags;
     if (dto.sortOrder !== undefined) host.sortOrder = dto.sortOrder;
     if (dto.enabled !== undefined) host.enabled = dto.enabled;
+    Object.assign(host, iconFields(dto, host));
     if (dto.accountLabels !== undefined) host.accountLabels = normalizeAccountLabels(dto.accountLabels);
     const saved = await this.hosts.save(host);
+    delete saved.iconImage;
     if (!sameTags(before, saved.tags)) await this.credentialGate?.settled(organizationId);
     return { saved, before };
   }
@@ -644,6 +659,7 @@ export class HostsService {
   async applyHello(hostId: string, hello: AgentHello): Promise<void> {
     // A reconnecting agent may come back to a new tmux server, where the ids start over.
     this.sessionRenames?.forget(hostId);
+    const distributionId = hello.distributionId;
     await this.hosts.update(
       { id: hostId },
       {
@@ -653,6 +669,7 @@ export class HostsService {
         // `incompatible`, and only the agent knows which contract it speaks.
         agentProtocolVersion: hello.protocolVersion,
         os: wellFormed(hello.os),
+        distributionId: hello.os === "linux" && distributionId && /^[a-z0-9._-]{1,64}$/.test(distributionId) ? distributionId : null,
         arch: wellFormed(hello.arch),
         capabilities: hello.capabilities,
         connectorCapabilities: hello.connectors,

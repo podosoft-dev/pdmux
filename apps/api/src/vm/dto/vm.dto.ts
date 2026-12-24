@@ -1,3 +1,4 @@
+import { HostIconDto } from "../../hosts/dto/host-icon.dto";
 import { Transform, Type } from "class-transformer";
 import { VM_ACTIONS, type VmAction } from "../vm-provider";
 import {
@@ -176,7 +177,7 @@ export class PowerVmDto {
 }
 
 /** A machine to create from a template, and the host it becomes. Sizes fall back to the provider's defaults. */
-export class CreateVmDto {
+export class CreateVmDto extends HostIconDto {
   @IsString() @IsNotEmpty() @MaxLength(64)
   providerId!: string;
 

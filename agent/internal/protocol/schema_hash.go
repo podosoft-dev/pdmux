@@ -16,7 +16,7 @@ package protocol
 
 const (
 	// SchemaSHA256 is sha256 of packages/protocol/schema/protocol.schema.json.
-	SchemaSHA256 = "333c2e7efcf09cac2bd467ea93eaf117b420ad97e626659fd6c8fdf5eb555084"
+	SchemaSHA256 = "f52471e08b770a0ad192c491266064faf2cf4fa0ce8cd66ecd31635e04604124"
 	// ConstantsSHA256 is sha256 of packages/protocol/schema/constants.json.
 	ConstantsSHA256 = "45db278feed8be8bc3417ac601ea900b962c368c5b77bc30ba61782830e81eb9"
 	// AIProfilesSHA256 is sha256 of packages/protocol/schema/ai-profiles.json,

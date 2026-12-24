@@ -2799,6 +2799,8 @@ button.pdmux-card-pane:focus-visible {
 	padding: 0 2px;
 }
 
+.pdmux-pane-host-icon, .pdmux-picker-icon { width: 1em; height: 1em; margin-inline-end: 4px; }
+
 .pdmux-pane-title-icon,
 .pdmux-pane-label .pdmux-pane-title-icon {
 	width: 14px;

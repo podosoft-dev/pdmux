@@ -41,7 +41,9 @@ func annotateActivity(ctx context.Context, observer *activity.Observer, client *
 				continue
 			}
 			if info, ok := natives[*session.SessionID]; ok && info.PID != nil {
-				session.Activity = pass.Observe(nativeTarget(ctx, client, info))
+				target := nativeTarget(ctx, client, info)
+				session.Activity = pass.Observe(target)
+				session.Shell, session.ForegroundProgram = pass.DisplayNames(target, session.Activity, info.CreatedAt)
 			}
 			continue
 		}
@@ -63,7 +65,9 @@ func annotateActivity(ctx context.Context, observer *activity.Observer, client *
 			}
 		}
 		var boxText, field bool
-		session.Activity, boxText, field = judgeTmuxSession(ctx, observer, pass, tmux, *session.TmuxID, panes[*session.TmuxID])
+		var pid int
+		session.Activity, boxText, field, pid = judgeTmuxSession(ctx, observer, pass, tmux, *session.TmuxID, panes[*session.TmuxID])
+		session.Shell, session.ForegroundProgram = pass.DisplayNames(activity.Target{ShellPID: pid}, session.Activity, 0)
 		noteAnswers(observer, *session.TmuxID, session.Activity, boxText, field, began)
 	}
 }
@@ -72,10 +76,11 @@ func annotateActivity(ctx context.Context, observer *activity.Observer, client *
 // most pressing one. boxText says a pane showed text typed in the CLI's input
 // box, or no screen was read there, which may hide text. field says the pane
 // reported has the cursor in its dialog's own text field (dialogField).
-func judgeTmuxSession(ctx context.Context, observer *activity.Observer, pass *activity.Pass, tmux, id string, panes []activity.Pane) (*protocol.MuxActivity, bool, bool) {
+func judgeTmuxSession(ctx context.Context, observer *activity.Observer, pass *activity.Pass, tmux, id string, panes []activity.Pane) (*protocol.MuxActivity, bool, bool, int) {
 	var judged []*protocol.MuxActivity
 	boxText := false
 	fields := map[*protocol.MuxActivity]bool{}
+	shellPIDs := map[*protocol.MuxActivity]int{}
 	for _, pane := range panes {
 		if pane.Dead {
 			continue
@@ -97,7 +102,12 @@ func judgeTmuxSession(ctx context.Context, observer *activity.Observer, pass *ac
 				return screen, ok
 			},
 		}))
-		if last := judged[len(judged)-1]; last != nil && last.Profile != nil {
+		last := judged[len(judged)-1]
+		if last == nil {
+			continue
+		}
+		shellPIDs[last] = pane.PID
+		if last.Profile != nil {
 			// An unread screen may hide text in the box: in doubt, typing.
 			boxText = boxText || boxShows(observer, pane.Key())
 			if answers := profileAnswers(observer, last); answers != nil && last.State == activity.StateWaiting {
@@ -112,7 +122,7 @@ func judgeTmuxSession(ctx context.Context, observer *activity.Observer, pass *ac
 		}
 	}
 	strongest := activity.Strongest(judged)
-	return strongest, boxText, fields[strongest]
+	return strongest, boxText, fields[strongest], shellPIDs[strongest]
 }
 
 // activitySecond reads tmux's window activity, a Unix time in seconds; 0 when it
