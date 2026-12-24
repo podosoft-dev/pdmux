@@ -141,6 +141,7 @@ import { hostListChanged } from "./host-change";
 import { HostEvents } from "./host-events";
 import { SessionPictureService } from "../terminal/session-picture.service";
 import { TerminalMuxController } from "../terminal/terminal-mux.controller";
+import { runSessions } from "../workflows/run-sessions";
 import { addSessionFacts } from "../terminal/session-facts";
 import { SessionRenames, isSessionRenamedEvent } from "../terminal/session-renames";
 
@@ -452,6 +453,9 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   });
   mcp.setTerminalTools({
     client: headlessTerminal,
+    mux: terminalMux,
+    // As a workflow run waits for a session it just opened to be listed, shorter: a model is waiting on the call.
+    report: runSessions({ terminals: headlessTerminal, mux: terminalMux, hosts, waitMs: 2_000, ask: (hostId) => agentRegistry.sendToHost(hostId, { type: "collect", what: "heartbeat" }) }).report,
     nameOf: personName,
   });
   // Both modules configure before this one (app.ts), so each is there unless it is not installed.

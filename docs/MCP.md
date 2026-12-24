@@ -264,6 +264,8 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `workflow_drain_set` | no | reversible by calling again: new runs wait meanwhile and none is lost (§12) |
 | `host_update` | no | reversible by calling again, including `enabled: false` |
 | `run_command` | no | arbitrary, so it cannot be pre-classified — and a confirmation on every call is a rubber stamp the model learns to pass |
+| `session_terminate` | always | the session's shell and the program in it stop. The plan's `retryWith` carries the session's name and creation time and the server compares them: a tmux id names another session once its server restarted (`SESSION_MAY_BE_ANOTHER`) |
+| `session_rename` | no | reversible by calling again |
 
 Called without `confirm`, a gated tool returns a plan and `isError: **false**` — it is
 not a failure, it is the answer to "what would happen", and an error makes a model retry
@@ -406,7 +408,11 @@ did it". The dry-run branch is recorded too, because
 
 Reads are **not** audited. A model polling `host_detail` every two seconds during an
 install would bury the mutations the table exists for; `lastUsedAt` on the credential
-already answers "was this used".
+already answers "was this used". Four reads are the exception and are recorded, because they
+hand over what people wrote or what a terminal showed: `session_history` (the number of lines)
+and `session_notes_counts`, `session_notes_history` and `session_notes_exchanges` (the number
+of entries), never the text and never the words searched for. `session_terminate` records its
+plan as well as its confirmed call, and `session_rename` the new name.
 
 The `session_*` tools that put work into a terminal ([`AUTOMATION.md`](AUTOMATION.md) §6)
 record the dispatch id, target and the **length** of the text, never the text.
@@ -817,6 +823,25 @@ setting of it. It asks more than the tier: the person behind the key has to be s
 at that moment, by the same check as `PUT /fleet/settings` (`FLEET_ADMIN_REQUIRED` otherwise), and it is recorded
 with the settings it left, as the form is.
 
+### Ending, renaming and reading back
+
+| Tool | Tier | Does |
+|---|---|---|
+| `session_terminate` | operate | ends a session. Without `confirm: true` it says what would end (§5) |
+| `session_rename` | operate | gives a session another name |
+| `session_history` | operate | reads what the session printed, back past the screen, as plain text: the newest `maxLines` (200, at most 5000) |
+| `session_lease_renew` | operate | moves the end of a `session_lease` to `ttlSec` from now |
+
+A session that somebody kept out of automated input stays out of reach: `session_terminate`, `session_rename` and
+`session_history` refuse where it is off for that session or paused for the fleet, where the host says `"dispatch": false`,
+and on an agent that takes no automated input. `session_history` also needs the server to take automated input, as
+`session_screen` does. Ending and renaming type nothing, so they work without that server switch, as the dashboard's
+routes do, and a session opened with `session_create` can be ended there. Where the organization's default is off, switch
+such a session on with `session_automation_set` first. A lease does not stop a read or a rename. It does stop an end: `session_terminate` refuses a session
+a workflow run holds, also with that lease's id, and one somebody else holds (`SESSION_LEASED`). Your own lease goes with
+it as `leaseId`, unless a person's input stopped it (`LEASE_INTERVENED`). While it ends a session that nobody holds, the
+tool holds it itself, so no run takes it in between.
+
 **To keep MCP out of sessions**: of one, `session_automation_set` with `enabled: false` or the pane's menu; of every
 session nobody chose for, `automation_defaults_set` with `automatedInput: false` or the fleet settings; of a host,
 `"dispatch": false` in its agent's config. A read key types nowhere.
@@ -835,6 +860,15 @@ claim's own session changes it is a convention, audited on every change, not a s
 boundary. The record, the overlap rule and the reasoning are in [`CLAIMS.md`](CLAIMS.md).
 
 ## 15. Session notes: text left for a session
+
+| Tool | Tier | Does |
+|---|---|---|
+| `session_notes_counts` | operate | every session with a note waiting or its notes turned off: the unread count and the switch, no text |
+| `session_notes_history` | operate | the fleet's notes one by one, newest first, a page at a time |
+| `session_notes_exchanges` | operate | what each pair of ends sent each other, a page at a time |
+| `session_notes_accepting` | operate | turns a session's receiving of notes on or off |
+
+Reading any of these marks nothing read.
 
 `session_notes_list`, `session_note_send` and `session_notes_ack` (all operate) read a
 session's notes, leave one from the token's person, and mark notes read. A note is never typed

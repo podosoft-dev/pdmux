@@ -871,4 +871,41 @@ export interface PdmuxFleetGateway {
   noteSend(ref: SessionRef, text: string): Promise<{ id: string }>;
   /** Marks a session's notes read. */
   notesAck(ref: SessionRef, ids: string[]): Promise<{ marked: number }>;
+  /** Every session of the scope with a live note or its notes turned off: counts, no text. */
+  notesCounts(): Promise<unknown>;
+  /** The scope's notes one by one, newest first; marks nothing read. */
+  notesHistory(filter: NotesHistoryFilter): Promise<unknown>;
+  /** What sessions and people sent each other, one entry for each pair of ends. */
+  notesExchanges(filter: { q?: string; cursor?: string }): Promise<unknown>;
+  /** Turns a session's receiving of notes on or off. Off keeps what it has. */
+  notesAccepting(ref: SessionRef, accepting: boolean): Promise<{ accepting: boolean }>;
+
+  /** Read-only, like every plan here: what ending the session would end, refused as the end would be. */
+  sessionTerminatePlan(ref: SessionRef, leaseId?: string): Promise<DestroyPlan>;
+  /** `seen`: the session's name and creation time, as the plan's `retryWith` carries them. */
+  sessionTerminate(ref: SessionRef, seen: { name?: string; createdAt?: number }, leaseId?: string): Promise<{ ended: true; name: string }>;
+  sessionRename(ref: SessionRef, name: string): Promise<{ name: string }>;
+  /** The session's output, back past the screen, as plain text rows; the newest `maxLines`. */
+  sessionHistory(ref: SessionRef, maxLines: number): Promise<SessionHistory>;
+  sessionLeaseRenew(leaseId: string, ttlSec: number): Promise<SessionLeaseInfo>;
+}
+
+export interface NotesHistoryFilter {
+  q?: string;
+  cursor?: string;
+  fromHost?: string;
+  toHost?: string;
+  /** A session's exchange key, as an answer gave it. */
+  fromSession?: string;
+  toSession?: string;
+  read?: "read" | "unread";
+}
+
+export interface SessionHistory {
+  /** Oldest first. */
+  lines: string[];
+  /** Nothing older than the first line is held. */
+  reachedOldest: boolean;
+  /** A full-screen program: what it showed before this screen is not kept by the host. */
+  screenOnly: boolean;
 }

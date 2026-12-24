@@ -8,6 +8,8 @@ import type {
   DispatchOutcome,
   FreeSession,
   SessionLeaseInfo,
+  SessionHistory,
+  NotesHistoryFilter,
   SessionRef,
   SessionSwitches,
   EnrollmentStatusReport,
@@ -41,9 +43,10 @@ import type {
   WorkflowScheduleInput,
   WorkflowTraceInput,
 } from "@pdmux/mcp";
+import type { MuxSession } from "@pdmux/protocol";
 import { assertStorable } from "../common/text-cut";
 import { hooksForTier, hostHooksReport } from "./host-hooks-report";
-import { cutText, isTimeZone, startAsksNothing, storeSchedule, textLength, withoutPositions } from "@pdmux/core";
+import { cutText, historyText, isTimeZone, parseAnsiLines, startAsksNothing, storeSchedule, textLength, withoutPositions } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -55,6 +58,9 @@ import { MetricsService } from "../metrics/metrics.service";
 import { KEPT_AS_CHOICE } from "../automation/carried-choices";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
+import { sessionKeyOf } from "../automation/session-dispatch.service";
+import type { AuthSession } from "../auth/auth.service";
+import type { TerminalMuxController } from "../terminal/terminal-mux.controller";
 import { chosenFirst, freeSessions } from "../automation/session-pool";
 import { assertSwitchChange, type SwitchCaller } from "../automation/session-switches";
 import { AppException } from "../common/app-exception";
@@ -89,6 +95,7 @@ const SESSION_TOOL_WAIT_MS = 20_000;
 export type FleetSessionTools = Pick<
   SessionDispatchService,
   "submit" | "waitFor" | "get" | "lease" | "releaseLease" | "setEnabled" | "setWakeOnNotes" | "switches" | "assertTypable"
+  | "assertManageable" | "assertMayEnd" | "holdToEnd" | "renewLease"
 >;
 
 /**
@@ -97,6 +104,10 @@ export type FleetSessionTools = Pick<
  */
 export interface FleetTerminalTools {
   client: Pick<HeadlessTerminal, "createSession" | "pressKeys">;
+  /** The controller the REST routes rename, end and read a session with. */
+  mux: Pick<TerminalMuxController, "rename" | "terminate" | "history">;
+  /** Asks the host for a report and waits for it, for a session made a moment ago. */
+  report: (hostId: string) => Promise<boolean>;
   nameOf: (userId: string) => Promise<string | null>;
 }
 
@@ -196,7 +207,8 @@ export type FleetClaimTools = Pick<ClaimsService, "list" | "check" | "set" | "re
 
 /** Session notes for the note tools: the service the REST routes call, and the person's name. */
 export interface FleetNoteTools {
-  service: Pick<SessionNotesService, "read" | "send" | "ack">;
+  service: Pick<SessionNotesService, "read" | "send" | "ack" 
+  | "counts" | "history" | "exchanges" | "setAccepting">;
   nameOf: (userId: string) => Promise<string | null>;
 }
 
@@ -870,6 +882,129 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     this.assertTier("operate", "mark a session's notes read");
     // Not audited, as the dashboard's mark-read is not: it changes what a count says, nothing else.
     return { marked: await this.noteTools.service.ack(this.scope, { hostId: ref.hostId, ...sessionTarget(ref) }, ids) };
+  }
+
+  /*
+   * The fleet's notes, as the dashboard's chat page reads them. All of it needs operate, as every note tool does: the notes
+   * belong to the tier that acts on sessions. ⚠ AUDITED WITH NUMBERS ONLY: never a note's text or the words searched for.
+   */
+  async notesCounts(): Promise<unknown> {
+    this.assertTier("operate", "read the fleet's notes");
+    const sessions = await this.noteTools.service.counts(this.scope);
+    this.deps.audit({ tool: "session_notes_counts", metadata: { sessions: sessions.length } });
+    return { sessions };
+  }
+
+  async notesHistory(filter: NotesHistoryFilter): Promise<unknown> {
+    this.assertTier("operate", "read the fleet's notes");
+    const page = await this.noteTools.service.history(this.scope, filter);
+    this.deps.audit({ tool: "session_notes_history", metadata: { notes: page.notes.length } });
+    return page;
+  }
+
+  async notesExchanges(filter: { q?: string; cursor?: string }): Promise<unknown> {
+    this.assertTier("operate", "read the fleet's notes");
+    const page = await this.noteTools.service.exchanges(this.scope, filter);
+    this.deps.audit({ tool: "session_notes_exchanges", metadata: { exchanges: page.exchanges.length } });
+    return page;
+  }
+
+  async notesAccepting(ref: SessionRef, accepting: boolean): Promise<{ accepting: boolean }> {
+    this.assertTier("operate", "turn a session's notes on or off");
+    const target = { hostId: ref.hostId, ...sessionTarget(ref) };
+    await this.noteTools.service.setAccepting(this.scope, target, accepting);
+    this.deps.audit({
+      tool: "session_notes_accepting",
+      target: { type: "session", id: `${target.hostId}/${target.backend}/${target.sessionKey}` },
+      metadata: { hostId: target.hostId, accepting },
+    });
+    return { accepting };
+  }
+
+  /*
+   * A session ended, renamed and read back, by the controller the REST routes call. A session somebody kept MCP out of
+   * stays untouched: its own switch, the pause and the host's `dispatch: false` refuse all three. Reading also needs the
+   * server's switch, as reading the screen does; ending and renaming type nothing and do not (`assertManageable`), so a
+   * session `session_create` made can always be ended. The host is looked up in `this.scope` first.
+   */
+  async sessionTerminatePlan(ref: SessionRef, leaseId?: string): Promise<DestroyPlan> {
+    this.assertTier("operate", "end a session");
+    const target = sessionTarget(ref);
+    await this.assertReachable(ref.hostId);
+    await this.dispatcher.assertMayEnd(this.scope, ref.hostId, target, this.sessionCaller, leaseId ?? null);
+    const session = await this.listedSession(ref.hostId, target);
+    this.deps.audit({ tool: "session_terminate", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, name: session.name, confirmed: false } });
+    return {
+      willDestroy: [{ type: "session", id: target.sessionKey, label: session.name, note: runningIn(session) }],
+      reversible: false,
+      retryWith: { hostId: ref.hostId, ...controlOf(target), ...(leaseId ? { leaseId } : {}), name: session.name, ...(typeof session.createdAt === "number" ? { createdAt: session.createdAt } : {}), confirm: true },
+    };
+  }
+
+  async sessionTerminate(ref: SessionRef, seen: { name?: string; createdAt?: number }, leaseId?: string): Promise<{ ended: true; name: string }> {
+    this.assertTier("operate", "end a session");
+    const target = sessionTarget(ref);
+    await this.assertReachable(ref.hostId);
+    const { name, createdAt } = seen;
+    if (name === undefined) throw new AppException("VALIDATION_FAILED", "Call without confirm first: retryWith carries the session's name", 400);
+    const person = await this.asPerson();
+    await this.dispatcher.holdToEnd(this.scope, ref.hostId, target, this.sessionCaller, leaseId ?? null, async () => {
+      // ⚠ BY WHAT THE PLAN SHOWED: a tmux server that restarted numbers from $0 again, names too where nobody gave one.
+      const session = await this.listedSession(ref.hostId, target);
+      if (session.name !== name || (typeof session.createdAt === "number" && session.createdAt !== createdAt)) throw new AppException("SESSION_MAY_BE_ANOTHER", "The session under this id is not the one that was shown. Call without confirm and show the person again.", 409);
+      await this.terminal.mux.terminate(person, ref.hostId, controlOf(target));
+    });
+    this.deps.audit({ tool: "session_terminate", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, name, confirmed: true } });
+    return { ended: true, name };
+  }
+
+  async sessionRename(ref: SessionRef, name: string): Promise<{ name: string }> {
+    this.assertTier("operate", "rename a session");
+    const target = sessionTarget(ref);
+    await this.assertReachable(ref.hostId);
+    await this.dispatcher.assertManageable(this.scope, ref.hostId, target);
+    const renamed = await this.terminal.mux.rename(await this.asPerson(), ref.hostId, { ...controlOf(target), name });
+    this.deps.audit({ tool: "session_rename", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, name: renamed.name } });
+    return { name: renamed.name };
+  }
+
+  async sessionHistory(ref: SessionRef, maxLines: number): Promise<SessionHistory> {
+    this.assertTier("operate", "read a session's output");
+    const target = sessionTarget(ref);
+    await this.assertReachable(ref.hostId);
+    await this.dispatcher.assertTypable(this.scope, ref.hostId, target);
+    // `session` is what tmux is asked about, and its id names it there; the native engine goes by `sessionId`.
+    const read = await this.terminal.mux.history(await this.asPerson(), ref.hostId, { ...controlOf(target), session: target.sessionKey });
+    // Without colours, and without the empty rows under the last line written.
+    const lines = parseAnsiLines(read.lines).map(historyText);
+    const kept = lines.slice(-maxLines);
+    // ⚠ THE COUNT, NEVER THE LINES: a screen holds whatever was printed on it.
+    this.deps.audit({ tool: "session_history", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, lineCount: kept.length } });
+    return { lines: kept, reachedOldest: read.reachedOldest && kept.length === lines.length, screenOnly: read.screenOnly };
+  }
+
+  async sessionLeaseRenew(leaseId: string, ttlSec: number): Promise<SessionLeaseInfo> {
+    this.assertTier("operate", "hold a session");
+    const lease = await this.dispatcher.renewLease(this.scope, leaseId, ttlSec * 1000);
+    this.deps.audit({ tool: "session_lease_renew", target: { type: "lease", id: leaseId }, metadata: { ttlSec } });
+    return { leaseId: lease.leaseId, expiresAt: lease.expiresAt, intervenedAt: lease.intervenedAt, intervenedBy: lease.intervenedBy };
+  }
+
+  /** The session as its host last listed it. One made a moment ago is in no report yet, so the host is asked once. */
+  private async listedSession(hostId: string, target: { backend: "native" | "tmux"; sessionKey: string }): Promise<MuxSession> {
+    const listed = async (): Promise<MuxSession | undefined> => {
+      const row = (await this.deps.hosts.list(this.scope)).find((candidate) => candidate.id === hostId);
+      return row?.sessions.find((session) => sessionKeyOf(session, target.backend) === target.sessionKey);
+    };
+    const found = (await listed()) ?? ((await this.terminal.report(hostId)) ? await listed() : undefined);
+    if (!found) throw new AppException("SESSION_NOT_FOUND", "The host lists no such session. Read host_sessions again.", 404);
+    return found;
+  }
+
+  /** The token's person, as the controller's scope check names a signed-in person (`workflows/run-sessions.ts`). */
+  private async asPerson(): Promise<AuthSession> {
+    const name = await this.terminal.nameOf(this.identity.userId);
+    return { user: { id: this.identity.userId, name }, session: { activeOrganizationId: this.scope.startsWith("personal:") ? null : this.scope } } as AuthSession;
   }
 
   private get noteTools(): FleetNoteTools {
@@ -1583,6 +1718,21 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       },
     };
   }
+}
+
+/** A session as the controller's requests name it. */
+function controlOf(target: { backend: "native" | "tmux"; sessionKey: string }): { backend: "native"; sessionId: string } | { backend: "tmux"; tmuxId: string } {
+  return target.backend === "native" ? { backend: "native", sessionId: target.sessionKey } : { backend: "tmux", tmuxId: target.sessionKey };
+}
+
+/** What a person loses with the session, in a line: what runs in it, its windows and who looks at it now. */
+function runningIn(session: MuxSession): string {
+  const program = session.activity?.profile ?? session.activity?.program ?? session.foregroundProgram;
+  return [
+    ...(program ? [`running ${program}${session.activity ? ` (${session.activity.state})` : ""}`] : []),
+    `${session.windows} window(s)`,
+    `${session.attached} screen(s) attached`,
+  ].join(", ");
 }
 
 function sessionTarget(ref: SessionRef): { backend: "native" | "tmux"; sessionKey: string } {

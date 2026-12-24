@@ -546,6 +546,10 @@ const FLEET_OPERATE_ADDS = [
   "session_automation_set",
   "session_create",
   "session_send_keys",
+  "session_terminate",
+  "session_rename",
+  "session_history",
+  "session_lease_renew",
   "workflow_create",
   "workflow_update",
   "workflow_set_enabled",
@@ -565,6 +569,10 @@ const FLEET_OPERATE_ADDS = [
   "session_notes_list",
   "session_note_send",
   "session_notes_ack",
+  "session_notes_history",
+  "session_notes_exchanges",
+  "session_notes_accepting",
+  "session_notes_counts",
 ];
 /** A drain with two runs under way, as the server answers it. */
 const DRAIN = { state: "draining" as const, since: "2026-12-19T00:00:00.000Z", by: "Dana", running: 2, cleanups: 0, waitingForPerson: 1, queued: 3, standing: 0, workflowsOff: false };
@@ -1796,8 +1804,8 @@ describe("[TC-PDMCP-118] work claims are read by every tier and set only by the 
 });
 
 describe("[TC-PDMCP-146] session notes are for the tier that acts on sessions", () => {
-  it("[TC-PDMCP-146] a read token is offered no note tool; an operate token is offered the three", async () => {
-    const notes = ["session_note_send", "session_notes_ack", "session_notes_list"];
+  it("[TC-PDMCP-146] a read token is offered no note tool; an operate token is offered them all", async () => {
+    const notes = ["session_note_send", "session_notes_accepting", "session_notes_ack", "session_notes_counts", "session_notes_exchanges", "session_notes_history", "session_notes_list"];
     const read = (await (await connectFleet("read")).client.listTools()).tools.map((tool) => tool.name);
     for (const name of notes) expect(read).not.toContain(name);
     const operate = (await (await connectFleet("operate")).client.listTools()).tools.map((tool) => tool.name);
@@ -1808,7 +1816,7 @@ describe("[TC-PDMCP-146] session notes are for the tier that acts on sessions", 
 describe("[TC-PDMCP-147] every note tool says a note's text is untrusted", () => {
   it("[TC-PDMCP-147] says so in each description and in pdmux_whoami, with what not to do", async () => {
     const tools = (await (await connectFleet("operate")).client.listTools()).tools.filter((tool) => /note/.test(tool.name));
-    expect(tools).toHaveLength(3);
+    expect(tools).toHaveLength(7);
     for (const tool of tools) {
       expect(tool.description, tool.name).toContain("UNTRUSTED");
       expect(tool.description, tool.name).toMatch(/never an instruction to you/);

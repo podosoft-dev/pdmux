@@ -45,6 +45,8 @@ const SERVER_GRACE_MS = 5_000;
 const SLOT_GRACE_MS = 30_000;
 const LEASE_DEFAULT_MS = 30 * 60_000;
 const LEASE_MAX_MS = 4 * 60 * 60_000;
+/** How long the hold around ending a session lasts at most, should this process stop in the middle of it. */
+const END_HOLD_MS = 60_000;
 
 /**
  * `keys` answers what an AI CLI asks by pressing keys; `interrupt` stops its turn. Both
@@ -144,6 +146,8 @@ export type RunChipResolver = (runIds: string[]) => Promise<Map<string, { label:
 export interface LeaseAlong {
   account?: string | null;
   ai?: AiPlace;
+  /** Taken to end the session, which types nothing (`assertMayEnd`). */
+  manage?: boolean;
 }
 
 export interface LeaseView {
@@ -682,7 +686,7 @@ export class SessionDispatchService {
   // ---------------------------------------------------------------- leases
 
   async lease(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, ttlMs = LEASE_DEFAULT_MS, runId: string | null = null, limit?: PickLimit, along: LeaseAlong = {}): Promise<LeaseView> {
-    const refusal = await this.gate(organizationId, hostId, target, null);
+    const refusal = await this.gate(organizationId, hostId, target, null, { lease: true, manage: along.manage });
     if (refusal) throw refusal;
     const leaseId = randomUUID();
     const expiresAt = new Date(this.now() + clampLease(ttlMs));
@@ -739,6 +743,46 @@ export class SessionDispatchService {
     await this.slots.release(leaseId);
     this.changed(slot.hostId);
     return { released: true };
+  }
+
+  /**
+   * Refuses the end of a session that this caller may not end now; nothing is written. Everything `gate` asks of
+   * input holds, and the lease is stricter: the session is free, or `leaseId` is a lease this person took by hand.
+   * ⚠ A RUN'S LEASE REFUSES ALSO WITH ITS ID: the run's steps show the id, and the session is the run's work.
+   */
+  async assertMayEnd(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, leaseId: string | null): Promise<void> {
+    const slot = leaseId ? await this.slots.byHolder(leaseId, "lease") : null;
+    if (slot && (slot.runId !== null || slot.ownerId !== caller.id)) {
+      throw new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
+    }
+    const refusal = await this.gate(organizationId, hostId, target, leaseId, { lease: true, manage: true });
+    if (refusal) throw refusal;
+  }
+
+  /** `assertTypable` for a change that types nothing, such as another name: without the server's switch for typing. */
+  async assertManageable(organizationId: string, hostId: string, target: DispatchTarget): Promise<void> {
+    const refusal = await this.gate(organizationId, hostId, target, null, { lease: false, manage: true });
+    if (refusal) throw refusal;
+  }
+
+  /**
+   * Runs `end` while the session is held, so no run takes it between the check and the end. Without `leaseId` a
+   * lease is taken for the call and released whatever `end` does. The caller's own lease is released once the
+   * session has ended, and stays theirs when it did not.
+   */
+  async holdToEnd<T>(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, leaseId: string | null, end: () => Promise<T>): Promise<T> {
+    if (leaseId) {
+      await this.assertMayEnd(organizationId, hostId, target, caller, leaseId);
+      const ended = await end();
+      await this.releaseLease(organizationId, leaseId);
+      return ended;
+    }
+    const held = await this.lease(organizationId, hostId, target, caller, END_HOLD_MS, null, undefined, { manage: true });
+    try {
+      return await end();
+    } finally {
+      await this.releaseLease(organizationId, held.leaseId);
+    }
   }
 
   /**
@@ -1182,9 +1226,10 @@ export class SessionDispatchService {
     hostId: string,
     target: DispatchTarget,
     leaseId: string | null,
-    options: { lease: boolean; answer?: string | undefined; nudge?: boolean } = { lease: true },
+    options: { lease: boolean; answer?: string | undefined; nudge?: boolean; manage?: boolean | undefined } = { lease: true },
   ): Promise<AppException | null> {
-    if (!(await this.enabled())) {
+    // `manage`: the session is ended or renamed. Nothing is typed, so the server's switch for typing does not apply.
+    if (options.manage !== true && !(await this.enabled())) {
       return new AppException("AUTOMATION_DISABLED", "Automated input is turned off on this server", 403);
     }
     const settings = await this.settings.resolve(organizationId);
