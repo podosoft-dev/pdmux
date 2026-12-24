@@ -313,8 +313,28 @@ describe("release workflow", () => {
         for (const need of needs) expect(String(job.if), `${file} ${name} still requires ${need} to succeed`).toContain(`needs.${need}.result == 'success'`);
       }
     }
-    for (const verifier of ["verify-macos", "verify-platforms"]) {
-      expect((YAML.parse(desktopWorkflow) as { jobs: Record<string, { if?: unknown }> }).jobs[verifier]?.if).toBe("${{ !cancelled() && needs.package.result == 'success' }}");
+    for (const [verifier, built] of [["verify-macos", "package"], ["verify-platforms", "package"], ["verify-apple-silicon", "package-apple-silicon"]] as const) {
+      expect((YAML.parse(desktopWorkflow) as { jobs: Record<string, { if?: unknown }> }).jobs[verifier]?.if).toBe(`\${{ !cancelled() && needs.${built}.result == 'success' }}`);
     }
+  });
+
+  // One entry of a matrix that never gets a machine fails the matrix, and everything that needs it
+  // is skipped: a missing Apple Silicon machine used to hide the checks of the other installers.
+  test("[TC-PDDESKTOP-069] a missing Apple Silicon machine leaves the other installers checked", () => {
+    type Job = { needs?: string; steps: unknown[]; strategy: { matrix: { include: { runner: string; artifact: string }[] } } };
+    const jobs = (YAML.parse(desktopWorkflow) as { jobs: Record<string, Job> }).jobs;
+    const machines = (name: string) => jobs[name]!.strategy.matrix.include.map(entry => `${entry.runner} ${entry.artifact}`);
+    expect(machines("package")).toEqual(["macos-15-intel macos-intel", "windows-2025 windows-x64", "ubuntu-24.04 linux-x64"]);
+    expect(machines("package-apple-silicon")).toEqual(["macos-26 macos-apple-silicon"]);
+    expect(machines("verify-macos")).toEqual(["macos-15-intel macos-intel"]);
+    expect(machines("verify-apple-silicon")).toEqual(["macos-26 macos-apple-silicon"]);
+    expect(machines("verify-platforms")).toEqual(["windows-2025 windows-x64", "ubuntu-24.04 linux-x64"]);
+    // Apart, but built and checked the same way.
+    expect(jobs["package-apple-silicon"]!.steps).toEqual(jobs.package!.steps);
+    expect(jobs["verify-apple-silicon"]!.steps).toEqual(jobs["verify-macos"]!.steps);
+    expect(["package", "verify-macos", "verify-platforms"].map(name => jobs[name]!.needs)).toEqual(["agent", "package", "package"]);
+    // The release still waits for the whole of desktop.yml.
+    const release = (YAML.parse(workflow) as { jobs: Record<string, { needs?: string[] }> }).jobs;
+    expect(release.publish!.needs).toContain("desktop");
   });
 });
