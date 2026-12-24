@@ -1266,6 +1266,7 @@
       "pathHint": "그 호스트 위의 절대경로입니다.",
       "pathDepthWarning": "체크아웃 자체이거나, 체크아웃들을 담고 있는 디렉토리까지만 봅니다(한 단계). 하위 디렉토리를 재귀로 검색하지 않습니다.",
       "pathPlaceholder": "/home/you/work",
+      "pathPlaceholderWindows": "C:\\Users\\you\\work",
       "status": "상태",
       "found": "정상",
       "pending": "확인 중",
@@ -1286,7 +1287,7 @@
       "gitMissing": "이 호스트에 git이 설치되어 있지 않아 저장소를 수집하지 않습니다.",
       "limit": "경로는 호스트당 {max}개까지입니다.",
       "duplicate": "이미 등록된 경로입니다.",
-      "notAbsolute": "/ 로 시작하는 절대경로를 입력하세요.",
+      "notAbsolute": "/srv/work나 C:\\work처럼 절대 경로를 입력하세요.",
       "tooLong": "경로는 {max}자까지입니다."
     },
     "ports": {

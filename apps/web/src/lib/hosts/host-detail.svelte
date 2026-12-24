@@ -989,6 +989,7 @@
   <!-- Directly under the services card: both answer "what does the agent watch
        here", and the ports card taught the shape this one reuses. -->
   <HostGitRootsCard
+    hostOs={host.os}
     hostId={host.id}
     bind:roots={gitRoots}
     {repos}

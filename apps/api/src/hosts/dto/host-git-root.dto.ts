@@ -1,3 +1,4 @@
+import { ABSOLUTE_HOST_PATH } from "@pdmux/core";
 import { Transform } from "class-transformer";
 import { IsBoolean, IsInt, IsOptional, IsString, Length, Matches, Min } from "class-validator";
 
@@ -18,7 +19,7 @@ export class CreateHostGitRootDto {
   @Transform(trim)
   @IsString()
   @Length(1, 1024)
-  @Matches(/^\//, { message: "path must be absolute (start with /)" })
+  @Matches(ABSOLUTE_HOST_PATH, { message: "path must be absolute (/srv/work or C:\\work)" })
   path!: string;
 
   @IsOptional()
@@ -36,7 +37,7 @@ export class UpdateHostGitRootDto {
   @Transform(trim)
   @IsString()
   @Length(1, 1024)
-  @Matches(/^\//, { message: "path must be absolute (start with /)" })
+  @Matches(ABSOLUTE_HOST_PATH, { message: "path must be absolute (/srv/work or C:\\work)" })
   path?: string;
 
   @IsOptional()

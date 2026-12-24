@@ -38,6 +38,7 @@ export * from './terminal-paste.js';
 export * from './terminal-use.js';
 export * from './field-input.js';
 export * from './file-kind.js';
+export * from './host-path.js';
 export * from './path-candidates.js';
 export * from './file-icon.js';
 export * from './file-format.js';

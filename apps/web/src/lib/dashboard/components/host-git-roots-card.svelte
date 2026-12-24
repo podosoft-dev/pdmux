@@ -41,11 +41,13 @@
   import { errorCode, gitRootsApi } from "../api";
   import { causeMessage } from "../wording";
   import { gitMissing, gitRootRows, type GitRootRow } from "../git-roots";
+  import { ABSOLUTE_HOST_PATH } from "@pdmux/core";
   import type { AgentDiagnostic } from "@pdmux/protocol";
   import type { HostGitRootView, RepoRow } from "../types";
 
   let {
     hostId,
+    hostOs = null,
     roots = $bindable([]),
     repos = [],
     diagnostics = [],
@@ -56,6 +58,8 @@
     onChanged,
   }: {
     hostId: string;
+    /** `HostView.os`: which kind of path the example shows. */
+    hostOs?: string | null;
     roots?: HostGitRootView[];
     /** Collected repositories — the evidence a typed path was the right one. */
     repos?: RepoRow[];
@@ -141,9 +145,9 @@
   async function save(): Promise<void> {
     const path = pathInput.trim();
     if (!path || saving) return;
-    // Caught here as well as on the server: a round trip to be told about a
-    // leading slash is a round trip nobody needs.
-    if (!path.startsWith("/")) {
+    // Caught here as well as on the server: a round trip to be told that a path is
+    // relative is a round trip nobody needs.
+    if (!ABSOLUTE_HOST_PATH.test(path)) {
       toast.error(i18n.t.dash.gitRoots.notAbsolute);
       return;
     }
@@ -340,7 +344,7 @@
       <Input class="tap-target"
         id="git-root-path"
         bind:value={pathInput}
-        placeholder={i18n.t.dash.gitRoots.pathPlaceholder}
+        placeholder={hostOs === "windows" ? i18n.t.dash.gitRoots.pathPlaceholderWindows : i18n.t.dash.gitRoots.pathPlaceholder}
         data-testid="git-root-path"
       />
       <p class="text-muted-foreground text-xs">{i18n.t.dash.gitRoots.pathHint}</p>

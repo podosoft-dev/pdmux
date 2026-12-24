@@ -1266,6 +1266,7 @@
       "pathHint": "An absolute path on that host.",
       "pathDepthWarning": "Only the directory itself and one level below it are scanned: a checkout, or a directory of checkouts. Subdirectories are not searched recursively.",
       "pathPlaceholder": "/home/you/work",
+      "pathPlaceholderWindows": "C:\\Users\\you\\work",
       "status": "Status",
       "found": "OK",
       "pending": "Checking",
@@ -1286,7 +1287,7 @@
       "gitMissing": "Git is not installed on this host, so no repositories are collected.",
       "limit": "A host takes at most {max} paths.",
       "duplicate": "That path is already listed.",
-      "notAbsolute": "Enter an absolute path starting with /.",
+      "notAbsolute": "Enter an absolute path, such as /srv/work or C:\\work.",
       "tooLong": "A path is at most {max} characters."
     },
     "ports": {
