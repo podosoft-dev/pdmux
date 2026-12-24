@@ -43,6 +43,16 @@ func swap(exe, staged, backup string) error {
 	if _, err := os.Stat(staged); err != nil {
 		return fmt.Errorf("the staged binary is missing: %w", err)
 	}
+	if sameFile(exe, backup) {
+		// The last update was taken back (restore), so the backup already is this binary.
+		// ⚠ IT CANNOT BE MOVED TO .bak.1: once both are names of one file, rename(2) does
+		// nothing and reports success, the link below finds .bak still there, and every
+		// later update of the host is refused.
+		if err := os.Rename(staged, exe); err != nil {
+			return fmt.Errorf("cannot install the new binary: %w", err)
+		}
+		return nil
+	}
 	// A leftover .bak from a previous update: link(2) fails with EEXIST, so it has
 	// to go first. It moves to .bak.1 (rename replaces an older one at once), and
 	// when it cannot, it is removed as before — the binary it names may be the
@@ -64,6 +74,15 @@ func swap(exe, staged, backup string) error {
 		return fmt.Errorf("cannot install the new binary: %w", err)
 	}
 	return nil
+}
+
+func sameFile(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }
 
 // restore puts the backup back, by the same link-then-rename argument.

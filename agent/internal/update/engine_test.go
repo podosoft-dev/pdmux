@@ -585,6 +585,24 @@ func TestSwap(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-589] an update still installs after any number were taken back", func(t *testing.T) {
+		exe := filepath.Join(t.TempDir(), "pdmux-agent")
+		backup := exe + ".bak"
+		writeExecutable(t, exe, oldBinary)
+		for round := 1; round <= 5; round++ {
+			writeExecutable(t, exe+".new", newBinary)
+			if err := swap(exe, exe+".new", backup); err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+			if got := readFile(t, exe); got != newBinary {
+				t.Fatalf("round %d: installed = %q", round, got)
+			}
+			if err := restore(exe, backup); err != nil || readFile(t, exe) != oldBinary {
+				t.Fatalf("round %d: restore: %v", round, err)
+			}
+		}
+	})
+
 	t.Run("[TC-PDAGENT-073] a swap that fails halfway leaves the old binary in place", func(t *testing.T) {
 		dir := t.TempDir()
 		exe := filepath.Join(dir, "pdmux-agent")
