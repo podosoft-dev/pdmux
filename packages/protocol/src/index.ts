@@ -449,6 +449,12 @@ export const aiProgramSchema = z.object({
 	version: z.string().min(1).max(64).nullable().default(null),
 	/** The models the CLI lists itself (`opencode models`). Absent where it has no such list. */
 	models: z.array(z.string().min(1).max(128)).max(AI_PROGRAM_MODELS_MAX).optional(),
+	/**
+	 * A shell on the host does not find this CLI: pdmux installed it, `~/.local/bin` of the
+	 * agent's account holds it, and the login shell's PATH does not. Absent otherwise, where
+	 * the shell did not answer, and from agents older than the field.
+	 */
+	offPath: z.boolean().optional(),
 });
 export type AiProgram = z.infer<typeof aiProgramSchema>;
 

@@ -137,6 +137,12 @@
                 {/if}
               </div>
             </div>
+            {#if row.found?.offPath}
+              <!-- Below both columns where there are two; above the label field on a phone. -->
+              <p class="text-status-warning min-w-0 text-xs wrap-anywhere sm:order-last sm:col-span-2" data-testid="host-ai-program-off-path">
+                {fmt(i18n.t.dash.aiPrograms.offPath, { command: row.id, folder: "$HOME/.local/bin" })}
+              </p>
+            {/if}
             <Input
               id={`ai-account-${row.id}`}
               class="tap-target min-w-0"

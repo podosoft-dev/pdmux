@@ -32,6 +32,49 @@
 			},
 			"type": "heartbeat"
 		},
+		"heartbeat-ai-program-off-path": {
+			"heartbeat": {
+				"aiPrograms": {
+					"checkedAt": 1784000000,
+					"programs": [
+						{
+							"id": "claude",
+							"offPath": true,
+							"version": "2.1.340"
+						},
+						{
+							"id": "codex",
+							"version": "0.175.0"
+						}
+					]
+				},
+				"cloudflared": {
+					"errorCode": null,
+					"state": "off",
+					"version": null
+				},
+				"diagnostics": [],
+				"resource": {
+					"cpuPct": null,
+					"diskPct": null,
+					"diskTotalBytes": null,
+					"diskUsedBytes": null,
+					"load1": null,
+					"memPct": null,
+					"memTotalBytes": null,
+					"memUsedBytes": null,
+					"swapPct": null,
+					"swapTotalBytes": null,
+					"swapUsedBytes": null,
+					"uptimeSec": null
+				},
+				"services": [],
+				"sessions": [],
+				"ts": 1784000000,
+				"usage": []
+			},
+			"type": "heartbeat"
+		},
 		"heartbeat-session-activity": {
 			"heartbeat": {
 				"cloudflared": {

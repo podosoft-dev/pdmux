@@ -1175,6 +1175,7 @@
       "unknown": "보고 없음",
       "notFound": "설치되지 않음",
       "noVersion": "버전 모름",
+      "offPath": "이 호스트의 셸이 {command} 명령을 찾지 못합니다. PATH에 {folder}를 추가하세요.",
       "models": "모델 {count}개",
       "accountFor": "{program} 계정 라벨",
       "accountPlaceholder": "계정 라벨",

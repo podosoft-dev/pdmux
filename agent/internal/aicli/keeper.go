@@ -492,8 +492,8 @@ func (k *Keeper) pass(ctx context.Context) time.Duration {
 	if ctx.Err() != nil {
 		return 0
 	}
-	if listed && len(k.ledger.Programs) > 0 {
-		k.links(ctx)
+	if listed && len(k.ledger.Programs) > 0 && k.links(ctx) {
+		k.options.Changed()
 	}
 	again := k.clear(serial)
 	if waits {
@@ -556,7 +556,7 @@ func (k *Keeper) ensure(ctx context.Context, serial uint64, item protocol.AgentA
 		here = &installed{}
 	}
 	if one := k.there(item, file, here); one != nil {
-		if err := k.use(item, here, one); err != nil {
+		if err := k.use(ctx, item, here, one); err != nil {
 			k.failed(serial, item, err)
 			return false
 		}
@@ -587,7 +587,7 @@ func (k *Keeper) ensure(ctx context.Context, serial uint64, item protocol.AgentA
 		return false // not wanted any more, or the agent ends
 	}
 	if err == nil {
-		err = k.use(item, here, one)
+		err = k.use(ctx, item, here, one)
 	}
 	if err != nil {
 		k.failed(serial, item, err)
@@ -637,7 +637,7 @@ func (k *Keeper) there(item protocol.AgentAiCli, file protocol.AgentAiCliFile, h
 }
 
 // use has the launcher start one, which is there.
-func (k *Keeper) use(item protocol.AgentAiCli, here *installed, one *version) error {
+func (k *Keeper) use(ctx context.Context, item protocol.AgentAiCli, here *installed, one *version) error {
 	fresh := here.Current != one
 	if fresh {
 		here.Older = slices.DeleteFunc(here.Older, func(other *version) bool { return other == one })
@@ -655,7 +655,9 @@ func (k *Keeper) use(item protocol.AgentAiCli, here *installed, one *version) er
 		return fail(CodeFailed, "launcher: %w", err)
 	}
 	k.noteCurrent()
-	if fresh {
+	// The link before the look that is asked for, which has to find it, and before the next
+	// CLI's fetch, which may be long.
+	if linked := k.links(ctx); linked || fresh {
 		k.options.Changed()
 	}
 	return nil
@@ -825,14 +827,21 @@ func (k *Keeper) users(processes []process, programID, folder string) int {
 	return count
 }
 
-// links gives a person's shell each CLI it has not got.
-func (k *Keeper) links(ctx context.Context) {
-	search := append(filepath.SplitList(k.options.LoginPath(ctx)), filepath.SplitList(os.Getenv("PATH"))...)
+// links gives a person's shell each CLI it has not got, and says whether a link was made
+// or taken away: what a look says of the shell changes with it.
+func (k *Keeper) links(ctx context.Context) bool {
+	login := k.options.LoginPath(ctx)
+	if ctx.Err() != nil {
+		return false // the login PATH may be missing for no other reason than that
+	}
+	search := append(filepath.SplitList(login), filepath.SplitList(os.Getenv("PATH"))...)
+	changed := false
 	for id, one := range k.ledger.Programs {
 		if one.Current != nil {
-			k.link(table[id].command, append(slices.Clone(search), sys.PersonalBinDirs(k.options.Home)...))
+			changed = k.link(table[id].command, append(slices.Clone(search), sys.PersonalBinDirs(k.options.Home)...)) || changed
 		}
 	}
+	return changed
 }
 
 // install brings one version to the host, in a folder of its own. It changes nothing that is

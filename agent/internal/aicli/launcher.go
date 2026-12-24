@@ -78,31 +78,40 @@ func replaceFile(path, text string, mode os.FileMode) error {
 }
 
 // link gives a person's shell the CLI by its name, in ~/.local/bin, and only where the name
-// means nothing yet: a CLI that a person installed is the one a person starts.
-func (k *Keeper) link(command string, search []string) {
+// means nothing yet: a CLI that a person installed is the one a person starts. True when
+// it made or took away a link.
+func (k *Keeper) link(command string, search []string) bool {
 	at := filepath.Join(k.options.Home, ".local", "bin", command)
 	target := k.launcherPath(command)
 	for _, dir := range search {
 		path := filepath.Join(dir, command)
-		if info, err := os.Stat(path); err != nil || info.IsDir() || path == target || path == at && k.isOurs(at, target) {
+		if info, err := os.Stat(path); err != nil || info.IsDir() || path == target || k.isOurs(at, target) && sameEntry(path, at) {
 			continue
 		}
-		k.unlink(command)
-		return
+		return k.unlink(command)
 	}
 	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
-		return
+		return false
 	}
 	// ⚠ This never replaces anything: ours already, or something of a person's that leads nowhere, stays.
-	_ = os.Symlink(target, at)
+	return os.Symlink(target, at) == nil
 }
 
 // unlink takes the link away if it is still the one that was put there.
-func (k *Keeper) unlink(command string) {
+func (k *Keeper) unlink(command string) bool {
 	at := filepath.Join(k.options.Home, ".local", "bin", command)
-	if k.isOurs(at, k.launcherPath(command)) {
-		_ = os.Remove(at)
+	return k.isOurs(at, k.launcherPath(command)) && os.Remove(at) == nil
+}
+
+// sameEntry is whether two paths lead to one entry of one folder. PATH may spell the home folder
+// another way, through a link to it. A link at the paths themselves is not followed.
+func sameEntry(a, b string) bool {
+	first, err := os.Lstat(a)
+	if err != nil {
+		return false
 	}
+	second, err := os.Lstat(b)
+	return err == nil && os.SameFile(first, second)
 }
 
 func (k *Keeper) isOurs(at, target string) bool {
