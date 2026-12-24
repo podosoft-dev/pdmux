@@ -318,6 +318,18 @@ describe("release workflow", () => {
     }
   });
 
+  // The images need the signed agent, and `macos-26` machines are often not to be had.
+  test("[TC-PDDESKTOP-070] signs the agent on an Intel Mac, behind the same protected environment", () => {
+    const text = readFileSync(repositoryFile(".github/workflows/agent-binaries.yml"), "utf8");
+    const prepare = (YAML.parse(text) as { jobs: Record<string, { "runs-on": string; environment: string; steps: { run?: string; env?: Record<string, string> }[] }> }).jobs.prepare!;
+    expect(prepare["runs-on"]).toBe("${{ inputs.signed && 'macos-15-intel' || 'ubuntu-24.04' }}");
+    expect(prepare.environment).toBe("${{ inputs.signed && 'desktop-signing' || 'desktop-build' }}");
+    const signing = prepare.steps.filter(step => JSON.stringify(step.env ?? {}).includes("secrets."));
+    expect(signing.map(step => step.run)).toEqual(['bun tools/agent-artifacts.mjs --signed --output "$RUNNER_TEMP/agent-release/agent"']);
+    const release = (YAML.parse(workflow) as { jobs: Record<string, { needs?: string | string[] }> }).jobs;
+    expect(release.build!.needs).toEqual(["verify", "agent"]);
+  });
+
   // One entry of a matrix that never gets a machine fails the matrix, and everything that needs it
   // is skipped: a missing Apple Silicon machine used to hide the checks of the other installers.
   test("[TC-PDDESKTOP-069] a missing Apple Silicon machine leaves the other installers checked", () => {

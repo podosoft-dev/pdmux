@@ -18,7 +18,9 @@ permissions:
 
 jobs:
   prepare:
-    runs-on: ${{ inputs.signed && 'macos-26' || 'ubuntu-24.04' }}
+    # Signing and notarization need macOS, not Apple Silicon. The server images wait for this job, and an
+    # Intel machine is there when an Apple Silicon one is not.
+    runs-on: ${{ inputs.signed && 'macos-15-intel' || 'ubuntu-24.04' }}
     environment: ${{ inputs.signed && 'desktop-signing' || 'desktop-build' }}
     timeout-minutes: 30
     steps:
