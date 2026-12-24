@@ -13,6 +13,7 @@ import {
   type PdmuxHostGateway,
   type PdmuxTier,
 } from "./gateway.js";
+import { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS, registerHostSetupTools } from "./host-setup.js";
 
 /**
  * The pdmux tool surface — two of them, for two credentials.
@@ -491,6 +492,7 @@ function registerFleetTools(
   registerWorkflowTools(server, gateway, tier, options.origin, options.canApprove);
   registerClaimTools(server, gateway, tier);
   registerNoteTools(server, gateway, tier);
+  registerHostSetupTools(server, () => gateway.hostSetup, allows(tier, "admin"), { call, guard });
 
   if (!allows(tier, "operate")) {
     // `run_command` alone keeps the register-and-refuse shape — see the comment above.
@@ -2041,6 +2043,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "automation_defaults_get",
     ...WORKFLOW_READ_TOOLS,
     ...CLAIM_READ_TOOLS,
+    ...HOST_SETUP_READ_TOOLS,
   ],
   operate: [
     "pdmux_whoami",
@@ -2072,6 +2075,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...WORKFLOW_READ_TOOLS,
     ...WORKFLOW_OPERATE_TOOLS,
     ...CLAIM_READ_TOOLS,
+    ...HOST_SETUP_READ_TOOLS,
     ...CLAIM_OPERATE_TOOLS,
     ...NOTE_OPERATE_TOOLS,
   ],
@@ -2109,8 +2113,10 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...WORKFLOW_READ_TOOLS,
     ...WORKFLOW_OPERATE_TOOLS,
     ...CLAIM_READ_TOOLS,
+    ...HOST_SETUP_READ_TOOLS,
     ...CLAIM_OPERATE_TOOLS,
     ...NOTE_OPERATE_TOOLS,
     ...ADMIN_TOOLS,
+    ...HOST_SETUP_ADMIN_TOOLS,
   ],
 };

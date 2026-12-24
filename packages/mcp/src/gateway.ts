@@ -27,6 +27,8 @@
  * future endpoint out of reach by default.
  */
 
+import type { PdmuxHostSetupGateway } from "./host-setup.js";
+
 export interface HostSummary {
   id: string;
   label: string;
@@ -702,6 +704,9 @@ export interface WorkflowTraceInput {
 }
 
 export interface PdmuxFleetGateway {
+  /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
+  readonly hostSetup: PdmuxHostSetupGateway;
+
   listHosts(filter: { onlineOnly?: boolean; tag?: string; query?: string }): Promise<HostBrief[]>;
 
   detail(hostId: string): Promise<HostSummary>;

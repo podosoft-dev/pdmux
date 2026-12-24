@@ -18,7 +18,7 @@ import {
   type VmOperationsService,
   type VmStepKit,
 } from "./vm-operations.service";
-import { DEFAULT_POOL, TEMPLATE_TAG, type VmCatalog, type VmProviderDriver, type VmRef } from "./vm-provider";
+import { DEFAULT_POOL, TEMPLATE_TAG, type VmCatalog, type VmProviderDriver, type VmRef, type VmState } from "./vm-provider";
 import type { VmProvider } from "./vm-provider.entity";
 import { isConfirmed, unconfirmed, type VmProvidersService } from "./vm-providers.service";
 
@@ -178,12 +178,24 @@ export class VmLifecycleService implements VmLifecycleRunner {
 
   /** A created machine that never enrolled: a new code in its firmware, and a restart to read it. */
   async reenroll(organizationId: string, hostId: string, actor: VmActor): Promise<HostVmView> {
+    const { row, provider } = await this.judgeReenroll(organizationId, hostId, actor);
+    return this.start(row, provider, "enroll", "firmware", actor, "enroll");
+  }
+
+  /** What `reenroll` would refuse, for a caller that asks before it acts. Reads only. */
+  async reenrollPlan(organizationId: string, hostId: string, actor: VmActor): Promise<{ name: string }> {
+    const { row, provider } = await this.judgeReenroll(organizationId, hostId, actor);
+    await this.observeAllowed(row, provider, "enroll", "enroll");
+    return { name: row.name };
+  }
+
+  private async judgeReenroll(organizationId: string, hostId: string, actor: VmActor): Promise<{ row: HostVm; provider: VmProvider }> {
     const row = await this.machines.machine(organizationId, hostId);
     // Judged here, where somebody asks: the code itself is made later, in the background.
     await this.hosts.assertMayHandOut(organizationId, row.hostId, actor.granter ?? NOBODY);
     const provider = await this.providers.row(organizationId, row.providerId);
     if (!isConfirmed(provider) && await this.hosts.wouldReceiveCredentials(organizationId, { hostId: row.hostId })) throw unconfirmed(provider);
-    return this.start(row, provider, "enroll", "firmware", actor, "enroll");
+    return { row, provider };
   }
 
   async run(row: HostVm, generation: number, kit: VmStepKit): Promise<void> {
@@ -308,15 +320,21 @@ export class VmLifecycleService implements VmLifecycleRunner {
     });
   }
 
-  private async start(row: HostVm, provider: VmProvider, operation: "delete" | "enroll", step: string, actor: VmActor, allow: "delete" | "enroll"): Promise<HostVmView> {
+  /** The machine's state at its provider now, when it allows the change. */
+  private async observeAllowed(row: HostVm, provider: VmProvider, operation: "delete" | "enroll", allow: "delete" | "enroll"): Promise<VmState> {
     // Who holds it, without asking the provider first; the claim below refuses a race the same way.
     if (row.operation) throw inProgress(row);
-    const version = row.version;
     const observed = await this.providers.driver(provider).status(refOf(row));
     const state = observed ? observed.state : "missing";
     if (!availableActions({ ...row, observedState: state, operation: null }, provider.config)[allow]) {
       throw new AppException("VM_ACTION_NOT_AVAILABLE", "The machine's state does not allow this now", 409, { action: operation, state });
     }
+    return state;
+  }
+
+  private async start(row: HostVm, provider: VmProvider, operation: "delete" | "enroll", step: string, actor: VmActor, allow: "delete" | "enroll"): Promise<HostVmView> {
+    const version = row.version;
+    const state = await this.observeAllowed(row, provider, operation, allow);
     await this.operations.claim(row, version, operation, step, actor, { observedState: state, observedAt: new Date() });
     this.operations.kick(row.id);
     const current = await this.rows.findOne({ where: { id: row.id } });

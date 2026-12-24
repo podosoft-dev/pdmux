@@ -25,6 +25,7 @@ import { ApiHostGateway } from "./host-gateway";
 import { recordAudit } from "../common/audit-text";
 import { clientAddressOf } from "../core/client-address";
 import type { KeyPermissionsService, PermissionKey } from "../key-permissions/key-permissions.service";
+import type { FleetHostSetupDeps } from "./host-setup-tools";
 import type { McpIdentity } from "./host-mcp-keys.service";
 import { McpAuthService } from "./mcp-auth.service";
 import { withPublicToolErrors } from "./tool-errors";
@@ -113,6 +114,13 @@ export class McpController {
   /** Called once by the VM module at startup: it loads after this one, on servers only. */
   setVmTools(tools: FleetVmTools): void {
     this.vmTools = tools;
+  }
+
+  private hostSetup: FleetHostSetupDeps | null = null;
+
+  /** The repository folders, public hostnames and collection, for the host_* tools. Set once by the composition root. */
+  setHostSetupTools(tools: FleetHostSetupDeps): void {
+    this.hostSetup = tools;
   }
 
   private workflowTools: FleetWorkflowTools | null = null;
@@ -274,6 +282,7 @@ export class McpController {
             scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,
             audit: (entry) => this.recordToolAudit(request, identity, entry),
             vm: this.vmTools,
+            setup: this.hostSetup,
             sessions: this.sessionTools,
             programs: this.programs,
             workflows: this.workflowTools,

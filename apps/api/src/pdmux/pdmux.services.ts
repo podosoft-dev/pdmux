@@ -19,6 +19,7 @@ import { AgentLocalService } from "../agents/agent-local.service";
 import { WorkClaim } from "../claims/work-claim.entity";
 import { FileTransfersService } from "../file-transfers/file-transfers.service";
 import { AgentAckService } from "../agents/agent-ack.service";
+import { collectNow } from "../agents/collect-now";
 import { AgentAuthFailure } from "../agents/agent-auth-failure.entity";
 import { AgentAuthFailuresService } from "../agents/agent-auth-failures.service";
 import { AgentConfigPushService } from "../agents/agent-config-push.service";
@@ -445,6 +446,11 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   );
   mcp.setKeyPermissions(keyPermissions);
   mcp.setSessionTools(sessionDispatch, aiPrograms);
+  mcp.setHostSetupTools({
+    gitRoots: hostGitRoots,
+    cloudflare,
+    collect: (hostId, what) => collectNow({ agentRegistry, agentAck }, hostId, what),
+  });
   // As `actorOf` names a signed-in person: the name, else the email. Read only.
   const personName = async (userId: string): Promise<string | null> => {
     const rows = (await dataSource.query('SELECT "name", "email" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { name: string | null; email: string | null }[];

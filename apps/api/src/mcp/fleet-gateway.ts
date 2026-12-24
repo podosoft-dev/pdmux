@@ -29,12 +29,14 @@ import type {
   NotifyTargetBrief,
   NotifyTargetInput,
   PdmuxFleetGateway,
+  PdmuxHostSetupGateway,
   PdmuxTier,
   ServerDrain,
   VmCreateRequest,
   SessionCreated,
   SessionKey,
   SessionKeysSent,
+  VmLinkInput,
   VmPowerAction,
   WorkflowApprovalBrief,
   WorkflowDecisionResult,
@@ -182,6 +184,8 @@ const LOCKED_FLAGS: Record<string, string> = {
  */
 const MCP_FLAGS = ["mcpEnabled", "automationEnabled", "workflowsEnabled"] as const satisfies readonly (keyof typeof APP_FLAG_DEFAULTS)[];
 import type { McpUserIdentity } from "./user-mcp-keys.service";
+import { ApiHostSetupTools, type FleetHostSetupDeps } from "./host-setup-tools";
+import { withPublicToolErrors } from "./tool-errors";
 
 /** Who asked, as the panes of the machine show it. A coding CLI's change reads as "MCP". */
 export interface VmToolActor {
@@ -195,6 +199,11 @@ export interface VmToolActor {
  * in it first, the same guarantee as the rest of this gateway.
  */
 export interface FleetVmTools {
+  link(scope: string, hostId: string, input: VmLinkInput): Promise<{ name: string; location: string; externalId: string }>;
+  unlinkPlan(scope: string, hostId: string): Promise<DestroyPlan>;
+  unlink(scope: string, hostId: string): Promise<{ hostId: string; name: string }>;
+  enrollPlan(scope: string, hostId: string, actor: VmToolActor): Promise<DestroyPlan>;
+  enroll(scope: string, hostId: string, actor: VmToolActor): Promise<{ name: string }>;
   status(scope: string, hostId: string | null): Promise<unknown>;
   powerPlan(scope: string, hostId: string, action: VmPowerAction): Promise<DestroyPlan | null>;
   power(scope: string, hostId: string, action: VmPowerAction, actor: VmToolActor): Promise<{ name: string }>;
@@ -283,6 +292,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       audit: (entry: { tool: string; target?: { type: string; id?: string; label?: string }; metadata?: Record<string, unknown> }) => void;
       /** `null` on a server without the VM module; the vm_* tools then answer VM_PROVIDERS_UNAVAILABLE. */
       vm?: FleetVmTools | null;
+      /** `null` until the composition root provides it; the host settings tools then answer HOST_SETUP_UNAVAILABLE. */
+      setup?: FleetHostSetupDeps | null;
       /** Automated input into sessions; `null` until the composition root provides it. */
       sessions?: FleetSessionTools | null;
       /** The AI programs an organization has, for what a start asks before it acts. Null: not known, and then a start is an administrator's. */
@@ -310,6 +321,21 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     // ⚠ THE EFFECTIVE TIER, never the stored one. What the person was granted is
     // history; what their authority allows right now is the answer.
     return this.identity.effectiveTier;
+  }
+
+  /** ⚠ Wrapped here: the boundary's `withPublicToolErrors` reaches the gateway's own methods only. */
+  get hostSetup(): PdmuxHostSetupGateway {
+    return withPublicToolErrors(new ApiHostSetupTools(
+      { scope: this.scope, userId: this.identity.userId, tier: this.tier },
+      {
+        hosts: this.deps.hosts,
+        hostServices: this.deps.hostServices,
+        enrollments: this.deps.enrollments,
+        setup: this.deps.setup ?? null,
+        vm: this.deps.vm ?? null,
+        audit: this.deps.audit,
+      },
+    ));
   }
 
   /**

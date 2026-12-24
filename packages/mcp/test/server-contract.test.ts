@@ -168,6 +168,8 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
   });
   return {
     calls,
+    // Its tools are `host-setup-contract.test.ts`'s.
+    hostSetup: {} as PdmuxFleetGateway["hostSetup"],
     listHosts: () => note("listHosts", []),
     detail: (hostId) => note(`detail:${hostId}`, { id: hostId, label: "build-01" }),
     metrics: (hostId, windowSec) => note(`metrics:${hostId}`, metricsReport(windowSec)),
@@ -535,6 +537,8 @@ const FLEET_READ_TOOLS = [
   "http_connections_list",
   "claims_list",
   "claim_check",
+  "host_exposures",
+  "host_git_roots",
 ];
 const FLEET_OPERATE_ADDS = [
   "host_create",
@@ -603,6 +607,23 @@ const FLEET_ADMIN_ADDS = [
   "notify_rules_create",
   "notify_rules_update",
   "notify_rules_delete",
+  "host_service_create",
+  "host_service_update",
+  "host_service_delete",
+  "host_service_reorder",
+  "host_exposure_create",
+  "host_exposure_update",
+  "host_exposure_delete",
+  "host_git_root_add",
+  "host_git_root_update",
+  "host_git_root_delete",
+  "host_collect",
+  "host_enrollment_revoke",
+  "host_reorder",
+  "host_icon_set",
+  "vm_link",
+  "vm_unlink",
+  "vm_enroll",
 ];
 const FLEET_SURFACE: Record<PdmuxTier, string[]> = {
   read: FLEET_READ_TOOLS,

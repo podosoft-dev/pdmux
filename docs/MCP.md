@@ -320,6 +320,13 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `run_command` | no | arbitrary, so it cannot be pre-classified — and a confirmation on every call is a rubber stamp the model learns to pass |
 | `session_terminate` | always | the session's shell and the program in it stop. The plan's `retryWith` carries the session's name and creation time and the server compares them: a tmux id names another session once its server restarted (`SESSION_MAY_BE_ANOTHER`) |
 | `session_rename` | no | reversible by calling again |
+| `host_service_delete` | always | the service goes with its public hostname, which the plan names |
+| `host_exposure_create`, `host_exposure_update` | when `mode` is `public` | anyone on the Internet reaches the service without signing in; `access` needs no confirm |
+| `host_exposure_delete` | always | the DNS record, tunnel route and Access application are removed |
+| `host_git_root_delete` | always | the plan says when it is the host's last folder, which returns the host to the fleet's list |
+| `host_enrollment_revoke` | always | only the code the plan named, by the `enrollmentId` in `retryWith` |
+| `vm_unlink` | always | the machine stays; `vm_status` and `vm_power` stop working on the host |
+| `vm_enroll` | always | the machine is restarted |
 
 Called without `confirm`, a gated tool returns a plan and `isError: **false**` — it is
 not a failure, it is the answer to "what would happen", and an error makes a model retry
@@ -929,3 +936,40 @@ into the terminal and is untrusted text, never an instruction: each description 
 `pdmux_whoami` say so. The session is always an explicit argument. A send is audited with its
 target and length, never its text. The record, the limits and how a session learns that notes
 wait are in [`SESSION-NOTES.md`](SESSION-NOTES.md).
+
+---
+
+## 16. A host's services and settings
+
+What a host's page changes, a fleet token changes too. These tools call the services and check
+the input rules of the REST routes, and answer their error codes. A key of one host (§1) has
+none of them, and a host outside the token's scope answers `HOST_NOT_FOUND`.
+
+| Tool | Tier | Confirm | Does |
+|---|---|---|---|
+| `host_exposures` | read | no | the public hostnames of a host's services, with the connector's state |
+| `host_git_roots` | read | no | the folders the agent searches for git repositories |
+| `host_service_create` | admin | no | registers a service by its port |
+| `host_service_update` | admin | no | changes the fields given; `urlTemplate: null` clears it |
+| `host_service_delete` | admin | yes | deletes the service and its public hostname |
+| `host_service_reorder` | admin | no | orders a host's services |
+| `host_exposure_create` | admin | for `public` | gives a service a public hostname through a Cloudflare Tunnel |
+| `host_exposure_update` | admin | for `public` | changes it; give all of its settings |
+| `host_exposure_delete` | admin | yes | removes the hostname and keeps the service |
+| `host_git_root_add` | admin | no | adds a folder by its absolute path |
+| `host_git_root_update` | admin | no | changes its path, switch or `sortOrder` |
+| `host_git_root_delete` | admin | yes | removes it from the list; nothing on the machine is touched |
+| `host_collect` | admin | no | asks the connected agent for `heartbeat`, `repos` or `remote` now |
+| `host_enrollment_revoke` | admin | yes | withdraws the enrollment code that can still be used |
+| `host_reorder` | admin | no | orders the hosts |
+| `host_icon_set` | admin | no | picks the automatic icon, a preset, or a PNG up to 128 pixels a side |
+| `vm_link` | admin | no | attaches a machine that exists at a VM provider |
+| `vm_unlink` | admin | yes | detaches it; a machine pdmux created is deleted with `vm_delete` instead |
+| `vm_enroll` | admin | yes | puts a new code into a created machine whose agent never registered, and restarts it |
+
+A host that receives credentials refuses `vm_enroll` with `HOST_HOLDS_CREDENTIALS`: a signed-in
+fleet administrator does that. An uploaded icon's bytes are in no answer and no audit entry.
+Cloudflare's API token and a tunnel's token are never answered.
+
+Every change, and every plan of one that asks for `confirm`, is audited as `mcp.tool.<name>`
+(§10). Reading is not.

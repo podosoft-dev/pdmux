@@ -29,7 +29,13 @@ function gateway(tier: "read" | "operate" | "admin", vm: FleetVmTools | null) {
 }
 
 function recordingTools(calls: string[]): FleetVmTools {
+  const none = { willDestroy: [], reversible: false, retryWith: {} };
   return {
+    link: async () => ({ name: "vm-1", location: "pve", externalId: "101" }),
+    unlinkPlan: async () => none,
+    unlink: async (_scope, hostId) => ({ hostId, name: "vm-1" }),
+    enrollPlan: async () => none,
+    enroll: async () => ({ name: "vm-1" }),
     status: async (scope, hostId) => { calls.push(`status ${scope} ${hostId}`); return {}; },
     powerPlan: async (scope, hostId, action) => { calls.push(`plan ${scope} ${hostId} ${action}`); return { willDestroy: [{ type: "x" }], reversible: true, retryWith: {} }; },
     power: async (scope, hostId, action, actor) => { calls.push(`power ${scope} ${hostId} ${action} ${actor.name}`); return { name: "vm-1" }; },

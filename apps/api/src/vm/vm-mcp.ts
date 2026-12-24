@@ -1,4 +1,4 @@
-import type { DestroyItem, DestroyPlan, VmCreateRequest, VmPowerAction } from "@pdmux/mcp";
+import type { DestroyItem, DestroyPlan, VmCreateRequest, VmLinkInput, VmPowerAction } from "@pdmux/mcp";
 import { AppException } from "../common/app-exception";
 import type { HostsService } from "../hosts/hosts.service";
 import type { FleetVmTools, VmToolActor } from "../mcp/fleet-gateway";
@@ -40,6 +40,43 @@ export class VmFleetTools implements FleetVmTools {
     }
     const host = await this.hosts.getView(scope, hostId);
     return { hostId: host.id, label: host.label, online: host.online, vm: host.vm ?? null };
+  }
+
+  async link(scope: string, hostId: string, input: VmLinkInput): Promise<HostVmView> {
+    return this.vm.machines.link(scope, hostId, input);
+  }
+
+  async unlinkPlan(scope: string, hostId: string): Promise<DestroyPlan> {
+    await this.hosts.get(scope, hostId);
+    const machine = await this.vm.machines.unlinkable(scope, hostId);
+    return {
+      willDestroy: [{ type: "vm-link", label: machine.name, note: "only the link: the machine is left as it is, and can be attached again" }],
+      reversible: true,
+      retryWith: { hostId, confirm: true },
+    };
+  }
+
+  async unlink(scope: string, hostId: string): Promise<{ hostId: string; name: string }> {
+    await this.hosts.get(scope, hostId);
+    return this.vm.machines.unlink(scope, hostId);
+  }
+
+  async enrollPlan(scope: string, hostId: string, actor: VmToolActor): Promise<DestroyPlan> {
+    const host = await this.hosts.getView(scope, hostId);
+    const machine = await this.vm.lifecycle.reenrollPlan(scope, hostId, actor);
+    return {
+      willDestroy: [
+        { type: "machine-restart", label: machine.name, note: "the machine is restarted (or started) to read its new code; whatever runs on it ends" },
+        ...(host.sessions.length > 0 ? [{ type: "terminal-session", count: host.sessions.length, note: "ends with the machine's processes" }] : []),
+      ],
+      reversible: false,
+      retryWith: { hostId, confirm: true },
+    };
+  }
+
+  async enroll(scope: string, hostId: string, actor: VmToolActor): Promise<HostVmView> {
+    await this.hosts.get(scope, hostId);
+    return this.vm.lifecycle.reenroll(scope, hostId, actor);
   }
 
   async powerPlan(scope: string, hostId: string, action: VmPowerAction): Promise<DestroyPlan | null> {

@@ -17,6 +17,7 @@ import { requireFileAccess } from "../auth/key-surface";
 import { Elysia, t } from "elysia";
 import { controlBody, createTransferBody, decisionBody, manifestBody, transferChunkBody } from "../file-transfers/http-schema";
 import type { TransferOwner } from "../file-transfers/file-transfers.service";
+import { collectNow, isCollectTarget } from "../agents/collect-now";
 import { CreateAgentEnrollmentDto } from "../agents/dto/create-agent-enrollment.dto";
 import { CreateAgentTokenDto } from "../agents/dto/create-agent-token.dto";
 import { EnrollAgentDto } from "../agents/dto/enroll-agent.dto";
@@ -985,16 +986,11 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(services, request);
       const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/collect", { ownGuard: assertCanManageFleet });
       const what = record(body).what;
-      if (what !== "heartbeat" && what !== "repos" && what !== "remote") {
+      if (!isCollectTarget(what)) {
         throw new AppException("VALIDATION_ERROR", "Invalid collection target", 400);
       }
       const host = await services.hosts.get(access.homeScope, params.hostId);
-      if (!services.agentRegistry.isConnected(host.id)) {
-        throw new AppException("HOST_OFFLINE", "No agent is connected to this host", 409);
-      }
-      const ackFrames = what === "repos" ? await services.agentAck.ackAllRepos(host.id) : 0;
-      services.agentRegistry.sendToHost(host.id, { type: "collect", what });
-      const result = { hostId: host.id, what, ackFrames };
+      const result = await collectNow(services, host.id, what);
       await services.audit.recordRequest("agent.collect", request, session, {
         type: "host",
         id: host.id,

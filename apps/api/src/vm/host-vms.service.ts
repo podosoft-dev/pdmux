@@ -162,12 +162,18 @@ export class HostVmsService {
     return hostVmView(row, provider);
   }
 
-  async unlink(organizationId: string, hostId: string): Promise<{ hostId: string; name: string }> {
+  /** The linked machine `unlink` would detach, with its refusals. Reads only. */
+  async unlinkable(organizationId: string, hostId: string): Promise<HostVm> {
     const row = await this.machine(organizationId, hostId);
     if (row.origin === "created") {
       throw new AppException("VM_CREATED_BY_PDMUX", "Delete a machine pdmux created instead of unlinking it", 409);
     }
     if (row.operation) throw new AppException("VM_OPERATION_IN_PROGRESS", "Wait for the machine's current change to finish", 409);
+    return row;
+  }
+
+  async unlink(organizationId: string, hostId: string): Promise<{ hostId: string; name: string }> {
+    const row = await this.unlinkable(organizationId, hostId);
     await this.machines.delete({ id: row.id });
     this.events.publish({ type: "host.vm", hostId });
     return { hostId, name: row.name };
