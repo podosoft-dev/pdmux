@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
 	EXEC_OUTPUT_MAX,
@@ -114,7 +115,7 @@ describe('[TC-PDCOORD-118] a session asks which sessions it can leave a note for
 		expect(nobody.type === 'localResult' && nobody.result.noteTargets).toEqual({ targets: [], more: 0 });
 		expect(localNoteTargetsResultSchema.safeParse({ more: 0 }).success).toBe(false);
 		// What an older server makes of the question: the operation's name arrives, its payload does not.
-		const older = agentLocalRequestSchema.omit({ noteTargets: true });
+		const older = z.object(agentLocalRequestSchema.shape).omit({ noteTargets: true, conversation: true });
 		expect(older.parse({ ...result, session, noteTargets: {} })).toEqual({ ...result, session });
 	});
 });

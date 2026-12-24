@@ -294,6 +294,17 @@ describe("session dispatch queue", () => {
     expect((await h.row(third.id)).status).toBe("queued");
   });
 
+  it("[TC-PDCOORD-226] an agent reconnect cancels a queued chat prompt before any input", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const input = send(A);
+    input.request.conversationGuard = { since: 123, id: "ended" };
+    const row = await h.service.submit(input);
+    await h.drain();
+    expect(sentIds(h)).toEqual([]);
+    expect((await h.row(row.id)).code).toBe("CONVERSATION_INACTIVE");
+  });
+
   it("[TC-PDFLOW-019] a start takes the session and the host's start slot together, or neither", async () => {
     const h = await harness();
     await allowed(h, A, B);

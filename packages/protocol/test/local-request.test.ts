@@ -64,7 +64,7 @@ describe('[TC-PDPROTO-025] a local request is one frame for every operation', ()
 	});
 
 	it('[TC-PDPROTO-025] freezes the request key sets', () => {
-		expect(Object.keys(agentLocalRequestSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'grantCheck', 'noteAck', 'noteList', 'noteSend', 'noteSent', 'noteTargets', 'op', 'requestId', 'session']);
+		expect(Object.keys(agentLocalRequestSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'conversation', 'grantCheck', 'noteAck', 'noteList', 'noteSend', 'noteSent', 'noteTargets', 'op', 'requestId', 'session']);
 		expect(Object.keys(localSessionSchema.shape).sort()).toEqual(['backend', 'sessionId', 'tmuxId']);
 	});
 });
@@ -102,7 +102,7 @@ describe('[TC-PDPROTO-026] a local answer echoes the operation and carries its r
 	});
 
 	it('[TC-PDPROTO-026] freezes the answer key sets', () => {
-		expect(Object.keys(agentLocalResultSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'code', 'grantCheck', 'message', 'noteAck', 'noteList', 'noteSend', 'noteSent', 'noteTargets', 'op', 'requestId']);
+		expect(Object.keys(agentLocalResultSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'code', 'conversation', 'grantCheck', 'message', 'noteAck', 'noteList', 'noteSend', 'noteSent', 'noteTargets', 'op', 'requestId']);
 		expect(Object.keys(localClaimSetResultSchema.shape).sort()).toEqual(['changed', 'claim', 'created', 'moreOverlaps', 'overlaps']);
 	});
 });

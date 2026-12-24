@@ -1,3 +1,5 @@
+import { conversationsPlugin } from "../conversations/conversations.http";
+import { conversationActionsPlugin } from "../conversations/actions";
 import { AGENT_WS_PATH, TERMINAL_WS_PATH } from "@pdmux/protocol";
 import { Elysia } from "elysia";
 import { MEMBERSHIPS } from "../auth/memberships";
@@ -41,5 +43,7 @@ export const pdmuxModule: PodokitModule = {
     .use(automationHttpPlugin(context))
     .use(claimsHttpPlugin(context))
     .use(notesHttpPlugin(context))
+    .use(conversationsPlugin(context))
+    .use(conversationActionsPlugin(context))
     .use(pdmuxWsPlugin(context)),
 };

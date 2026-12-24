@@ -34,11 +34,13 @@
   import HostEditPanel from "#lib/hosts/host-edit-panel.svelte";
   import { provideHostEditor } from "#lib/hosts/host-editor.svelte.js";
   import ShellSessionList from "#lib/dashboard/components/shell-session-list.svelte";
+  import { revealChat } from "#lib/conversations/reveal.js";
+  import ConversationNotices from "#lib/conversations/ConversationNotices.svelte";
   import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
   import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
   import { rememberShell } from "#lib/dashboard/shell-cookie.js";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
-  import { DASHBOARD_PATH, NOTES_PATH, TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
+  import { DASHBOARD_PATH, CONVERSATIONS_PATH, NOTES_PATH, TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
   import PhoneTabs, { type PhoneTab } from "#lib/dashboard/components/phone-tabs.svelte";
   import { needsYouCount } from "#lib/dashboard/overview/overview-model.js";
   import { type ShellHostRow, provideHostRows } from "#lib/dashboard/host-rows.svelte.js";
@@ -281,7 +283,7 @@
   // its own; every other route, the overview dashboard included, is a page in the main area.
   const onTerminals = $derived(page.url.pathname === TERMINALS_PATH);
   // Every exchange of notes is a page of the terminals: no grid, but their session list and their place.
-  const onNotes = $derived(page.url.pathname === NOTES_PATH);
+  const onNotes = $derived(page.url.pathname === NOTES_PATH || page.url.pathname === CONVERSATIONS_PATH);
 
   // --- narrow screens: one region at a time ---------------------------------
   // Three regions side by side need about 1000px. Below that they were stacked and the
@@ -430,7 +432,7 @@
    */
   const hostEditor = provideHostEditor();
   // An open settings dialog or edit panel keeps the toasts above its footer (`toast-offset.ts`).
-  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode) || shell.notePanel.open, shell.keyRowHeight, keyboard.keyboard));
+  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode) || shell.notePanel.open || shell.notePanel.chatOpen, shell.keyRowHeight, keyboard.keyboard));
   /**
    * The edit panel takes its 480px beside the page from 1200px. Over the terminals a session's notes
    * cover instead: narrowing the panes would resize the sessions in them.
@@ -533,7 +535,8 @@
 <HostEditPanel editor={hostEditor} onDeleted={(id) => { if (page.url.pathname === `/hosts/${id}`) void goto("/hosts"); }} />
 
 <!-- The one panel of a session's notes: the session menus and the page of every exchange open it. -->
-<SessionNotesPanel />
+<SessionNotesPanel onTerminal={(target) => revealChat(shell, target, i18n.t.conversationNav.gone)} />
+<ConversationNotices />
 
 <FileViewer viewer={fileLinks.viewer} {t} onShowInFiles={showInFiles} />
 

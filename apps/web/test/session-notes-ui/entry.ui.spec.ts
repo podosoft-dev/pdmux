@@ -21,17 +21,17 @@ async function checkRow(row: Locator, width: number, touch: boolean): Promise<vo
   await expect.poll(broken, { message: `controls at ${width}px` }).toEqual([]);
 }
 
-for (const [lang, copy] of [["en", en.notes], ["ko", ko.notes]] as const) {
+for (const [lang, copy] of [["en", en.conversationNav], ["ko", ko.conversationNav]] as const) {
   for (const device of ["desktop", "tablet", "phone"] as const) {
     test.describe(`${device} ${lang}`, () => {
       test.use({ hasTouch: device !== "desktop" });
-      test("[TC-PDCOORD-215] the terminal header opens history directly and the list still links to conversations", async ({ page }) => {
+      test("[TC-PDCOORD-215] [TC-PDCOORD-229] the terminal header opens AI chat and the list still links to notes", async ({ page }) => {
         const phone = device === "phone";
         const row = page.getByTestId(phone ? "phone-terminal-head" : "terminal-toolbar");
-        const link = row.getByRole("link", { name: copy.all });
+        const link = row.getByRole("link", { name: copy.title });
         await page.goto(phone ? `/?part=head&lang=${lang}&actions&fit` : `/?part=toolbar&lang=${lang}`);
-        await expect(link).toHaveAttribute("href", "/terminals/notes?view=history");
-        await expect(link).toHaveAttribute("title", copy.all);
+        await expect(link).toHaveAttribute("href", "/terminals/conversations");
+        await expect(link).toHaveAttribute("title", copy.title);
         for (const width of phone ? [320, 390, 480] : [544, 576, 640, 690, 730, 820, 1280]) {
           await page.setViewportSize({ width, height: 800 });
           await expect(link).toBeVisible();
@@ -51,7 +51,7 @@ for (const [lang, copy] of [["en", en.notes], ["ko", ko.notes]] as const) {
         }
         await expect(link.getByText(copy.title)).toBeVisible();
         await link.click();
-        await expect(page).toHaveURL(/\/terminals\/notes\?view=history$/);
+        await expect(page).toHaveURL(/\/terminals\/conversations$/);
         await page.goto(`/?part=${phone ? "head" : "list"}&lang=${lang}`);
         if (phone) await page.getByTestId("phone-session-button").click();
         await expect(page.getByTestId("all-notes-link")).toHaveAttribute("href", "/terminals/notes");

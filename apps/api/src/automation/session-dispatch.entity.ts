@@ -8,6 +8,9 @@ export type DispatchStatus = "queued" | "sent" | "done" | "refused" | "failed" |
 
 /** What a dispatch sends; only a queued one still holds its text. */
 export interface DispatchRequest {
+  conversationGuard?: { since: number; id?: string };
+  expectedProfile?: string;
+  expectedCliId?: string;
   text?: string;
   submit?: boolean;
   program?: string;

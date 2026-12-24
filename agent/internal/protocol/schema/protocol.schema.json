@@ -697,6 +697,14 @@
           "pattern": "^[A-Za-z0-9._:/@-]+$",
           "type": "string"
         },
+        "expectedCliId": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "type": "string"
+        },
+        "expectedProfile": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "type": "string"
+        },
         "judgeStartQuestions": {
           "default": false,
           "type": "boolean"
@@ -1496,6 +1504,9 @@
             "cloudflared": false
           }
         },
+        "conversation": {
+          "type": "boolean"
+        },
         "credentials": {
           "$ref": "#/$defs/agentCredentialAbility"
         },
@@ -1689,6 +1700,9 @@
         "claimSet": {
           "$ref": "#/$defs/localClaimSet"
         },
+        "conversation": {
+          "$ref": "#/$defs/localConversation"
+        },
         "grantCheck": {
           "$ref": "#/$defs/localGrantCheck"
         },
@@ -1742,6 +1756,9 @@
           "maxLength": 64,
           "minLength": 1,
           "type": "string"
+        },
+        "conversation": {
+          "$ref": "#/$defs/localConversationResult"
         },
         "grantCheck": {
           "$ref": "#/$defs/localGrantCheckResult"
@@ -4592,6 +4609,67 @@
       },
       "required": [
         "claim"
+      ],
+      "type": "object"
+    },
+    "localConversation": {
+      "additionalProperties": true,
+      "properties": {
+        "conversationId": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "type": "string"
+        },
+        "createdAt": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "eventId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex",
+            "opencode"
+          ],
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "eventId",
+        "role"
+      ],
+      "type": "object"
+    },
+    "localConversationResult": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },

@@ -814,6 +814,7 @@ func BuildHello(hostname, version, serverURL string, ability protocol.AgentUpdat
 	}
 	hello := protocol.NewAgentHello()
 	hello.ProtocolVersion = protocol.ProtocolVersion
+	hello.Conversation = new(true)
 	hello.AgentVersion = clip(version, maxVersion)
 	hello.Hostname = clip(hostname, maxHostname)
 	// Empty when the kernel will not say and no interface qualifies — a real

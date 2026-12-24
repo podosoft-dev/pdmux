@@ -10,7 +10,7 @@
 // write to a session's terminal — so this stops a session from acting as another BY
 // MISTAKE; it is not a defence against the account itself.
 //
-// ⚠ NOTHING SECRET CROSSES IT. The command never reads the agent's token or config; the
+// ⚠ A GRANTED CONVERSATION CAN HOLD PRIVATE TEXT. The command never reads the agent's token or config; the
 // agent forwards a question over the connection it already holds, and the server answers
 // as the session on the host that connection belongs to.
 //
@@ -33,7 +33,8 @@ const SocketName = "agent.sock"
 
 // Bounds of one exchange. A request is a few patterns; an answer lists overlaps.
 const (
-	MaxRequestBytes  = 64 << 10
+	// Allow JSON escaping of every UTF-16 unit of a conversation plus the envelope.
+	MaxRequestBytes  = 6*65536 + 4096
 	MaxResponseBytes = 4 << 20
 	// ReadTimeout is how long a caller has to send its request once connected.
 	ReadTimeout = 2 * time.Second
@@ -78,7 +79,8 @@ func ValidOp(op string) bool { return opPattern.MatchString(op) }
 // Request is what a caller sends: an operation and its payload, under the key of
 // the same name, as the server's `local` frame carries them.
 type Request struct {
-	Op string `json:"op"`
+	Conversation *protocol.LocalConversation `json:"conversation,omitempty"`
+	Op           string                      `json:"op"`
 	// Session, when given, is the session the caller believes it runs in: a tmux
 	// id (`$3`) or a native session id. The agent refuses the request when it
 	// finds another. Absent asks the agent to decide, which it does either way.
@@ -97,6 +99,7 @@ type Request struct {
 // Response is the answer: Code is "ok", one of the agent's codes above, or the
 // server's. Session is the session the agent found, once it found one.
 type Response struct {
+	Conversation *protocol.LocalConversationResult `json:"conversation,omitempty"`
 	Code         string                            `json:"code"`
 	Message      string                            `json:"message,omitempty"`
 	Session      *protocol.LocalSession            `json:"session,omitempty"`

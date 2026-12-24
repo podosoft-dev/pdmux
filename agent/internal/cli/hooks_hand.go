@@ -186,7 +186,7 @@ func (h *handHooks) remember(root string) error {
 		place := ledger.place("opencode", root)
 		if file := readOpencode(hookTarget("opencode", root), *place); file.ours && !file.edited {
 			place.WrittenAt, place.By, place.Told = time.Now().Unix(), "person", true
-			place.Parent, place.Content, place.Sum = inodeOf(hookParent("opencode", root)), hookContent, file.sum
+			place.Parent, place.Content, place.Sum = inodeOf(hookParent("opencode", root)), opencodeContent, file.sum
 		}
 	})
 }

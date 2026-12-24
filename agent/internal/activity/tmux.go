@@ -10,7 +10,7 @@ import (
 )
 
 // PaneFormat is the tmux format ListPanes parses: one pane per line.
-const PaneFormat = "#{session_id}\t#{pane_id}\t#{pane_pid}\t#{cursor_x}\t#{cursor_y}\t#{pane_dead}\t#{pane_in_mode}\t#{window_activity}\t#{socket_path}\t#{pid}\t#{history_size}"
+const PaneFormat = "#{session_id}\t#{pane_id}\t#{pane_pid}\t#{cursor_x}\t#{cursor_y}\t#{pane_dead}\t#{pane_in_mode}\t#{window_activity}\t#{socket_path}\t#{pid}\t#{history_size}\t#{session_created}"
 
 // tmuxTimeoutMs bounds each tmux call: a wedged server costs this pass its
 // activity, never the heartbeat.
@@ -30,7 +30,8 @@ type Pane struct {
 	// ServerID names the server's run (ServerIdentity); ListPanes fills it.
 	ServerID string
 	// History is how many rows have scrolled off the pane's top.
-	History int
+	History   int
+	CreatedAt int64
 }
 
 // Key names the pane's terminal as its hooks name it (KeyFromEnv).
@@ -98,6 +99,9 @@ func ParsePanes(text string) []Pane {
 		}
 		if len(parts) > 10 {
 			pane.History, _ = strconv.Atoi(parts[10])
+		}
+		if len(parts) > 11 {
+			pane.CreatedAt, _ = strconv.ParseInt(parts[11], 10, 64)
 		}
 		panes = append(panes, pane)
 	}

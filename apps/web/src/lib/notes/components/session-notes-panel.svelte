@@ -39,7 +39,8 @@
   import type { Note, SessionNote } from "../types";
   import NoteThreadBox from "./note-thread.svelte";
 
-  let { shell = useShellState() }: { shell?: NoteSource } = $props();
+  import type { Target } from "#lib/conversations/model.js";
+  let { shell = useShellState(), onTerminal }: { shell?: NoteSource; onTerminal?: (target: Target) => void } = $props();
   const panel = $derived(shell.notePanel);
   const i18n = getI18n();
   const copy = $derived(i18n.t.notes);
@@ -273,3 +274,19 @@
     {/key}
   {/if}
 </EditPanel>
+
+{#if panel.chatOpen && panel.chat}
+  <EditPanel bind:open={panel.chatOpen} title={i18n.t.conversationNav.ai} testId="session-chat-panel" fill
+    visible={keyboard.open ? { height: keyboard.height, covered: keyboard.keyboard } : null}>
+    {#await import("#lib/conversations/ConversationView.svelte")}
+      <p class="text-muted-foreground p-4" role="status">{copy.reading}</p>
+    {:then module}
+      <module.default compact initial={panel.chat} onTerminal={(target) => {
+        panel.chatOpen = false;
+        onTerminal?.(target);
+      }} />
+    {:catch}
+      <p class="text-status-danger p-4" role="alert">{copy.readFailed}</p>
+    {/await}
+  </EditPanel>
+{/if}

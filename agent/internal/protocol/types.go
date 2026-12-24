@@ -1001,6 +1001,7 @@ type AgentCommandAbility struct {
 
 // AgentHello is the first frame on every connection.
 type AgentHello struct {
+	Conversation *bool `json:"conversation,omitempty"`
 	// BootID is this host's current boot identity; empty (omitted) where the
 	// platform has none or it could not be read.
 	BootID          *string              `json:"bootId,omitempty"`
@@ -1527,7 +1528,9 @@ type AgentDispatch struct {
 	// SessionCreatedAt is when the server last saw the session created, in
 	// seconds (MuxSession.CreatedAt); nil compares nothing. A session created at
 	// another time gets nothing typed and answers SESSION_MAY_BE_ANOTHER.
-	SessionCreatedAt *int64 `json:"sessionCreatedAt,omitempty"`
+	SessionCreatedAt *int64  `json:"sessionCreatedAt,omitempty"`
+	ExpectedProfile  *string `json:"expectedProfile,omitempty"`
+	ExpectedCliID    *string `json:"expectedCliId,omitempty"`
 	// Action is send, start, screen, keys or interrupt.
 	Action string `json:"action"`
 	Text   string `json:"text"`
@@ -1626,6 +1629,8 @@ var FolderTrustDeclares = []string{"settings", "hooks", "mcp"}
 // LocalSession is the session a local request comes from, as the agent found it
 // from the calling process: a native session by SessionID, tmux by TmuxID.
 type LocalSession struct {
+	// The local lookup supplies this for a conversation, never the caller.
+	CreatedAt int64   `json:"-"`
 	Backend   string  `json:"backend"`
 	SessionID *string `json:"sessionId,omitempty"`
 	TmuxID    *string `json:"tmuxId,omitempty"`
@@ -1702,9 +1707,25 @@ type LocalNoteSend struct {
 	Text string          `json:"text"`
 }
 
+// LocalConversation is metadata for a probe, plus the granted id and text for an append.
+type LocalConversation struct {
+	Provider       string  `json:"provider"`
+	ConversationID *string `json:"conversationId,omitempty"`
+	CreatedAt      *int64  `json:"createdAt,omitempty"`
+	EventID        string  `json:"eventId"`
+	Role           string  `json:"role"`
+	ID             *string `json:"id,omitempty"`
+	Text           *string `json:"text,omitempty"`
+}
+
+type LocalConversationResult struct {
+	ID string `json:"id"`
+}
+
 // AgentLocalRequest is one question from a session on this host. Op selects the
 // payload of the same name; Session is the agent's finding, never the caller's word.
 type AgentLocalRequest struct {
+	Conversation *LocalConversation `json:"conversation,omitempty"`
 	RequestID    string             `json:"requestId"`
 	Op           string             `json:"op"`
 	Session      LocalSession       `json:"session"`
@@ -1866,6 +1887,7 @@ type LocalNoteTargetsResult struct {
 // AgentLocalResult is the server's answer to one AgentLocalRequest: Code is "ok"
 // or why not, an open string; only an "ok" carries the payload of its Op.
 type AgentLocalResult struct {
+	Conversation *LocalConversationResult `json:"conversation,omitempty"`
 	RequestID    string                   `json:"requestId"`
 	Op           string                   `json:"op"`
 	Code         string                   `json:"code"`

@@ -60,10 +60,14 @@ interface AgentConnection {
 export class AgentRegistryService {
   private readonly logger = new ProductLogger(AgentRegistryService.name);
   private readonly connections = new Map<string, AgentConnection>();
+	private readonly conversationHosts = new Set<string>();
+	conversationAbility(hostId: string): boolean { return this.isConnected(hostId) && this.conversationHosts.has(hostId); }
 	private readonly terminalAbilities = new Map<string, AgentTerminalAbility>();
 	/** The version the agent connected now said in its hello: what a pane opened or reopened on it is decided by (`agentVersion`). */
 	private readonly agentVersions = new Map<string, string>();
-	setTerminalAbility(hostId: string, ability: AgentTerminalAbility, agentVersion: string | null = null): void {
+	setTerminalAbility(hostId: string, ability: AgentTerminalAbility, agentVersion: string | null = null, conversation = false): void {
+		if (conversation) this.conversationHosts.add(hostId);
+		else this.conversationHosts.delete(hostId);
 		this.terminalAbilities.set(hostId, ability);
 		if (agentVersion === null) this.agentVersions.delete(hostId);
 		else this.agentVersions.set(hostId, agentVersion);
@@ -103,6 +107,7 @@ export class AgentRegistryService {
    */
   register(hostId: string, socket: AgentSocket, tokenId: string): void {
 	this.terminalAbilities.delete(hostId);
+	this.conversationHosts.delete(hostId);
 	this.commandAbilities.delete(hostId);
 	this.credentialAbilities.delete(hostId);
 	this.aiCliAbilities.delete(hostId);

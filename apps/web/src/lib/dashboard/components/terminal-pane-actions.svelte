@@ -18,6 +18,7 @@
   import FocusIcon from "@lucide/svelte/icons/focus";
   import SquareIcon from "@lucide/svelte/icons/square";
   import PencilIcon from "@lucide/svelte/icons/pencil";
+  import MessageSquareIcon from "@lucide/svelte/icons/message-square";
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import { noteRef } from "#lib/notes/notes-model.js";
   import type { NoteSource } from "#lib/notes/note-panel.svelte.js";
@@ -384,6 +385,9 @@
           <DropdownMenu.Separator />
         {/if}
         {#if target}
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => target && noteSource.notePanel.showChat(target)} data-testid="pane-menu-chat">
+            <MessageSquareIcon class="size-4" aria-hidden="true" />{i18n.t.conversationNav.ai}
+          </DropdownMenu.Item>
           <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={openNotes} data-testid="pane-menu-notes" data-pdmux-notes-unread={noteCount}>
             <StickyNoteIcon class="mr-2 size-4" aria-hidden="true" />{noteCount > 0 ? fmt(i18n.t.notes.menuCount, { n: noteCount }) : i18n.t.notes.menu}
           </DropdownMenu.Item>

@@ -1628,6 +1628,8 @@ export const agentHelloSchema = z.object({
 	credentials: agentCredentialAbilitySchema.optional(),
 	/** Absent from every agent built before AI CLI installs: it installs none. */
 	aiClis: agentAiCliAbilitySchema.optional(),
+	/** Supports the two-step, opt-in conversation hook. Older agents omit this field. */
+	conversation: z.boolean().optional(),
 	/**
 	 * This host's current boot identity (Linux `boot_id`, macOS
 	 * `kern.bootsessionuuid`). Absent from older agents and from platforms without
@@ -1979,6 +1981,9 @@ export const agentDispatchSchema = z.object({
 	 * agent that predates the field.
 	 */
 	sessionCreatedAt: epochSeconds.optional(),
+	/** On start, name the CLI to launch with terminal-local hooks. On input, require the same CLI. */
+	expectedProfile: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
+	expectedCliId: muxConversationSchema.shape.id.optional(),
 	action: z.enum(['send', 'start', 'screen', 'keys', 'interrupt']),
 	text: z.string().max(DISPATCH_TEXT_MAX).default(''),
 	submit: z.boolean().default(true),
@@ -2307,6 +2312,21 @@ export const localNoteSentSchema = z.object({
 });
 export type LocalNoteSent = z.infer<typeof localNoteSentSchema>;
 
+/** A hook identifies its turn before it sends any text. The server issues the id on consent. */
+export const localConversationSchema = z.object({
+	provider: z.enum(['claude', 'codex', 'opencode']),
+	conversationId: muxConversationSchema.shape.id.optional(),
+	createdAt: z.number().int().positive().optional(),
+	eventId: z.string().min(1).max(128).refine((value) => value.length <= 128),
+	role: z.enum(['user', 'assistant']),
+	id: z.guid().optional(),
+	text: z.string().min(1).max(65536).refine((value) => value.length <= 65536).optional(),
+});
+export type LocalConversation = z.infer<typeof localConversationSchema>;
+
+export const localConversationResultSchema = z.object({ id: z.guid() });
+export type LocalConversationResult = z.infer<typeof localConversationResultSchema>;
+
 /** Agent -> server: one question from a session, answered by one `localResult`. */
 export const agentLocalRequestSchema = z.object({
 	/** The agent's id for this request; `localResult` echoes it. */
@@ -2322,6 +2342,11 @@ export const agentLocalRequestSchema = z.object({
 	noteSend: localNoteSendSchema.optional(),
 	noteTargets: localNoteTargetsSchema.optional(),
 	noteSent: localNoteSentSchema.optional(),
+	conversation: localConversationSchema.optional(),
+}).refine(({ op, conversation }) => {
+	if (op === 'conversationProbe') return conversation !== undefined && conversation.id === undefined && conversation.text === undefined;
+	if (op === 'conversationAppend') return conversation?.id !== undefined && conversation.text !== undefined;
+	return conversation === undefined;
 });
 export type AgentLocalRequest = z.infer<typeof agentLocalRequestSchema>;
 
@@ -2524,6 +2549,7 @@ export const agentLocalResultSchema = z.object({
 	noteSend: localNoteSendResultSchema.optional(),
 	noteTargets: localNoteTargetsResultSchema.optional(),
 	noteSent: localNoteSentResultSchema.optional(),
+	conversation: localConversationResultSchema.optional(),
 });
 export type AgentLocalResult = z.infer<typeof agentLocalResultSchema>;
 

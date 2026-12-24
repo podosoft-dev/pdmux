@@ -1,3 +1,4 @@
+import { CONVERSATION_SWEEP, sweepConversations } from "./conversations/retention";
 import { Queue } from "bullmq";
 import { DataSource } from "typeorm";
 import { auditEnabled } from "./audit/audit-enabled";
@@ -75,5 +76,6 @@ export async function configureWorkers(setup: WorkerSetup): Promise<WorkerDefini
   return [
     { queue: STALE_HOSTS_QUEUE, processor: () => withSafeErrors(() => stale.process()) },
     { queue: METRICS_QUEUE, processor: () => withSafeErrors(() => retention.process()) },
+    { queue: CONVERSATION_SWEEP, processor: () => withSafeErrors(() => sweepConversations(dataSource, Date.now())) },
   ];
 }

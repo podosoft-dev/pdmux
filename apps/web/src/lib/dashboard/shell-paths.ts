@@ -12,6 +12,7 @@ export const TERMINALS_PATH = "/terminals";
  * Every exchange of notes between sessions (`docs/SESSION-NOTES.md` §2). A page of the terminals: its
  * entries are in their toolbar and under their session list. The list and the Terminals place stay as they are on it.
  */
+export const CONVERSATIONS_PATH = "/terminals/conversations";
 export const NOTES_PATH = "/terminals/notes";
 
 /**

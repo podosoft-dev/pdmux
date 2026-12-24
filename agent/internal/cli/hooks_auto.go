@@ -679,6 +679,8 @@ func readClaudeSettings(path string) claudeSettings {
 	return found
 }
 
+const opencodeContent = 2
+
 // opencodeFile is what is at the plugin's path.
 type opencodeFile struct {
 	there, ours, edited bool
@@ -707,7 +709,7 @@ func readOpencode(path string, place ledgerPlace) opencodeFile {
 		return file
 	}
 	known := file.sum == place.Sum
-	file.newer = known && place.Content > hookContent
+	file.newer = known && place.Content > opencodeContent
 	file.old = known && !file.newer
 	file.edited = !known
 	return file
@@ -755,7 +757,7 @@ func (r *HookReporter) planOpencode(root, version string, place ledgerPlace) hoo
 				// Nobody wrote down who put it there, so a person did.
 				plan.place.WrittenAt, plan.place.By = time.Now().Unix(), "person"
 			}
-			plan.place.Parent, plan.place.Content, plan.place.Sum = inodeOf(parent), hookContent, file.sum
+			plan.place.Parent, plan.place.Content, plan.place.Sum = inodeOf(parent), opencodeContent, file.sum
 			return plan
 		}
 	}
@@ -784,6 +786,6 @@ func (r *HookReporter) writeOpencode(path, stage string, plan *hookPlan) error {
 	if err := os.Rename(ready, path); err != nil {
 		return err
 	}
-	plan.place.Content, plan.place.Sum = hookContent, sumOf(data)
+	plan.place.Content, plan.place.Sum = opencodeContent, sumOf(data)
 	return nil
 }

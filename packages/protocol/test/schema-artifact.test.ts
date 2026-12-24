@@ -140,6 +140,8 @@ const EXPECTED_DEFS = [
 	'localClaimReleaseResult',
 	'localClaimSet',
 	'localClaimSetResult',
+	'localConversation',
+	'localConversationResult',
 	'localGrantCheck',
 	'localGrantCheckResult',
 	'localNote',

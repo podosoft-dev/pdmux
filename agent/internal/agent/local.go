@@ -42,6 +42,7 @@ var sessionUnknown = map[string]bool{"CLAIM_SESSION_NOT_FOUND": true, "NOTE_SESS
 type localWaits struct {
 	mu      sync.Mutex
 	waiting map[string]chan protocol.AgentLocalResult
+	grants  map[conversationGrant]time.Time
 	// conn counts connections; answered and silent describe the current one.
 	conn     uint64
 	answered bool
@@ -105,6 +106,7 @@ func (w *localWaits) dropAll() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.conn++
+	w.grants = nil
 	w.answered, w.silent = false, false
 	for id, answer := range w.waiting {
 		answer <- protocol.AgentLocalResult{RequestID: id, Code: local.CodeNotConnected, Message: "The connection to the server closed before it answered; ask again."}
@@ -142,14 +144,34 @@ func (a *Agent) answerLocal(ctx context.Context, peer local.Peer, request local.
 	if request.Session != "" && request.Session != local.SessionKey(session) {
 		return refuse(local.CodeSessionMismatch, fmt.Sprintf("This process runs in session %s, not %s; a session asks only as itself.", local.SessionKey(session), request.Session))
 	}
+	if request.Conversation == nil && (request.Op == "conversationProbe" || request.Op == "conversationAppend") {
+		return refuse(local.CodeRequestInvalid, "Missing conversation.")
+	}
+	var conn uint64
+	if c := request.Conversation; c != nil {
+		// Resolve both calls from their peers. Never trust a session timestamp from the hook.
+		probe := request.Op == "conversationProbe" && c.ID == nil && c.Text == nil
+		appendText := request.Op == "conversationAppend" && c.ID != nil && c.Text != nil
+		if (!probe && !appendText) || c.ConversationID == nil || session.CreatedAt <= 0 {
+			return refuse(local.CodeRequestInvalid, "The conversation or its session is unknown.")
+		}
+		c.CreatedAt = &session.CreatedAt
+		conn, _ = a.localWaits.current()
+		if appendText && !a.localWaits.consume(grantFor(peer, session, c, *c.ID)) {
+			return refuse(local.CodeRequestInvalid, "The conversation grant is missing or expired.")
+		}
+	}
 	response := a.askServer(ctx, request, session)
 	// ⚠ ONCE, AFTER A FRESH BEAT, AND NEVER AGAIN. A hook in a CLI that starts with
 	// its session asks before any heartbeat has listed that session. The beat goes
 	// out on the same connection before the second question, and the server stores
 	// it before answering that question (`AgentIngestService.handle`). A second
 	// "not found" is the answer: the session is gone, or the server disagrees.
-	if sessionUnknown[response.Code] && a.beatNow(ctx) {
+	if request.Conversation == nil && sessionUnknown[response.Code] && a.beatNow(ctx) {
 		response = a.askServer(ctx, request, session)
+	}
+	if request.Op == "conversationProbe" && request.Conversation != nil && response.Code == local.CodeOK && response.Conversation != nil {
+		a.localWaits.grant(conn, grantFor(peer, session, request.Conversation, response.Conversation.ID))
 	}
 	response.Session = &session
 	return response
@@ -184,11 +206,14 @@ func (a *Agent) askServer(ctx context.Context, request local.Request, session pr
 		ClaimSet: request.ClaimSet, ClaimCheck: request.ClaimCheck, ClaimRelease: request.ClaimRelease,
 		GrantCheck: request.GrantCheck,
 		NoteList:   request.NoteList, NoteAck: request.NoteAck, NoteSend: request.NoteSend,
-		NoteTargets: request.NoteTargets, NoteSent: request.NoteSent,
+		NoteTargets: request.NoteTargets, NoteSent: request.NoteSent, Conversation: request.Conversation,
 	}}
 	// Checked here, not left to Send: Send drops an invalid frame and says only
 	// "not sent", which would read as a lost connection.
 	if _, err := protocol.EncodeUpstream(frame); err != nil {
+		if request.Conversation != nil {
+			return local.Refuse(local.CodeRequestInvalid, "Invalid conversation event.")
+		}
 		return local.Refuse(local.CodeRequestInvalid, clip("The request is outside the contract's bounds: "+err.Error(), 400))
 	}
 	// The caller has been told that time ran out. A question sent now would do what it asks
@@ -215,6 +240,9 @@ func (a *Agent) askServer(ctx context.Context, request local.Request, session pr
 		response := local.Refuse(result.Code, result.Message)
 		response.ClaimSet, response.ClaimCheck, response.ClaimRelease = result.ClaimSet, result.ClaimCheck, result.ClaimRelease
 		response.GrantCheck = result.GrantCheck
+		if result.Op == request.Op {
+			response.Conversation = result.Conversation
+		}
 		response.NoteList, response.NoteAck, response.NoteSend = result.NoteList, result.NoteAck, result.NoteSend
 		response.NoteTargets, response.NoteSent = result.NoteTargets, result.NoteSent
 		return response
@@ -249,11 +277,13 @@ var localParentOf = activity.ParentOf
 // ⚠ ONLY THE CALLER'S OWN PARENTS ARE READ, one process each, never the whole table:
 // a hook can ask before every tool call, and a busy host has thousands of processes.
 func lookupLocalSession(ctx context.Context, natives nativeLister, pid int) (protocol.LocalSession, bool) {
+	created := map[string]int64{}
 	sessions := local.Sessions{TmuxPanes: map[int]string{}, Natives: map[int]string{}}
 	if panes, ok := activity.ListPanes(ctx, sys.ResolveBinary("tmux", "")); ok {
 		for _, pane := range panes {
 			if !pane.Dead {
 				sessions.TmuxPanes[pane.PID] = pane.Session
+				created[pane.Session] = pane.CreatedAt
 			}
 		}
 	}
@@ -262,11 +292,14 @@ func lookupLocalSession(ctx context.Context, natives nativeLister, pid int) (pro
 			for _, info := range reply.Sessions {
 				if info.PID != nil {
 					sessions.Natives[*info.PID] = info.ID
+					created[info.ID] = info.CreatedAt
 				}
 			}
 		}
 	}
-	return local.Resolve(pid, localParentOf, sessions)
+	session, ok := local.Resolve(pid, localParentOf, sessions)
+	session.CreatedAt = created[local.SessionKey(session)]
+	return session, ok
 }
 
 func newLocalRequestID() (string, error) {

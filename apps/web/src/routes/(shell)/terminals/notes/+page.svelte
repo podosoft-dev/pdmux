@@ -18,6 +18,7 @@
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import XIcon from "@lucide/svelte/icons/x";
   import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
+  import ConversationTabs from "#lib/conversations/ConversationTabs.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
@@ -187,6 +188,7 @@
       </div>
     {/if}
   </header>
+  <ConversationTabs notes />
 
   {#if chronological}
     <NoteHistoryView />

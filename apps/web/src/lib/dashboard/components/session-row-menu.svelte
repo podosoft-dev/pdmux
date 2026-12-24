@@ -12,6 +12,7 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import SquarePlusIcon from "@lucide/svelte/icons/square-plus";
+  import MessageSquareIcon from "@lucide/svelte/icons/message-square";
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import XIcon from "@lucide/svelte/icons/x";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -83,6 +84,9 @@
       <ScrollTextIcon aria-hidden="true" />{i18n.t.pdmux.pane.history}
     </DropdownMenu.Item>
     {#if notable}
+      <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => act("notes", () => actions.openChat(session))} data-testid="session-menu-chat">
+        <MessageSquareIcon class="size-4" aria-hidden="true" />{i18n.t.conversationNav.ai}
+      </DropdownMenu.Item>
       <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => act("notes", () => actions.openNotes(session))} data-testid="session-menu-notes" data-pdmux-notes-unread={unread}>
         <StickyNoteIcon aria-hidden="true" />{unread > 0 ? fmt(i18n.t.notes.menuCount, { n: unread }) : i18n.t.notes.menu}
       </DropdownMenu.Item>

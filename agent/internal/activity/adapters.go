@@ -159,6 +159,9 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 	case "opencode":
 		update.Event = stringOf(raw["event"])
 		update.State = stringOf(raw["state"])
+		if update.Event == "conversation.message" && string(raw["primary"]) == "true" {
+			update.Conversation, _ = conversationOf(raw)
+		}
 		if update.Event == "session.deleted" {
 			update.End = true
 		} else if !hookStates[update.State] {

@@ -18,6 +18,17 @@ export interface NotePanelTarget {
  */
 export class NotePanel {
   open = $state(false);
+  chatOpen = $state(false);
+  chat = $state.raw<{ hostId: string; backend: "native" | "tmux"; sessionKey: string } | null>(null);
+
+  showChat(ref: NoteSessionRef): void {
+    const sessionKey = ref.backend === "native" ? ref.sessionId : ref.tmuxId;
+    if (!sessionKey) return;
+    this.open = false;
+    this.chat = { hostId: ref.hostId, backend: ref.backend, sessionKey };
+    this.chatOpen = true;
+  }
+
   /** Kept while the panel closes, so its name does not go before it does. */
   target = $state.raw<NotePanelTarget | null>(null);
   /** What a person wrote and has not left yet, by session (`noteKey`): a click on a notice turns the panel to another one. */
@@ -26,6 +37,7 @@ export class NotePanel {
   readonly asking = new Map<string, SessionNudge>();
 
   show(target: NotePanelTarget): void {
+    this.chatOpen = false;
     this.target = target;
     this.open = true;
   }

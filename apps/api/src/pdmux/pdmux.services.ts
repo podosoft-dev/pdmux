@@ -1,3 +1,6 @@
+import { CONVERSATION_SWEEP } from "../conversations/retention";
+import { ConversationService } from "../conversations/conversations.service";
+import { registerConversationOperations } from "../conversations/conversations-local";
 import { In, type DataSource } from "typeorm";
 import { AccessService, accessDependencies } from "../fleet/access";
 import { teamSharingEnabled } from "../fleet/team-sharing-enabled";
@@ -205,6 +208,7 @@ export interface PdmuxServices {
   claims: ClaimsService;
   /** Session notes (`docs/SESSION-NOTES.md`): text left for a session, read by the program in it. */
   notes: SessionNotesService;
+  conversations: ConversationService;
   /** A person's "ask it to read its notes" (`POST /notes/nudge`). */
   noteNudge: NoteNudge;
 }
@@ -248,6 +252,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hostListChanged(change, events, claimsOf, notesOf);
     // A new host, other tags or another account: what is to be installed on it may be something else now.
     if (!isDesktopRuntime() && ["host.created", "host.edited", "host.moved"].includes(change.type)) void aiCliInstalls.settled(change.scopeId);
+    if (change.type === "host.moved") void conversations.hostLeft(change.hostId, change.scopeId).catch(() => undefined);
   });
   const hostServices = new HostServicesService(dataSource.getRepository(HostService), hosts);
   const hostGitRoots = new HostGitRootsService(dataSource.getRepository(HostGitRoot), hosts);
@@ -517,6 +522,9 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     events,
     async (organizationId) => (await fleetSettings.resolve(organizationId)).sessionNoteRetentionDays,
   );
+  const conversations = new ConversationService(dataSource, access, agentRegistry);
+  agentIngest.setConversations(conversations);
+  sessionDispatch.setChatActive((id) => conversations.active(id));
   notesOf = notes;
   claims.setNotes(notes);
   agentIngest.setNotes(notes);
@@ -534,6 +542,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   mcp.setNoteTools({ service: notes, nameOf: personName });
   // Questions a session asks through its agent (`pdmux-agent claim …`), answered as that session.
   const agentLocal = new AgentLocalService(hosts, (hostId, frame) => agentRegistry.sendToHost(hostId, frame));
+  registerConversationOperations(agentLocal, conversations);
   registerClaimOperations(agentLocal, claims, recordAudit);
   registerGrantOperations(agentLocal, automationSlots);
   registerNoteOperations(agentLocal, notes, claims, recordAudit, (hostId) => agentRegistry.isConnected(hostId), (organizationId, to, noteId) => noteWake.wakesFor(organizationId, to, noteId));
@@ -586,6 +595,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     void queue.process(NOTES_SWEEP_JOB, async () => { await notes.sweep(); });
     void queue.schedule(NOTES_SWEEP_JOB, NOTES_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
     void startMaintenance(queue, [
+      { id: CONVERSATION_SWEEP, name: CONVERSATION_SWEEP, cron: "0 * * * *", intervalMs: 60 * 60_000, run: () => conversations.sweep() },
       { id: STALE_HOSTS_JOB, name: STALE_HOSTS_QUEUE, cron: STALE_HOSTS_CRON, intervalMs: 24 * 60 * 60_000, run: () => staleHosts.runOnce() },
       { id: METRICS_PRUNE_JOB, name: METRICS_QUEUE, cron: METRICS_PRUNE_CRON, intervalMs: 60 * 60_000, run: () => metricsRetention.runOnce() },
     ], { runsHere: PROVIDERS.jobs === "local" }).then((stops) => background.stops.push(...stops), () => undefined);
@@ -652,6 +662,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     sessionDispatch,
     claims,
     notes,
+    conversations,
     noteNudge,
   };
   services.register(PDMUX, result);

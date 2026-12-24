@@ -31,7 +31,7 @@ export interface LocalCaller {
 }
 
 /** An operation's answer, without the request id and operation the service adds. */
-export type LocalAnswer = Pick<AgentLocalResult, "code" | "message" | "claimSet" | "claimCheck" | "claimRelease" | "grantCheck" | "noteList" | "noteAck" | "noteSend" | "noteTargets" | "noteSent">;
+export type LocalAnswer = Pick<AgentLocalResult, "code" | "message" | "claimSet" | "claimCheck" | "claimRelease" | "grantCheck" | "noteList" | "noteAck" | "noteSend" | "noteTargets" | "noteSent" | "conversation">;
 
 export type LocalOperation = (caller: LocalCaller, request: AgentLocalRequest) => Promise<LocalAnswer>;
 
@@ -115,7 +115,7 @@ export class AgentLocalService {
       return reply(await operation(caller, request));
     } catch (error) {
       if (error instanceof AppException) return reply({ code: error.code, message: error.message });
-      this.logger.warn(`Local request failed host=${hostId} op=${request.op}: ${String(error)}`);
+      this.logger.warn(`Local request failed host=${hostId} op=${request.op}: ${error instanceof Error ? error.name : "unknown"}`);
       return reply({ code: "LOCAL_FAILED", message: "The server could not answer; try again." });
     }
   }

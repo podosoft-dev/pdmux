@@ -35,3 +35,34 @@ for (const [mode, width] of [["pane", 1440], ["phone", 320], ["standalone", 1024
     });
   });
 }
+
+for (const mode of ["pane", "phone", "standalone", "list"] as const) {
+  test.describe(`Chat from ${mode}`, () => {
+    test.use({ hasTouch: mode === "phone", viewport: { width: mode === "phone" ? 320 : 1280, height: 760 } });
+    test("[TC-PDCOORD-229] opens only the chosen terminal's AI thread without sending input", async ({ page }) => {
+      await serve(page, []);
+      const item = {
+        hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", sessionKey: "$3", name: "checkout-api",
+        hostLabel: "build-01", provider: "claude", id: "one", connected: true, state: "idle", updatedAt: new Date().toISOString(),
+      };
+      const writes: string[] = [];
+      await page.route("**/api/conversations**", (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (route.request().method() !== "GET") writes.push(path);
+        return route.fulfill({ json: path.endsWith("/one")
+          ? { conversation: item, messages: [{ id: "reply", role: "assistant", text: "Build finished", createdAt: item.updatedAt }], next: null }
+          : { conversations: [{ ...item, id: "two", sessionKey: "$5" }, item], retentionDays: 30, canManage: false } });
+      });
+      const list = mode === "list";
+      await page.goto(mode === "phone" ? "/?part=head&actions&lang=ko" : list ? "/?part=list&lang=en" : "/?part=pane&lang=en" + (mode === "standalone" ? "&standalone" : ""));
+      await page.locator(list ? '[data-pdmux-session-menu="checkout-api"]' : "[data-pdmux-pane-more]").first().click();
+      await page.getByTestId(list ? "session-menu-chat" : "pane-menu-chat").click();
+      const panel = page.getByTestId("session-chat-panel");
+      await expect(panel).toContainText("Build finished");
+      expect(await panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      await expect(panel.locator("textarea")).toBeInViewport();
+      expect(writes).toEqual([]);
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, mode + "-chat.png") });
+    });
+  });
+}

@@ -91,6 +91,9 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 		}
 		if parsed {
 			_ = store.ApplyAt(key, adapter, update, pid, now.UnixMilli(), stamp)
+			if len(argv) == 1 {
+				hookConversation(ctx, deps.LocalAsk, local.SocketPath(deps.Env), adapter, update, payload)
+			}
 		}
 	}
 	// The session's notes are the agent's to find, from this process: no CLI pid needed.

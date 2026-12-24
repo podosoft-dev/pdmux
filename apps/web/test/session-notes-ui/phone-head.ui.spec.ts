@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import en from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
 import ko from "../../src/lib/i18n/catalogs/app/ko.json" with { type: "json" };
 
-/** The phone's terminal header: what its line gives the session, its tags and the notes link. */
+/** The phone's terminal header: what its line gives the session, its tags and the chat link. */
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
 const RUN = { runId: "00000000-0000-4000-8000-000000000001", label: "Fix an issue", tags: ["ACME-101"] };
@@ -20,9 +20,9 @@ function tagLine(page: Page): Promise<{ box: number; row: number; chips: { text:
   });
 }
 
-for (const [lang, copy] of [["en", en.notes], ["ko", ko.notes]] as const) {
-  test(`[TC-PDUI-278] the notes link gives its word up to tags, a run or a notice and keeps its icon and name (${lang})`, async ({ page }) => {
-    const link = page.getByTestId("phone-terminal-head").getByRole("link", { name: copy.all, exact: true });
+for (const [lang, copy] of [["en", en.conversationNav], ["ko", ko.conversationNav]] as const) {
+  test(`[TC-PDUI-278] the chat link gives its word up to tags, a run or a notice and keeps its icon and name (${lang})`, async ({ page }) => {
+    const link = page.getByTestId("phone-terminal-head").getByRole("link", { name: copy.title, exact: true });
     const word = link.getByText(copy.title, { exact: true });
     await page.goto(head({ lang }));
     await expect(word).toBeVisible();

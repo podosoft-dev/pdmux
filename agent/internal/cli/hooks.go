@@ -1029,22 +1029,52 @@ import { spawn } from "node:child_process";
 ` + files + `
 const AGENT = ` + agent + `;
 
-export const PdmuxActivity = async () => {
+export const PdmuxActivity = async ({ client } = {}) => {
   let last = "";
   let model = "";
-  const report = (event, state) => {
-    if (state === last) return;
-    last = state;
+  const send = (payload) => {
     try {
       const child = spawn(AGENT, ["hook", "opencode"], { stdio: ["pipe", "ignore", "ignore"] });
       child.on("error", () => {});
-      child.stdin.end(JSON.stringify({ event, state, model }));
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify(payload));
     } catch {}
+  };
+  const report = (event, state) => {
+    if (state === last) return;
+    last = state;
+    send({ event, state, model });
+  };
+  // Read just the event's message. A child session, synthetic context, reasoning,
+  // tool output and intermediate messages do not belong to the conversation.
+  const message = async (info, parts) => {
+    const id = info?.sessionID, messageID = info?.id, role = info?.role;
+    if (!client || !id || !messageID || (role !== "user" && role !== "assistant")) return;
+    const signal = AbortSignal.timeout(1000);
+    const { data: session } = await client.session.get({ path: { id }, signal });
+    if (session?.id !== id || session.parentID) return;
+    if (role === "assistant") {
+      const { data } = await client.session.message({ path: { id, messageID }, signal });
+      if (data?.info?.id !== messageID || data.info.sessionID !== id || data.info.role !== role) return;
+      parts = data.parts;
+    }
+    const text = parts.filter(p => p.type === "text" && !p.synthetic && !p.ignored && typeof p.text === "string")
+      .map(p => p.text).join("\n");
+    if (text.trim()) send({ event: "conversation.message", state: last, model, primary: true, session_id: id, messageID, role, text });
   };
   report("plugin.init", "idle");
   return {
+    "chat.message": async (_, output) => {
+      if (output?.message?.role === "user") void message(output.message, output.parts).catch(() => {});
+    },
     event: async ({ event }) => {
       switch (event.type) {
+        case "message.updated": {
+          const info = event.properties?.info;
+          if (info?.role === "assistant" && info.time?.completed && info.finish === "stop" && !info.error && !info.summary)
+            void message(info).catch(() => {});
+          break;
+        }
         case "session.status": {
           const status = event.properties && event.properties.status && event.properties.status.type;
           if (status === "busy" || status === "retry") report(event.type, "busy");

@@ -114,6 +114,12 @@ export class AgentIngestService {
     this.claims = claims;
   }
 
+  private conversations: IngestClaims | null = null;
+
+  setConversations(conversations: IngestClaims): void {
+    this.conversations = conversations;
+  }
+
   private notes: IngestClaims | null = null;
 
   /** Where each beat's sessions go so that the notes of ended sessions go too (`notes/`). */
@@ -190,7 +196,7 @@ export class AgentIngestService {
 		this.registry.setCommandAbility(hostId, frame.hello.commands);
 		this.registry.setCredentialAbility(hostId, frame.hello.credentials ?? null);
 		this.registry.setAiCliAbility(hostId, frame.hello.aiClis?.install === true);
-		this.registry.setTerminalAbility(hostId, frame.hello.terminal, frame.hello.agentVersion);
+		this.registry.setTerminalAbility(hostId, frame.hello.terminal, frame.hello.agentVersion, frame.hello.conversation);
         await this.registry.storeHello(hostId, () => this.hosts.applyHello(hostId, frame.hello));
         this.events.publish({ type: "host.hello", hostId });
         return { ok: true, type: "hello" };
@@ -233,6 +239,9 @@ export class AgentIngestService {
           this.logger.warn(`Check claims failed host=${hostId}: ${String(error)}`);
         });
         // A session's notes go with it; best effort, like the claims.
+        await this.conversations?.noteHeartbeat(hostId, frame.heartbeat.sessions, frame.heartbeat.nativeListed).catch(() => {
+          this.logger.warn(`Check conversation sessions failed host=${hostId}`);
+        });
         await this.notes?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], frame.heartbeat.nativeListed, before).catch((error: unknown) => {
           this.logger.warn(`Check notes failed host=${hostId}: ${error instanceof Error ? error.name : "unknown"}`);
         });

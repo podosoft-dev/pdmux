@@ -63,7 +63,7 @@
   import SessionRenameForm from "./session-rename-form.svelte";
   import SessionRowMenu from "./session-row-menu.svelte";
   import AllNotesLink from "#lib/notes/components/all-notes-link.svelte";
-  import { NOTES_PATH } from "../shell-paths.js";
+  import { CONVERSATIONS_PATH, NOTES_PATH } from "../shell-paths.js";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import ReachDot from "./reach-dot.svelte";
   import { barTone, pctWords } from "../load-bar";
@@ -140,7 +140,7 @@
   const rowActions = new SessionRowActions(shell, () => i18n.t, () => false);
 
   /** On the page of every exchange no pane is on screen, so no row is the selected one. */
-  const onNotes = $derived(page.url.pathname === NOTES_PATH);
+  const onNotes = $derived(page.url.pathname === NOTES_PATH || page.url.pathname === CONVERSATIONS_PATH);
   const chosen = (session: ListedSession): boolean => session.selected && !onNotes;
 
   // The focused pane's row is the one selected row; keep it in view on arrival and whenever focus

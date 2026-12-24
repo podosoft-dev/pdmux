@@ -74,6 +74,14 @@ const EXCEPTIONS: Record<string, string> = {
 
 /** Every varchar (and string-typed) column that has no cleaning transformer, by the reason it needs none. A new one is not here, so the guard fails until somebody answers the question. */
 const VARCHAR_SAFE: Record<string, string[]> = {
+  "session scope from the access decision, or the active retention scope": [
+    "Conversation.organizationId", "ConversationRetention.organizationId",
+  ],
+  "checked enum in the connect DTO or the local conversation protocol": [
+    "Conversation.backend", "Conversation.provider", "ConversationMessage.role",
+  ],
+  "a native or tmux key already present in the host report; the route refuses unstorable input": ["Conversation.sessionKey"],
+  "a request UUID or the conversation UUID and checked current ask id": ["ConversationRequest.key"],
   "stage IDs validated by ISSUE_STAGE_ID on the workflow definition": [
     "WorkflowIssueRecord.stage", "WorkflowIssueMove.fromStage", "WorkflowIssueMove.toStage",
   ],
@@ -218,6 +226,7 @@ const FED_VARCHARS = [
   // How a delivery ended, in the words of the host's agent.
   "HostCredentialStateRow.state", "HostCredentialStateRow.code",
   "AiCliInstallStateRow.state", "AiCliInstallStateRow.code",
+  "Conversation.name", "Conversation.cliId", "ConversationMessage.eventId",
   "WorkflowIssueRecord.seenCommentId", "WorkflowIssueMove.assigneeBefore", "WorkflowIssueMove.assigneeAfter", "WorkflowIssueMove.subjectKey",
   "HostVm.externalId", "HostVm.name", "HostVm.operationTask", "HostConnector.externalId", "HostConnector.name", "VmProvider.lastErrorCode",
   "SessionDispatch.folderTrustFolder", "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "WorkflowIssueRecord.subjectKey", "WorkflowIssueRecord.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",

@@ -2200,6 +2200,60 @@ func (x *LocalClaimSetResult) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewLocalConversation returns a new LocalConversation, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalConversation() LocalConversation {
+	var value LocalConversation
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalConversation.
+func (x *LocalConversation) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalConversation inside a list is defaulted exactly like one at the root.
+func (x *LocalConversation) UnmarshalJSON(data []byte) error {
+	*x = LocalConversation{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalConversation
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalConversationResult returns a new LocalConversationResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalConversationResult() LocalConversationResult {
+	var value LocalConversationResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalConversationResult.
+func (x *LocalConversationResult) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalConversationResult inside a list is defaulted exactly like one at the root.
+func (x *LocalConversationResult) UnmarshalJSON(data []byte) error {
+	*x = LocalConversationResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalConversationResult
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewLocalGrantCheck returns a new LocalGrantCheck, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

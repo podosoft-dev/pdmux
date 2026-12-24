@@ -125,7 +125,9 @@ func (l dispatchLook) profile() string {
 // dispatcher runs one dispatch against a target. The waits are fields so a spec
 // can run the whole sequence in milliseconds.
 type dispatcher struct {
-	profiles []activity.Profile
+	// A chat launch needs the CLI's own hooks to run in this terminal.
+	chatLaunch bool
+	profiles   []activity.Profile
 	// verifyFor is how long a submitted prompt has to show that the CLI took it.
 	verifyFor time.Duration
 	pollEvery time.Duration
@@ -957,6 +959,11 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 		if path := d.pinned(argv[0]); path != "" {
 			argv[0] = path
 		}
+	}
+	// Codex's shared background server inherits the first terminal's environment
+	// for every session. Only a dedicated process can identify this chat safely.
+	if d.chatLaunch && program == "codex" {
+		argv = append(argv, "--no-daemon")
 	}
 	line, err := activity.CommandLine(argv, cwd)
 	if err != nil {
@@ -2031,6 +2038,14 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 
 // run carries out one dispatch frame against a target.
 func (d dispatcher) run(ctx context.Context, target dispatchTarget, command protocol.AgentDispatch) (dispatchLook, error) {
+	if command.Action == "start" && command.ExpectedProfile != nil {
+		if *command.ExpectedProfile != deref(command.Program) || command.ExpectedCliID != nil {
+			return dispatchLook{}, refuse("CONVERSATION_CHANGED", "The launch target changed")
+		}
+		d.chatLaunch = true
+	} else if command.ExpectedProfile != nil || command.ExpectedCliID != nil {
+		target = conversationTarget{target, command.ExpectedProfile, command.ExpectedCliID}
+	}
 	switch command.Action {
 	case "screen":
 		return target.look(ctx)

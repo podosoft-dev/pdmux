@@ -85,6 +85,11 @@ export class SessionRowActions {
     return this.shell.notes.unread(session.slot);
   }
 
+  openChat(session: ListedSession): void {
+    const ref = this.noteRef(session);
+    if (ref) this.shell.notePanel.showChat(ref);
+  }
+
   openNotes(session: ListedSession): void {
     const ref = this.noteRef(session);
     if (ref) this.shell.notePanel.show({ ref, name: session.name, host: session.hostName });

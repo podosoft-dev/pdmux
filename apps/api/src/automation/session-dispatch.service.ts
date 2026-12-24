@@ -201,6 +201,7 @@ export interface DispatchQueue {
 }
 
 export interface DispatchTransport {
+  connectedSince?(hostId: string): number | null;
   isConnected(hostId: string): boolean;
   /** Whether what the connected agent can do is known (`AgentRegistryService.isReady`). */
   isReady(hostId: string): boolean;
@@ -383,6 +384,12 @@ export class SessionDispatchService {
   private readonly outcomes: Array<(row: SessionDispatch) => void> = [];
   private readonly interventions: Array<(event: LeaseIntervention) => void> = [];
   private runChips: RunChipResolver | null = null;
+  private chatActive: ((id: string) => Promise<boolean>) | null = null;
+
+  setChatActive(check: (id: string) => Promise<boolean>): void {
+    this.chatActive = check;
+  }
+
   private noteLook: NoteLook | null = null;
   private runLook: RunLook | null = null;
   private leaseTime: ((told: LeaseTime) => Promise<void>) | null = null;
@@ -911,6 +918,12 @@ export class SessionDispatchService {
       await this.wake(oldest.id);
       return;
     }
+    // A queued chat action cannot follow an agent reconnect or a disconnected conversation.
+    const guard = row.request?.conversationGuard;
+    if (guard && (this.transport.connectedSince?.(row.hostId) !== guard.since || (guard.id && !await this.chatActive?.(guard.id)))) {
+      await this.close(row, "refused", "CONVERSATION_INACTIVE", "The conversation or its agent connection changed");
+      return;
+    }
     const nudge = isNoteNudge({ ...row.request, action: row.action, via: row.via });
     const refusal = await this.gate(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey }, row.leaseId, {
       ...readsOnly(row.action),
@@ -982,7 +995,7 @@ export class SessionDispatchService {
     }
     this.changed(row.hostId);
     const frame = dispatchFrame(row, timeoutMs, withheld, agentVersion);
-    if (!this.transport.sendToHost(row.hostId, frame)) {
+    if ((guard && this.transport.connectedSince?.(row.hostId) !== guard.since) || !this.transport.sendToHost(row.hostId, frame)) {
       // Never left this process, so sending it later cannot type it twice.
       await this.settle(row.hostId, { commandId: row.id, code: "HOST_OFFLINE", message: "The host's agent is not connected", lines: [] });
       return;
@@ -1362,6 +1375,8 @@ export function dispatchFrame(row: SessionDispatch, timeoutMs: number, withheld:
       ...(row.backend === "native" ? { sessionId: row.sessionKey } : { tmuxId: row.sessionKey }),
       // An agent that predates the field ignores it and types into whichever session has the number.
       ...(request.sessionCreatedAt === undefined ? {} : { sessionCreatedAt: request.sessionCreatedAt }),
+      ...(request.expectedProfile ? { expectedProfile: request.expectedProfile } : {}),
+      ...(request.expectedCliId ? { expectedCliId: request.expectedCliId } : {}),
       action: row.action,
       text: request.text ?? "",
       submit: request.submit ?? true,

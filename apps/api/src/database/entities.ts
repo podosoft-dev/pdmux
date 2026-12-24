@@ -1,3 +1,5 @@
+import { ConversationRequest } from "../conversations/conversation-request.entity";
+import { Conversation, ConversationMessage, ConversationRetention } from "../conversations/conversation.entity";
 import { DesktopConnection } from "../desktop/desktop-connection.entity";
 import { DesktopRecord } from "../desktop/desktop-record.entity";
 import { DesktopLink, DesktopLinkBlock } from "../desktop/desktop-link.entity";
@@ -96,5 +98,9 @@ export const APP_ENTITIES = [
   WorkClaim,
   SessionNote,
   SessionNoteMute,
+  Conversation,
+  ConversationMessage,
+  ConversationRetention,
+  ConversationRequest,
   ResourceShare,
 ] satisfies AppEntities;
