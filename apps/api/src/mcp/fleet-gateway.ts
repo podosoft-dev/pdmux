@@ -49,6 +49,7 @@ import type {
   WorkflowRunEditInput,
   WorkflowRunStarted,
   WorkflowScheduleInput,
+  AiCliInstallInput,
   WorkflowNodeRunInput,
   WorkflowTraceInput,
   AiProgramInput,
@@ -128,7 +129,8 @@ import { readsHostPaths } from "../hosts/host-view";
 import type { WorkflowDrain } from "../workflows/workflow-drain";
 import { assertNodeRunHost, TRIGGER_WITHHELD, type NodeRunInput } from "../workflows/node-run";
 import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
-import { permissionAudit } from "../key-permissions/key-permissions.service";
+import { AI_CLI_NEEDS_PERSON } from "../fleet/credential-grant";
+import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
 import type { McpAuthorityService } from "./mcp-authority.service";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, sessionSwitches, usageReport } from "./host-reports";
 
@@ -272,6 +274,11 @@ export interface FleetAccountTools {
   feed: Pick<PersonalFeed, "page">;
 }
 
+/** What the tools behind `hosts:ai-cli` change: the service the REST routes call. */
+export interface FleetAiHostTools {
+  installs: Pick<AiCliInstallsService, "list" | "preview" | "set" | "remove" | "apply">;
+}
+
 /** Work claims for the claim tools: the service the REST routes call. */
 export type FleetClaimTools = Pick<ClaimsService, "list" | "check" | "set" | "releaseOwn" | "seen">;
 
@@ -300,7 +307,7 @@ export interface FleetWorkflowTools {
   /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
   enabled: () => Promise<boolean>;
   programs: Pick<AiProgramsService, "catalog" | "list">;
-  /** What pdmux installs, to read. ⚠ NO TOOL CHANGES IT (`assertMayManageAiClis`). Absent in the desktop app. */
+  /** What pdmux installs, to read. Changing it takes `hosts:ai-cli` (`FleetAiHostTools`). Absent in the desktop app. */
   installs?: Pick<AiCliInstallsService, "list"> | null;
   connections: Pick<HttpConnectionsService, "list">;
   /** The AIs of a scope; absent where nothing manages them. */
@@ -388,6 +395,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       terminal?: FleetTerminalTools | null;
       /** `null` until the composition root provides it; the claim tools then answer CLAIMS_UNAVAILABLE. */
       claims?: FleetClaimTools | null;
+      /** `null` in the desktop app, which installs no AI program on a host. */
+      aiHosts?: FleetAiHostTools | null;
       /** The extra permissions of this credential (`KeyPermissionsService.require`); absent, it has none. */
       allowed?: WorkflowActor["allowed"];
       /** `null` until the composition root provides it; the note tools then answer NOTES_UNAVAILABLE. */
@@ -1924,6 +1933,102 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
         hosts: on.filter((host) => hostId === undefined || host.hostId === hostId.toLowerCase()).map((host) => ({ hostId: host.hostId, state: host.state, code: host.code, version: host.version })),
       })) } : {}),
     };
+  }
+
+  // ---------------------------------------------------------------- behind an extra permission: AI CLIs of hosts
+
+  /** ⚠ THE PERMISSION FIRST, by the same check as REST: a credential without it learns nothing of what it asked about. */
+  private async permitted(permission: KeyPermission, refusal: PermissionRefusal): Promise<HeldPermission> {
+    if (!this.deps.allowed) throw new AppException(refusal.code, refusal.message, refusal.status);
+    // The tier the permission needs is part of it (`tierAllows`).
+    return this.deps.allowed(permission, refusal);
+  }
+
+  private async managedClis(): Promise<{ installs: FleetAiHostTools["installs"]; used: HeldPermission }> {
+    const used = await this.permitted("hosts:ai-cli", AI_CLI_NEEDS_PERSON);
+    if (!this.deps.aiHosts) throw new AppException("AI_CLI_UNAVAILABLE", "The desktop app does not install AI programs on hosts", 404);
+    return { installs: this.deps.aiHosts.installs, used };
+  }
+
+  async aiCliInstallPreview({ programId, ...asked }: AiCliInstallInput): Promise<unknown> {
+    const { installs } = await this.managedClis();
+    return installs.preview(this.scope, programId, asked, this.identity.userId);
+  }
+
+  async aiCliInstallSetPlan({ programId, ...asked }: AiCliInstallInput): Promise<DestroyPlan> {
+    const { installs } = await this.managedClis();
+    const wanted = await installs.preview(this.scope, programId, asked, this.identity.userId);
+    const { now, on } = await this.cliNow(installs, programId);
+    const stays = new Set(wanted.hosts.map(({ hostId }) => hostId));
+    this.deps.audit({ tool: "ai_cli_install_set", target: { type: "ai-cli", id: programId }, metadata: { before: now?.version ?? null, after: wanted.version, dryRun: true, confirmed: false } });
+    return {
+      willDestroy: [
+        { type: "ai-cli-setting", label: programId, note: now ? `set to ${now.version} for ${JSON.stringify(now.targets)}; these targets are replaced` : "not set yet" },
+        ...wanted.hosts.map(({ hostId, label }) => ({ type: "ai-cli", id: hostId, label, note: `${programId}: ${on.get(hostId)?.version ?? "none from pdmux"} -> ${wanted.version}` })),
+        ...[...on.values()].filter(({ hostId }) => !stays.has(hostId)).map(({ hostId, label, version }) => ({ type: "ai-cli", id: hostId, label, note: `${programId}: ${version ?? "none yet"} -> removed` })),
+        ...asked.targets.flatMap((target) => ("tag" in target ? [{ type: "tag", label: target.tag, note: `${programId}: hosts that get this tag later receive it too, also after the key's permission has ended` }] : [])),
+      ],
+      reversible: true,
+      retryWith: { programId, ...asked, confirm: true },
+    };
+  }
+
+  async aiCliInstallSet({ programId, ...asked }: AiCliInstallInput): Promise<unknown> {
+    const { installs, used } = await this.managedClis();
+    const { before, install } = await installs.set(this.scope, programId, asked, this.identity.userId);
+    this.deps.audit({ tool: "ai_cli_install_set", target: { type: "ai-cli", id: install.programId, label: install.programId }, metadata: { before, after: install.version, checkedBy: install.checkedBy, revision: install.revision, targets: install.targets, hosts: install.hosts.map(({ hostId }) => hostId), confirmed: true, ...permissionAudit(used) } });
+    return install;
+  }
+
+  async aiCliInstallRemovePlan(programId: string): Promise<DestroyPlan> {
+    const { installs } = await this.managedClis();
+    const { now, on } = await this.cliNow(installs, programId);
+    if (!now) throw new AppException("AI_CLI_NOT_SET", "No version of this program is set", 404);
+    this.deps.audit({ tool: "ai_cli_install_remove", target: { type: "ai-cli", id: programId }, metadata: { before: now.version, dryRun: true, confirmed: false } });
+    return {
+      willDestroy: [
+        { type: "ai-cli-setting", label: programId, note: `${now.version} for ${JSON.stringify(now.targets)}` },
+        ...[...on.values()].map(({ hostId, label, version }) => ({ type: "ai-cli", id: hostId, label, note: `${programId}: ${version ?? "none yet"} -> removed` })),
+      ],
+      reversible: true,
+      retryWith: { programId, confirm: true },
+    };
+  }
+
+  async aiCliInstallRemove(asked: string): Promise<unknown> {
+    const { installs, used } = await this.managedClis();
+    const { programId, before, hosts } = await installs.remove(this.scope, asked);
+    this.deps.audit({ tool: "ai_cli_install_remove", target: { type: "ai-cli", id: programId, label: programId }, metadata: { before, after: null, hosts, confirmed: true, ...permissionAudit(used) } });
+    return { programId };
+  }
+
+  async aiCliInstallApplyPlan(programId: string, hostId?: string): Promise<DestroyPlan> {
+    const { installs } = await this.managedClis();
+    const { now, on } = await this.cliNow(installs, programId);
+    const asked = [...on.values()].filter((host) => hostId === undefined || host.hostId === hostId.toLowerCase());
+    if (hostId !== undefined && asked.length === 0) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+    if (!now && asked.length === 0) throw new AppException("AI_CLI_NOT_SET", "No version of this program is set", 404);
+    this.deps.audit({ tool: "ai_cli_install_apply", target: { type: "ai-cli", id: programId }, metadata: { hosts: asked.map((host) => host.hostId), dryRun: true, confirmed: false } });
+    return {
+      willDestroy: asked.map((host) => ({ type: "ai-cli", id: host.hostId, label: host.label, note: `${programId}: sent ${now ? now.version : "the removal"} once more (now ${host.version ?? "none"}, ${host.state}${host.code ? `, ${host.code}` : ""})` })),
+      reversible: true,
+      retryWith: { programId, ...(hostId === undefined ? {} : { hostId }), confirm: true },
+    };
+  }
+
+  async aiCliInstallApply(programId: string, hostId?: string): Promise<unknown> {
+    const { installs, used } = await this.managedClis();
+    const result = await installs.apply(this.scope, programId, hostId);
+    this.deps.audit({ tool: "ai_cli_install_apply", target: { type: "ai-cli", id: result.programId, label: result.programId }, metadata: { hosts: result.hosts.map((host) => host.hostId), confirmed: true, ...permissionAudit(used) } });
+    return result;
+  }
+
+  /** What is set for a program, and every host it stands on, those that only have it to remove included. */
+  private async cliNow(installs: FleetAiHostTools["installs"], programId: string) {
+    const list = await installs.list(this.scope);
+    const now = list.installs.find((install) => install.programId === programId);
+    const hosts = now?.hosts ?? list.removing.find((entry) => entry.programId === programId)?.hosts ?? [];
+    return { now, on: new Map(hosts.map((host) => [host.hostId, host])) };
   }
 
   async ais(): Promise<unknown> {

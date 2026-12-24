@@ -718,6 +718,13 @@ export interface WorkflowNodeRunInput {
   hostId?: string;
 }
 
+/** Which version of an AI CLI pdmux installs, and on which tags and hosts. */
+export interface AiCliInstallInput {
+  programId: string;
+  version: string;
+  targets: Array<{ tag: string } | { hostId: string }>;
+}
+
 export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
   readonly hostSetup: PdmuxHostSetupGateway;
@@ -829,6 +836,15 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   workflowNodeRunPlan(workflowId: string, input: WorkflowNodeRunInput): Promise<DestroyPlan>;
   /** Runs one judge node by itself. Needs the `runs:override` permission too. */
   workflowNodeRun(workflowId: string, input: WorkflowNodeRunInput): Promise<unknown>;
+
+  /** All seven need the `hosts:ai-cli` permission, the plans too. The preview and the plans change nothing. */
+  aiCliInstallPreview(input: AiCliInstallInput): Promise<unknown>;
+  aiCliInstallSetPlan(input: AiCliInstallInput): Promise<DestroyPlan>;
+  aiCliInstallSet(input: AiCliInstallInput): Promise<unknown>;
+  aiCliInstallRemovePlan(programId: string): Promise<DestroyPlan>;
+  aiCliInstallRemove(programId: string): Promise<unknown>;
+  aiCliInstallApplyPlan(programId: string, hostId?: string): Promise<DestroyPlan>;
+  aiCliInstallApply(programId: string, hostId?: string): Promise<unknown>;
   workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown>;
   /** `branch`: the way the run goes on by, one of the step's own; left out, its `success` edges. */
   workflowStepSkip(runId: string, stepId: string, revision: number, branch?: string): Promise<unknown>;

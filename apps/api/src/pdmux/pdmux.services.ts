@@ -446,6 +446,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentUpdates,
   );
   mcp.setKeyPermissions(keyPermissions);
+  mcp.setAiHostTools(isDesktopRuntime() ? null : { installs: aiCliInstalls });
   mcp.setSessionTools(sessionDispatch, aiPrograms);
   mcp.setHostSetupTools({
     gitRoots: hostGitRoots,

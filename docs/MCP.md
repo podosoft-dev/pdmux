@@ -157,12 +157,12 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 |---|---|---|
 | `hosts:credentials` | admin | add a machine of theirs as a host and send every stored value to it |
 | `hosts:ai-sign-in` | admin | sign a host in to somebody else's AI account |
-| `hosts:ai-cli` | admin | change the CLI versions of many hosts, or remove the install settings |
+| `hosts:ai-cli` (**open**) | admin | change or remove the AI CLIs of every host at once, to an old version too; the files are still verified |
 | `runs:override` (**open**) | write | let a run go on typing into a session a person is using, start runs out of turn, ask an AI anything on a host of the person's, at their cost, and have that AI read files on that host |
 | `conversations:use` | write | read every conversation the person can see, and write in their name |
 | `teams:share` | write | open the person's hosts and sessions to their teams |
 
-⚠ **Only `runs:override` is open.** The others are neither shown nor accepted (400) until the change
+⚠ **Only the ones marked open are.** The others are neither shown nor accepted (400) until the change
 that opens their routes, so nothing given today starts to do more with an upgrade.
 `OPEN_KEY_PERMISSIONS` in `apps/api/src/key-permissions/key-permissions.service.ts` is the one list.
 
@@ -193,6 +193,21 @@ the prompt and the folder are the key's to write. So the key can learn what is i
   taken back, or until its giver was no administrator any more, ends with `KEY_PERMISSION_GONE`; one whose key is gone, with
   `KEY_GONE`. Neither asks the AI.
 - **Ten a minute for one person**, over REST and here together.
+
+What `hosts:ai-cli` opens, for a key of the admin tier ([CONTRACTS.md](CONTRACTS.md) C10). Reading what is set needs no
+permission: `GET /ai-cli-installs`, and `managed` of `ai_programs_list`.
+
+| REST | Tool | |
+|---|---|---|
+| `POST /ai-cli-installs/preview` | `ai_cli_install_preview` | what setting a version would do; changes nothing |
+| `PUT /ai-cli-installs/:programId` | `ai_cli_install_set` | sets the version, and the tags and hosts that have it |
+| `DELETE /ai-cli-installs/:programId` | `ai_cli_install_remove` | every host it was put on removes it |
+| `POST /ai-cli-installs/:programId/apply` | `ai_cli_install_apply` | sends it once more to one host, or to all |
+
+The last three need `confirm: true`; without it they list each host with the version it has and the one it would get.
+⚠ **A tag as the target goes on working.** A host that gets the tag later receives the program too, also after the permission
+has ended or was taken back: what is set stays set until somebody changes or removes it.
+Without the permission a key is refused with `AI_CLI_PERSON_REQUIRED`.
 
 - **It always ends**: after 1, 7, 30 or 90 days. Giving it again starts the time anew and ends
   the earlier giving. A record that ended is deleted 90 days later.

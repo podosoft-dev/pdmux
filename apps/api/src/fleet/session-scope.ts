@@ -12,7 +12,7 @@ export interface ScopedSession {
   user?: { id?: string | null; name?: string | null; email?: string | null; role?: string | string[] | null } | null;
   session?: { activeOrganizationId?: string | null; clientApp?: string | null } | null;
   /** Set when an API key stands behind the session. */
-  apiKey?: { keyId: string; tier: "read" | "write" | "admin" } | null;
+  apiKey?: { keyId: string; name?: string | null; tier: "read" | "write" | "admin" } | null;
 }
 
 /**

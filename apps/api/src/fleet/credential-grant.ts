@@ -1,4 +1,5 @@
 import { AppException } from "@podosoft/podokit-contracts";
+import type { HeldPermission, KeyPermission, KeyPermissionsService, PermissionRefusal } from "../key-permissions/key-permissions.service";
 import { assertCanManageFleet, isAdmin, type ScopedSession } from "./session-scope";
 
 /**
@@ -54,12 +55,25 @@ export interface HostCredentialGate {
   receives(organizationId: string, hostId: string, orHolds?: boolean): Promise<boolean>;
 }
 
+/** Null for a person. For a key, the permission that lets it past the refusal of keys; which one it lacks is in the refusal. */
+async function personOrPermission(
+  session: ScopedSession, permissions: Pick<KeyPermissionsService, "require">, permission: KeyPermission, refusal: PermissionRefusal,
+): Promise<HeldPermission | null> {
+  const { apiKey, user } = session;
+  if (!apiKey) return null;
+  return permissions.require({ keyId: apiKey.keyId, name: apiKey.name ?? null, userId: user?.id ?? "", tier: apiKey.tier }, permission, refusal);
+}
+
+/** How a key without `hosts:ai-cli` is refused, over REST and MCP alike. */
+export const AI_CLI_NEEDS_PERSON: PermissionRefusal = { code: "AI_CLI_PERSON_REQUIRED", message: "Installing AI programs needs a signed-in person, not an API key", status: 403 };
+
 /**
- * Who may say which AI CLIs pdmux installs: the same person, because it puts a program on many hosts at once. Unlike a
- * credential, everybody who sees the hosts may read it, keys and MCP included; and a tag that carries an install is
- * anybody's to add, because all it brings is a verified file an administrator chose.
+ * Who may say which AI CLIs pdmux installs: the same person, because it puts a program on many hosts at once, or a key
+ * of theirs with `hosts:ai-cli`. Unlike a credential, everybody who sees the hosts may read it, keys and MCP included; and
+ * a tag that carries an install is anybody's to add, because all it brings is a verified file an administrator chose.
  */
-export function assertMayManageAiClis(session: ScopedSession): void {
-  if (session.apiKey) throw new AppException("AI_CLI_PERSON_REQUIRED", "Installing AI programs needs a signed-in person, not an API key", 403);
+export async function assertMayManageAiClis(session: ScopedSession, permissions: Pick<KeyPermissionsService, "require">): Promise<HeldPermission | null> {
+  const used = await personOrPermission(session, permissions, "hosts:ai-cli", AI_CLI_NEEDS_PERSON);
   assertCanManageFleet(session);
+  return used;
 }

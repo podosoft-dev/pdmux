@@ -15,6 +15,7 @@ import {
   ApiFleetGateway,
   type FleetAccountTools,
   type FleetAdminTools,
+  type FleetAiHostTools,
   type FleetSessionTools,
   type FleetTerminalTools,
   type FleetClaimTools,
@@ -184,6 +185,13 @@ export class McpController {
     return held.map(({ name, expiresAt }) => ({ name, expiresAt: expiresAt.toISOString() }));
   }
 
+  private aiHostTools: FleetAiHostTools | null = null;
+
+  /** The AI CLIs of hosts, for the tools an extra permission opens. Set once by the composition root; none in the desktop app. */
+  setAiHostTools(tools: FleetAiHostTools | null): void {
+    this.aiHostTools = tools;
+  }
+
   private adminTools: FleetAdminTools | null = null;
 
   /** Connections, switches and notifications, for the admin settings tools. Set once by the composition root. */
@@ -316,6 +324,7 @@ export class McpController {
             terminal: this.terminalTools,
             claims: this.claimTools,
             notes: this.noteTools,
+            aiHosts: this.aiHostTools,
             ...(permissions ? { allowed: (permission, refusal) => permissions.require(permissionKeyOf(identity), permission, refusal) } : {}),
             account: this.accountTools,
           }),

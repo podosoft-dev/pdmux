@@ -40,7 +40,7 @@ async function makeKey(who: Who, tier: Tier, scopes: string[] = []): Promise<Key
   const made = await ok(who, "POST", "/account/api-keys", { name, tier, scopes });
   return { id: String(made.id), who: { "x-api-key": String(made.key) }, text: String(made.key), name };
 }
-async function give(who: Who, key: Key, permissions: readonly string[] = OPEN_KEY_PERMISSIONS, days: unknown = 7): Promise<Held[]> {
+async function give(who: Who, key: Key, permissions: readonly string[] = ["runs:override"], days: unknown = 7): Promise<Held[]> {
   return (await ok(who, "POST", AT, { keyId: key.id, permissions, days })).permissions as Held[];
 }
 const setRole = (userId: string, role: string): Promise<unknown> => ok(owner, "POST", "/api/auth/admin/set-role", { userId, role });
@@ -115,7 +115,7 @@ beforeAll(async () => {
 afterAll(async () => { await api?.stop(); });
 
 describe("giving an API key an extra permission", () => {
-  it("[TC-PDMCP-185] a key has none until it is given one, and the 32 addresses that refuse every key do so, but those that runs:override opens once it has that", async () => {
+  it("[TC-PDMCP-185] a key has none until it is given one, and the 32 addresses that refuse every key do so, but those that an open permission opens once it has that", async () => {
     const key = await makeKey(owner, "admin");
     expect(await whoami(key)).toEqual([]);
     const listed = (await ok(owner, "GET", AT)) as { mayGive: boolean; keys: { id: string; permissions: unknown[] }[] };
@@ -132,10 +132,12 @@ describe("giving an API key an extra permission", () => {
     const before = await answers();
     expect(before.slice(0, CLOSED.length)).toEqual(CLOSED.map(([method, path, refusal]) => `${method} ${path}: ${refusal}`));
     for (const line of before.slice(CLOSED.length)) expect(line).toMatch(SHARE_REFUSAL);
-    await give(owner, key);
+    await give(owner, key, OPEN_KEY_PERMISSIONS);
     expect(await names(key)).toEqual([...OPEN_KEY_PERMISSIONS].sort());
-    // Let past the refusal of a key, these two look for the run.
-    expect(await answers()).toEqual(before.map((line) => (line.endsWith(RUN) ? line.replace(RUN, "404 RUN_NOT_FOUND") : line)));
+    // Let past the refusal of a key, each says what is wrong with the request itself.
+    const next = (line: string): string => line.replace(RUN, "404 RUN_NOT_FOUND")
+      .replace(CLI, /DELETE|apply/.test(line) ? "404 AI_CLI_NOT_SET" : "400 VALIDATION_ERROR");
+    expect(await answers()).toEqual(before.map(next));
     // Let past it too, this one is told that a delay cannot be run by itself.
     expect(await nodeRun()).toBe("400 VALIDATION_ERROR");
   });
@@ -180,8 +182,8 @@ describe("giving an API key an extra permission", () => {
 
   it("[TC-PDMCP-205] what is not open yet is not listed, and giving it is refused, alone or with one that is", async () => {
     const key = await makeKey(owner, "admin");
-    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "runs:override", tier: "write" }]);
-    const closed = ["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "conversations:use", "teams:share"];
+    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }]);
+    const closed = ["hosts:credentials", "hosts:ai-sign-in", "conversations:use", "teams:share"];
     for (const permissions of [...closed.map((name) => [name]), ["runs:override", "teams:share"]]) {
       expect([permissions, said(await api.ask(owner, "POST", AT, { keyId: key.id, permissions, days: 7 }))]).toEqual([permissions, "400 VALIDATION_ERROR"]);
     }
@@ -270,7 +272,7 @@ describe("a key with every extra permission", () => {
   afterAll(async () => { await platform?.stop(true); });
   beforeAll(async () => {
     key = await makeKey(owner, "admin", ["workflow:approve"]);
-    await give(owner, key);
+    await give(owner, key, OPEN_KEY_PERMISSIONS);
     expect(await names(key)).toEqual([...OPEN_KEY_PERMISSIONS].sort());
   });
 

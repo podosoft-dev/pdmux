@@ -1962,7 +1962,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "ai_programs_list",
     {
-      description: "The AI CLIs a workflow's agent.start can start (built-in and the organisation's own): the models, effort levels and permission modes each takes, which hosts have each installed, and in managed the exact version pdmux installs of each and how that stands on each host (only a person changes it, in the dashboard). defined holds the organization's own definitions as saved, for ai_program_update. Read-only.",
+      description: "The AI CLIs a workflow's agent.start can start (built-in and the organisation's own): the models, effort levels and permission modes each takes, which hosts have each installed, and in managed the exact version pdmux installs of each and how that stands on each host (a person changes it in the dashboard, or an admin key with the extra permission hosts:ai-cli by ai_cli_install_set). defined holds the organization's own definitions as saved, for ai_program_update. Read-only.",
       inputSchema: { hostId: z.string().uuid().optional().describe("Only this host's installed programs") },
     },
     ({ hostId }) => call(() => gateway.aiPrograms(hostId)),
@@ -2244,6 +2244,45 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     ({ workflowId, confirm, ...input }) =>
       guard(() => destructive("workflow_node_run", { confirm }, () => gateway.workflowNodeRunPlan(workflowId, input), () => gateway.workflowNodeRun(workflowId, input))),
   );
+  // What the extra permission hosts:ai-cli opens. Offered to the admin tier only, and refused without the permission.
+  if (tier === "admin") {
+    const needsAiCli = needsPermission("hosts:ai-cli", "AI_CLI_PERSON_REQUIRED");
+    const PROGRAM = z.string().min(1).max(64).describe("claude, codex or opencode");
+    const install = {
+      programId: PROGRAM,
+      version: z.string().min(1).max(64).describe("One exact version, such as 2.1.350"),
+      targets: z.array(z.union([z.object({ tag: z.string().min(1).max(64) }).strict(), z.object({ hostId: z.string().uuid() }).strict()])).max(16).describe("Every tag and host that is to have it: the list replaces the one that is set"),
+    };
+    server.registerTool(
+      "ai_cli_install_preview",
+      { description: `What setting this version of an AI CLI would do: whether the vendor has it and its files verify, their sizes, and the hosts it would reach. Changes nothing. ${needsAiCli}`, inputSchema: install },
+      (input) => call(() => gateway.aiCliInstallPreview(input)),
+    );
+    server.registerTool(
+      "ai_cli_install_set",
+      {
+        description: `Set the version of an AI CLI that pdmux installs, and on which tags and hosts. It changes the program on every one of those hosts, and removes it from hosts that are no longer in targets. With a tag as target, hosts that get the tag later receive it too, also after the permission has ended. ai_programs_list shows what is set (managed). ${needsAiCli} Needs confirm — without it you get each host with the version it has and the one it would get.`,
+        inputSchema: { ...install, confirm: z.boolean().optional() },
+      },
+      ({ confirm, ...input }) => guard(() => destructive("ai_cli_install_set", { confirm }, () => gateway.aiCliInstallSetPlan(input), () => gateway.aiCliInstallSet(input))),
+    );
+    server.registerTool(
+      "ai_cli_install_remove",
+      {
+        description: `Give up an AI CLI that pdmux installs: every host it was put on removes it. ${needsAiCli} Needs confirm — without it you get the hosts that would lose it.`,
+        inputSchema: { programId: PROGRAM, confirm: z.boolean().optional() },
+      },
+      ({ confirm, programId }) => guard(() => destructive("ai_cli_install_remove", { confirm }, () => gateway.aiCliInstallRemovePlan(programId), () => gateway.aiCliInstallRemove(programId))),
+    );
+    server.registerTool(
+      "ai_cli_install_apply",
+      {
+        description: `Send the set version of an AI CLI, or its removal, once more: to one host, or to every host it stands on. For a host where it failed. ${needsAiCli} Needs confirm — without it you get the hosts and how it stands on each.`,
+        inputSchema: { programId: PROGRAM, hostId: HOST_ID.optional(), confirm: z.boolean().optional() },
+      },
+      ({ confirm, programId, hostId }) => guard(() => destructive("ai_cli_install_apply", { confirm }, () => gateway.aiCliInstallApplyPlan(programId, hostId), () => gateway.aiCliInstallApply(programId, hostId))),
+    );
+  }
   server.registerTool(
     "workflow_step_retry",
     {
@@ -2343,6 +2382,10 @@ const CLAIM_READ_TOOLS = ["claims_list", "claim_check"] as const;
 const CLAIM_OPERATE_TOOLS = ["claim_set", "claim_release"] as const;
 const NOTE_OPERATE_TOOLS = ["session_notes_list", "session_notes_counts", "session_note_send", "session_notes_ack", "session_notes_history", "session_notes_exchanges", "session_notes_accepting"] as const;
 const ADMIN_TOOLS = [
+  "ai_cli_install_preview",
+  "ai_cli_install_set",
+  "ai_cli_install_remove",
+  "ai_cli_install_apply",
   "automation_defaults_set",
   "app_flags_get",
   "app_flags_set",

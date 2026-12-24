@@ -743,7 +743,7 @@ After restoring a database or changing the secret, see §4-0.
 
 A fleet administrator can have pdmux install Claude Code, Codex and opencode on hosts, in one exact
 version each, by tag or one by one (`docs/CONTRACTS.md` C10). A new version is never taken by
-itself: somebody saves it.
+itself: somebody saves it. An API key can do the same once it was given `hosts:ai-cli` (`docs/MCP.md` §1).
 
 - **The server needs the internet when a version is saved**, for `downloads.claude.ai`,
   `releases.openai.com` and `registry.npmjs.org` over HTTPS and without a redirect. **The hosts need it

@@ -252,6 +252,13 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     ais: () => note("ais", { ais: [{ key: "hard", kind: "list" }] }),
     aiPrograms: (hostId) => note(`aiPrograms:${hostId ?? "all"}`, { programs: [], hosts: [] }),
     httpConnections: () => note("httpConnections", [{ name: "ci", origin: "https://ci.example.test" }]),
+    aiCliInstallPreview: (input) => note(`aiCliInstallPreview:${JSON.stringify(input)}`, {}),
+    aiCliInstallSetPlan: (input) => note("aiCliInstallSetPlan", { willDestroy: [{ type: "ai-cli", id: "h-1" }], reversible: true, retryWith: { ...input, confirm: true } }),
+    aiCliInstallSet: (input) => note(`aiCliInstallSet:${JSON.stringify(input)}`, {}),
+    aiCliInstallRemovePlan: (programId) => note("aiCliInstallRemovePlan", { willDestroy: [{ type: "ai-cli", id: "h-1" }], reversible: true, retryWith: { programId, confirm: true } }),
+    aiCliInstallRemove: (programId) => note(`aiCliInstallRemove:${JSON.stringify({ programId })}`, {}),
+    aiCliInstallApplyPlan: (programId, hostId) => note("aiCliInstallApplyPlan", { willDestroy: [{ type: "ai-cli", id: "h-1" }], reversible: true, retryWith: { programId, hostId, confirm: true } }),
+    aiCliInstallApply: (programId, hostId) => note(`aiCliInstallApply:${JSON.stringify({ programId, hostId })}`, {}),
     appFlags: () => note("appFlags", { flags: { mcpEnabled: true, automationEnabled: false }, settable: ["automationEnabled"], locked: [{ name: "mcpEnabled", why: "x" }] }),
     appFlagsSet: (update) => note(`appFlagsSet:${JSON.stringify(update)}`, { flags: {}, settable: [], locked: [] }),
     workflowDrain: () => note("workflowDrain", DRAIN),
@@ -624,6 +631,10 @@ const FLEET_ADMIN_ADDS = [
   "host_delete",
   "vm_create",
   "vm_delete",
+  "ai_cli_install_preview",
+  "ai_cli_install_set",
+  "ai_cli_install_remove",
+  "ai_cli_install_apply",
   "app_flags_get",
   "app_flags_set",
   "workflow_drain_get",
@@ -1438,6 +1449,27 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
     const start = (await client.listTools()).tools.find((tool) => tool.name === "workflow_run_start");
     const said = (start?.inputSchema as { properties: Record<string, { description: string }> }).properties.dryRunFiles?.description ?? "";
     for (const part of ["With dryRun: true only", "pdmux-issues/dry-run-<run id>/", "never to the folder the workflow names", "removed when the run ends", "CONTINUE_FILES_GONE"]) expect(said).toContain(part);
+  });
+});
+
+describe("what a key does to hosts only with an extra permission", () => {
+  const hostId = "11111111-1111-4111-8111-111111111111";
+  it("[TC-PDMCP-406] the three tools that change AI CLIs do nothing until confirmed, then what was asked", async () => {
+    for (const [name, method, args] of [
+      ["ai_cli_install_set", "aiCliInstallSet", { programId: "claude", version: "2.1.350", targets: [{ tag: "build" }, { hostId }] }],
+      ["ai_cli_install_remove", "aiCliInstallRemove", { programId: "claude" }],
+      ["ai_cli_install_apply", "aiCliInstallApply", { programId: "claude", hostId }],
+    ] as const) {
+      const { client, gateway } = await connectFleet("admin");
+      for (const more of [{}, { confirm: false }]) {
+        expect(body(await client.callTool({ name, arguments: { ...args, ...more } }))).toMatchObject({ pdmux: "dry-run", confirmed: false, retryWith: { ...args, confirm: true } });
+      }
+      expect(gateway.calls).toEqual([`${method}Plan`, `${method}Plan`]);
+      expect(body(await client.callTool({ name, arguments: { ...args, confirm: true } }))).toMatchObject({ pdmux: "done", confirmed: true });
+      expect(gateway.calls.slice(2)).toEqual([`${method}:${JSON.stringify(args)}`]);
+      const { tools } = await client.listTools();
+      expect(tools.find((tool) => tool.name === name)?.description).toContain("hosts:ai-cli");
+    }
   });
 });
 

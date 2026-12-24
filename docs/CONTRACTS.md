@@ -1622,7 +1622,8 @@ host     { hostId, label, by, state, code, version, inUse, tries, nextTryAt, cha
   from 0.145.0, and opencode 1.x from 1.19.0. ⚠ A lower one updates itself or a CLI that a person
   installed, or has no list of hashes (`docs/AGENT_GO.md`). The server and the agent both refuse it.
 - **Reading** is open to everybody who sees the hosts, API keys and the MCP tool `ai_programs_list`
-  included. **Writing** takes a signed-in fleet administrator; an API key of any tier is refused.
+  included. **Writing** takes a signed-in fleet administrator, or an admin API key of theirs with the extra
+  permission `hosts:ai-cli` ([MCP.md](MCP.md) §1); any other key is refused.
 - **One version of a CLI in a scope.** A host that is named and also has a tag gets it once; `by` then
   says `host`. A host tagged later becomes one it goes to, without another request.
 - A computer that a desktop app shares receives none, and the desktop app has no such routes.
@@ -1684,7 +1685,7 @@ once. Checks (`preview`) of one person run one after another.
 | `AI_CLI_NOT_SET`, `HOST_NOT_FOUND` | 404 | also for another scope's |
 | `AI_CLI_COMMAND_REPLACED` | 409 | |
 | `AI_CLI_CHANGED` | 409 | somebody else saved another version meanwhile |
-| `AI_CLI_PERSON_REQUIRED` | 403 | an API key |
+| `AI_CLI_PERSON_REQUIRED` | 403 | an API key without the extra permission `hosts:ai-cli` ([MCP.md](MCP.md) §1); `details.permission` names it |
 | `AI_CLI_UNAVAILABLE` | 404 | in the desktop app |
 
 Audit actions: `ai-cli.set` (the version `before` and `after`, `checkedBy`, the revision, targets and
