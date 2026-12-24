@@ -45,10 +45,11 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
     // The blank template opens in the editor.
     await page.getByTestId("workflow-new").click();
     const gallery = page.getByTestId("workflow-gallery");
-    await expect(gallery.getByTestId("workflow-template")).toHaveCount(9);
+    await expect(gallery.getByTestId("workflow-template")).toHaveCount(10);
     expect(await gallery.getByTestId("workflow-template").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-template")))).toEqual([
       "blank",
       "issueEndToEnd",
+      "issueDelivery",
       "githubIssues",
       "jiraIssues",
       "issueToSession",

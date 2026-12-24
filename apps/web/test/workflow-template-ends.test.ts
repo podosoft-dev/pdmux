@@ -82,6 +82,8 @@ const acts = (node: WorkflowNode): boolean => node.type.startsWith("agent.") || 
 function tells(node: WorkflowNode, branch: string): boolean {
   if (node.type === "approval") return branch !== "failure" && branch !== "timeout";
   if (node.type === "notify") return branch === "success";
+  // The issue's own stage says it, also where the notice after it did not go out.
+  if (node.type === "issue.move") return branch === "moved";
   if (node.type !== "issue.update" || branch !== "success") return false;
   return typeof node.config.status === "string" || String(node.config.comment ?? "").includes("nodes.ship.output.value");
 }
@@ -119,6 +121,10 @@ describe("[TC-PDWEB-408] no template ends a run succeeded without its result", (
       const untold: string[] = [];
       for (const path of walk(definition)) {
         if (path.end !== "succeeded") continue;
+        // A command that is `exit 1` never succeeds: it ends the run as failed.
+        if (path.steps.some(([id, branch]) => branch === "success" && JSON.stringify(byId.get(id)?.config.args ?? []).startsWith('["-c","exit 1"'))) continue;
+        // The coding CLI never started, so there is no result; a notice was tried.
+        if (path.steps.some(([id, branch]) => byId.get(id)?.type === "agent.start" && branch === "failure") && path.steps.some(([id]) => byId.get(id)?.type === "notify")) continue;
         const last = path.steps.findLastIndex(([id]) => acts(byId.get(id) as WorkflowNode));
         if (last < 0) continue;
         if (!path.steps.slice(last).some(([id, branch]) => tells(byId.get(id) as WorkflowNode, branch))) untold.push(path.steps.map(([id, branch]) => `${id}:${branch}`).join(" > "));

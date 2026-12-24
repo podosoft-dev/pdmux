@@ -249,6 +249,7 @@ describe("[TC-PDFLOW-280] the templates' main paths are the ones the first-branc
   const expected: Record<string, string[]> = {
     blank: ["start"],
     issueEndToEnd: ["start", "find", "pick", "read", "claim", "launch", "tries", "ask", "ship", "update"],
+    issueDelivery: ["schedule", "find", "pick", "read", "place", "folder", "triage", "take", "launch", "plans", "works", "keep", "ship", "stop", "verify", "finish", "clear", "tellOpened"],
     githubIssues: ["schedule", "find", "gate", "pick", "tag", "launch", "ask", "wait", "review", "finish", "release"],
     jiraIssues: ["schedule", "find", "gate", "pick", "tag", "launch", "ask", "wait", "review", "finish", "release"],
     issueToSession: ["issue", "pick", "launch", "ask", "wait", "review", "release"],

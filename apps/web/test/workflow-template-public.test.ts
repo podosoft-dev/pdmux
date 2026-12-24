@@ -29,6 +29,15 @@ const TO_THE_OWNER: Record<string, string> = {
   "inputs.reason": "what the person who started the run wrote",
   "nodes.check.output.stderr": "the owner's own command",
   "nodes.check.output.exitCode": "a number",
+  "nodes.place.output.stdout": "a sentence of the template's own script, which prints no output of another program",
+  "nodes.clear.output.stdout": "a sentence of the template's own script, which prints no output of another program",
+  "nodes.swept.output.stdout": "a sentence of the template's own script, which prints no output of another program",
+  "nodes.triage.output.reason": "the judge's reason, which its prompt asks to hold no secret, told only to the owner",
+  "end.message": "the hand-over's own text ([TC-PDAUTO-846] holds what it names) or the engine's sentence of the step that failed",
+  "end.nodeId": "the step's name",
+  "end.status": "one of three words",
+  "end.giveBack": "one of the engine's words for what became of the issue, or empty",
+  "end.giveBackReason": "one of the engine's words for why there is none, or empty",
 };
 
 /** The texts of a node that leave pdmux: on the tracker, or told to people. */
@@ -81,7 +90,7 @@ describe("[TC-PDFLOW-701] a public text of a template holds only outputs that we
       const quoting = definition.nodes.some((node) => Object.values(node.config).some((value) => typeof value === "string" && value.includes("nodes.ship.output.value")));
       if (!quoting) continue;
       const ship = definition.nodes.find((node) => node.id === "ship");
-      const repo = String(definition.nodes.find((node) => node.type === "claim.set")?.config.repo ?? "").replace(/^github\.com\//, "");
+      const repo = String(definition.nodes.find((node) => node.type === "claim.set")?.config.repo ?? definition.nodes.find((node) => node.id === "find")?.config.project ?? "").replace(/^github\.com\//, "");
       expect(parseWorkflow(definition).ok, name).toBe(true);
       expect(repo, name).not.toBe("");
       expect(ship?.config.outcomes, name).toEqual([expect.objectContaining({ pattern: pullRequestPattern(repo) })]);

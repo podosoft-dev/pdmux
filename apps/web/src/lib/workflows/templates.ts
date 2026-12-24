@@ -6,29 +6,22 @@
  * after choosing one is a graph with no red on it. The words (name, prompt, approval
  * question) come from the catalogue, since they are what the person will read and edit.
  */
-import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_TRACKER_DEFAULT_BASE_URL, githubWebOrigin, ISSUE_AUTHOR_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_AUTHOR_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, REPEAT_TYPE, TASK_TYPE, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
 import { labelsIn } from "./outcome-labels";
-import { autoLayout } from "./graph";
+import { issueDelivery } from "./issue-delivery-template";
+import { AI_ANSWERS, GALLERY_ISSUE_SKIP, build, githubWeb, namedProgram, node, pullRequestPattern } from "./template-parts";
 import { storedScheduleConfig } from "./time";
 
-export const WORKFLOW_TEMPLATE_IDS = ["blank", "issueEndToEnd", "githubIssues", "jiraIssues", "issueToSession", "alertInvestigation", "chooseHost", "scheduledCheck", "approveThenCommand"] as const;
+export { GALLERY_ISSUE_SKIP, pullRequestPattern };
+
+export const WORKFLOW_TEMPLATE_IDS = ["blank", "issueEndToEnd", "issueDelivery", "githubIssues", "jiraIssues", "issueToSession", "alertInvestigation", "chooseHost", "scheduledCheck", "approveThenCommand"] as const;
 export type WorkflowTemplateId = (typeof WORKFLOW_TEMPLATE_IDS)[number];
 
 type Copy = Messages["workflows"]["templates"];
 
-const origin = { x: 0, y: 0 };
-
-function node(id: string, type: string, config: Record<string, unknown> = {}, extra: Partial<WorkflowNode> = {}): WorkflowNode {
-  return { id, type, config, position: origin, ...extra };
-}
-
 function chain(ids: readonly string[]): WorkflowDefinition["edges"] {
   return ids.slice(1).map((to, index) => ({ id: `e${index + 1}`, from: ids[index] ?? "", to, when: "success" }));
-}
-
-function build(name: string, nodes: WorkflowNode[], edges: WorkflowDefinition["edges"], rest: Partial<WorkflowDefinition> = {}): WorkflowDefinition {
-  return autoLayout({ schema: WORKFLOW_SCHEMA, name, inputs: [], nodes, edges, ...rest });
 }
 
 /**
@@ -38,19 +31,22 @@ function build(name: string, nodes: WorkflowNode[], edges: WorkflowDefinition["e
 export type TemplateCoder = { ai: string } | { program: string };
 /** A name in the shape of an AI's, for a template nobody has answered yet. */
 export const EXAMPLE_CODER: TemplateCoder = { ai: "coding" };
-/** What the start says itself: a program, or nothing, and then it starts the AI its pick chose. */
-const namedProgram = (coder: TemplateCoder): { program?: string } => ("program" in coder ? { program: coder.program } : {});
-
 /** The tracker an issue template's steps speak to, and whether the person may name labels that mark its progress. */
 export interface TemplateQuestions {
   /** The kind of connection asked for. Its project is `owner/repo` on GitHub and a project key on Jira. */
   tracker: "github" | "jira";
   /** Whether to offer the switch for the started, done and blocked labels. */
   progress: boolean;
+  /**
+   * The questions of a template that works in a repository on the host and carries the result further, in place of how it
+   * runs, the label and the author. Each part is a block of its own, so another template asks only for what it needs.
+   */
+  delivery?: { checkout: boolean; stages: boolean; merges: boolean };
 }
 
 const ISSUE_QUESTIONS = {
   issueEndToEnd: { tracker: "github", progress: false },
+  issueDelivery: { tracker: "github", progress: false, delivery: { checkout: true, stages: true, merges: true } },
   githubIssues: { tracker: "github", progress: true },
   jiraIssues: { tracker: "jira", progress: true },
 } as const satisfies Record<string, TemplateQuestions>;
@@ -73,6 +69,34 @@ export interface ProgressLabels {
 export const TEMPLATE_RUNS = ["alone", "asks"] as const;
 export type TemplateRuns = (typeof TEMPLATE_RUNS)[number];
 
+/** Who merges: a person on GitHub, or the workflow once the repository's own checks passed. */
+export const DELIVERY_MERGES = ["person", "itself"] as const;
+export type DeliveryMerges = (typeof DELIVERY_MERGES)[number];
+
+/** The labels an open issue carries on its way; without one of them it waits in the queue. None is made up by pdmux. */
+export interface DeliveryStages {
+  working: string;
+  /** Waiting for a review, or merged, by who merges. */
+  finished: string;
+  person: string;
+}
+
+export interface DeliveryAnswers {
+  /** The repository's checkout on the host: an absolute path, or one from the home (`~/`). */
+  folder: string;
+  /** One command line for `sh`, run in a new folder that holds the commit alone. */
+  tests: string;
+  merges: DeliveryMerges;
+  stages: DeliveryStages;
+  /** Only hosts with this tag; empty takes any. */
+  tag: string;
+  /** How many issues at once, as typed: 1 to `DELIVERY_AT_ONCE`, each on a host of its own. */
+  atOnce: string;
+}
+
+/** One place under the owner's default limit of five runs stays free for a run the person starts. */
+export const DELIVERY_AT_ONCE = 4;
+
 export interface TemplateAnswers {
   /** A saved connection's name; empty when there is none to choose, so the editor asks for it. */
   connection: string;
@@ -91,32 +115,43 @@ export interface TemplateAnswers {
    * claim's repository are on the GitHub it reaches. Left out (answers made before it was passed), github.com.
    */
   connectionOrigin?: string;
+  /** Only where the template asks for it (`TemplateQuestions.delivery`). */
+  delivery?: DeliveryAnswers;
 }
 
-export type TemplateAnswerField = "connection" | "project" | "label" | "author" | keyof ProgressLabels;
-export type TemplateAnswerProblem = "required" | "repo" | "key" | "label" | "tooLong" | "labelSpace" | "duplicate" | "author";
+export type TemplateAnswerField = "connection" | "project" | "label" | "author" | "folder" | "tests" | "tag" | "atOnce" | keyof DeliveryStages | keyof ProgressLabels;
+export type TemplateAnswerProblem = "required" | "repo" | "key" | "label" | "tooLong" | "labelSpace" | "duplicate" | "author" | "folder" | "command" | "tag" | "atOnce";
 
 const PROGRESS_FIELDS = ["started", "done", "blocked"] as const;
+export const DELIVERY_STAGE_FIELDS = ["working", "finished", "person"] as const;
 
-/**
- * What the gallery's finds pass over: an issue an open run of ANY workflow of the organization
- * is about, so two queues on one repository never work on one issue at once; one this workflow
- * already ran three times; and one whose last run ended less than half an hour ago. An issue
- * still open when its run ends therefore comes back after 30 minutes, three runs in all: no
- * label keeps it out, since `issue.find` can only require labels, not leave one out.
- */
-export const GALLERY_ISSUE_SKIP = { ...ISSUE_SKIP_DEFAULT, held: "any" } as const;
+/** Well inside the 4,000 characters a definition saves of one argument. */
+const FOLDER_LENGTH = 1000;
+const COMMAND_LENGTH = 2000;
+/** A control character ends a line or hides in one, and a double brace would be read as a template. */
+const UNFIT = /[\x00-\x1f\x7f]|\{\{|\}\}/;
+
+function folderProblem(folder: string): TemplateAnswerProblem | null {
+  if (folder === "") return "required";
+  return /^(?:\/|~\/|~$)/.test(folder) && !UNFIT.test(folder) && folder.length <= FOLDER_LENGTH ? null : "folder";
+}
+
+function commandProblem(command: string): TemplateAnswerProblem | null {
+  if (command === "") return "required";
+  return !UNFIT.test(command) && command.length <= COMMAND_LENGTH ? null : "command";
+}
 
 /** A label's characters as the definition's check reads them, without its bound on the length. */
 const LABEL_CHARACTERS = /^(?=\S)[^,"\\\x00-\x1f\x7f]+(?<=\S)$/;
 
 /** The answers a template is made from when nobody was asked: the shapes the editor shows to be replaced. */
 function exampleAnswers(questions: TemplateQuestions): TemplateAnswers {
-  return { connection: "", project: questions.tracker === "github" ? "owner/repo" : "PROJ", label: "", progress: null };
+  const delivery: DeliveryAnswers = { folder: "~/repo", tests: "npm ci && npm test", merges: "person", stages: { working: "working", finished: "finished", person: "needs a person" }, tag: "", atOnce: "1" };
+  return { connection: "", project: questions.tracker === "github" ? "owner/repo" : "PROJ", label: "", progress: null, ...(questions.delivery ? { delivery } : {}) };
 }
 
 function trimmed(answers: TemplateAnswers): TemplateAnswers {
-  const progress = answers.progress;
+  const { progress, delivery } = answers;
   return {
     connection: answers.connection.trim(),
     project: answers.project.trim(),
@@ -124,6 +159,18 @@ function trimmed(answers: TemplateAnswers): TemplateAnswers {
     ...(answers.author !== undefined ? { author: answers.author.trim() } : {}),
     ...(answers.runs !== undefined ? { runs: answers.runs } : {}),
     ...(answers.connectionOrigin !== undefined ? { connectionOrigin: answers.connectionOrigin } : {}),
+    ...(delivery !== undefined
+      ? {
+          delivery: {
+            folder: delivery.folder.trim(),
+            tests: delivery.tests.trim(),
+            merges: delivery.merges,
+            stages: { working: delivery.stages.working.trim(), finished: delivery.stages.finished.trim(), person: delivery.stages.person.trim() },
+            tag: delivery.tag.trim(),
+            atOnce: delivery.atOnce.trim(),
+          },
+        }
+      : {}),
     progress: progress ? { started: progress.started.trim(), done: progress.done.trim(), blocked: progress.blocked.trim() } : null,
   };
 }
@@ -166,8 +213,24 @@ export function templateAnswerProblems(questions: TemplateQuestions, raw: Templa
   const seen = new Set<string>();
   const fields: Array<[TemplateAnswerField, string]> = [["label", answers.label]];
   if (questions.progress && answers.progress) for (const field of PROGRESS_FIELDS) fields.push([field, answers.progress[field]]);
+  const { delivery } = answers;
+  const required = new Set<TemplateAnswerField>();
+  if (questions.delivery?.checkout) {
+    const [folder, tests] = [folderProblem(delivery?.folder ?? ""), commandProblem(delivery?.tests ?? "")];
+    if (folder) problems.folder = folder;
+    if (tests) problems.tests = tests;
+    // The definition's own pattern of a tag, without a comma: the editor would read it as two.
+    if (delivery?.tag && !/^[^\s,]{1,64}$/.test(delivery.tag)) problems.tag = "tag";
+    if (!/^[1-9]$/.test(delivery?.atOnce ?? "") || Number(delivery?.atOnce) > DELIVERY_AT_ONCE) problems.atOnce = "atOnce";
+  }
+  if (questions.delivery?.stages) {
+    for (const field of DELIVERY_STAGE_FIELDS) {
+      fields.push([field, delivery?.stages[field] ?? ""]);
+      required.add(field);
+    }
+  }
   for (const [field, label] of fields) {
-    const problem = labelProblem(questions.tracker, label);
+    const problem = label === "" && required.has(field) ? "required" : labelProblem(questions.tracker, label);
     if (problem) problems[field] = problem;
     else if (label !== "" && seen.has(same(label))) problems[field] = "duplicate";
     if (label !== "") seen.add(same(label));
@@ -182,6 +245,8 @@ export function templateAnswerProblems(questions: TemplateQuestions, raw: Templa
  */
 export function templateNeedsFilter(raw: TemplateAnswers): boolean {
   const answers = trimmed(raw);
+  // A delivery takes only issues that members of the repository's organization opened.
+  if (answers.delivery) return false;
   return answers.runs === "alone" && answers.label === "" && !answers.author;
 }
 
@@ -189,12 +254,6 @@ export function templateNeedsFilter(raw: TemplateAnswers): boolean {
 function findBy(answers: TemplateAnswers): { labels?: string[]; author?: string } {
   return { ...(answers.label ? { labels: [answers.label] } : {}), ...(answers.author ? { author: answers.author } : {}) };
 }
-
-/**
- * Every step that waits for a turn, in a run without a person: an AI answers what the CLI asks (WORKFLOWS.md §3.6.1).
- * A question it hands to a person waits 30 minutes for an answer in the session, then the run hands over.
- */
-const AI_ANSWERS = { questions: { by: "ai", personMinutes: 30 } } as const;
 
 /**
  * The connection a definition names. A definition must name one to be saved, so when none
@@ -453,23 +512,6 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
  * - In a dry run the save answers with the folder it would have used, so the task's prompt
  *   reads the same as in a real run (§5.6).
  */
-/** `text` matched as itself in a pattern. */
-const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** The web origin of the GitHub the answers' connection reaches: github.com's when they name none. */
-function githubWeb(answers: TemplateAnswers): string {
-  return githubWebOrigin(answers.connectionOrigin ?? new URL(ISSUE_TRACKER_DEFAULT_BASE_URL.github).origin);
-}
-
-/**
- * The ship task's outcome: the address of a pull request of `repo` on the GitHub at `web` (an origin) and
- * nothing else on the line, so the comment that quotes it (`nodes.ship.output.value`) links only there and
- * says nothing more.
- */
-export function pullRequestPattern(repo: string, web = "https://github.com"): string {
-  return `^${literally(web)}/${literally(repo)}/pull/[0-9]+$`;
-}
-
 function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions, answers: TemplateAnswers, coder: TemplateCoder): WorkflowDefinition {
   const words = copy.issueEndToEnd;
   const connection = connectionOf(questions, answers);
@@ -658,6 +700,12 @@ export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "e
       return build(copy.blank.name, [node("start", "trigger.manual")], []);
     case "issueEndToEnd":
       return issueEndToEnd(copy, locale, ISSUE_QUESTIONS.issueEndToEnd, given(ISSUE_QUESTIONS.issueEndToEnd), coder);
+    case "issueDelivery": {
+      const questions = ISSUE_QUESTIONS.issueDelivery;
+      const example = exampleAnswers(questions);
+      const made = given(questions);
+      return issueDelivery(copy, locale, connectionOf(questions, made), made, made.delivery ?? (example.delivery as DeliveryAnswers), coder);
+    }
     case "githubIssues":
       return issueQueue(copy, locale, { name: copy.githubIssues.name, doneStatus: "closed" }, ISSUE_QUESTIONS.githubIssues, given(ISSUE_QUESTIONS.githubIssues), coder);
     case "jiraIssues":

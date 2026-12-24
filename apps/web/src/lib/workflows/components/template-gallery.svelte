@@ -43,13 +43,14 @@
   import { WINDOW_PHONE } from "#lib/popups/popup-classes.js";
   import { workflowsApi } from "../api";
   import { connectionsApi, type HttpConnectionRow } from "../connections";
-  import { isIssueTemplate, runWords, type IssueTemplateId } from "../run-words";
+  import { isIssueTemplate, runWords } from "../run-words";
   import type { ScopedHost } from "../node-form";
   import HostChoiceQuestions from "./host-choice-questions.svelte";
   import { aisApi, canChoose, programsOf } from "#lib/ais/ais.js";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import { installedPrograms } from "@pdmux/core";
   import { aiProgramsApi, catalogOf } from "../programs";
+  import DeliveryQuestions from "./delivery-questions.svelte";
   import CoderChoice, { type CoderChoices } from "./coder-choice.svelte";
   import HowItRuns from "./how-it-runs.svelte";
   import {
@@ -58,6 +59,7 @@
     templateAnswerProblems,
     templateNeedsFilter,
     workflowTemplate,
+    type DeliveryAnswers,
     type HostChoiceAnswers,
     type TemplateAnswerField,
     type TemplateAnswerProblem,
@@ -76,7 +78,7 @@
   let busy = $state<WorkflowTemplateId | null>(null);
 
   /** The template whose questions are open; null shows the list. */
-  let asking = $state<{ id: IssueTemplateId; questions: TemplateQuestions } | null>(null);
+  let asking = $state<{ id: WorkflowTemplateId; questions: TemplateQuestions } | null>(null);
   /** The template that chooses its host asks who decides, and on which host (`HostChoiceQuestions`). */
   let choosing = $state(false);
   /** The saved connections of the tracker's kind; null while they load, "unread" when they could not be read. */
@@ -149,9 +151,14 @@
   function emptyAnswers(): TemplateAnswers {
     return { connection: "", project: "", label: "", author: "", runs: "alone", progress: { started: "", done: "", blocked: "" } };
   }
+  /** Beside the answers every issue template has: only a template that asks for them gets them. */
+  function emptyDelivery(): DeliveryAnswers {
+    return { folder: "", tests: "", merges: "person", stages: { working: "", finished: "", person: "" }, tag: "", atOnce: "1" };
+  }
 
   function problemText(field: TemplateAnswerField, problem: TemplateAnswerProblem): string {
-    if (problem === "required") return field === "project" && asking?.questions.tracker === "jira" ? words.problems.keyRequired : words.problems.repositoryRequired;
+    if (problem === "required" && field !== "project") return field === "folder" ? words.problems.folderRequired : field === "tests" ? words.problems.testsRequired : words.problems.stageRequired;
+    if (problem === "required") return asking?.questions.tracker === "jira" ? words.problems.keyRequired : words.problems.repositoryRequired;
     return words.problems[problem];
   }
 
@@ -168,8 +175,8 @@
     }
     if (id === "chooseHost") return void (choosing = true);
     const questions = TEMPLATE_QUESTIONS[id];
-    if (!questions || !isIssueTemplate(id)) return create(id, undefined);
-    answers = emptyAnswers();
+    if (!questions) return create(id, undefined);
+    answers = { ...emptyAnswers(), ...(questions.delivery ? { delivery: emptyDelivery() } : {}) };
     progressOn = false;
     tried = false;
     connections = null;
@@ -389,9 +396,14 @@
           {/if}
         </div>
         {@render labelField("project", questions.tracker === "github" ? words.repository : words.projectKey, answers.project, (next) => (answers.project = next), questions.tracker === "github" ? words.repositoryHelp : words.projectKeyHelp)}
-        <HowItRuns template={asking.id} bind:value={() => answers.runs ?? "alone", (next) => (answers.runs = next)} />
-        {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), alone ? words.labelHelpAlone : words.labelEmpty, words.labelHelp)}
-        {@render labelField("author", words.author, answers.author ?? "", (next) => (answers.author = next), (alone ? words.authorHelpAlone : words.authorHelp)[questions.tracker])}
+        {#if questions.delivery && answers.delivery}
+          <DeliveryQuestions asks={questions.delivery} value={answers.delivery} field={labelField} />
+        {/if}
+        {#if isIssueTemplate(asking.id)}
+          <HowItRuns template={asking.id} bind:value={() => answers.runs ?? "alone", (next) => (answers.runs = next)} />
+          {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), alone ? words.labelHelpAlone : words.labelEmpty, words.labelHelp)}
+          {@render labelField("author", words.author, answers.author ?? "", (next) => (answers.author = next), (alone ? words.authorHelpAlone : words.authorHelp)[questions.tracker])}
+        {/if}
         {@render coderField()}
         {#if questions.progress}
           <div class="grid gap-3">
@@ -413,7 +425,7 @@
           </div>
         {/if}
         </div>
-        {#if needsFilter}<p id="template-needs-filter" class="text-muted-foreground shrink-0 text-xs" data-testid="template-needs-filter">{runWords(copy, asking.id, "alone").needsFilter}</p>{/if}
+        {#if needsFilter && isIssueTemplate(asking.id)}<p id="template-needs-filter" class="text-muted-foreground shrink-0 text-xs" data-testid="template-needs-filter">{runWords(copy, asking.id, "alone").needsFilter}</p>{/if}
         {#if noAuto}<p id="template-no-auto" class="text-status-warning shrink-0 text-xs" data-testid="template-no-auto">{fmt(words.aiNoAuto, { name: coderName })}</p>{/if}
         <!-- One row at every width: on a phone the two share it, side by side. -->
         <div class="flex shrink-0 flex-row justify-end gap-2">

@@ -12,9 +12,10 @@ export type IssueTemplateId = Extract<WorkflowTemplateId, "issueEndToEnd" | "git
 
 type Workflows = Messages["workflows"];
 
-/** Whether a template asks its questions first, and so has words for how it runs. */
+/** Whether a template asks how it runs, and so has words for each way. One that delivers runs one way only. */
 export function isIssueTemplate(id: WorkflowTemplateId): id is IssueTemplateId {
-  return TEMPLATE_QUESTIONS[id] !== undefined;
+  const questions = TEMPLATE_QUESTIONS[id];
+  return questions !== undefined && questions.delivery === undefined;
 }
 
 export interface RunWords {

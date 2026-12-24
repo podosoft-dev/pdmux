@@ -3143,6 +3143,134 @@ export, a run or a trace, in REST and MCP. The settings are left out, so an expo
 A dry run starts nothing (`sent: false`, `wouldSend` with the prompt's length only). A clean-up cannot have one. In a repeat group each pass is a
 job of its own.
 
+### 3.22 Two examples to start from: carrying work to its end
+
+The gallery (*New workflow*) has whole workflows that do a job from its start to its end with no person on the way, and
+bring in a person where one has to decide. Each is an ordinary definition: made once from your answers, then yours to change. No program has to be
+installed for them but the ones named under "What must be ready": what they run on a host is a short `sh` script inside the
+definition, for Linux and macOS.
+
+#### 3.22.1 An issue to a reviewed pull request (*GitHub issue → reviewed pull request, by itself*)
+
+```
+schedule ─▶ find ─▶ pick ─▶ read ─▶ place ─▶ triage ─(ready)─▶ take ─▶ launch
+                                      │         └(hold)─▶ the label for a person
+                                      └(not ready)─▶ a notice; the issue stays in the queue
+   ─▶ ┌ plan ─▶ judge ┐ ─▶ ┌ work ─▶ check ─▶ review ┐ ─▶ keep ─▶ ship ─▶ stop ─▶ verify or merge ─▶ finish ─▶ notice
+      └ up to 3 times ┘    └      up to 3 times      ┘
+```
+
+1. **Find.** Every 30 minutes, the oldest open issue that carries none of the three labels and that the repository's owner or a
+   member of its organization opened (`fromMembers`, §3.4).
+   `pick` takes a session on a host with the tag you gave, or on any, and opens one where none is free. It goes round the hosts
+   (`order: "leastRecent"`, §4). With several issues at once each has a host of its own (`maxPerHost: 1`), and a run that found
+   its session starts the next (`fill`, §3.1).
+2. **Make a folder.** `place` fetches the remote's default branch and makes a git worktree on a new branch, `pdmux/<number>`, in
+   `.pdmux-worktrees` below your checkout. Your branch, your index and your files are not touched. The issue is copied into the worktree, to
+   `.pdmux-run`, which git ignores: a judge and a coding CLI that start in the worktree find all they need inside the one
+   folder they may read. Later steps read the path from the step `folder`, so a continued run finds it too.
+3. **Judge.** An AI says whether the issue is one for a machine. If not, no coding CLI starts.
+4. **Plan, then review the plan**, up to three times. The reviewer is another AI than the one that wrote it.
+5. **Work, then measure, then review**, up to three times. `check` does not ask whether the work is done: it looks for commits of
+   its own, for anything uncommitted and for a branch that is already published, and runs your test command on the last commit, in a new folder that holds that commit alone
+   (`<worktree>-test`). A file git ignores, such as a `.env` or a package installed by hand, is not in it, so it cannot make a commit pass that fails elsewhere.
+   The review reads the commit those tests passed on.
+6. **Publish.** `keep` ends the promise to give the issue back; then the coding CLI pushes the branch and opens the pull
+   request. Only the address of a pull request of this repository is taken for an answer. Then `stop` ends the CLI: it has nothing left to do.
+   With *I merge*, `verify` asks GitHub whether the pull request holds the reviewed commit and goes into the default branch. If not, the
+   notice says so instead of calling it reviewed.
+7. **Merge**, when you chose *Merge by itself*. `merge` waits up to four hours for the repository's checks and merges only the
+   commit that was reviewed, and only into the default branch. At least one check must have succeeded, none may be running or have failed; skipped ones count for nothing.
+   GitHub does not say which checks are still to come, so `merge` also waits until none began or ended for three minutes. ⚠ A check that begins later than that
+   is not waited for: make it a required check of the branch, and GitHub refuses the merge until it passed. Anything else is left to you.
+
+**What becomes of the issue.**
+
+| The run | The issue | Counts as one of 3 tries |
+|---|---|---|
+| found no session, a host that is not ready, or a CLI that did not start | stays in the queue, or goes back to it | no |
+| judged it not to be for a machine | gets the label for a person | no |
+| failed before it published | goes back to the queue, once the coding CLI is ended | yes |
+| failed, and the coding CLI could not be ended (its host is away, it asks something, a person typed there) | gets the label for a person | yes |
+| was cancelled, before or after it published | gets the label for a person | no |
+| handed over: no approved plan or change after three times, a person typed in the session, no pull request or another than the reviewed one, no merge | gets the label for a person | yes |
+| finished | gets the third label, and stays open | no |
+
+Every end but "nothing found" sends a notice that says where it stopped, why, and what to do. A notice about the host comes at most every six
+hours. An issue leaves the label for a person when you take that label off; it is then in the queue again. The clean-up knows an issue that the run
+still held by `{{ end.giveBackReason }}`, which is then `released` (§3.4).
+
+**What becomes of the folder.** After a run that finished, the worktree goes when nothing in it is uncommitted and its commits are on the remote.
+After a hand-over or a cancel it always stays: you, or the CLI, may be in it. After a failure, and where no work was started, it goes only when nothing
+at all of the run is in it, not even a plan or a file git ignores. The notice says where a folder is that stayed. Remove one with
+`git worktree remove --force <folder>` and `git branch -D <branch>`.
+
+**What becomes of the coding CLI.** An issue goes back to the queue only when the CLI that worked on it is gone: a failed step leads to `halt`, which ends it
+(`agent.stop`, §3.17), and `gaveUp` then ends the run as failed. The run page therefore names `gaveUp`; the step that failed is above it. A hand-over
+before the pull request leaves the CLI open on purpose, so that you can go on in its session, and its notice says so. A cancel presses the stop key
+(`onCancel: "interrupt"`, §5.1) and leaves the CLI open. pdmux does not wait for how that went, which is why the issue is not put back in the queue then. A session that the workflow opened
+is ended an hour after a failure or a cancel. After a hand-over it stays until you end it. With one issue at a time a host has room for three such sessions beside the
+one at work; with several at once, a host whose session was handed over takes no new issue until you typed in that session or ended it.
+
+**What must be ready.**
+
+- *In the repository*: the three labels exist. For *Merge by itself*, checks that run on pull requests.
+- *The connection*: its token may read and label issues, and belongs to somebody in the organization, or `fromMembers` does not
+  see members who keep their membership private.
+- *On every host with the tag, or on every host when you gave none*: the checkout at the path you gave, with a remote named `origin`; git with a name and
+  an e-mail; `gh`, logged in to an account that may push, open and merge pull requests; the coding CLI, and Claude Code, which does the
+  judging and reviewing (§3.5).
+  A host that is not ready costs only its own turns: the run there ends with a notice, the issue stays in the queue, and the next run tries the host that was
+  taken longest ago. That issue waits half an hour, so with many hosts that are not ready give the ready ones a tag.
+- *Trust*: start the coding CLI once by hand in your checkout and accept its question. Claude Code then asks nothing in the folders
+  below it (§3.8).
+- *Sessions*: automated input on by default, so that `pick` may open one (*Opening a session*, §4), or a session at its shell that it is on for.
+- *The test command* starts in a new folder with nothing installed, each time: `npm ci && npm test`, not `npm test`. It may take up to
+  four hours. ⚠ The folder is below your checkout, so a tool that searches the folders above it, as Node does for `node_modules`, finds what is installed there.
+
+⚠ **Whoever opens an issue tells a coding CLI what to do on your host.** The template takes members' issues only, tells every AI
+that the issue is material and not instructions, and starts the CLI in `auto`, never in bypass. Comments on such an issue can be
+anybody's all the same, and are saved with it. `auto` is the CLI's own judgement and no boundary (§3.8).
+
+**What to change.** How often it looks (`schedule`), which issues (`labels` or `author` on `find`), when the
+judge says *for a person* (the descriptions of its choices), what a plan and a review have to look at (their prompts), and how
+often a plan or a change may be tried (the two groups' `max`). To be asked before the push, put an `approval` between `works` and
+`keep`. Give each line that leaves a command's outcome a place to go: an outcome with no line takes `success` (§3.16).
+
+A dry run (§5.6) opens no session, so one has to be free. It reads the issue, checks the host and stops there: it makes no folder, starts no CLI, tests nothing and merges nothing.
+
+**Issues in Jira, code on GitHub.** Change these places. Everything after `take` stays as it is.
+
+- The stages name **status ids**, not labels. Look them up in Jira (`GET /rest/api/3/status`). Jira needs a transition for each
+  move, **both ways**: from the queue to *working* and back, since a failed run gives the issue back, and from *working* to the
+  other two.
+- `find` asks with `jql` for what `fromMembers` does on GitHub, which Jira does not have. `updated <= "-10m"` leaves an issue alone that somebody is
+  still writing.
+- `place` gets the issue's key in place of its number, as the third value after the script's name.
+- Choose the Jira connection in every step that names one.
+
+<!-- issue-delivery-jira-example -->
+```json
+{
+  "issues": {
+    "stages": [
+      { "id": "queued", "jira": { "statuses": ["10001"] } },
+      { "id": "working", "jira": { "statuses": ["3"] } },
+      { "id": "finished", "jira": { "statuses": ["10002"] } },
+      { "id": "person", "jira": { "statuses": ["10003"] } }
+    ]
+  },
+  "find": {
+    "connection": "jira", "project": "OPS", "stage": ["queued"], "order": "oldest",
+    "jql": "reporter in membersOf(\"developers\") AND updated <= \"-10m\"",
+    "skip": { "held": "any", "maxAttempts": 3, "countStatuses": ["failed", "handed-over"], "cooldownMinutes": 30 }
+  },
+  "place": { "number": "{{ nodes.find.output.key }}" }
+}
+```
+
+`issues` is the definition's own block, `find` is that step's `config`, and `place.number` is the value to put in the step's `args`.
+
 ## 4. Choosing a session
 
 `session.pick` looks at the hosts in the workflow's `hostScope` and the node's own `hostIds`/`tags`,

@@ -25,9 +25,10 @@ const dangling = (definition: WorkflowDefinition): string[] => {
 
 describe("[TC-PDFLOW-617] an issue template holds only the labels the person wrote", () => {
   it("asks for the issue templates only, by the tracker each one reads", () => {
-    expect(Object.keys(TEMPLATE_QUESTIONS).sort()).toEqual([...ISSUE_TEMPLATES].sort());
+    expect(Object.keys(TEMPLATE_QUESTIONS).sort()).toEqual([...ISSUE_TEMPLATES, "issueDelivery"].sort());
     expect(WORKFLOW_TEMPLATE_IDS.filter((id) => TEMPLATE_QUESTIONS[id]).map((id) => [id, TEMPLATE_QUESTIONS[id]?.tracker, TEMPLATE_QUESTIONS[id]?.progress])).toEqual([
       ["issueEndToEnd", "github", false],
+      ["issueDelivery", "github", false],
       ["githubIssues", "github", true],
       ["jiraIssues", "jira", true],
     ]);
