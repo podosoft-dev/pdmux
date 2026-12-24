@@ -32,10 +32,12 @@ this repository can reach that machine:
   Fetch the branch from this repository and refuse unless its tip is that commit. A hash alone is not
   enough: a fork's commit can be fetched from here by its hash.
 - **Read the commands from this repository's workflow at that commit** instead of copying them, so the
-  two cannot drift apart. The names of the steps in `native-terminal.yml` and `ios.yml` are what
-  such a workflow looks up. The installer checks refuse any machine but GitHub's.
+  two cannot drift apart. The names of the steps in `native-terminal.yml`, `ios.yml` and `desktop.yml`
+  are what such a workflow looks up.
 - **Use a fresh virtual machine for every job**, without access to the local network or to the Mac
-  itself, and give the job no secret.
+  itself, and give the job no secret. The macOS installer check starts the packaged application, so it
+  refuses any machine but GitHub's unless the workflow sets `PDMUX_DISPOSABLE_VM=1` and macOS reports that
+  it runs in a virtual machine. Set it only where the machine is deleted after the job.
 
 Such a result may stand in only for a check that never started, on exactly the same commit, and only
 for unsigned tests. A check that ran and failed has failed. Signing, notarization and the published

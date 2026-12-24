@@ -6,16 +6,15 @@ import { tmpdir } from "node:os";
 import { verifyDesktopFirstRun } from "./desktop-first-run.mjs";
 import { verifyDesktopNavigation } from "./desktop-navigation.mjs";
 import { desktopPaths } from "./desktop-package-paths.mjs";
+import { assertNativeSmokeMachine } from "./native-smoke-boundary.mjs";
 import { join, relative, resolve, sep } from "node:path";
 import { _electron as electron } from "playwright";
 import { fixtureNativeEngines, fixtureNativeSessions, stopFixtureNativeSessions } from "./native-session-fixture.mjs";
 
 // Launch only a real package on a disposable verification VM, never a live desktop.
 const local = process.env.PDMUX_LOCAL_DESKTOP_SMOKE === "1";
-if (!local) {
-  assert.ok(process.env.GITHUB_ACTIONS === "true" || process.platform === "linux", "Non-Linux runs require a disposable CI runner");
-  if (process.platform !== "linux") assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted", "Do not run native smoke tests on shared desktops");
-} else assert.notEqual(process.env.GITHUB_ACTIONS, "true", "CI must use its hosted-runner boundary");
+if (!local) assertNativeSmokeMachine();
+else assert.notEqual(process.env.GITHUB_ACTIONS, "true", "CI must use its hosted-runner boundary");
 const bundle = resolve(process.argv[2]);
 const screenshot = resolve(process.argv[3]);
 const paths = desktopPaths(bundle, process.platform);
