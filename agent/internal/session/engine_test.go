@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -97,7 +98,8 @@ func TestNativeShellEnd(t *testing.T) {
 // a fast machine. It was 5 s, and a GitHub-hosted Windows runner missed it twice with the
 // agent unchanged: [TC-PDUI-237] in 2026-10 and [TC-PDTERM-026] in the v0.19.0 release,
 // each passing again on a rerun. ConPTY start and teardown there take seconds.
-func eventually(t *testing.T, condition func() bool) {
+// why, when given, adds what the condition last saw to the failure.
+func eventually(t *testing.T, condition func() bool, why ...func() string) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
@@ -106,7 +108,80 @@ func eventually(t *testing.T, condition func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("native session condition did not become true")
+	message := "native session condition did not become true"
+	for _, reason := range why {
+		message += ": " + reason()
+	}
+	t.Fatal(message)
+}
+
+// stillListed says why a wait for sessions to leave the list failed, from the last answer
+// to "list" and the processes that were started: the request failed, or a session stayed.
+func stillListed(reply session.Reply, err error, started ...session.Process) string {
+	if err != nil {
+		return fmt.Sprintf("the list request failed: %v", err)
+	}
+	var message strings.Builder
+	for _, info := range reply.Sessions {
+		fmt.Fprintf(&message, "session %s (%q, %d attached) is still listed", info.ID, info.Name, info.Attached)
+		for _, process := range started {
+			pid := process.Pid()
+			if pid == nil || info.PID == nil || *pid != *info.PID {
+				continue
+			}
+			// Not every platform's process can tell these.
+			if ender, ok := process.(session.EndReader); ok {
+				fmt.Fprintf(&message, ", shell ended: %v", ender.Ended())
+			}
+			if console, ok := process.(interface{ ConsoleClosed() bool }); ok {
+				fmt.Fprintf(&message, ", console closed: %v", console.ConsoleClosed())
+			}
+		}
+		message.WriteString("; ")
+	}
+	return message.String()
+}
+
+// stuckProcess is a process that only answers what a failure message asks.
+type stuckProcess struct {
+	session.Process
+	pid int
+}
+
+func (p stuckProcess) Pid() *int { return &p.pid }
+
+// stuckConsole is stuckProcess on a platform that can tell how far its end got.
+type stuckConsole struct{ stuckProcess }
+
+func (stuckConsole) Ended() bool         { return true }
+func (stuckConsole) ConsoleClosed() bool { return false }
+
+func TestStillListedMessage(t *testing.T) {
+	pid := 41
+	listed := session.Reply{Sessions: []session.Info{{ID: "id-1", Name: "ipc", PID: &pid, Attached: 2}}}
+	t.Run("[TC-PDTERM-317] a failed list request is named with its error", func(t *testing.T) {
+		got := stillListed(session.Reply{}, errors.New("read pipe: i/o timeout"))
+		if !strings.Contains(got, "list request failed: read pipe: i/o timeout") {
+			t.Fatalf("message: %q", got)
+		}
+	})
+	t.Run("[TC-PDTERM-318] a session that stayed is named with the state of its end", func(t *testing.T) {
+		got := stillListed(listed, nil, stuckConsole{stuckProcess{pid: 42}}, stuckConsole{stuckProcess{pid: pid}})
+		for _, want := range []string{"session id-1", `"ipc"`, "2 attached", "shell ended: true", "console closed: false"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("message lacks %q: %q", want, got)
+			}
+		}
+		if strings.Count(got, "shell ended") != 1 {
+			t.Fatalf("another session's shell is named: %q", got)
+		}
+	})
+	t.Run("[TC-PDTERM-318] what a platform cannot tell is left out", func(t *testing.T) {
+		got := stillListed(listed, nil, stuckProcess{pid: pid})
+		if !strings.Contains(got, "session id-1") || strings.Contains(got, "ended") || strings.Contains(got, "closed") {
+			t.Fatalf("message: %q", got)
+		}
+	})
 }
 
 func TestNativePersistence(t *testing.T) {
@@ -205,7 +280,16 @@ func TestLocalIPC(t *testing.T) {
 		defer cancel()
 		root := t.TempDir()
 		finished := make(chan error, 1)
-		go func() { finished <- session.Serve(ctx, root, "test", shells(t)) }()
+		// The one shell of this test, kept for the failure message.
+		spawn, started := shells(t), make(chan session.Process, 1)
+		recorded := func(cols, rows int, directory string) (session.Process, error) {
+			process, err := spawn(cols, rows, directory)
+			if err == nil {
+				started <- process
+			}
+			return process, err
+		}
+		go func() { finished <- session.Serve(ctx, root, "test", recorded) }()
 		client := &session.Client{Root: root}
 		eventually(t, func() bool { _, err := client.Request(ctx, session.Request{Action: "ping"}); return err == nil })
 		attachment, err := client.Attach(ctx, session.Request{Action: "create", Name: "ipc", Cols: 80, Rows: 24})
@@ -224,10 +308,12 @@ func TestLocalIPC(t *testing.T) {
 		// The program ends after terminate returns, and the engine then rewrites
 		// restore.json in root. Stopping the engine first left that write racing
 		// the test's removal of root ("directory not empty").
+		var listed session.Reply
+		var listError error
 		eventually(t, func() bool {
-			reply, err := client.Request(ctx, session.Request{Action: "list"})
-			return err == nil && len(reply.Sessions) == 0
-		})
+			listed, listError = client.Request(ctx, session.Request{Action: "list"})
+			return listError == nil && len(listed.Sessions) == 0
+		}, func() string { return stillListed(listed, listError, <-started) })
 		cancel()
 		select {
 		case err := <-finished:
