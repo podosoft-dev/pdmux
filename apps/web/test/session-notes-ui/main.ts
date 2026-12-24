@@ -1,4 +1,5 @@
 import { mount } from "svelte";
+import "@pdmux/ui/styles.css";
 import "./harness.css";
 import Harness from "./Harness.svelte";
 const query = new URLSearchParams(location.search);

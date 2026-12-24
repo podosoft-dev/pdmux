@@ -147,7 +147,7 @@
       <SessionPhaseMark {phase} iconOnly class="ms-auto" />
     {/if}
   </Button>
-  <NoteHistoryLink phone />
+  <NoteHistoryLink phone iconOnly={detailed} />
   {@render toggles("head")}
   </div>
   <!-- The shown pane's own buttons (output, keys, its menu) land here: `terminals/+page.svelte`. -->

@@ -4,7 +4,8 @@
   import { getI18n } from "#lib/i18n/index.js";
   import { NOTES_PATH } from "../shell-paths.js";
 
-  let { phone = false }: { phone?: boolean } = $props();
+  /** `iconOnly`: the phone header's line has tags, a run or a notice to show, and they need the word's room. */
+  let { phone = false, iconOnly = false }: { phone?: boolean; iconOnly?: boolean } = $props();
   const i18n = getI18n();
 </script>
 
@@ -18,5 +19,5 @@
   data-testid="terminal-note-history"
 >
   <StickyNoteIcon class={phone ? "size-5" : "size-4"} aria-hidden="true" />
-  <span class={phone ? "hidden @min-[324px]/phonebar:inline" : "hidden @min-[43rem]/toolbar:inline"} data-pdmux-toolbar-word="panel">{i18n.t.notes.title}</span>
+  <span class={iconOnly ? "hidden" : phone ? "hidden @min-[324px]/phonebar:inline" : "hidden @min-[43rem]/toolbar:inline"} data-pdmux-toolbar-word="panel">{i18n.t.notes.title}</span>
 </Button>

@@ -54,6 +54,8 @@
   const none = (): void => undefined;
   const saved = async (): Promise<void> => undefined;
   const sizeOffer = query.has("fit") ? { session: { cols: 180, rows: 48 }, own: { cols: 42, rows: 22 } } : null;
+  // The phone header's own line: a display name, tags (comma separated, one colour) and a connection notice.
+  const headTags = (query.get("tags") ?? "").split(",").filter(Boolean).map((name) => ({ name, color: "#16a34a" }));
   const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: query.has("unnamed") ? undefined : query.has("other") ? "$5" : "$3", session: query.has("other") ? "fix-42-coupon" : "checkout-api" }, index: 0, zoomed: false, sizeOffer, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
 </script>
 
@@ -77,7 +79,7 @@
       </TerminalToolbar>
     </main>
   {:else if part === "head"}
-    <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><PhoneTerminalHead current={listed[0] ?? null} sessions={listed} view="terminal" onView={none} onPick={none} onAdd={none} /></main>
+    <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><PhoneTerminalHead current={listed[0] ?? null} sessions={listed} view="terminal" label={query.get("label") ?? ""} tags={headTags} notice={query.get("notice")} onView={none} onPick={none} onAdd={none} /></main>
     {#if query.has("actions")}
       <Portal to="#pdmux-phone-pane-actions"><TerminalPaneActions noteSource={shell} standalone={query.has("standalone")} {actions} {gates} host={shell.feed.hosts[0]} slim compact onRenameSession={none} onEditPresentation={none} /></Portal>
     {/if}
