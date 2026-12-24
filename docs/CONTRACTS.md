@@ -787,6 +787,9 @@ server's service rows; the Cloudflare ingress origin is limited to HTTP or HTTPS
 `127.0.0.1:<port>`. There is deliberately no TCP origin or arbitrary target-host field in this
 contract.
 
+Creating or changing an exposure answers 409 `EXPOSURE_HOSTNAME_TAKEN` when pdmux itself is used at the
+hostname or another exposure holds it, in any scope. The answer does not say which.
+
 ---
 
 ## C6-5. Durable folder transfers

@@ -131,6 +131,7 @@ import { UserLayout } from "../prefs/user-layout.entity";
 import { CloudflareService } from "../integrations/cloudflare.service";
 import { HostConnector } from "../integrations/host-connector.entity";
 import { IntegrationConnection } from "../integrations/integration-connection.entity";
+import { ExposureNames } from "../integrations/exposure-names";
 import { ServiceExposure } from "../integrations/service-exposure.entity";
 import { PrefsService } from "../prefs/prefs.service";
 import { notifyAdminTools } from "../mcp/notify-admin";
@@ -267,6 +268,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     dataSource.getRepository(ServiceExposure),
     hosts,
     hostServices,
+    new ExposureNames(dataSource),
   );
   const metrics = new MetricsService(dataSource.getRepository(HostMetricSample));
   const gitDetails = new GitDetailService(storage);

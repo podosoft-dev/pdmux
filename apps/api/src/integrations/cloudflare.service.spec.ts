@@ -1,3 +1,6 @@
+import type { DataSource } from "typeorm";
+import { dto } from "../common/dto";
+import { VmProvider } from "../vm/vm-provider.entity";
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { FleetSetting } from "../fleet/fleet-setting.entity";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
@@ -11,6 +14,8 @@ import { fakeDataSource } from "../testing/fake-data-source";
 import { FakeRepository } from "../testing/fake-repository";
 import { CloudflareClient } from "./cloudflare.client";
 import { CloudflareService } from "./cloudflare.service";
+import { CreateServiceExposureDto } from "./dto/cloudflare.dto";
+import { ExposureNames } from "./exposure-names";
 import { HostConnector } from "./host-connector.entity";
 import { IntegrationConnection } from "./integration-connection.entity";
 import { ServiceExposure } from "./service-exposure.entity";
@@ -27,6 +32,9 @@ function build(): {
   hosts: HostsService;
   services: HostServicesService;
   serviceRows: FakeRepository<HostService>;
+  exposures: FakeRepository<ServiceExposure>;
+  vmProviders: FakeRepository<VmProvider>;
+  env: NodeJS.ProcessEnv;
   calls: Array<{ method: string; path: string; body: unknown }>;
   failNext: (predicate: (method: string, path: string) => boolean) => void;
 } {
@@ -60,6 +68,12 @@ function build(): {
     createdAt: new Date("2026-09-01T00:00:00Z"),
     updatedAt: new Date("2026-09-01T00:00:00Z"),
   });
+  const vmProviders = new FakeRepository<VmProvider>();
+  const env: NodeJS.ProcessEnv = {};
+  const db = {
+    options: { type: "better-sqlite3" },
+    getRepository: (entity: unknown) => (entity === VmProvider ? vmProviders : exposures).asRepository(),
+  } as unknown as DataSource;
   const calls: Array<{ method: string; path: string; body: unknown }> = [];
   const nextFailures: Array<(method: string, path: string) => boolean> = [];
   const requestFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -92,6 +106,7 @@ function build(): {
     exposures.asRepository(),
     hosts,
     services,
+    new ExposureNames(db, env),
     (token) => {
       expect(token).toBe(API_TOKEN);
       return new CloudflareClient(token, requestFetch as typeof fetch);
@@ -103,6 +118,9 @@ function build(): {
     hosts,
     services,
     serviceRows,
+    exposures,
+    vmProviders,
+    env,
     calls,
     failNext: (predicate) => {
       nextFailures.push(predicate);
@@ -110,14 +128,14 @@ function build(): {
   };
 }
 
-async function connectedService(ctx: ReturnType<typeof build>): Promise<{ host: Host; service: HostService }> {
+async function connectedService(ctx: ReturnType<typeof build>, label = "Build 01"): Promise<{ host: Host; service: HostService }> {
   await ctx.cloudflare.put(ORG, {
     apiToken: API_TOKEN,
     zoneId: "zone-1",
     baseDomain: "apps.example.com",
     accessPolicyId: "policy-1",
   });
-  const host = await ctx.hosts.create(ORG, { label: "Build 01" });
+  const host = await ctx.hosts.create(ORG, { label });
   await ctx.hosts.applyHello(host.id, {
     terminal: { nativeSessions: false, screenProtocol: 0 },
     commands: { execOutput: false, jobs: false },
@@ -351,5 +369,72 @@ describe("CloudflareService", () => {
     }]);
     await ctx.cloudflare.removeExposure(ORG, host.id, service.id, retained[0]!.id);
     expect(await ctx.cloudflare.listForHost(ORG, host.id)).toEqual([]);
+  });
+
+  describe("[TC-PDEXTERNAL-013] a hostname that is in use", () => {
+    const FREE = "free.apps.example.com";
+    const TAKEN = { code: "EXPOSURE_HOSTNAME_TAKEN", statusCode: 409, message: "This hostname is already in use" };
+    const input = (hostname: string): CreateServiceExposureDto =>
+      dto(CreateServiceExposureDto, { hostname, mode: "access", originScheme: "http" });
+    const writes = (): string[] => ctx.calls.filter((call) => call.method !== "GET").map((call) => `${call.method} ${call.path}`);
+
+    /** An exposure as another scope's row, or as one that was made before the name was refused. */
+    async function held(hostname: string, more: Partial<ServiceExposure> = {}): Promise<ServiceExposure> {
+      return ctx.exposures.asRepository().save(ctx.exposures.create({
+        integrationId: "integration-x", connectorId: "connector-x", organizationId: "org-b", hostId: "host-x", serviceId: "service-x",
+        provider: "cloudflare", hostname, mode: "public", originScheme: "http", noTlsVerify: false, status: "public",
+        externalDnsRecordId: "dns-x", externalAccessAppId: null, errorCode: null, ...more,
+      }));
+    }
+
+    const cases: Array<[string, (hostname: string) => unknown]> = [
+      ["BETTER_AUTH_URL", (name) => { ctx.env.BETTER_AUTH_URL = `https://${name}`; }],
+      ["the first CORS_ORIGIN", (name) => { ctx.env.CORS_ORIGIN = `https://${name}:8443, https://else.example.net`; }],
+      ["a later CORS_ORIGIN without a scheme", (name) => { ctx.env.CORS_ORIGIN = `https://else.example.net, ${name}:8443`; }],
+      ["NOTIFY_LINK_ORIGIN", (name) => { ctx.env.NOTIFY_LINK_ORIGIN = `https://${name.toUpperCase()}./`; }],
+      ["a stored enrollUrl", (name) => ctx.vmProviders.asRepository().save({ id: "vm-1", organizationId: "org-b", config: { enrollUrl: `https://${name}` } } as VmProvider)],
+      ["another scope's exposure", (name) => held(name)],
+    ];
+    it.each(cases)("is refused on create and update, before any write, when it is that of %s", async (_what, take) => {
+      const { host, service } = await connectedService(ctx);
+      await take("pdmux.apps.example.com");
+      ctx.calls.length = 0;
+      await expect(ctx.cloudflare.createExposure(ORG, host.id, service.id, input("PDMUX.apps.example.com"))).rejects.toMatchObject(TAKEN);
+      expect(writes()).toEqual([]);
+
+      const made = await ctx.cloudflare.createExposure(ORG, host.id, service.id, input(FREE));
+      ctx.calls.length = 0;
+      await expect(ctx.cloudflare.updateExposure(ORG, host.id, service.id, made.id, input("PDMUX.apps.example.com"))).rejects.toMatchObject(TAKEN);
+      expect(writes()).toEqual([]);
+    });
+
+    it("does not refuse an exposure its own name when something else of it changes", async () => {
+      const { host, service } = await connectedService(ctx);
+      const made = await ctx.cloudflare.createExposure(ORG, host.id, service.id, input(FREE));
+      const changed = await ctx.cloudflare.updateExposure(ORG, host.id, service.id, made.id, { ...input(FREE), originScheme: "https" });
+      expect(changed).toMatchObject({ hostname: FREE, originScheme: "https" });
+    });
+
+    it("goes to one of two requests at the same moment, and the other writes nothing", async () => {
+      const first = await connectedService(ctx);
+      const second = await connectedService(ctx, "Build 02");
+      ctx.calls.length = 0;
+      const answers = await Promise.allSettled([first, second].map(({ host, service }) =>
+        ctx.cloudflare.createExposure(ORG, host.id, service.id, input(FREE))));
+      expect(answers.map((answer) => answer.status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(answers.find((answer) => answer.status === "rejected")).toMatchObject({ reason: TAKEN });
+      expect(ctx.exposures.rows).toHaveLength(1);
+      expect(writes().filter((call) => /cfd_tunnel$|access\/apps$|dns_records$/.test(call))).toHaveLength(3);
+    });
+
+    it("can still be removed when an exposure has it from before", async () => {
+      const { host, service } = await connectedService(ctx);
+      const made = await ctx.cloudflare.createExposure(ORG, host.id, service.id, input(FREE));
+      ctx.env.BETTER_AUTH_URL = `https://${FREE}`;
+      await held(FREE);
+      expect(await ctx.cloudflare.removeExposure(ORG, host.id, service.id, made.id)).toEqual({ id: made.id, hostname: FREE });
+      expect(ctx.exposures.rows).toHaveLength(1);
+      expect(writes()).toContain("DELETE /client/v4/zones/zone-1/dns_records/dns-1");
+    });
   });
 });

@@ -11,6 +11,7 @@ import type {
   PutCloudflareIntegrationDto,
   UpdateServiceExposureDto,
 } from "./dto/cloudflare.dto";
+import type { ExposureNames } from "./exposure-names";
 import { HostConnector } from "./host-connector.entity";
 import {
   IntegrationConnection,
@@ -67,6 +68,7 @@ export class CloudflareService {
     private readonly exposures: Repository<ServiceExposure>,
     private readonly hosts: HostsService,
     private readonly hostServices: HostServicesService,
+    private readonly names: ExposureNames,
     private readonly clientFactory: ClientFactory = (token) => new CloudflareClient(token),
   ) {}
 
@@ -167,7 +169,16 @@ export class CloudflareService {
     return rows.map((row) => this.exposureView(row, connectorStatus));
   }
 
-  async createExposure(
+  createExposure(
+    organizationId: string,
+    hostId: string,
+    serviceId: string,
+    input: CreateServiceExposureDto,
+  ): Promise<ServiceExposureView> {
+    return this.names.hold(input.hostname, () => this.addExposure(organizationId, hostId, serviceId, input));
+  }
+
+  private async addExposure(
     organizationId: string,
     hostId: string,
     serviceId: string,
@@ -183,6 +194,7 @@ export class CloudflareService {
     this.assertHostname(connection.config, input.hostname);
     const duplicate = await this.exposures.findOne({ where: { serviceId, provider: "cloudflare" } });
     if (duplicate) throw new AppException("SERVICE_ALREADY_EXPOSED", "The service already has an exposure", 409);
+    await this.names.assertFree(input.hostname);
 
     const client = this.client(connection);
     const { connector, created } = await this.ensureConnector(connection, host.id, host.label, client);
@@ -275,7 +287,17 @@ export class CloudflareService {
     }
   }
 
-  async updateExposure(
+  updateExposure(
+    organizationId: string,
+    hostId: string,
+    serviceId: string,
+    exposureId: string,
+    input: UpdateServiceExposureDto,
+  ): Promise<ServiceExposureView> {
+    return this.names.hold(input.hostname, () => this.changeExposure(organizationId, hostId, serviceId, exposureId, input));
+  }
+
+  private async changeExposure(
     organizationId: string,
     hostId: string,
     serviceId: string,
@@ -286,6 +308,7 @@ export class CloudflareService {
     const row = await this.requiredExposure(organizationId, hostId, serviceId, exposureId);
     const connection = await this.requiredConnection(organizationId);
     this.assertHostname(connection.config, input.hostname);
+    await this.names.assertFree(input.hostname, row.id);
     const service = await this.hostServices.get(organizationId, hostId, serviceId);
     const connector = await this.connectors.findOne({ where: { id: row.connectorId, hostId } });
     if (!connector) throw new AppException("CLOUDFLARE_CONNECTOR_MISSING", "The host connector is missing", 409);

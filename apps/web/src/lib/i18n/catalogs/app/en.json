@@ -1119,7 +1119,8 @@
       "removeExposureWarning": "DNS is removed first, then the route and Access application. Type the hostname to continue.",
       "error": {
         "generic": "Cloudflare could not complete the request. Check the token permissions and try again.",
-        "inUse": "Remove every active service exposure before changing or disconnecting Cloudflare."
+        "inUse": "Remove every active service exposure before changing or disconnecting Cloudflare.",
+        "hostnameTaken": "This hostname is already in use. Choose another one."
       }
     },
     "mode": {

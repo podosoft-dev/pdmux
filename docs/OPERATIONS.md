@@ -601,6 +601,19 @@ default Access mode, pdmux creates the Access application first, writes the comp
 with a terminal `http_status:404` rule, and creates DNS last. Public mode omits the Access application
 and requires a separate confirmation in both the browser and API.
 
+**Give pdmux an exact DNS record, or give exposures a base domain of their own** (for example
+`apps.example.com` when pdmux is at `pdmux.example.com`). When only a wildcard record such as
+`*.example.com` covers a name, Cloudflare accepts a new exact record for it, and that record takes the
+name's traffic. pdmux therefore refuses, before it writes anything to Cloudflare, a hostname that is
+
+- the host of `BETTER_AUTH_URL`, of an address in `CORS_ORIGIN`, of `NOTIFY_LINK_ORIGIN`, or of a VM
+  provider's enrollment address; or
+- held by another exposure of this pdmux.
+
+The answer is 409 `EXPOSURE_HOSTNAME_TAKEN` and does not say who has the name. pdmux cannot know the
+other sites that only your wildcard record covers: give those an exact record too. An exposure that was
+made with such a name earlier keeps working until it is removed or given another hostname.
+
 The agent owns the connector process, but not as a system package:
 
 1. It reads Cloudflare's latest release metadata from the official GitHub repository.

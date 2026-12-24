@@ -34,6 +34,7 @@ import { HttpConnection } from "../src/http-connections/http-connection.entity";
 import { HttpConnectionsService } from "../src/http-connections/http-connections.service";
 import { IntegrationConnection } from "../src/integrations/integration-connection.entity";
 import { CloudflareClient } from "../src/integrations/cloudflare.client";
+import { ExposureNames } from "../src/integrations/exposure-names";
 import { CloudflareService } from "../src/integrations/cloudflare.service";
 import { HostConnector } from "../src/integrations/host-connector.entity";
 import { ServiceExposure } from "../src/integrations/service-exposure.entity";
@@ -902,7 +903,7 @@ describe("[TC-PDHOST-062] a Cloudflare connection: a typed domain is refused and
       if (url.pathname.endsWith("/access/policies")) return answer([{ id: "policy-1", name: named.policy }]);
       return answer({});
     };
-    const cloudflare = new CloudflareService(db.getRepository(IntegrationConnection), db.getRepository(HostConnector), db.getRepository(ServiceExposure), hosts, new HostServicesService(db.getRepository(HostService), hosts), (token) => new CloudflareClient(token, send as typeof fetch));
+    const cloudflare = new CloudflareService(db.getRepository(IntegrationConnection), db.getRepository(HostConnector), db.getRepository(ServiceExposure), hosts, new HostServicesService(db.getRepository(HostService), hosts), new ExposureNames(db, {}), (token) => new CloudflareClient(token, send as typeof fetch));
     const put = (baseDomain: string) => cloudflare.put(org, { apiToken: "cloudflare-api-token-for-test", zoneId: "zone-1", baseDomain, accessPolicyId: "policy-1" });
     for (const bad of [BAD("apps"), SURROGATE("apps")]) {
       const refusal = await refused(put(`${bad}.example.com`));

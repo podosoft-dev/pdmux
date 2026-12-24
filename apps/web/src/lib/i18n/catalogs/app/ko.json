@@ -1119,7 +1119,8 @@
       "removeExposureWarning": "DNS를 먼저 제거한 뒤 경로와 Access 앱을 제거합니다. 계속하려면 호스트명을 입력하세요.",
       "error": {
         "generic": "Cloudflare 요청을 완료하지 못했습니다. 토큰 권한을 확인하고 다시 시도하세요.",
-        "inUse": "Cloudflare 연결을 바꾸거나 해제하기 전에 활성화된 서비스 공개를 모두 제거하세요."
+        "inUse": "Cloudflare 연결을 바꾸거나 해제하기 전에 활성화된 서비스 공개를 모두 제거하세요.",
+        "hostnameTaken": "이미 사용 중인 호스트명입니다. 다른 호스트명을 입력하세요."
       }
     },
     "mode": {

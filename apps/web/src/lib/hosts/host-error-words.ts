@@ -4,7 +4,9 @@ import { causeMessage } from "#lib/dashboard/wording.js";
 import type { Messages } from "#lib/i18n/messages.js";
 
 export function hostErrorMessage(cause: unknown, t: Messages): string {
-  if (errorCode(cause) === "HOST_SERVICE_NOT_FOUND") return t.dash.error.notFound;
+  const code = errorCode(cause);
+  if (code === "HOST_SERVICE_NOT_FOUND") return t.dash.error.notFound;
+  if (code === "EXPOSURE_HOSTNAME_TAKEN") return t.dash.cloudflare.error.hostnameTaken;
   return causeMessage(cause, t);
 }
 
