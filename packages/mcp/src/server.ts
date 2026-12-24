@@ -63,6 +63,8 @@ export type PdmuxMcpServerOptions =
        * false: a `pdmux_usr_` token cannot, and workflow_approval_decide refuses for it.
        */
       canApprove?: boolean;
+      /** What an administrator allowed this key for a time. Asked only by `pdmux_whoami`; one that throws reads as not known. */
+      extraPermissions?: () => Promise<{ name: string; expiresAt: string }[]>;
     };
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
@@ -264,6 +266,14 @@ function registerHostTools(
 
 const HOST_ID = z.string().uuid().describe("Which host, from hosts_list. Never guessed — call hosts_list first.");
 
+interface FleetToolOptions {
+  tier: PdmuxTier;
+  scopeLabel: string;
+  origin: string;
+  canApprove: boolean;
+  extraPermissions?: () => Promise<{ name: string; expiresAt: string }[]>;
+}
+
 /**
  * What this token can reach, and — the part that earns the tool — what it cannot.
  *
@@ -278,7 +288,8 @@ const HOST_ID = z.string().uuid().describe("Which host, from hosts_list. Never g
  * fact that decides whether a model behaves correctly when asked to "install the
  * agent", and it has to reach a client that never loaded a skill.
  */
-function whoami(options: { tier: PdmuxTier; scopeLabel: string; origin: string; canApprove: boolean }): FleetIdentity {
+async function whoami(options: FleetToolOptions): Promise<FleetIdentity> {
+  const extraPermissions = options.extraPermissions ? await options.extraPermissions().catch(() => null) : [];
   const available = [...PDMUX_FLEET_TOOL_NAMES[options.tier]];
   const unavailable = PDMUX_FLEET_TOOL_NAMES.admin
     .filter((name) => !available.includes(name))
@@ -293,6 +304,7 @@ function whoami(options: { tier: PdmuxTier; scopeLabel: string; origin: string; 
     availableTools: available,
     unavailableTools: unavailable,
     canApprove: options.canApprove,
+    extraPermissions,
     notes: [
       "pdmux NEVER connects to a host and holds no ssh credentials. When something must run ON a machine, these tools hand you the command and YOU run it from your own shell — ask the user for access if you do not have it.",
       "A host's `address` is operator context only. It is free-form text pdmux never connects to; do not ssh to it without asking.",
@@ -302,6 +314,9 @@ function whoami(options: { tier: PdmuxTier; scopeLabel: string; origin: string; 
       options.canApprove
         ? "This key may decide workflow approvals (workflow_approval_decide), except on a run it started itself."
         : "This key may not decide workflow approvals: tell the person where to decide (decideAt) and wait.",
+      extraPermissions === null
+        ? "This key's extra permissions could not be read just now. Until they can, none of them counts."
+        : "extraPermissions are what a server administrator allowed this one key until expiresAt. No tool gives or extends one: when one is missing or has ended, ask the person to give it under Settings, Coding CLI access.",
       "app_flags_set, workflow_drain_set and the notify_* tools change the whole server, not only this fleet: they also need the token's person to be a server administrator (ADMIN_REQUIRED otherwise). No tool takes or returns a secret — header values, bot tokens and webhook URLs are set by a person.",
       CLAIM_NOTE,
       NOTE_NOTE,
@@ -329,7 +344,7 @@ const allows = (tier: PdmuxTier, needs: PdmuxTier): boolean =>
 function registerFleetTools(
   server: McpServer,
   gateway: PdmuxFleetGateway,
-  options: { tier: PdmuxTier; scopeLabel: string; origin: string; canApprove: boolean },
+  options: FleetToolOptions,
 ): void {
   const tier = options.tier;
   server.registerTool(
@@ -339,7 +354,7 @@ function registerFleetTools(
         "What this token can reach, which tools it has, which it is missing and why. Read-only. Start here: it also states the rule that pdmux never connects to a host.",
       inputSchema: {},
     },
-    () => Promise.resolve(text(whoami(options))),
+    async () => text(await whoami(options)),
   );
 
   server.registerTool(

@@ -93,6 +93,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "Host.organizationId", "AgentEnrollment.createdByUserId", "SessionAutomation.organizationId",
     "SessionAutomation.enabledById", "SessionAutomationChoice.organizationId", "SessionAutomationChoice.decidedById", "AutomationSlot.organizationId", "AutomationSlot.ownerId",
     "SessionDispatch.organizationId", "SessionDispatch.requestedById", "FleetSetting.organizationId",
+    "ApiKeyPermission.keyId", "ApiKeyPermission.grantedBy", "ApiKeyPermission.endedBy",
     "HostMcpKey.createdByUserId", "UserMcpKey.organizationId", "UserMcpKey.userId",
     "DesktopRecord.scopeId", "DesktopRecord.userId", "DesktopLink.scopeId",
     "DesktopLink.userId", "DesktopLink.deviceId", "DesktopLinkBlock.scopeId",
@@ -127,6 +128,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "SessionDispatch.action", "SessionDispatch.status", "SessionDispatch.via",
     // knownWhy: a word of FOLDER_TRUST_WHY, else `other`.
     "SessionDispatch.folderTrustWhy",
+    "ApiKeyPermission.permission",
     "UserMcpKey.tier", "DesktopRecord.kind", "DesktopRecord.origin",
     "Workflow.triggerType", "WorkflowRun.ownerTier", "WorkflowRun.trigger",
     "WorkflowRun.status", "WorkflowRun.cleanupStatus", "WorkflowRun.lockMode", "WorkflowStep.nodeType",

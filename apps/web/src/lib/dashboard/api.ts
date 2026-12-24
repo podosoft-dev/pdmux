@@ -16,6 +16,9 @@ import type {
   AgentEnrollmentView,
   AgentTokenView,
   McpKeyView,
+  HeldKeyPermission,
+  KeyPermissionList,
+  KeyPermissionName,
   McpTokenPolicy,
   McpTokenView,
   MintedMcpToken,
@@ -513,4 +516,12 @@ export const mcpTokensApi = {
   mint: (input: { label: string; expiresInDays: number; tier: string }): Promise<MintedMcpToken> =>
     api.post<MintedMcpToken>("/account/mcp-tokens", input),
   revoke: (id: string): Promise<McpTokenView> => api.del<McpTokenView>(`/account/mcp-tokens/${id}`),
+};
+
+/** What a person's own API keys may do beyond their access level, each for a limited time. */
+export const keyPermissionsApi = {
+  list: (): Promise<KeyPermissionList> => api.get<KeyPermissionList>("/account/api-key-permissions"),
+  give: (input: { keyId: string; permissions: KeyPermissionName[]; days: number }): Promise<{ permissions: HeldKeyPermission[] }> =>
+    api.post<{ permissions: HeldKeyPermission[] }>("/account/api-key-permissions", input),
+  takeBack: (id: string): Promise<unknown> => api.del<unknown>(`/account/api-key-permissions/${id}`),
 };

@@ -37,6 +37,7 @@ describe("[TC-PDFLOW-587] every app-owned way into the audit log goes through th
       "apps/api/src/automation/automation-slots.ts",
       "apps/api/src/common/audit-text.ts",
       "apps/api/src/hosts/stale-hosts.service.ts",
+      "apps/api/src/key-permissions/key-permissions.service.ts",
       "apps/api/src/mcp/mcp.controller.ts",
       "apps/api/src/pdmux/pdmux.services.ts",
       "apps/api/src/terminal/terminal-relay.service.ts",

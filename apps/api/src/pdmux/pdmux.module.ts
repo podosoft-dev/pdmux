@@ -7,6 +7,7 @@ import { ACCESS_POLICY, REQUEST_GUARDS, type PodokitModule } from "../core/servi
 import { dropLostOrganization } from "../fleet/member-scope";
 import { automationHttpPlugin } from "../automation/automation.http";
 import { claimsHttpPlugin } from "../claims/claims.http";
+import { keyPermissionsPlugin } from "../key-permissions/key-permissions.http";
 import { notesHttpPlugin } from "../notes/notes.http";
 import { pdmuxHttpPlugin } from "./pdmux.http";
 import { createPdmuxServices } from "./pdmux.services";
@@ -43,6 +44,7 @@ export const pdmuxModule: PodokitModule = {
     .use(automationHttpPlugin(context))
     .use(claimsHttpPlugin(context))
     .use(notesHttpPlugin(context))
+    .use(keyPermissionsPlugin(context))
     .use(conversationsPlugin(context))
     .use(conversationActionsPlugin(context))
     .use(pdmuxWsPlugin(context)),

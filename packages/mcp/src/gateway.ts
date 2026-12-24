@@ -390,6 +390,8 @@ export interface FleetIdentity {
   unavailableTools: { name: string; needsTier: PdmuxTier }[];
   /** Whether this credential may decide approvals: a key a server administrator gave the `workflow:approve` scope. */
   canApprove: boolean;
+  /** What an administrator allowed this key for a time, beyond its tier; null when that could not be read, and then none counts. */
+  extraPermissions: { name: string; expiresAt: string }[] | null;
   /** Read once. The first entry is the ssh rule, because it decides behaviour. */
   notes: string[];
 }

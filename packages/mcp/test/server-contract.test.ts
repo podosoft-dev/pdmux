@@ -288,7 +288,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
   } as PdmuxFleetGateway & { calls: string[] };
 }
 
-async function connectFleet(tier: PdmuxTier, options: { canApprove?: boolean } = {}) {
+async function connectFleet(tier: PdmuxTier, options: { canApprove?: boolean; extraPermissions?: () => Promise<{ name: string; expiresAt: string }[]> } = {}) {
   const gateway = fakeFleetGateway();
   const server = createPdmuxMcpServer({
     mode: "fleet",
@@ -296,7 +296,7 @@ async function connectFleet(tier: PdmuxTier, options: { canApprove?: boolean } =
     scopeLabel: "my fleet",
     origin: "https://pdmux.example.test",
     tier,
-    ...(options.canApprove === undefined ? {} : { canApprove: options.canApprove }),
+    ...options,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "contract", version: "1.0.0" });
@@ -782,6 +782,27 @@ describe("[TC-PDMCP-071] asking for more is returned, never thrown", () => {
     const create = (await client.listTools()).tools.find((tool) => tool.name === "host_create");
     const required = (create?.inputSchema as { required?: string[] } | undefined)?.required ?? [];
     expect(required).toEqual([]);
+  });
+});
+
+describe("[TC-PDMCP-193] pdmux_whoami says the key's extra permissions and when each ends", () => {
+  const ask = async (extraPermissions?: () => Promise<{ name: string; expiresAt: string }[]>): Promise<{ extraPermissions: unknown; notes: string[] }> => {
+    const { client } = await connectFleet("operate", extraPermissions ? { extraPermissions } : {});
+    return body(await client.callTool({ name: "pdmux_whoami", arguments: {} })) as { extraPermissions: unknown; notes: string[] };
+  };
+
+  it("names each one, and none for a credential without any", async () => {
+    const given = [{ name: "runs:override", expiresAt: "2026-12-31T00:00:00.000Z" }];
+    expect((await ask(async () => given)).extraPermissions).toEqual(given);
+    expect((await ask(async () => [])).extraPermissions).toEqual([]);
+    expect((await ask()).extraPermissions).toEqual([]);
+  });
+
+  it("says that they could not be read, never that there are none", async () => {
+    const who = await ask(() => Promise.reject(new Error("the database is away")));
+    expect(who.extraPermissions).toBeNull();
+    expect(who.notes.join(" ")).toContain("could not be read");
+    expect(JSON.stringify(who)).not.toContain("the database is away");
   });
 });
 

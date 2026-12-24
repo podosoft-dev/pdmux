@@ -24,6 +24,7 @@ import {
 import { ApiHostGateway } from "./host-gateway";
 import { recordAudit } from "../common/audit-text";
 import { clientAddressOf } from "../core/client-address";
+import type { KeyPermissionsService } from "../key-permissions/key-permissions.service";
 import type { McpIdentity } from "./host-mcp-keys.service";
 import { McpAuthService } from "./mcp-auth.service";
 import { withPublicToolErrors } from "./tool-errors";
@@ -147,6 +148,21 @@ export class McpController {
     this.noteTools = tools;
   }
 
+  private keyPermissions: Pick<KeyPermissionsService, "held"> | null = null;
+
+  /** What an administrator allowed single API keys, for pdmux_whoami. Set once by the composition root. */
+  setKeyPermissions(permissions: Pick<KeyPermissionsService, "held">): void {
+    this.keyPermissions = permissions;
+  }
+
+  /** The extra permissions of this credential. Only a personal API key can have any. */
+  private async extraPermissions(identity: McpUserIdentity): Promise<{ name: string; expiresAt: string }[]> {
+    if (identity.credential !== "api-key" || !this.keyPermissions) return [];
+    const { keyId, keyName, userId, tier } = identity;
+    const held = await this.keyPermissions.held({ keyId, name: keyName, userId, tier: tier === "operate" ? "write" : tier });
+    return held.map(({ name, expiresAt }) => ({ name, expiresAt: expiresAt.toISOString() }));
+  }
+
   private adminTools: FleetAdminTools | null = null;
 
   /** Connections, switches and notifications, for the admin settings tools. Set once by the composition root. */
@@ -268,6 +284,7 @@ export class McpController {
         // ⚠ EFFECTIVE, never the stored tier — a demoted owner's token weakens here.
         tier: identity.effectiveTier,
         canApprove: identity.canApprove,
+        extraPermissions: () => this.extraPermissions(identity),
       });
     }
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
