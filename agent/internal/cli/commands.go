@@ -73,7 +73,7 @@ type DaemonConfig struct {
 	TempFilesOff bool
 	// HooksOff keeps the agent from installing AI CLI hooks by itself.
 	HooksOff bool
-	// ServiceRepairOff keeps the agent from changing its own systemd service.
+	// ServiceRepairOff keeps the agent from changing its own service definition.
 	ServiceRepairOff bool
 	// SessionRoot is the config's explicit engine root, empty for the default.
 	SessionRoot string
@@ -657,7 +657,12 @@ func commandVerify(ctx context.Context, args Args, deps Deps) int {
 	// service is put right (update_guard.go). Run by hand, this only connects. Its line is the
 	// first this prints: the agent passes on no other.
 	if isUpdateRun(url) {
-		if refusal := deps.UpdateGuard(resolved.ServiceRepairOff).KeepSessions(ctx); refusal != "" {
+		guard := deps.UpdateGuard(resolved.ServiceRepairOff)
+		if refusal := guard.repairLaunchd(ctx); refusal != "" {
+			fmt.Fprintln(deps.Stderr, refusal)
+			return exitFailed
+		}
+		if refusal := guard.KeepSessions(ctx); refusal != "" {
 			fmt.Fprintln(deps.Stderr, refusal)
 			return exitFailed
 		}

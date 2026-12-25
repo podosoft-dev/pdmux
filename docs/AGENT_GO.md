@@ -264,12 +264,14 @@ A denied hint leaves the terminal usable. The hint applies to the direct child
 after creation. It does not guarantee a CPU reservation, affect an existing tmux
 server or change work already started by the child.
 
-A binary update leaves installed service definitions and running session engines
-in place. For an older macOS service, change only the `ProcessType` string from
-`Background` to `Standard` in its installed plist during maintenance. Validate
-the file with `plutil -lint` and load it at the next login (LaunchAgent) or boot
-(LaunchDaemon). Verify the loaded job with `launchctl print`. Save work first.
-Existing engines retain their old behavior until replaced after their sessions end.
+The candidate checks the installed macOS job after the update probe succeeds.
+An agent and a desktop link also check their own job on startup. They match
+the launchd label, service PID, installation path, executable and arguments
+before changing a legacy `ProcessType` of `Background` to `Standard`. A failed
+write or readback blocks the update before the binary swap. The rollback
+path remains independent. See [service maintenance](OPERATIONS.md#2-3-the-agent-is-a-service--a-remote-update-is-exit-and-be-restarted).
+
+### Terminal lifetime
 
 The properties that remain are unchanged: closing a terminal terminates the **whole process
 group** (an interactive shell ignores SIGTERM, so killing only the wrapper leaves the shell
@@ -738,7 +740,7 @@ left out means "allowed", so a file written anew would switch back on what the o
 
 ### The agent's own service
 
-The running agent does call `systemctl`, for one thing: a unit that an older installer wrote has no
+On Linux the running agent calls `systemctl` for one thing: a unit that an older installer wrote has no
 `OOMPolicy=continue` or no `KillMode=process`, and an update never rewrites a unit
 (`internal/cli/service_repair.go`; what an operator sees is in [`OPERATIONS.md`](OPERATIONS.md) §2-3).
 

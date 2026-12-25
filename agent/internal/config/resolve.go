@@ -67,7 +67,7 @@ type FileConfig struct {
 	// Hooks false keeps the agent from installing AI CLI hooks by itself, whatever
 	// the server says. Absent allows it.
 	Hooks *bool `json:"hooks,omitempty"`
-	// ServiceRepair false keeps the agent from changing its own systemd service. Absent
+	// ServiceRepair false keeps the agent from changing its own service definition. Absent
 	// allows it.
 	ServiceRepair *bool `json:"serviceRepair,omitempty"`
 	// SessionRoot is the native session engine root to use instead of the

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
@@ -42,6 +43,9 @@ func runLink(ctx context.Context, cfg cli.DaemonConfig) error {
 	if err != nil {
 		cfg.Logger.Error("Cannot prepare the server link", log.F("error", err))
 		return err
+	}
+	if runtime.GOOS == "darwin" {
+		go cli.NewServiceRepair(cfg.ServiceRepairOff, cfg.Version, cfg.Logger).Run(ctx)
 	}
 	hookReporter := cli.NewHookReporter()
 	var daemon *agent.Agent

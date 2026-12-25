@@ -176,7 +176,7 @@ func PlanLink(in LinkInput) (LinkPlan, error) {
 		plan.AfterSelfRemove = []LinkStep{{Kind: StepRun, Argv: systemctl("--no-block", "stop", unit)}}
 		plan.Running = systemctl("is-active", "--quiet", unit)
 	case LinkLaunchd:
-		label := "dev.pdmux.link"
+		label := linkLaunchdLabel
 		if in.Name != "" {
 			label = "dev.pdmux.link." + in.Name
 		}

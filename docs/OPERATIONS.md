@@ -354,7 +354,23 @@ The installer writes a systemd unit (Linux) or a launchd plist (macOS) with `Res
 ([Windows](install/windows.md#host-agent)). That fact is **the premise of remote update**: an update — sent automatically when an
 outdated agent connects (`docs/VERSIONING.md` §7, step 5), or triggered from the dashboard — makes
 the agent fetch a new binary, verify it, swap it and **`exit(0)`**, and the service manager does
-the rest. So an update needs neither extra privileges nor a service-manager client.
+the rest.
+
+**Older macOS jobs.** The update candidate requires ordinary scheduling in the
+installed pdmux plist. It replaces `ProcessType=Background` with `Standard` and
+reads it back before swapping binaries. A user installation uses the account's
+own permissions. A system installation running as a non-root account uses
+`sudo -n` for the single `plutil` change. A failed repair, a conflicting explicit
+policy or disabled repair (`"serviceRepair": false`) with a legacy value blocks
+the swap. Correct that key as the owner and retry the update. Startup also checks
+the job, including desktop links, and logs a warning on failure.
+
+Persistence and activation have different times. launchd keeps the loaded
+definition across a KeepAlive restart. The saved setting takes effect on the
+next login for a LaunchAgent or boot for a LaunchDaemon. The agent leaves live
+jobs and session engines running. To check activation, compare the plist with
+the spawn type in `launchctl print` for that job. Save work before a planned
+logout or reboot.
 
 Five operational consequences follow:
 

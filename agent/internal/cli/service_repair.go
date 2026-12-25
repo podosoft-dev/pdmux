@@ -391,6 +391,7 @@ type ServiceRepair struct {
 
 	host              serviceHost
 	version, stateDir string
+	launchLabel       string
 	pid, uid          int
 	cgroup            func() string
 	groups            func() []string
@@ -406,8 +407,9 @@ func NewServiceRepair(off bool, version string, logger *log.Logger) *ServiceRepa
 	return &ServiceRepair{
 		Off: off, Logger: logger,
 		host: serviceHost{}.withDefaults(home), version: version,
-		stateDir: state.ResolveDir(state.DirInput{Env: config.OSEnv()}),
-		pid:      os.Getpid(), uid: os.Getuid(),
+		stateDir:    state.ResolveDir(state.DirInput{Env: config.OSEnv()}),
+		launchLabel: os.Getenv("XPC_SERVICE_NAME"),
+		pid:         os.Getpid(), uid: os.Getuid(),
 		cgroup: func() string { text, _ := config.ReadFileOrMissing("/proc/self/cgroup"); return text },
 		groups: accountGroups,
 		proc:   "/proc",
@@ -426,6 +428,12 @@ func (s *ServiceRepair) Notices() []protocol.AgentDiagnostic {
 // Run puts the service right once. While that could not be done it reads the service again
 // now and then, so the notice goes when a person has done it.
 func (s *ServiceRepair) Run(ctx context.Context) {
+	if s.host.goos == "darwin" {
+		if why := s.repairLaunchd(ctx); why != "" {
+			s.Logger.Warn(why)
+		}
+		return
+	}
 	unit, reason := s.start(ctx)
 	for s.notice.Load() != nil {
 		select {
