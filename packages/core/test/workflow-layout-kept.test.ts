@@ -233,6 +233,7 @@ describe('[TC-PDAUTO-515] a definition saved without positions keeps the cards t
 		});
 	}
 
+	// 120 mixes over every arrangement: two to five seconds of plain computing, more on a busy CI machine.
 	it('holds for any mix of changes to any of the arrangements', () => {
 		const measured = { saves: 0, placed: 0 };
 		for (let seed = 1; seed <= 120; seed++) {
@@ -276,7 +277,7 @@ describe('[TC-PDAUTO-515] a definition saved without positions keeps the cards t
 		}
 		expect(measured.saves).toBeGreaterThan(300);
 		expect(measured.placed).toBeGreaterThan(600);
-	});
+	}, 30_000);
 
 	it('puts a step between two others beside the one it now leads to, and keeps the rest of the column', () => {
 		const before = parse(base());
