@@ -133,8 +133,8 @@ describe("release workflow", () => {
     const ci = jobs(ciWorkflow);
     const inputs = ci["native-inputs"]!;
     expect(inputs.if).toBe("github.event_name == 'pull_request'");
-    expect(ci["native-terminal"]?.needs).toBe("native-inputs");
-    expect(ci["native-terminal"]?.if).toBe("${{ !cancelled() && (github.event_name != 'pull_request' || needs.native-inputs.result != 'success' || needs.native-inputs.outputs.unchanged != 'true') }}");
+    expect(ci["native-terminal"]?.needs).toEqual(["already-tested", "native-inputs"]);
+    expect(ci["native-terminal"]?.if).toBe("${{ !cancelled() && needs.already-tested.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.native-inputs.result != 'success' || needs.native-inputs.outputs.unchanged != 'true') }}");
     expect(ci.verify?.needs).not.toContain("native-terminal");
     expect(jobs(desktopWorkflow)["native-terminal"]?.if).toBeUndefined();
     const compare = inputs.steps?.find((step) => step.id === "compare");

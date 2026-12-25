@@ -7,7 +7,10 @@ name: ci
 on:
   push:
     branches: [main]
+  # `ready_for_review` is not among the default types. Without it a draft that becomes a normal pull request
+  # keeps its run, in which the two agent jobs were skipped.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -55,9 +58,11 @@ jobs:
             echo "Running the native terminal matrix."
           fi
 
+  # On `main` it is skipped with the other parts, when a pull request's run passed on this very commit and tree, or
+  # lacks nothing but the Apple Silicon job, which no machine took. The run of `main` then warns of that.
   native-terminal:
-    needs: native-inputs
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.native-inputs.result != 'success' || needs.native-inputs.outputs.unchanged != 'true') }}
+    needs: [already-tested, native-inputs]
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.native-inputs.result != 'success' || needs.native-inputs.outputs.unchanged != 'true') }}
     uses: ./.github/workflows/native-terminal.yml
 
   # On `main` only: did a pull request's run already pass on this very commit and tree? Then the parts below are
@@ -436,6 +441,8 @@ jobs:
   # date. These two jobs check that the number stays honest in both directions.
   agent-version:
     name: agent version bump
+    # A draft waits for the version a person has yet to decide. A pull request is made ready before it lands.
+    if: ${{ github.event.pull_request.draft != true }}
     # ⚠ THIS USED TO BE PULL REQUESTS ONLY, on the assumption that a push to main had
     # already been through it on the PR that produced it. This repository takes direct
     # commits to main, so that gate never once ran — and eight commits changed the
@@ -530,7 +537,7 @@ jobs:
   agent-binaries:
     name: agent binaries
     needs: already-tested
-    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.already-tested.outputs.skip != 'true' && github.event.pull_request.draft != true }}
     runs-on: ${{ fromJSON(vars.PODOKIT_RUNNER || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
@@ -641,15 +648,17 @@ jobs:
         run: bun tools/ci-parts.mjs verdict
       # A run is listed under the pull request's commit, but it tested that commit merged into its base. The
       # name of this artifact says which tree that was, for `already-tested` to compare on `main`.
+      # Not for a draft: its run left the agent jobs out, so `main` may not skip anything on its word.
+      # Nor for a pull request into another branch: that branch may hold what `main` never got.
       - name: Record the tested tree
         id: tree
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && github.event.pull_request.base.ref == 'main'
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "$tree" > tested-tree.txt
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && github.event.pull_request.base.ref == 'main'
         with:
           name: tested-tree-${{ steps.tree.outputs.tree }}
           path: tested-tree.txt

@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildContext, loadContext, loadRules, ROOT, select } from "./affected-tests.mjs";
-import { choose, distances, LONGEST_GATE, NEAREST, runAll, WHOLE } from "./changed-checks.mjs";
+import { canRunIn, choose, clearLeftovers, distances, execStep, LONGEST_GATE, memoryFolder, NEAREST, runAll, WHOLE } from "./changed-checks.mjs";
 import { YAML } from "bun";
 
 const rules = loadRules();
@@ -19,7 +19,9 @@ const TREE = {
   "apps/api/src/hosts/list.spec.ts": 'import "./list";',
   "apps/api/src/hosts/source.spec.ts": 'readFileSync(join(__dirname, "./hosts.ts"))',
   "apps/api/integration/upgrade.spec.ts": 'import "../src/hosts/hosts";',
-  ...many(WHOLE, (at) => [`apps/api/src/other/o${at}.spec.ts`, 'import "@pdmux/core";']),
+  "apps/api/src/other/shared.ts": 'import "@pdmux/core";',
+  // Three imports from a file of the core package.
+  ...many(WHOLE, (at) => [`apps/api/src/other/o${at}.spec.ts`, 'import "./shared";']),
   "apps/web/package.json": JSON.stringify({ name: "pdmux-web", scripts: { lint: "l", test: "bunx --bun vitest run" }, dependencies: { "@pdmux/core": "workspace:*" } }),
   "apps/web/src/lib/a.ts": "",
   "apps/web/test/a.test.ts": 'import "$lib/a";',
@@ -56,7 +58,7 @@ describe("what is chosen for a change", () => {
   test("[TC-PDCI-006] an API change: its lint, the test files that reach it, the nearest first, and the audit", () => {
     const { run, left } = chosen(["apps/api/src/hosts/hosts.ts"]);
     expect(names({ run })).toEqual(["generalization audit", "build packages", "lint pdmux-api", "lint the API's integration specs", `unit tests of pdmux-api, 3 of ${WHOLE + 3} files`, "tools tests"]);
-    expect(command({ run }, "unit tests")).toBe("bun test ./src/hosts/hosts.spec.ts ./src/hosts/source.spec.ts ./src/hosts/list.spec.ts");
+    expect(command({ run }, "unit tests")).toBe("bun test --parallel=4 --timeout=20000 ./src/hosts/hosts.spec.ts ./src/hosts/source.spec.ts ./src/hosts/list.spec.ts");
     expect(run.find((step) => step.name.startsWith("unit tests")).cwd).toBe("apps/api");
     expect(left).toContain(`unit tests of pdmux-api: ${WHOLE} of ${WHOLE + 3} files: CI's "API unit tests"`);
   });
@@ -72,15 +74,16 @@ describe("what is chosen for a change", () => {
     const ctx = world();
     ctx.rules.slowTests = [slow];
     const unit = (changed) => command(choose(select([changed], ctx), ctx), "unit tests");
-    expect(unit("apps/api/src/hosts/hosts.ts")).toBe("bun test ./src/hosts/hosts.spec.ts ./src/hosts/source.spec.ts");
-    expect(unit(slow)).toBe("bun test ./src/hosts/list.spec.ts");
+    expect(unit("apps/api/src/hosts/hosts.ts")).toBe("bun test --parallel=4 --timeout=20000 ./src/hosts/hosts.spec.ts ./src/hosts/source.spec.ts");
+    expect(unit(slow)).toBe("bun test --parallel=4 --timeout=20000 ./src/hosts/list.spec.ts");
     for (const file of rules.slowTests) expect(existsSync(join(ROOT, file)), file).toBe(true);
   });
 
   test("[TC-PDCI-006] distances count imports, through a package too", () => {
     const far = distances(["packages/core/src/time.ts"], world());
     expect(far.get("packages/core/test/time.test.ts")).toBe(1);
-    expect(far.get("apps/api/src/other/o1.spec.ts")).toBe(2);
+    expect(far.get("apps/api/src/other/shared.ts")).toBe(2);
+    expect(far.get("apps/api/src/other/o1.spec.ts")).toBe(3);
     expect(far.has("apps/api/src/hosts/hosts.spec.ts")).toBe(false);
   });
 
@@ -125,6 +128,117 @@ describe("what is chosen for a change", () => {
   });
 });
 
+describe("the API's tests near a change", () => {
+  const many2 = NEAREST + 5;
+  const tree = {
+    ...TREE,
+    "apps/api/src/near/hub.ts": 'import "../hosts/hosts";',
+    // Two imports from hosts.ts, more of them than NEAREST.
+    ...many(many2, (at) => [`apps/api/src/near/n${at}.spec.ts`, 'import "./hub";']),
+    "apps/api/src/near/further.ts": 'import "./hub";',
+    "apps/api/src/near/three.spec.ts": 'import "./further";',
+  };
+  const ran = (files, changed) => {
+    const ctx = buildContext({ files: Object.keys(files), read: (path) => files[path] ?? null, goPackages: GO, rules: structuredClone(rules) });
+    return choose(select(changed, ctx), ctx).run.find((step) => step.name.startsWith("unit tests of pdmux-api"));
+  };
+
+  test("[TC-PDCI-015] every one within two imports runs, more than the nearest forty, and divided over processes", () => {
+    const step = ran(tree, ["apps/api/src/hosts/hosts.ts"]);
+    expect(step.cmd.slice(0, 3)).toEqual(["bun", "test", "--parallel=4"]);
+    expect(step.cmd.filter((arg) => arg.startsWith("./src/near/n")).length).toBe(many2);
+    expect(step.cmd).not.toContain("./src/near/three.spec.ts");
+  });
+
+  test("[TC-PDCI-015] farther ones only fill up to the nearest forty", () => {
+    const few = Object.fromEntries(Object.entries(tree).filter(([path]) => !/near\/n\d/.test(path)));
+    expect(ran(few, ["apps/api/src/hosts/hosts.ts"]).cmd).toContain("./src/near/three.spec.ts");
+  });
+});
+
+describe("where the API's tests keep their files", () => {
+  test("[TC-PDCI-015] in a folder in memory that is gone afterwards, and in the usual one where there is no memory folder", async () => {
+    const [root, memory] = [folder(), folder()];
+    const where = async (at, step = {}) => {
+      const file = join(root, "where");
+      expect(await execStep({ cmd: ["bash", "-c", 'printf %s "$TMPDIR" > where; exit 3'], inMemory: true, ...step }, root, at)).toBe(3);
+      return readFileSync(file, "utf8");
+    };
+    const used = await where(memory);
+    expect(used.startsWith(join(memory, `pdmux-checks-${process.pid}-`))).toBe(true);
+    expect(existsSync(used)).toBe(false);
+    expect(await where(join(memory, "none"))).toBe(tmpdir());
+    expect(await where(memory, { inMemory: false })).toBe(tmpdir());
+    expect(chosen(["apps/api/src/hosts/hosts.ts"]).run.filter((step) => step.inMemory).map((step) => step.cwd)).toEqual(["apps/api"]);
+  });
+});
+
+describe("a run that is killed", () => {
+  const until = async (what) => {
+    for (let tries = 0; tries < 200 && !what(); tries += 1) await Bun.sleep(25);
+    return what();
+  };
+  const runs = (pid) => {
+    try {
+      process.kill(pid, 0);
+      // One that has ended and that nobody has asked about yet is still listed.
+      return !/^State:\s+Z/m.test(existsSync(`/proc/${pid}/status`) ? readFileSync(`/proc/${pid}/status`, "utf8") : "");
+    } catch {
+      return false;
+    }
+  };
+
+  test.each([["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])("[TC-PDCI-019] %s ends the step with all it started, and its folder goes", async (signal, code) => {
+    const [root, memory] = [folder(), folder()];
+    const step = { cmd: ["bash", "-c", 'sleep 60 & echo "$$ $!" > pids.part; mv pids.part pids; wait'], inMemory: true };
+    const parent = Bun.spawn(["bun", "-e", `const { execStep } = await import(${JSON.stringify(join(ROOT, "tools/changed-checks.mjs"))}); await execStep(${JSON.stringify(step)}, ${JSON.stringify(root)}, ${JSON.stringify(memory)}); console.log("went on");`], { stdout: "pipe" });
+    expect(await until(() => existsSync(join(root, "pids")))).toBe(true);
+    const pids = readFileSync(join(root, "pids"), "utf8").trim().split(" ").map(Number);
+    expect(readdirSync(memory)).toHaveLength(1);
+    parent.kill(signal);
+    expect(await parent.exited).toBe(code);
+    expect(await new Response(parent.stdout).text()).toBe("");
+    expect(await until(() => !pids.some(runs))).toBe(true);
+    expect(readdirSync(memory)).toEqual([]);
+  }, 20_000);
+
+  test("[TC-PDCI-019] what a killed run could not remove goes at the next start, and nothing else does", () => {
+    const memory = folder();
+    const dead = spawnSync("true").pid;
+    const stay = [`pdmux-checks-${process.pid}-abc`, `pdmux-checks-${dead}`, `other-${dead}-abc`, "pdmux-checks-x-abc"];
+    for (const name of [`pdmux-checks-${dead}-abc`, ...stay]) mkdirSync(join(memory, name, "deep"), { recursive: true });
+    writeFileSync(join(memory, `pdmux-checks-${dead}-file`), "");
+    clearLeftovers(memory, process.getuid() + 1);
+    expect(readdirSync(memory)).toHaveLength(6);
+    clearLeftovers(memory);
+    expect(readdirSync(memory).sort()).toEqual([...stay, `pdmux-checks-${dead}-file`].sort());
+    clearLeftovers(join(memory, "none"));
+  });
+
+  test("[TC-PDCI-019] the disk is used where memory has no room or runs no file, and nothing is left there", () => {
+    const memory = folder();
+    expect(canRunIn(memory)).toBe(true);
+    expect(memoryFolder(memory, { room: Number.MAX_SAFE_INTEGER })).toBeUndefined();
+    expect(memoryFolder(memory, { canRun: () => false })).toBeUndefined();
+    expect(readdirSync(memory)).toEqual([]);
+    // A mount that runs nothing, where this machine has one that anybody may write to.
+    const [, sealed] = (existsSync("/proc/mounts") ? readFileSync("/proc/mounts", "utf8") : "").split("\n").map((line) => line.split(" ")).find(([, at, , how]) => at === "/run/lock" && how.split(",").includes("noexec")) ?? [];
+    if (sealed) {
+      expect(memoryFolder(sealed, { room: 0 })).toBeUndefined();
+      expect(readdirSync(sealed).filter((name) => name.startsWith(`pdmux-checks-${process.pid}-`))).toEqual([]);
+    }
+  });
+
+  test("[TC-PDCI-019] a slow test that an import leads to is named when it is left out", () => {
+    const slow = "apps/api/src/hosts/list.spec.ts";
+    const ctx = world();
+    ctx.rules.slowTests = [slow];
+    const line = (changed) => choose(select([changed], ctx), ctx).left.find((one) => one.startsWith("slow tests"));
+    expect(line("apps/api/src/hosts/hosts.ts")).toBe(`slow tests that reach the change or walk the tree, ${slow}: CI's "API unit tests"`);
+    expect(line(slow)).toBeUndefined();
+  });
+});
+
 describe("tests that walk the tree", () => {
   // The real tree of this repository, so that a test which finds its files by walking is really found.
   const real = loadContext();
@@ -148,7 +262,7 @@ describe("tests that walk the tree", () => {
     const slow = "apps/api/src/workflows/workflow-engine.spec.ts";
     const other = checks(component);
     expect(files(other, "pdmux-api")).not.toContain("./src/workflows/workflow-engine.spec.ts");
-    expect(other.left.find((line) => line.startsWith("tests that walk the tree and are slow"))).toContain(slow);
+    expect(other.left.find((line) => line.startsWith("slow tests that reach the change or walk the tree"))).toContain(slow);
     expect(files(checks(slow), "pdmux-api")).toContain("./src/workflows/workflow-engine.spec.ts");
   });
 });
@@ -181,9 +295,9 @@ describe("what is not run is said", () => {
     expect(left.some((line) => line.startsWith("the tools tests, which need Go"))).toBe(true);
   });
 
-  test("[TC-PDCI-007] a pass counts what ran, lists what did not, and never claims to be everything", () => {
+  test("[TC-PDCI-007] a pass counts what ran, lists what did not, and never claims to be everything", async () => {
     const said = [];
-    expect(runAll({ run: [{ name: "a" }, { name: "agent version bump", version: true }], left: ["b: CI"] }, { say: (line) => said.push(line), exec: () => 0, version: () => false })).toBe(0);
+    expect(await runAll({ run: [{ name: "a" }, { name: "agent version bump", version: true }], left: ["b: CI"] }, { say: (line) => said.push(line), exec: () => 0, version: () => false })).toBe(0);
     const text = said.join("\n");
     expect(text).toContain("Not run here:\n  - b: CI\n  - agent version bump: the version is not raised yet");
     expect(text).toContain("1 chosen check passed. That is not all of them");
@@ -203,19 +317,20 @@ describe("what is not run is said", () => {
 
 describe("a failure stops the push", () => {
   const steps = [{ name: "a" }, { name: "build packages", first: true }, { name: "b" }, { name: "c" }];
-  const outcome = (bad) => {
+  const outcome = async (bad) => {
     const ran = [];
     const said = [];
-    const code = runAll({ run: steps, left: [] }, { say: (line) => said.push(line), exec: ({ name }) => { ran.push(name); return bad.includes(name) ? 1 : 0; }, version: () => true });
+    const code = await runAll({ run: steps, left: [] }, { say: (line) => said.push(line), exec: ({ name }) => { ran.push(name); return bad.includes(name) ? 1 : 0; }, version: () => true });
     return { code, ran, last: said.at(-1).trim() };
   };
-  test("[TC-PDCI-008] any one failed check is the exit code, and the others still run", () => {
-    expect(outcome([])).toMatchObject({ code: 0, ran: ["a", "build packages", "b", "c"] });
-    for (const name of ["a", "b", "c"]) expect(outcome([name])).toEqual({ code: 1, ran: ["a", "build packages", "b", "c"], last: `✗ failed: ${name}` });
-    expect(outcome(["build packages"])).toEqual({ code: 1, ran: ["a", "build packages"], last: "✗ failed: build packages" });
+  test("[TC-PDCI-008] any one failed check is the exit code, and the others still run", async () => {
+    expect(await outcome([])).toMatchObject({ code: 0, ran: ["a", "build packages", "b", "c"] });
+    for (const name of ["a", "b", "c"]) expect(await outcome([name])).toEqual({ code: 1, ran: ["a", "build packages", "b", "c"], last: `✗ failed: ${name}` });
+    expect(await outcome(["build packages"])).toEqual({ code: 1, ran: ["a", "build packages"], last: "✗ failed: build packages" });
   });
-  test("[TC-PDCI-008] a command that never started is a failure", () => {
-    expect(runAll({ run: [{ name: "a" }], left: [] }, { say: () => {}, exec: () => null, version: () => true })).toBe(1);
+  test("[TC-PDCI-008] a command that never started is a failure", async () => {
+    expect(await execStep({ cmd: [join(folder(), "none")] }, folder())).toBe(null);
+    expect(await runAll({ run: [{ name: "a" }], left: [] }, { say: () => {}, exec: () => null, version: () => true })).toBe(1);
   });
 });
 

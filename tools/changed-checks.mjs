@@ -12,14 +12,30 @@
  * for any change. Two rules keep a choice from reading as more than it is: a category the chooser
  * widens to everything is not run here at all but named, and when the chooser fails, so does this.
  */
-import { spawnSync } from "node:child_process";
-import { posix } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { lstatSync, mkdtempSync, readdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { constants, tmpdir } from "node:os";
+import { join, posix } from "node:path";
 import { agentVersionGate, changedSince, classify, importsOf, loadContext, readEdges, ROOT, select, underAny, workspaceOf } from "./affected-tests.mjs";
 
 /** A workspace with at most this many test files runs whole: the longest such suite takes half a minute. */
 export const WHOLE = 120;
 /** Of a bigger one, the test files nearest to the change. The API's take about a second each; the few that take ten (`slowTests` in the rules) only when they changed. */
 export const NEAREST = 40;
+/**
+ * The API's test files within this many imports of a change all run, however many they are, and farther ones only fill up
+ * to NEAREST. A test two imports away was left out on 2026-12-25 and failed in CI.
+ */
+export const WITHIN = 2;
+/**
+ * How the API's files run here: divided over processes, with their temporary files (SQLite databases mostly) in memory
+ * where the machine has /dev/shm. 331 files on 8 CPUs, 2026-12-25: 759 s in one process, 337 s in four on a disk, 122 s
+ * in four in memory. The time limit of a test is CI's to hold: four at once on a busy machine went past 5 seconds.
+ */
+export const PROCESSES = 4;
+const DIVIDED = [`--parallel=${PROCESSES}`, "--timeout=20000"];
+/** A test run leaves far less than this; with less room the disk takes them. */
+const ROOM = 1024 ** 3;
 /** A gate that takes longer than this, in seconds on a hosted runner (`seconds` in the rules), is left to CI. */
 export const LONGEST_GATE = 60;
 
@@ -92,16 +108,19 @@ function chooseUnit(plan, ctx, run, left) {
     }
     const slow = (file) => ctx.rules.slowTests.includes(file) && !plan.changed.includes(file);
     const reached = chosen.has(workspace.name) ? all.filter((file) => far.has(file)).sort((a, b) => far.get(a) - far.get(b) || a.localeCompare(b)) : [];
-    const near = reached.filter((file) => !slow(file)).slice(0, NEAREST);
+    const quick = reached.filter((file) => !slow(file));
+    const api = workspace.name === "pdmux-api";
+    // Sorted by distance, so the ones within reach are the first of the list.
+    const near = quick.slice(0, Math.max(NEAREST, api ? quick.filter((file) => far.get(file) <= WITHIN).length : 0));
     const walking = walkers(workspace, ctx);
     const files = [...near, ...walking.filter((file) => !slow(file) && !near.includes(file))];
     const job = workspace.name === "pdmux-api" ? "API unit tests" : "lint and unit tests";
     if (files.length > 0) {
-      const runner = workspace.scripts.test.includes("vitest") ? ["bunx", "--bun", "vitest", "run"] : ["bun", "test"];
-      run.push({ name: `unit tests of ${workspace.name}, ${files.length} of ${all.length} files`, cmd: [...runner, ...files.map((file) => (runner[0] === "bun" ? "./" : "") + file.slice(workspace.dir.length + 1))], cwd: workspace.dir });
+      const runner = workspace.scripts.test.includes("vitest") ? ["bunx", "--bun", "vitest", "run"] : ["bun", "test", ...(api ? DIVIDED : [])];
+      run.push({ name: `unit tests of ${workspace.name}, ${files.length} of ${all.length} files`, cmd: [...runner, ...files.map((file) => (runner[0] === "bun" ? "./" : "") + file.slice(workspace.dir.length + 1))], cwd: workspace.dir, ...(api ? { inMemory: true } : {}) });
     }
-    const skipped = walking.filter(slow);
-    if (skipped.length > 0) left.push(`tests that walk the tree and are slow, ${skipped.join(", ")}: CI's "${job}"`);
+    const skipped = [...new Set([...reached, ...walking])].filter(slow);
+    if (skipped.length > 0) left.push(`slow tests that reach the change or walk the tree, ${skipped.join(", ")}: CI's "${job}"`);
     if (!chosen.has(workspace.name) || all.length === files.length) continue;
     const missed = reached.filter((file) => !files.includes(file)).length;
     const cut = missed > 0 ? `, ${missed} of which can reach the change` : "";
@@ -174,8 +193,107 @@ export function choose(plan, ctx) {
   return { run: [audit, ...builds, ...rest], left };
 }
 
+const OWN_FOLDER = /^pdmux-checks-(\d+)-[^/]+$/;
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+};
+
+/** Removes the folders that runs of this user left under `memory` when they were killed: a folder's name holds the PID of its run. */
+export function clearLeftovers(memory = "/dev/shm", uid = process.getuid?.()) {
+  let names = [];
+  try {
+    names = readdirSync(memory);
+  } catch {
+    /* no such folder */
+  }
+  for (const name of names) {
+    const pid = Number(OWN_FOLDER.exec(name)?.[1]);
+    if (!pid || alive(pid)) continue;
+    try {
+      const is = lstatSync(join(memory, name));
+      if (is.isDirectory() && is.uid === uid) rmSync(join(memory, name), { recursive: true, force: true });
+    } catch {
+      /* another run removed it first */
+    }
+  }
+}
+
+/** Whether a file in `folder` can be run. In a container /dev/shm is often mounted `noexec`, and some tests run what they write. */
+export function canRunIn(folder) {
+  const file = join(folder, "can-run");
+  writeFileSync(file, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const ran = spawnSync(file).status === 0;
+  rmSync(file);
+  return ran;
+}
+
+/** A new folder in memory for one step, or undefined where the disk has to do: no such folder, no room, or nothing can be run there. */
+export function memoryFolder(memory = "/dev/shm", { room = ROOM, canRun = canRunIn } = {}) {
+  let made;
+  try {
+    const { bavail, bsize } = statfsSync(memory);
+    if (bavail * bsize < room) return undefined;
+    made = mkdtempSync(join(memory, `pdmux-checks-${process.pid}-`));
+    if (canRun(made)) return made;
+  } catch {
+    /* as on macOS, which has no such folder */
+  }
+  if (made) rmSync(made, { recursive: true, force: true });
+  return undefined;
+}
+
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+/** What a step has after a signal to end by itself. */
+const GRACE = 5000;
+
+/**
+ * Runs one step from `root` and gives its exit code. `inMemory`: its temporary files go to a folder of its own under
+ * `memory`. A signal that ends this process ends the step first, with all it started, and the folder goes too. For
+ * that the step is a process group of its own, which a signal of the terminal does not reach by itself.
+ */
+export async function execStep({ cmd, cwd = "", inMemory = false }, root = ROOT, memory = "/dev/shm") {
+  const scratch = inMemory ? memoryFolder(memory) : undefined;
+  let child;
+  const group = (signal) => {
+    try {
+      if (child?.pid) process.kill(-child.pid, signal);
+    } catch {
+      /* all of it has ended */
+    }
+  };
+  let ended;
+  const stop = (signal) => {
+    if (ended) return;
+    ended = signal;
+    group(signal);
+    setTimeout(() => group("SIGKILL"), GRACE).unref();
+  };
+  for (const signal of SIGNALS) process.on(signal, stop);
+  try {
+    child = spawn(cmd[0], cmd.slice(1), { cwd: posix.join(root, cwd), stdio: "inherit", detached: true, env: { ...process.env, TMPDIR: scratch ?? tmpdir() } });
+    const code = await new Promise((done) => {
+      child.on("error", () => done(null));
+      child.on("exit", done);
+    });
+    if (ended) {
+      group("SIGKILL"); // what outlived the one we waited for
+      if (scratch) rmSync(scratch, { recursive: true, force: true });
+      process.exit(128 + constants.signals[ended]);
+    }
+    return code;
+  } finally {
+    for (const signal of SIGNALS) process.off(signal, stop);
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 /** Runs all of it, so that one push shows every failure; only a failed build stops the rest. Gives the exit code. */
-export function runAll({ run, left }, io) {
+export async function runAll({ run, left }, io) {
   const failed = [];
   let unraised = 0;
   for (const step of run) {
@@ -188,7 +306,7 @@ export function runAll({ run, left }, io) {
       unraised += 1;
       continue;
     }
-    const ok = step.version || io.exec(step) === 0;
+    const ok = step.version || (await io.exec(step)) === 0;
     io.say(`  ${ok ? "ok" : "FAILED"} - ${step.name} (${Math.round((Date.now() - started) / 1000)} s)`);
     if (ok) continue;
     failed.push(step.name);
@@ -206,7 +324,7 @@ export function runAll({ run, left }, io) {
   return 0;
 }
 
-function main(argv) {
+async function main(argv) {
   let base = "origin/main";
   let list = false;
   for (let at = 0; at < argv.length; at += 1) {
@@ -230,16 +348,17 @@ function main(argv) {
     for (const line of chosen.left) console.log(`left  ${line}`);
     return 0;
   }
+  clearLeftovers();
   return runAll(chosen, {
     say: (line) => console.log(line),
     version: () => agentVersionGate(mergeBase, ctx.rules),
-    exec: ({ cmd, cwd = "" }) => spawnSync(cmd[0], cmd.slice(1), { cwd: posix.join(ROOT, cwd), stdio: "inherit" }).status,
+    exec: (step) => execStep(step),
   });
 }
 
 if (import.meta.main) {
   try {
-    process.exitCode = main(process.argv.slice(2));
+    process.exitCode = await main(process.argv.slice(2));
   } catch (error) {
     console.error(`✗ could not choose what to check, so nothing was checked: ${error.message}`);
     process.exitCode = 2;

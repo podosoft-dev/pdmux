@@ -54,6 +54,8 @@ container image checks remain source validation; their results are not published
 
 The native terminal checks exercise the host agent on Linux, macOS and Windows. They also cover
 browser sessions on remote hosts. Every push to `main` and every desktop validation runs all three.
+A push to `main` whose commit and tree already passed in a pull request's run skips the matrix with the other
+checks ([Checks side by side](#checks-side-by-side-2026-12-24)); any doubt runs it.
 On a pull request, `native-inputs` compares the checked-out merge with its base after verifying both
 parents against the event. It omits the matrix only when all changed paths belong to the explicit
 list in `ci.yml` (web source and tests, the API, selected TypeScript packages, documentation, tests
@@ -286,9 +288,17 @@ Measured on run 51629387211: 5 min 48 s from start to `verify`, 17 minutes befor
   always an Apple Silicon machine.
 - **`main` does not repeat a pull request's run.** A tested commit is pushed to `main` unchanged, so the job
   `already tested` looks for a pull request run of `ci.yml` that passed on this commit. Such a run tests the commit
-  merged into its base, so `verify` leaves an artifact named after the tree it saw, and only the same tree counts. Then the
-  parts and the agent binaries are skipped. The native terminal matrix, which a pull request may omit, and `agent version bump`
-  always run. Any doubt runs everything: no run, another tree, a record older than 14 days, a forced push, an API error.
+  merged into its base, so `verify` leaves an artifact named after the tree it saw, and only the same tree counts. A run of
+  a pull request into another branch leaves none. Then the parts, the agent binaries and the native terminal matrix are skipped. `agent version bump` always runs. Any doubt runs everything: no run, another tree, a record older than 14 days, a forced push, an API error.
+- **Nor does `main` wait a second time for an Apple Silicon machine.** When the pull request's run lacks only the job
+  `Native terminal (macos-26)`, because no machine took it (still queued, or cancelled, with no step in any attempt),
+  and every other job succeeded, `main` skips the same checks. Its run then carries a warning and says in its summary that it did not
+  test Apple Silicon. Every release does, through `desktop.yml`. A job that ran one step, or an answer that cannot be read, runs everything.
+- **A draft pull request leaves out the two agent jobs.** A change that waits for a person to raise the agent version
+  stays a draft, so it is not red for that. `ready_for_review` starts a new run with both. A draft's run records no
+  tree, so `main` skips nothing on its word. Whoever moves `main` marks the pull request ready first and does not
+  count a run in which one of the two was skipped. `go vet` for every release target is a step of `agent binaries`,
+  so a draft does not get it.
 - **A push that changes what a cache is made from runs everything too**: `bun.lock`, the Go module files, the API's
   Dockerfile, `ci.yml`, and `tools/ci-parts.mjs`, which decides this. Pull requests can read only their own caches and those of `main`, so `main` has to save them.
   The layers of the migration image are saved on `main` only: on 2026-12-24 a pull request waited 16 minutes for one to be taken.
@@ -306,10 +316,14 @@ what of it takes minutes, not more:
 - always the generalization audit and the tools tests; the generated artifacts when their input changed;
 - lint of the changed workspaces and of those that depend on them;
 - their unit tests. A workspace with more than 120 test files (the API, the web app) runs the 40 nearest to the change,
-  counted in imports, without the nine API files that take 9 to 47 seconds each unless they changed themselves;
+  counted in imports, without the nine API files that take 9 to 47 seconds each unless they changed themselves. Of the
+  API every test file within two imports of a changed file runs, however many: farther ones only fill up to 40. Those
+  run in four processes, with their temporary files in `/dev/shm` where that has a gigabyte of room and files in it can
+  be executed (a container often mounts it `noexec`), otherwise on the disk. The folder's name holds the PID of the check. A check
+  that is interrupted ends what it started and removes its folder; one that was killed leaves it to the next check;
 - for any change, the unit tests that walk a folder (`readdirSync`, a glob, `git ls-files`), in every workspace. They
-  import nothing of what they read, and which folder that is is not guessed. The slow ones among them are left to CI
-  and named;
+  import nothing of what they read, and which folder that is is not guessed. The slow ones, here and among the
+  nearest, are left to CI and named;
 - the Go packages that import the change. `internal/agent` takes minutes, so of it only the tests of the changed files run;
 - the gates that take under a minute on a hosted runner (`seconds` in `tools/affected-tests.rules.json`).
 
@@ -321,7 +335,11 @@ The hook ran nearly all of CI's checks until 2026-12-24, because three pushes in
 workspace nobody had tested. That took over twenty minutes for each push, and CI then took the same checks again. What keeps such
 a change off `main` now is CI on the pull request, which runs everything before `main` moves; the hook is the early answer.
 
-Measured on six commits of `main` with nothing else running (8 CPUs, the builds included, Go's cache warm):
+Two imports reach far from a file that much is built on: of the last 15 commits of `main` (2026-12-25), nine that
+changed the API's shared code chose 130 to 330 of its 613 test files. The largest, 331 files, took 759 s in one process
+on a disk, 337 s in four, and 122 s in four with the temporary files in memory (peak 1.6 GB for all of them together).
+
+Measured before that rule, on six commits of `main` with nothing else running (8 CPUs, the builds included, Go's cache warm):
 
 | Commit | Files | What ran besides the audit, the tools tests and the package builds | Seconds |
 |---|---:|---|---:|
