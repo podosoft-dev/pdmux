@@ -7,7 +7,7 @@ import { serve } from "./server";
  * `GET /account/api-key-permissions`. `SHOTS=<folder>` also keeps pictures.
  */
 type Lang = "en" | "ko";
-type Name = "hosts:credentials" | "hosts:ai-sign-in" | "hosts:ai-cli" | "runs:override" | "conversations:use" | "teams:share" | "users:approve";
+type Name = "hosts:credentials" | "hosts:ai-sign-in" | "hosts:ai-cli" | "runs:override" | "conversations:use" | "teams:share" | "users:approve" | "teams:manage";
 type Tier = "read" | "write" | "admin";
 interface Words { apiKeys: { tiers: Record<Tier, string> }; keyPermissions: Record<"notAdmin" | "keysOff" | "noKey" | "unread" | "ended" | "takeBack" | "needs" | "days", string> & { name: Record<Name, string>; risk: Record<Name, string>; confirm: { leaked: string; stays: Partial<Record<Name, string>> }; errors: Record<string, string> } }
 const WORDS = Object.fromEntries((["en", "ko"] as const).map((lang) => [lang, JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as Words])) as Record<Lang, Words>;
@@ -17,6 +17,7 @@ const PERMISSIONS: { name: Name; tier: Tier }[] = [
   { name: "hosts:credentials", tier: "admin" }, { name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" },
   { name: "runs:override", tier: "write" }, { name: "conversations:use", tier: "write" }, { name: "teams:share", tier: "write" },
   { name: "users:approve", tier: "admin" },
+  { name: "teams:manage", tier: "admin" },
 ];
 const day = (days: number): string => new Date(Date.now() + days * 86_400_000).toISOString();
 const held = (id: string, name: Name, days: number) => ({ id, name, grantedAt: day(days - 7), expiresAt: day(days) });
@@ -24,9 +25,9 @@ const key = (id: string, name: string, tier: Tier | null, permissions: ReturnTyp
 const LONG = "nightly-deployment-and-release-coordination-key-of-the-platform-t"; // 64 characters and one word
 const answer = (keys: ReturnType<typeof key>[], more: Record<string, unknown> = {}) => ({ enabled: true, mayGive: true, days: [1, 7, 30, 90], permissions: PERMISSIONS, keys, ...more });
 
-const MANY = Array.from({ length: 24 }, (_, index) => key(`k${index}`, `build runner ${index + 1}`, "admin", index < 6 ? [held(`m${index}`, PERMISSIONS[index]!.name, index + 1)] : []));
+const MANY = Array.from({ length: 24 }, (_, index) => key(`k${index}`, `build runner ${index + 1}`, "admin", index < PERMISSIONS.length ? [held(`m${index}`, PERMISSIONS[index]!.name, index + 1)] : []));
 const STATES: Record<string, ReturnType<typeof answer>> = {
-  // As the server answers today: all seven groups are open.
+  // As the server answers today: every group is open.
   today: answer([key("k1", "deploy", "admin", [held("t1", "runs:override", 6)]), key("k2", "reader", "read")], { permissions: PERMISSIONS }),
   many: answer(MANY),
   long: answer([key("k1", LONG, "admin", PERMISSIONS.map(({ name }, index) => held(`l${index}`, name, 90)))]),
@@ -132,9 +133,9 @@ test("[TC-PDMCP-194] each state says what it is: ended ones, a key too low for s
 
 test("[TC-PDMCP-205] offers only what the server lists as open", async ({ page }) => {
   let card = await open(page, answer([key("k1", "deploy", "admin")], { permissions: PERMISSIONS.filter(({ name }) => name !== "hosts:credentials") }));
-  await expect(card.getByTestId("key-permissions-form").getByRole("checkbox")).toHaveCount(6);
-  card = await open(page, STATES.today);
   await expect(card.getByTestId("key-permissions-form").getByRole("checkbox")).toHaveCount(7);
+  card = await open(page, STATES.today);
+  await expect(card.getByTestId("key-permissions-form").getByRole("checkbox")).toHaveCount(8);
   await expect(card.getByTestId("key-permission-runs:override")).toContainText(WORDS.en.keyPermissions.name["runs:override"]);
 });
 
@@ -238,3 +239,17 @@ for (const [width, height] of [[390, 844], [1440, 900]] as const) {
     });
   });
 }
+
+test("[TC-PDMCP-503] says of teams what the worst is, where it works, and what stays after the permission ends", async ({ page }) => {
+  for (const said of [/anybody of the organization/, /with a shell/, /stay after the permission ends/, /made in the organization/]) expect(WORDS.en.keyPermissions.risk["teams:manage"]).toMatch(said);
+  for (const lang of ["en", "ko"] as const) {
+    await page.unrouteAll();
+    const card = await open(page, answer([key("k1", "deploy", "admin", [held("g1", "teams:manage", 6)])]), `&lang=${lang}`);
+    await expect(card.getByTestId("key-permission-teams:manage")).toContainText(WORDS[lang].keyPermissions.risk["teams:manage"]);
+    await card.getByTestId("key-permission-held").getByRole("button").click();
+    const asking = page.getByTestId("key-permission-take-back");
+    await expect(asking).toContainText(WORDS[lang].keyPermissions.confirm.stays["teams:manage"]!);
+    await expect(asking).not.toContainText(WORDS[lang].keyPermissions.confirm.leaked);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/take-back-teams-${lang}.png` });
+  }
+});

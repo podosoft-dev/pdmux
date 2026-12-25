@@ -1744,8 +1744,9 @@ sign-in or sign-out by pdmux, and at most once a minute while a pick wants to kn
 
 ## C11. What an extra permission of an API key opens to people's data
 
-Conversations, team shares and sign-up approvals are a signed-in person's. A server administrator can open each to
-one of their own API keys for a time ([MCP.md](MCP.md) §1). The permission lifts only the refusal of a key.
+Conversations, team shares, sign-up approvals and the teams of an organization are a signed-in person's. A server
+administrator can open each to one of their own API keys for a time ([MCP.md](MCP.md) §1). The permission lifts only
+the refusal of a key.
 
 ### C11-1. Conversations (`conversations:use`)
 
@@ -1777,3 +1778,25 @@ one of their own API keys for a time ([MCP.md](MCP.md) §1). The permission lift
   ban changed while it was being approved, with nothing done: ask again; `PEOPLE_UNAVAILABLE` (404) in the desktop app.
 - The write is one update of `signupApproved`, only while the account still waits with the role it was read with and is
   not banned. Of two calls at once one approves and records, the other is `USER_NOT_PENDING`.
+
+### C11-4. Teams of an organization (`teams:manage`)
+
+- `GET /people/organizations`, `POST /people/teams` and `PATCH /people/teams/:teamId/members` take a personal API key of the
+  admin tier and nothing else. A signed-in person gets `API_KEY_REQUIRED` (403); a key without the permission
+  `API_KEY_FORBIDDEN` (403) with `details.permission`. With teams switched off, and in the desktop app, the two changes answer `TEAMS_DISABLED` (404).
+- `GET /people/organizations` answers `{ organizations: [...] }`. For a key made in an organization that is the one entry
+  `{ id, name, myRoles, keyWorksHere: true, teamsOn, mayManageTeams, people: [{ userId, name, email, roles }], peopleTotal,
+  teams: [{ id, name, members: [{ userId, manager }], membersTotal }], teamsTotal, waitingInvitations: [{ email, roles, expiresAt }] }`,
+  with at most 500 entries in each list. For any other key each entry is `{ id, name, myRoles, keyWorksHere: false }`.
+  `waitingInvitations` is empty for a role that may not invite. ⚠ An invitation never has its id, which is what it is accepted with.
+- `POST /people/teams` `{ name, confirm }` answers 201 `{ team: { id, name } }`.
+- `PATCH /people/teams/:teamId/members` `{ add?, remove?, confirm }` takes 1 to 20 user ids together and answers
+  `{ team, results: [{ userId, name, outcome, code? }] }`, removals first. `outcome` is `added`, `already-in-team`, `removed`,
+  `not-in-team`, `refused` or `failed`; the last two have a `code`. The status is 200 also when some were refused.
+  `manager: true` marks somebody removed who had been named the team's manager while the call ran. The key is read again
+  before each change: one deleted, switched off or expired meanwhile changes nobody more (`UNAUTHORIZED`).
+- Without `confirm: true` both answer `TEAM_CONFIRMATION_REQUIRED` (400) and change nothing. `details.plan` of the second is
+  `{ team, people, opens, ends, sharingOn }`; `opens` and `ends` are `{ hosts, sessions, workflows, typing, running }`, counts only.
+- A field that is not listed here is refused (`VALIDATION_ERROR`, 400).
+- Audit rows: `team.member_add`, `team.member_remove` and `team.member_leave` as for a person, with the key and the
+  permission; `team.create`, and beside it `key.permission.used`, which names the permission.

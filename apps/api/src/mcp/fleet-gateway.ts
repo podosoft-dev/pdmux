@@ -55,6 +55,7 @@ import type {
   PdmuxCredentialGateway,
   PdmuxShareGateway,
   PdmuxPeopleGateway,
+  PdmuxTeamGateway,
   WorkflowNodeRunInput,
   WorkflowTraceInput,
   AiProgramInput,
@@ -137,12 +138,14 @@ import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "
 import { AI_CLI_NEEDS_PERSON, type CredentialGranter, granterOf, SIGN_IN_NEEDS_PERSON, type SignInCaller } from "../fleet/credential-grant";
 import type { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
 import type { DeviceSignIns, SignInView } from "../host-credentials/device-sign-ins";
+import type { KeyTeamsService } from "../people/key-teams.service";
 import type { SharesService } from "../shares/shares.service";
 import type { PeopleService } from "../people/people.service";
 import { ApiCredentialTools, credentialItems, effectsAudit, expecting, type FleetCredentialTools, listening } from "./credential-tools";
 import { keySession } from "./key-session";
 import { ProductLogger } from "../logging/product-logger";
 import { ApiShareTools } from "./share-tools";
+import { ApiTeamTools } from "./team-tools";
 import { ApiConversationTools, type FleetConversationTools } from "./conversation-tools";
 import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
 import type { McpAuthorityService } from "./mcp-authority.service";
@@ -357,6 +360,19 @@ const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "runnin
 const peopleLogger = new ProductLogger("McpPeopleTools");
 
 /**
+ * What is not a refusal of the product's own answers as a plain 500, as over REST. For the tools about people, whose
+ * service goes through Better Auth's adapter: its database errors are not ones `publicToolError` knows.
+ */
+function plainFailure(tool: string): (error: unknown) => never {
+  return (error) => {
+    const said = publicToolError(error);
+    if (said instanceof AppException) throw said;
+    peopleLogger.error(`${tool} failed: ${error instanceof Error ? error.message : String(error)}`);
+    throw new AppException("INTERNAL_ERROR", "Internal server error", 500);
+  };
+}
+
+/**
  * A whole fleet's view of pdmux, assembled from the same services the dashboard's
  * controllers call.
  *
@@ -427,6 +443,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       shares?: SharesService | null;
       /** What a key may do about people, for user_approve; null in the desktop app. */
       people?: PeopleService | null;
+      /** `null` in the desktop app, which has no organizations; the team tools then answer TEAMS_DISABLED. */
+      teams?: KeyTeamsService | null;
       /** `null` in the desktop app, which keeps no credentials. */
       credentials?: FleetCredentialTools | null;
       /** Whether this credential has an extra permission now, asked without leaving a trace of a refusal. */
@@ -2058,15 +2076,25 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       approveSignUp: async (input) => {
         const { people } = this.deps;
         if (!people) throw new AppException("PEOPLE_UNAVAILABLE", "The desktop app has no sign-ups to approve", 404);
-        // What is not a refusal of the product's own answers as a plain 500, as over REST.
-        return people.approveSignUp(keySession(this.identity, null), this.deps.clientAddress ?? null, input).catch((error: unknown) => {
-          const said = publicToolError(error);
-          if (said instanceof AppException) throw said;
-          peopleLogger.error(`user_approve failed: ${error instanceof Error ? error.message : String(error)}`);
-          throw new AppException("INTERNAL_ERROR", "Internal server error", 500);
-        });
+        return people.approveSignUp(keySession(this.identity, null), this.deps.clientAddress ?? null, input).catch(plainFailure("user_approve"));
       },
     });
+  }
+
+  /** `organizations_list` and the `team_*` tools, wrapped the same way. */
+  get teams(): PdmuxTeamGateway {
+    const tools = new ApiTeamTools(this.identity, {
+      teams: this.deps.teams ?? null,
+      clientAddress: this.deps.clientAddress ?? null,
+      audit: this.deps.audit,
+    });
+    return {
+      organizations: () => tools.organizations().catch(plainFailure("organizations_list")),
+      createPlan: (name) => tools.createPlan(name).catch(plainFailure("team_create")),
+      create: (name) => tools.create(name).catch(plainFailure("team_create")),
+      membersPlan: (input) => tools.membersPlan(input).catch(plainFailure("team_members_change")),
+      membersChange: (input) => tools.membersChange(input).catch(plainFailure("team_members_change")),
+    };
   }
 
   /** The `share_*` tools, wrapped the same way. */

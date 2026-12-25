@@ -163,6 +163,7 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 | `conversations:use` (**open**) | write | read the chats of the hosts in the key's scope, colleagues' included, and tell their AI what to do in the person's name |
 | `teams:share` (**open**) | write | open the person's hosts, sessions and workflows to their teams, a shell on a host included |
 | `users:approve` (**open**) | admin | approve any waiting sign-up, so somebody the person does not know can sign in to the server |
+| `teams:manage` (**open**) | admin | put anybody of the organization the key was made in into any of its teams, and so open to them what colleagues shared with it, a shell on a host included |
 
 All seven are open. One that a later version adds is neither shown nor accepted (400) until the change
 that opens its routes, so nothing given today starts to do more with an upgrade.
@@ -309,6 +310,33 @@ What `users:approve` opens, for a key of the admin tier ([CONTRACTS.md](CONTRACT
 - **An approval stays after the permission ends.** To shut the account out, ban or delete it on the admin Users page.
 - The audit row is `user.update`, with the key and the permission.
 - A key still cannot change a role, a password or a way to sign in, delete a user, or act as somebody else.
+
+What `teams:manage` opens, for a key of the admin tier ([CONTRACTS.md](CONTRACTS.md) C11-4). These addresses are for keys
+only; a signed-in person has the web app:
+
+| REST | Tool | |
+|---|---|---|
+| `GET /people/organizations` | `organizations_list` | the key's organization: its people, its teams, the invitations that wait |
+| `POST /people/teams` | `team_create` | a new team, with nobody in it |
+| `PATCH /people/teams/:teamId/members` | `team_members_change` | puts people in and takes people out, up to 20 together |
+
+- **One organization: the one the key was made in.** Another one's team is `TEAM_NOT_FOUND`, also when the person owns that
+  one too. A key made outside an organization is refused the two changes (`details.reason: "organization"`) and lists only
+  the names of the person's organizations.
+- **The person's role there decides**, read again before each change: an owner, an admin or a manager. Being a server
+  administrator, or managing one team, is not enough (`TEAM_FORBIDDEN`).
+- ⚠ **Whoever joins a team reaches what is shared with it**, a shell included where typing is allowed. Both changes need
+  `confirm: true`. Without it `team_members_change` says how many hosts, sessions and workflows open or end and on how many
+  typing is allowed. It never says whose they are or what they are called; the plan for removing one person shows that one
+  person's counts. That guards against a mistake, not against a program that was misled.
+- **One result for each person.** One who is refused does not stop the others, and nothing already done is undone. A key
+  does not add its own person (`TEAM_SELF_PERSON_ONLY`), does not take out a team's manager (`TEAM_MANAGER_PERSON_ONLY`), and
+  has no way to make one. Somebody outside the organization and somebody who does not exist get the same answer.
+- What somebody shared with a team ends when they leave it, and does not come back when they are put in again.
+- A name the organization has already is `TEAM_NAME_TAKEN`, and a key makes no team beyond 50 (`TEAM_LIMIT`).
+- The invitations have no id and no link: whoever has one can accept it.
+- **Teams and people stay after the permission ends.** Renaming and deleting a team, its managers, and inviting or removing
+  people of the organization are a person's.
 
 Without the permission a key is refused with `API_KEY_FORBIDDEN` (403, `details.permission`).
 

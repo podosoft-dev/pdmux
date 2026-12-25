@@ -115,10 +115,10 @@ describe("the check of an extra permission", () => {
   });
 
   it("[TC-PDMCP-205] only a permission whose group is open counts, and today those are all seven", async () => {
-    expect(OPEN_KEY_PERMISSIONS).toEqual(["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share", "users:approve"]);
+    expect(OPEN_KEY_PERMISSIONS).toEqual(["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share", "users:approve", "teams:manage"]);
     await service.give("boss", "key-1", KEY_PERMISSION_NAMES, 7);
     const real = new KeyPermissionsService(db, async () => true, () => clock);
-    expect((await real.held(key())).map(({ name }) => name).sort()).toEqual(["conversations:use", "hosts:ai-cli", "hosts:ai-sign-in", "hosts:credentials", "runs:override", "teams:share", "users:approve"]);
+    expect((await real.held(key())).map(({ name }) => name).sort()).toEqual(["conversations:use", "hosts:ai-cli", "hosts:ai-sign-in", "hosts:credentials", "runs:override", "teams:manage", "teams:share", "users:approve"]);
   });
 
   it("[TC-PDMCP-206] taking back says so only when it ended something: not when it was given anew or taken back in between", async () => {

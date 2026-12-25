@@ -17,6 +17,7 @@ import { CONVERSATION_ADMIN_TOOLS, CONVERSATION_OPERATE_TOOLS, registerConversat
 import { CREDENTIAL_ADMIN_TOOLS, registerCredentialTools, SHOWN } from "./credential-tools.js";
 import { PEOPLE_TOOL_NAMES, registerPeopleTools } from "./people-tools.js";
 import { registerShareTools, SHARE_OPERATE_TOOLS } from "./share-tools.js";
+import { registerTeamTools, TEAM_ADMIN_TOOLS } from "./team-tools.js";
 import { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS, registerHostSetupTools } from "./host-setup.js";
 import { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS, registerRepoFileTools } from "./repo-files.js";
 import { PDMUX_SERVER_ADMIN_TOOL_NAMES, registerServerAdminTools } from "./server-admin.js";
@@ -505,6 +506,7 @@ function registerFleetTools(
   if (allows(tier, "operate")) registerShareTools(server, () => gateway.shares, { call, guard });
   if (allows(tier, "admin")) registerCredentialTools(server, () => gateway.credentials, { call, guard });
   if (allows(tier, "admin")) registerPeopleTools(server, () => gateway.people, { call, guard });
+  if (allows(tier, "admin")) registerTeamTools(server, () => gateway.teams, { call, guard });
 
   if (!allows(tier, "operate")) {
     // `run_command` alone keeps the register-and-refuse shape — see the comment above.
@@ -2575,6 +2577,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...CONVERSATION_OPERATE_TOOLS,
     ...SHARE_OPERATE_TOOLS,
     ...CREDENTIAL_ADMIN_TOOLS,
+    ...TEAM_ADMIN_TOOLS,
     ...CONVERSATION_ADMIN_TOOLS,
     ...PEOPLE_TOOL_NAMES,
   ],

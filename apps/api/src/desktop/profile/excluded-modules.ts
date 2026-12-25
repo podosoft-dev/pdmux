@@ -16,3 +16,5 @@ export const notifierModule: PodokitModule = { name: "desktop-excluded-notifier"
 export const notifyAdminTools = (): null => null;
 // The same file's other export: the desktop has none of those admin routes either.
 export const serverAdminTools = (): null => null;
+// `people/key-teams-server.ts`: no organizations, so the team routes and tools answer TEAMS_DISABLED.
+export const keyTeams = (): null => null;

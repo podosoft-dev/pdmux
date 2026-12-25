@@ -6,6 +6,9 @@ import { AT, keyDoors, type Json, type Key, type KeyDoors } from "./key-doors.fi
 /**
  * What stays a person's whatever a key was allowed. The keys here hold every permission the server offers their tier, so
  * a permission added later is asked too. A change that opens one of these routes to keys has to take its row out.
+ *
+ * `teams:manage` opens none of them: a key with it makes a team and puts people in one at `/people/teams`
+ * (`people/key-teams.live.spec.ts`), and the routes a person does the same at stay closed to it.
  */
 
 interface Ids { userId: string; organizationId: string; teamId: string; invitationId: string; memberId: string }
@@ -83,6 +86,7 @@ beforeAll(async () => {
   ids = { userId, organizationId, teamId, invitationId, memberId: String(added.id ?? userId) };
 
   const open = (await doors.ok(owner, "GET", AT)).permissions as { name: string }[];
+  expect(open.map(({ name }) => name)).toContain("teams:manage");
   const pair = async (where: string): Promise<{ where: string; all: Key; none: Key }> => {
     const all = await doors.makeKey("admin");
     await doors.give(all, ...open.map(({ name }) => name));
