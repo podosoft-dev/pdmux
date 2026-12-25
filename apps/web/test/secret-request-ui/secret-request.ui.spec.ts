@@ -1,12 +1,16 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import type { SecretRequestView } from "@pdmux/core";
-import { DIGEST, ended, ID, LONG_ADDRESS, LONG_HOST, refusal, stored, unofficial, view } from "./answers";
+import { CHOICES, cloudflare, DIGEST, ended, FULL_HOSTS, hostCredential, HOSTS, ID, LONG_ADDRESS, LONG_HOST, NEW_WEBHOOK, refusal, slack, stored, telegram, unofficial, view, vmProvider, webhook } from "./answers";
 
 const VALUE = "ghp_MARKED0000secret1111value2222";
 type Answer = SecretRequestView | { status: number; body: string } | "down";
 interface Given {
   views: Answer[];
   post?: { status: number; body: string } | "down";
+  /** The answer of `…/choices`; the choices of the fixture by default. */
+  choices?: { status: number; body: string };
+  /** How long the value's answer takes. */
+  delay?: number;
 }
 /** Answers the two routes; the last view of the list is the answer from then on. */
 async function open(page: Page, given: Given, query = ""): Promise<{ posts: Request[]; said: string[] }> {
@@ -25,8 +29,14 @@ async function open(page: Page, given: Given, query = ""): Promise<{ posts: Requ
   });
   await page.route(`**/api/secret-requests/${ID}/value`, async (route) => {
     posts.push(route.request());
+    if (given.delay) await new Promise((resolve) => setTimeout(resolve, given.delay));
     const answer = given.post ?? { status: 200, body: JSON.stringify(stored()) };
     if (answer === "down") return route.abort();
+    return route.fulfill({ status: answer.status, contentType: "application/json", body: answer.body });
+  });
+  await page.route(`**/api/secret-requests/${ID}/choices`, async (route) => {
+    posts.push(route.request());
+    const answer = given.choices ?? { status: 200, body: JSON.stringify(CHOICES) };
     return route.fulfill({ status: answer.status, contentType: "application/json", body: answer.body });
   });
   await page.goto(`/${query}`);
@@ -41,9 +51,9 @@ const state = (page: Page) => page.getByTestId("secret-state");
 const failure = (page: Page) => page.getByTestId("secret-failure");
 
 /** The value is nowhere a person or a script would find it afterwards. */
-async function nowhere(page: Page, said: string[]): Promise<void> {
+async function nowhere(page: Page, said: string[], value = VALUE): Promise<void> {
   const kept = await page.evaluate(() => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage), document.cookie, document.body.innerHTML, ...[...document.querySelectorAll("input")].map((one) => one.value)]);
-  for (const text of [...kept, ...said]) expect(text).not.toContain(VALUE);
+  for (const text of [...kept, ...said]) expect(text).not.toContain(value);
 }
 
 const host = (page: Page) => page.getByTestId("secret-host");
@@ -173,8 +183,12 @@ for (const kind of ["github", "http"] as const) {
 }
 
 const OTHER = "9f8e7d6c";
+const fewer = { ...hostCredential().detail, hosts: HOSTS.slice(0, 1) } as SecretRequestView["detail"];
+const unsigned = webhook({ digest: OTHER, detail: { kind: "workflow-webhook", workflow: { enabled: true, signature: false } } });
 for (const [what, before, after, words] of [
   ["a header's address", unofficial(), unofficial({ digest: OTHER, replaces: true }), "nothing was saved"],
+  ["a credential's hosts", hostCredential({ detail: fewer }), hostCredential({ digest: OTHER }), "nothing was saved"],
+  ["a webhook's signature", webhook(), unsigned, "no new address was made"],
 ] as const) {
   test(`[TC-PDMCP-560] when ${what} changed meanwhile, the request is shown again, with an emptied field`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -187,8 +201,12 @@ for (const [what, before, after, words] of [
     await expect(page.getByTestId("secret-changed")).toBeInViewport({ ratio: 1 });
     // All of it is in the open, as it is now, and what was confirmed or typed before counts for nothing.
     await expect(page.getByTestId("secret-details-body")).toBeVisible();
-    await expect(field(page)).toHaveValue("");
-    await expect(save(page)).toBeDisabled();
+    if (before.detail.kind === "host-credential") await expect(page.getByTestId("secret-destination")).toContainText(HOSTS[4]!.label);
+    if (before.kind === "workflow-webhook") await expect(page.getByTestId("secret-fact-signature")).toContainText("Whoever has the address");
+    else {
+      await expect(field(page)).toHaveValue("");
+      await expect(save(page)).toBeDisabled();
+    }
     if (await confirm.count()) await expect(confirm).not.toBeChecked();
     await expect(failure(page)).toHaveCount(0);
     await nowhere(page, said);
@@ -346,9 +364,351 @@ test("[TC-PDMCP-551] an address that is a secret itself is not shown, and the pa
   await expect(field(page)).toBeVisible();
 });
 
+const WEBHOOK_STORED = { status: 200, body: JSON.stringify({ ...stored(true), webhook: NEW_WEBHOOK }) };
+const described = async (page: Page): Promise<string> => {
+  const id = await save(page).getAttribute("aria-describedby");
+  return id ? await page.locator(`#${id}`).innerText() : "";
+};
+async function pick(page: Page, trigger: string, option: string): Promise<void> {
+  await page.getByTestId(trigger).click();
+  await page.getByRole("option", { name: option }).click();
+}
+async function toStepTwo(page: Page): Promise<void> {
+  await field(page).fill(VALUE);
+  await save(page).click();
+  await expect(page.getByTestId("secret-zone")).toBeVisible();
+}
+
+test("[TC-PDMCP-543] a button that cannot be pressed yet names what it waits for", async ({ page }) => {
+  await open(page, { views: [unofficial()] });
+  expect(await described(page)).toBe("I checked the address. Send the value there.");
+  await page.getByTestId("secret-confirm").click();
+  expect(await described(page)).toContain("Authorization");
+  await field(page).fill(VALUE);
+  await expect(save(page)).not.toHaveAttribute("aria-describedby");
+});
+
+test("[TC-PDMCP-551] a new Slack target shows the channel, why the address is hidden, and what it does", async ({ page }) => {
+  const { posts, said } = await open(page, { views: [slack()] });
+  await expect(host(page)).toHaveText("Slack");
+  await expect(page.getByTestId("secret-address")).toHaveCount(0);
+  await expect(page.getByTestId("secret-address-hidden")).toContainText("the value you enter");
+  await expect(page.getByTestId("secret-fact-target")).toHaveText("team-chat");
+  await expect(page.getByTestId("secret-name-note")).toHaveText("Name given by the request");
+  await expect(page.getByTestId("secret-fact-action")).toHaveText("Makes a new notification target");
+  await expect(page.getByLabel("Webhook URL")).toHaveAttribute("type", "password");
+  await page.getByTestId("secret-details").click();
+  await expect(page.getByTestId("secret-fact-organization")).toHaveText("The whole server");
+  await field(page).fill(VALUE);
+  await save(page).click();
+  await expect(state(page)).toContainText("was saved");
+  expect(posts[0]!.postDataJSON()).toEqual({ values: { webhookUrl: VALUE }, digest: DIGEST });
+  await nowhere(page, said);
+});
+
+test("[TC-PDMCP-551] a stored address that stays is said to stay", async ({ page }) => {
+  await open(page, { views: [slack({ replaces: true, fields: [{ name: "signingSecret", maxLength: 256 }], detail: { kind: "notification-target", action: "replace", channel: "webhook", addressHidden: "stored", target: { enabled: false, settings: {} } } })] });
+  await expect(host(page)).toHaveText("Webhook");
+  await expect(page.getByTestId("secret-address-hidden")).toContainText("It stays as it is");
+  await expect(page.getByTestId("secret-fact-action")).toHaveText("Changes the secret only");
+  await expect(page.getByTestId("secret-fact-off")).toHaveText("Turned off");
+});
+
+test("[TC-PDMCP-543] two secrets are two fields, and the chat that receives is in the open", async ({ page }) => {
+  const detail = { kind: "notification-target" as const, action: "create" as const, channel: "pushover", addressHidden: null, target: { enabled: true, settings: {} } };
+  const { posts } = await open(page, { views: [telegram({ address: "https://api.pushover.net", fields: [{ name: "token", maxLength: 64 }, { name: "userKey", maxLength: 64 }], detail })] });
+  await page.getByLabel("Token").fill("first-secret");
+  expect(await described(page)).toBe("User or group key");
+  await page.getByLabel("User or group key").fill("second-secret");
+  await save(page).click();
+  await expect(state(page)).toContainText("was saved");
+  expect(posts[0]!.postDataJSON()).toEqual({ values: { token: "first-secret", userKey: "second-secret" }, digest: DIGEST });
+  await page.unrouteAll();
+  await open(page, { views: [telegram()] });
+  await expect(host(page)).toHaveText("api.telegram.org");
+  await expect(page.getByTestId("secret-fact-chatId")).toHaveText("-1001234567890");
+});
+
+const KIND_REFUSED = [
+  ["a name taken meanwhile", slack(), 409, "TARGET_NAME_TAKEN", "of this name"],
+  ["another secret stored beside", slack(), 400, "TARGET_SECRET_REQUIRED", "Another secret was stored"],
+  ["the provider refusing the secret", vmProvider(), 502, "VM_PROVIDER_AUTH_FAILED", "did not accept the secret"],
+  ["a token that may not", vmProvider(), 502, "VM_PROVIDER_FORBIDDEN", "may not do"],
+  ["a request refused", vmProvider(), 502, "VM_PROVIDER_REQUEST_FAILED", "refused the request"],
+  ["a provider out of reach", vmProvider(), 502, "VM_PROVIDER_UNAVAILABLE", "could not be reached"],
+  ["a provider too slow", vmProvider(), 502, "VM_PROVIDER_TIMEOUT", "in time"],
+  ["another certificate", vmProvider(), 502, "VM_PROVIDER_TLS_FAILED", "certificate"],
+  ["a provider's name taken", vmProvider(), 409, "VM_PROVIDER_NAME_TAKEN", "of this name"],
+  ["an unconfirmed provider's host", hostCredential(), 409, "VM_PROVIDER_UNCONFIRMED", "not confirmed"],
+  ["a full host", hostCredential(), 409, "CREDENTIAL_LIMIT", "most credentials"],
+] as const;
+for (const [what, given, status, code, words] of KIND_REFUSED) {
+  test(`[TC-PDMCP-545] after a refusal for ${what} the field is empty and takes it again`, async ({ page }) => {
+    const { said } = await open(page, { views: [given], post: refusal(status, code) });
+    await field(page).fill(VALUE);
+    await save(page).click();
+    await expect(failure(page)).toContainText(words);
+    await expect(field(page)).toHaveValue("");
+    await expect(field(page)).toBeEnabled();
+    await nowhere(page, said);
+  });
+}
+
+const BAD_VALUES = [["not-url", "http://"], ["private-address", "inside the network"], ["characters", "cannot be stored"], ["too-short", "at least 8"]] as const;
+for (const [problem, words] of BAD_VALUES) {
+  test(`[TC-PDMCP-545] a value refused as ${problem} is said so`, async ({ page }) => {
+    await open(page, { views: [slack()], post: refusal(400, "SECRET_VALUE_INVALID", { field: "webhookUrl", problem }) });
+    await field(page).fill(VALUE);
+    await save(page).click();
+    await expect(failure(page)).toContainText(words);
+    await expect(field(page)).toHaveValue("");
+  });
+}
+
+test("[TC-PDMCP-545] a request for a server administrator says so", async ({ page }) => {
+  await open(page, { views: [refusal(403, "ADMIN_REQUIRED")] });
+  await expect(page.getByTestId("secret-problem")).toContainText("server administrator");
+});
+
+test("[TC-PDMCP-545] a VM secret is said to be tried, shows progress up to 15 s, and says what is unconfirmed", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-25T10:00:00.000Z") });
+  moving.add(page);
+  const { posts } = await open(page, { views: [vmProvider()], delay: 3000 });
+  await expect(page.getByTestId("secret-will-try")).toContainText("15 seconds");
+  await expect(host(page)).toHaveText("pve.example.com:8006");
+  await expect(page.getByTestId("secret-fact-tokenId")).toHaveText("pdmux@pve!build");
+  expect(posts).toHaveLength(0);
+  await expect(page.getByTestId("secret-unconfirmed")).toHaveCount(0);
+  await field(page).fill(VALUE);
+  await save(page).click();
+  await expect(page.getByTestId("secret-trying")).toContainText("0 s");
+  await page.clock.runFor(2000);
+  await expect(page.getByTestId("secret-trying")).toContainText("2 s");
+  await page.clock.runFor(20_000);
+  await expect(page.getByTestId("secret-trying")).toContainText("15 s");
+  await expect(state(page)).toContainText("was saved");
+  await expect(page.getByTestId("secret-unconfirmed")).toContainText("no host credentials");
+});
+
+test("[TC-PDMCP-545] a confirmed provider says nothing of confirmation after storing", async ({ page }) => {
+  await open(page, { views: [vmProvider({ replaces: true }, true)] });
+  await field(page).fill(VALUE);
+  await save(page).click();
+  await expect(state(page)).toContainText("was saved");
+  await expect(page.getByTestId("secret-unconfirmed")).toHaveCount(0);
+});
+
+test("[TC-PDMCP-553] a Cloudflare token is entered first, then the domain and the policy of its account", async ({ page }) => {
+  const { posts, said } = await open(page, { views: [cloudflare({ replaces: true, detail: { kind: "cloudflare-token", connection: { zoneName: "old.example", baseDomain: "apps.old.example", accessPolicyName: "Old staff" } } })] });
+  await expect(host(page)).toHaveText("api.cloudflare.com");
+  await expect(page.getByTestId("secret-fact-current")).toContainText("apps.old.example");
+  await expect(page.getByTestId("secret-input")).toHaveCount(1);
+  await expect(save(page)).toHaveText("Next");
+  await expect(save(page)).toBeDisabled();
+  expect(await described(page)).toBe("Cloudflare API token");
+  await field(page).fill(VALUE);
+  await field(page).press("Enter");
+  await expect(page.getByTestId("secret-zone")).toBeVisible();
+  expect(posts.map((one) => [new URL(one.url()).pathname.split("/").at(-1), one.postDataJSON()])).toEqual([["choices", { values: { apiToken: VALUE } }]]);
+  // The token stays with the form and is drawn nowhere.
+  await expect(page.getByTestId("secret-input")).toHaveCount(0);
+  await nowhere(page, said);
+  await expect(save(page)).toBeDisabled();
+  expect((await page.getByTestId("secret-token-again").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await pick(page, "secret-zone", "example.net (Lab)");
+  await expect(page.getByTestId("secret-domain")).toHaveValue("example.net");
+  await page.getByTestId("secret-policy").click();
+  await expect(page.getByRole("option")).toHaveText(["Lab members"]);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("secret-domain").fill("apps.example.org");
+  await expect(page.locator("#secret-domain-rule")).toContainText("end with .example.net");
+  await expect(save(page)).toBeDisabled();
+  await page.getByTestId("secret-domain").fill("apps.example.net");
+  await save(page).click();
+  await expect(state(page)).toContainText("was saved");
+  expect(posts[1]!.postDataJSON()).toEqual({ values: { apiToken: VALUE, zoneId: "z2", baseDomain: "apps.example.net", accessPolicyId: "p2" }, digest: DIGEST });
+  await nowhere(page, said);
+});
+
+const CLOUDFLARE_REFUSED = [
+  ["CLOUDFLARE_REQUEST_FAILED", 502, "did not accept the token"],
+  ["CLOUDFLARE_UNAVAILABLE", 502, "could not be reached"],
+  ["CLOUDFLARE_IN_USE", 409, "exposed over the present connection"],
+] as const;
+for (const [code, status, words] of CLOUDFLARE_REFUSED) {
+  test(`[TC-PDMCP-553] a token refused as ${code} is emptied`, async ({ page }) => {
+    const { said } = await open(page, { views: [cloudflare()], choices: refusal(status, code) });
+    await field(page).fill(VALUE);
+    await save(page).click();
+    await expect(failure(page)).toContainText(words);
+    await expect(field(page)).toHaveValue("");
+    await expect(page.getByTestId("secret-zone")).toHaveCount(0);
+    await nowhere(page, said);
+  });
+}
+
+for (const [code, words] of [["CLOUDFLARE_ZONE_INVALID", "Zone cannot be used"], ["CLOUDFLARE_DOMAIN_INVALID", "does not belong"], ["CLOUDFLARE_POLICY_INVALID", "policy cannot be used"]] as const) {
+  test(`[TC-PDMCP-553] after ${code} nothing of the token is left and it is asked again`, async ({ page }) => {
+    const { said } = await open(page, { views: [cloudflare()], post: refusal(400, code) });
+    await toStepTwo(page);
+    await pick(page, "secret-zone", "example.com (Platform)");
+    await save(page).click();
+    await expect(failure(page)).toContainText(words);
+    await expect(field(page)).toHaveValue("");
+    await expect(page.getByTestId("secret-zone")).toHaveCount(0);
+    await nowhere(page, said);
+  });
+}
+
+test("[TC-PDMCP-554] how many hosts is large, every name is there, and the input follows close", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, { views: [hostCredential()] });
+  await expect(host(page)).toHaveText("Goes to 10 hosts");
+  expect(await host(page).evaluate((one) => [getComputedStyle(one).fontSize, getComputedStyle(one).fontWeight])).toEqual(["20px", "600"]);
+  const receiving = HOSTS.filter((one) => one.outcome === "deliver").map((one) => one.label);
+  const names = page.getByTestId("secret-hosts").locator("li");
+  await expect(names).toHaveText(receiving);
+  const drawn = await names.evaluateAll((list) => list.map((one) => [getComputedStyle(one).fontSize, one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight + 1]));
+  expect(drawn).toEqual(receiving.map(() => ["13px", true]));
+  await expect(page.getByTestId("secret-hosts-left-title")).toHaveText("2 hosts do not receive it");
+  await expect(page.getByTestId("secret-hosts-left").locator("li")).toHaveText([/build-linux-03.*another credential assigned/s, /staging-api.*same place/s]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.getByTestId("secret-warning-tags")).toContainText("build, release");
+  await expect(page.getByTestId("secret-warning-overwrite")).toContainText(".ssh/deploy_key");
+  await expect(page.getByTestId("secret-name-note")).toBeVisible();
+  const overwrite = (await page.getByTestId("secret-warning-overwrite").boundingBox())!;
+  const input = (await field(page).boundingBox())!;
+  const label = (await page.locator("#secret-label-value").boundingBox())!;
+  expect(label.y - (overwrite.y + overwrite.height)).toBeLessThanOrEqual(10);
+  console.log(`host credential with 12 hosts at 390x844: the input starts at ${Math.round(input.y)}`);
+  expect(input.y).toBeLessThan(844);
+});
+
+test("[TC-PDMCP-554] a full host is said at the top, and nothing can be typed or saved", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { posts } = await open(page, { views: [hostCredential({}, FULL_HOSTS)] });
+  await expect(page.getByTestId("secret-full")).toContainText("(16): docs-server");
+  await expect(page.getByTestId("secret-full")).toContainText("Remove one");
+  await expect(field(page)).toBeDisabled();
+  await expect(save(page)).toBeDisabled();
+  expect(await described(page)).toContain("docs-server");
+  await expect(host(page)).toHaveText("Goes to 9 hosts");
+  await expect(page.getByTestId("secret-hosts").locator("li")).toHaveCount(9);
+  await expect(page.getByTestId("secret-hosts-left-title")).toHaveText("3 hosts do not receive it");
+  const top = (await page.getByTestId("secret-full").boundingBox())!.y;
+  expect(top).toBeLessThan((await page.getByTestId("secret-destination").boundingBox())!.y);
+  await page.getByTestId("secret-form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  expect(posts).toHaveLength(0);
+  console.log(`full host at 390x844: the input starts at ${Math.round((await field(page).boundingBox())!.y)}`);
+});
+
+test("[TC-PDMCP-554] a value of several lines is sent as it was entered, from a masked field", async ({ page }) => {
+  const key = `-----BEGIN KEY-----\n  ${VALUE}\n-----END KEY-----\n`;
+  const { posts, said } = await open(page, { views: [hostCredential({}, [])] });
+  await expect(host(page)).toHaveText("No host receives it now.");
+  expect(await field(page).evaluate((one) => [one.tagName, getComputedStyle(one).getPropertyValue("-webkit-text-security")])).toEqual(["TEXTAREA", "disc"]);
+  await expect(field(page)).not.toHaveAttribute("name");
+  await field(page).fill(key);
+  await save(page).click();
+  await expect(state(page)).toContainText("was saved");
+  expect(posts[0]!.postDataJSON()).toEqual({ values: { value: key }, digest: DIGEST });
+  await nowhere(page, said);
+});
+
+test("[TC-PDMCP-554] hosts added since the request are said to be why it ended", async ({ page }) => {
+  await open(page, { views: [hostCredential({ state: "address-changed" })] });
+  await expect(state(page)).toContainText("changed after the AI asked");
+  await expect(state(page)).toContainText("hosts or files");
+  await expect(field(page)).toHaveCount(0);
+});
+
+test("[TC-PDMCP-556] a webhook has a button, and what it makes is shown once with copy buttons", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, permissions: ["clipboard-read", "clipboard-write"] });
+  const page = await context.newPage();
+  const { posts, said } = await open(page, { views: [webhook()], post: WEBHOOK_STORED });
+  await expect(page.getByTestId("secret-webhook-before")).toContainText("stops working at once");
+  await expect(page.locator("input, textarea")).toHaveCount(0);
+  await expect(page.getByTestId("secret-webhook")).toHaveCount(0);
+  await expect(save(page)).toHaveText("Make a new address");
+  await save(page).click();
+  const url = `${baseURL}${NEW_WEBHOOK.url}`;
+  await expect(page.getByTestId("secret-webhook-url")).toHaveText(url);
+  await expect(page.getByTestId("secret-webhook-secret")).toHaveText(NEW_WEBHOOK.secret!);
+  await expect(save(page)).toHaveCount(0);
+  expect(posts.map((one) => one.postDataJSON())).toEqual([{ values: {}, digest: DIGEST }]);
+  // One box says both, the workflow is one line, and the facts are folded away.
+  await expect(page.getByTestId("secret-state")).toContainText("was made");
+  await expect(page.getByTestId("secret-state")).toContainText("cannot see these again");
+  await expect(page.getByTestId("secret-workflow-name")).toHaveText("Deploy on push");
+  await expect(page.getByTestId("secret-destination")).toHaveCount(0);
+  await expect(page.getByTestId("secret-fact-key")).toBeHidden();
+  for (const [id, text, label] of [["url", url, "New address"], ["secret", NEW_WEBHOOK.secret!, "Signing secret"]]) {
+    const button = page.getByTestId(`secret-copy-${id}`);
+    const box = (await button.boundingBox())!;
+    const value = (await page.getByTestId(`secret-webhook-${id}`).boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(value.x + value.width);
+    await button.click();
+    await expect(button).toContainText("Copied");
+    await expect(page.getByTestId("secret-copy-said")).toHaveText(`${label}: Copied`);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  }
+  const elsewhere = await page.evaluate(() => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage), document.cookie]);
+  for (const text of [...elsewhere, ...said]) for (const made of [NEW_WEBHOOK.url, NEW_WEBHOOK.secret!]) expect(text).not.toContain(made);
+  await context.close();
+});
+
+test("[TC-PDMCP-556] leaving the shown address asks first, and nothing asks before the press", async ({ page }) => {
+  const leaving = () => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  const within = () => page.evaluate(() => (window as unknown as { navigate: () => boolean }).navigate());
+  await open(page, { views: [webhook()], post: WEBHOOK_STORED });
+  expect(await leaving()).toBe(false);
+  await save(page).click();
+  await expect(page.getByTestId("secret-webhook")).toBeVisible();
+  expect(await leaving()).toBe(true);
+  const asked: string[] = [];
+  page.once("dialog", (dialog) => { asked.push(dialog.message()); void dialog.dismiss(); });
+  expect(await within()).toBe(false);
+  expect(asked).toEqual([expect.stringContaining("cannot be shown again")]);
+  page.once("dialog", (dialog) => void dialog.accept());
+  expect(await within()).toBe(true);
+});
+
+test("[TC-PDMCP-556] a second press in the same moment sends nothing", async ({ page }) => {
+  const { posts } = await open(page, { views: [webhook()], post: WEBHOOK_STORED, delay: 300 });
+  await page.getByTestId("secret-form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
+  await expect(page.getByTestId("secret-webhook")).toBeVisible();
+  expect(posts).toHaveLength(1);
+});
+
+test("[TC-PDMCP-556] an answer that was lost is said so, with the way to make another", async ({ page }) => {
+  await open(page, { views: [webhook(), webhook({ state: "stored", endedAt: "2026-12-25T10:04:00.000Z" })], post: "down" });
+  await save(page).click();
+  await expect(state(page)).toContainText("made and shown once");
+  await expect(page.getByTestId("secret-webhook")).toHaveCount(0);
+  await expect(page.getByTestId("secret-open-workflow")).toHaveAttribute("href", "/workflows/w1");
+});
+
+test("[TC-PDMCP-556] a press that did not arrive can be repeated", async ({ page }) => {
+  await open(page, { views: [webhook()], post: "down" });
+  await save(page).click();
+  await expect(failure(page)).toHaveText("No new address was made. Press the button again.");
+  await expect(save(page)).toBeEnabled();
+});
+
 const SHOTS = process.env.SHOTS;
 const SIZES = [[320, 568, true], [390, 844, true], [820, 1180, true], [1440, 900, false]] as const;
-const PICTURES: [string, Answer][] = [
+type Act = (page: Page) => Promise<void>;
+const stepTwo: Act = async (page) => {
+  await toStepTwo(page);
+  await pick(page, "secret-zone", "example.com (Platform)");
+  await expect(page.getByRole("option")).toHaveCount(0);
+};
+const press: Act = async (page) => {
+  await save(page).click();
+  await expect(page.getByTestId("secret-webhook")).toBeVisible();
+};
+const PICTURES: [string, Answer, Act?, Partial<Given>?][] = [
   ["waiting-long", view({ address: LONG_ADDRESS, replaces: true, addressCheck: "unknown" })],
   ["unofficial", unofficial()],
   ["long-host", unofficial({ address: LONG_HOST })],
@@ -356,18 +716,30 @@ const PICTURES: [string, Answer][] = [
   ["stored", ended("stored")],
   ["expired", ended("expired")],
   ["other-account", refusal(404, "SECRET_REQUEST_NOT_FOUND")],
+  ["cloudflare-step-two", cloudflare(), stepTwo],
+  ["host-credential", hostCredential()],
+  ["host-credential-full", hostCredential({}, FULL_HOSTS)],
+  ["webhook-before", webhook()],
+  ["webhook-after", webhook(), press, { post: WEBHOOK_STORED }],
+  ["slack-hidden", slack()],
+  ["telegram", telegram()],
+  ["vm-provider", vmProvider()],
+  ["cloudflare-step-one", cloudflare()],
 ];
+/** `SHOTS_QUICK` takes the pictures a design is agreed with, in Korean and light at two sizes. */
+const QUICK = process.env.SHOTS_QUICK ? ["cloudflare-step-two", "host-credential", "webhook-before", "webhook-after", "slack-hidden"] : null;
 test.describe("pictures", () => {
   test.skip(!SHOTS, "pictures are taken when SHOTS names a folder");
-  for (const [width, height, touch] of SIZES) {
+  for (const [width, height, touch] of SIZES.filter(([width]) => !QUICK || width === 390 || width === 1440)) {
     test(`at ${width}x${height}`, async ({ browser, baseURL }) => {
       test.setTimeout(180_000);
-      for (const lang of ["ko", "en"]) {
-        for (const theme of ["light", "dark"]) {
-          for (const [name, given] of PICTURES) {
+      for (const lang of QUICK ? ["ko"] : ["ko", "en"]) {
+        for (const theme of QUICK ? ["light"] : ["light", "dark"]) {
+          for (const [name, given, act, more] of PICTURES.filter(([name]) => !QUICK || QUICK.includes(name))) {
             const context = await browser.newContext({ baseURL, viewport: { width, height }, hasTouch: touch, isMobile: touch, timezoneId: "UTC" });
             const page = await context.newPage();
-            await open(page, { views: [given] }, `?lang=${lang}${theme === "dark" ? "&dark" : ""}`);
+            await open(page, { views: [given], ...more }, `?lang=${lang}${theme === "dark" ? "&dark" : ""}`);
+            if (act) await act(page);
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
             await page.screenshot({ path: `${SHOTS}/${name}-${width}x${height}-${lang}-${theme}.png`, fullPage: true });
             await context.close();

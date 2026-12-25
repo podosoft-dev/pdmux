@@ -7459,7 +7459,43 @@
       "ownHosts": "Your own hosts",
       "stored": "Stored value",
       "replaces": "This one replaces it",
-      "nothingStored": "None yet"
+      "nothingStored": "None yet",
+      "notificationTarget": "Notification target",
+      "vmProvider": "VM provider",
+      "credential": "Credential",
+      "action": "What happens",
+      "off": "State",
+      "offValue": "Turned off",
+      "tokenId": "API token ID",
+      "ca": "Trusted CA",
+      "caSystem": "System certificates",
+      "enrollUrl": "New VMs connect to",
+      "platform": "Platform",
+      "node": "Node",
+      "template": "Template",
+      "templateValue": "{vmid} on {node}",
+      "storage": "Storage",
+      "pool": "Pool",
+      "vmidRange": "VM numbers",
+      "cores": "Cores",
+      "memory": "Memory (MB)",
+      "disk": "Disk (GB)",
+      "fullClone": "Full clone",
+      "yes": "Yes",
+      "no": "No",
+      "sleepTag": "Only VMs with this tag sleep",
+      "backup": "Backup before sleep to",
+      "current": "Connected now",
+      "currentValue": "{zone}, {domain}, policy {policy}",
+      "place": "Goes to",
+      "tags": "Tags",
+      "address": "Current address",
+      "addressReplaced": "The new one replaces it",
+      "signature": "Signing secret",
+      "signatureMade": "Made with the address",
+      "signatureNone": "None. Whoever has the address can start the workflow",
+      "wholeServer": "The whole server",
+      "givenName": "Name given by the request"
     },
     "form": {
       "headerValue": "Value of the {header} header",
@@ -7472,15 +7508,39 @@
       "empty": "Enter a value.",
       "line-break": "The value has a line break. Copy it again as one line.",
       "characters": "The value has characters a header cannot carry. Copy it again.",
-      "too-long": "The value is too long. Check that you copied only the value."
+      "too-long": "The value is too long. Check that you copied only the value.",
+      "characters-stored": "The value has characters that cannot be stored. Copy it again.",
+      "too-short": "The value is too short. It needs at least 8 characters.",
+      "not-url": "Enter an address that starts with http:// or https://.",
+      "private-address": "This address is inside the network and is not allowed."
     },
     "failure": {
       "unconfirmed": "Check the box to confirm the address, then enter the value again.",
       "changed": "This request has changed since you looked at it, and nothing was saved. Look at all of it again, then enter the value.",
+      "changedMade": "This has changed since you looked at it, and no new address was made. Look at all of it again, then press the button.",
       "connection": "The connection cannot take this header. It may already have the most headers it can hold. Remove one in Settings, then enter the value again.",
       "invalid": "The value could not be saved. Reload the page and try again.",
       "notStored": "The value was not saved. Enter it again.",
-      "unsure": "PDMux did not answer, so it is not known whether the value was saved. Check your connection and reload this page."
+      "unsure": "PDMux did not answer, so it is not known whether the value was saved. Check your connection and reload this page.",
+      "targetNameTaken": "A target of this name was made meanwhile. Ask the AI again.",
+      "targetSecretRequired": "Another secret was stored beside this address after the AI asked. Ask the AI again.",
+      "vmAuth": "The provider did not accept the secret. Nothing was saved. Enter it again.",
+      "vmForbidden": "The token may not do what is needed. Nothing was saved. Check its permissions.",
+      "vmRequest": "The provider refused the request. Nothing was saved.",
+      "vmUnavailable": "The provider could not be reached. Nothing was saved. Try again.",
+      "vmTimeout": "The provider did not answer in time. Nothing was saved. Try again.",
+      "vmTls": "The provider’s certificate is not the trusted one. Nothing was saved.",
+      "vmNameTaken": "A provider of this name was made meanwhile. Ask the AI again.",
+      "cloudflareRefused": "Cloudflare did not accept the token. Enter it again.",
+      "cloudflareUnavailable": "Cloudflare could not be reached. Enter the token again.",
+      "cloudflareZone": "This Zone cannot be used with the token. Enter the token and choose again.",
+      "cloudflareDomain": "The base domain does not belong to the Zone. Enter the token and choose again.",
+      "cloudflarePolicy": "This policy cannot be used with the Zone. Enter the token and choose again.",
+      "cloudflareInUse": "A service is exposed over the present connection. Stop exposing it in Settings, then enter the token again.",
+      "hostsUnconfirmed": "A host’s VM provider is not confirmed, so it may not receive credentials. An administrator has to save that provider in Settings first.",
+      "credentialLimit": "A host already holds the most credentials it can. Remove one, then enter the value again.",
+      "notMade": "No new address was made. Press the button again.",
+      "unsureMade": "PDMux did not answer, so it is not known whether a new address was made. Reload this page."
     },
     "problem": {
       "notFound": "There is no such request for your account. Sign in as the person whose key asked, or ask the AI for a new link.",
@@ -7489,10 +7549,100 @@
       "signedOut": "You are signed out. Sign in to come back to this request.",
       "limit": "Too many tries. Wait a minute and try again.",
       "unavailable": "This copy of PDMux has no secret requests. Enter the value in Settings.",
-      "unreachable": "PDMux did not answer. Check your connection and try again."
+      "unreachable": "PDMux did not answer. Check your connection and try again.",
+      "serverAdmin": "Only a server administrator can see and save this. Ask one."
     },
     "unofficialTitle": "Not the official {service} address",
     "details": "Details",
-    "addressUnknown": "PDMux cannot tell whose server this is, so check that you know the address."
+    "webhookTitle": "New webhook address",
+    "destinationHosts": "The value you enter is delivered to these hosts",
+    "destinationWorkflow": "A new address is made for this workflow",
+    "addressEntered": "The address is the value you enter, so it cannot be shown beforehand. Check that it is the one you were given.",
+    "addressStored": "The address is a stored secret, so it is not shown. It stays as it is, and only the value sent with it is saved.",
+    "addressUnknown": "PDMux cannot tell whose server this is, so check that you know the address.",
+    "channels": {
+      "telegram": "Telegram",
+      "slack": "Slack",
+      "discord": "Discord",
+      "teams": "Microsoft Teams",
+      "webhook": "Webhook",
+      "ntfy": "ntfy",
+      "pushover": "Pushover"
+    },
+    "fields": {
+      "botToken": "Bot token",
+      "token": "Token",
+      "userKey": "User or group key",
+      "url": "Webhook URL",
+      "webhookUrl": "Webhook URL",
+      "signingSecret": "Signing secret",
+      "tokenSecret": "API token secret",
+      "apiToken": "Cloudflare API token",
+      "value": "Value",
+      "baseDomain": "Base domain"
+    },
+    "setting": {
+      "chatId": "Chat ID",
+      "topicId": "Topic ID",
+      "topic": "Topic",
+      "server": "Server",
+      "interactive": "Answer with buttons",
+      "locale": "Message language"
+    },
+    "action": {
+      "createTarget": "Makes a new notification target",
+      "replaceTarget": "Changes the secret only",
+      "createProvider": "Makes a new VM provider",
+      "replaceProvider": "Changes the secret only"
+    },
+    "hosts": {
+      "goes": "Goes to {count, plural, =1 {# host} other {# hosts}}",
+      "none": "No host receives it now.",
+      "left": "{count, plural, =1 {# host does} other {# hosts do}} not receive it",
+      "overridden": "Not used here: another credential assigned to this host wins.",
+      "conflict": "Not delivered: another credential is for the same place.",
+      "full": "This host already holds the most credentials it can.",
+      "fullStops": "Nothing can be saved, because these hosts already hold the most credentials a host can ({limit}): {hosts}. Remove one from each in Settings, then reload this page."
+    },
+    "warning": {
+      "tags": "A host that gets one of these tags later receives the value too: {tags}",
+      "overwrite": "The file {path} that is already on a host is overwritten. What it holds now is lost."
+    },
+    "vm": {
+      "willTry": "Saving sends the secret to the address above once, to try it. This can take 15 seconds.",
+      "trying": "Trying the secret at the address… {seconds} s",
+      "unconfirmed": "New VMs of this provider get no host credentials until an administrator opens it in Settings and saves it."
+    },
+    "cloudflare": {
+      "next": "Next",
+      "checking": "Checking…",
+      "checked": "Token checked. Choose the domain and the policy.",
+      "again": "Enter another token",
+      "noZone": "This token can reach no Zone. Check its permissions.",
+      "noPolicy": "The account of this Zone has no reusable Access policy. Make one in Cloudflare first.",
+      "domainRule": "The base domain must be {zone} or end with .{zone}"
+    },
+    "webhook": {
+      "button": "Make a new address",
+      "making": "Making…",
+      "stopsOld": "When you press the button, the present address stops working at once. The new one is shown a single time.",
+      "once": "The new address is shown a single time.",
+      "disabled": "The workflow is turned off, so nothing sent to the address starts it.",
+      "made": "A new address was made at {time}. Copy it now.",
+      "keep": "You cannot see these again after leaving this page.",
+      "url": "New address",
+      "secret": "Signing secret",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Could not copy. Select the text and copy it.",
+      "leave": "The new address cannot be shown again. Leave this page?",
+      "lost": "A new address was made and shown once. If you did not get it, make another on the workflow’s page or have the AI ask again.",
+      "open": "Open the workflow"
+    },
+    "stateBy": {
+      "webhookWaiting": "Press the button within {count, plural, =1 {# minute} other {# minutes}} (until {time}).",
+      "hostsChanged": "The hosts or files the value would reach changed after the AI asked, so nothing can be saved here. Ask the AI again.",
+      "webhookChanged": "Another new address was made after the AI asked, so none is made here. Ask the AI again if you still need one."
+    }
   }
 }

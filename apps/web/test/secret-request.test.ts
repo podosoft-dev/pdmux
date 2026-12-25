@@ -1,12 +1,12 @@
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
-import { canSave, readSecretRequest, storeSecretValue, type Fetcher } from "../src/lib/secret-requests/request";
+import { canSave, keptWebhook, readChoices, readSecretRequest, storeSecretValue, type Fetcher } from "../src/lib/secret-requests/request";
 import SecretRequest from "../src/lib/secret-requests/secret-request.svelte";
 import { deadline, shortTime, shownAddress } from "../src/lib/secret-requests/shown";
 import { load } from "../src/routes/(app)/secret-requests/[id]/+page.server";
 import { APP_NON_INDEXABLE_PATHS } from "../src/lib/server/non-indexable-paths";
-import { DIGEST, ended, ID, refusal, stored, unofficial, view } from "./secret-request-ui/answers";
+import { CHOICES, DIGEST, ended, ID, NEW_WEBHOOK, refusal, stored, unofficial, view, webhook } from "./secret-request-ui/answers";
 
 const page = vi.hoisted(() => ({ data: { locale: "en", messages: {} as unknown }, url: new URL("http://localhost/") }));
 vi.mock("$app/state", () => ({ page }));
@@ -100,8 +100,8 @@ describe("[TC-PDMCP-545] the value is sent in one body and read back from nowher
     expect(canSave(view(), values, false)).toBe(true);
     expect(canSave(view(), { value: "" }, true)).toBe(false);
     expect(canSave(ended("stored"), values, true)).toBe(false);
-    // A kind the page has no words for yet: nothing is pressed whose answer it would not show.
-    expect(canSave(view({ kind: "workflow-webhook", fields: [], detail: { kind: "workflow-webhook", workflow: { enabled: true, signature: false } } }), {}, true)).toBe(false);
+    // A kind the page has no screen for: nothing is pressed whose answer it would not show.
+    expect(canSave(view({ fields: [], detail: { kind: "something-new" } as never }), {}, true)).toBe(false);
   });
 
   it("[TC-PDMCP-544] says the address was confirmed only when it was", async () => {
@@ -144,5 +144,37 @@ describe("[TC-PDMCP-543] the address and the end as the page writes them", () =>
     expect(deadline(request, at("2026-12-25T11:00:00.000Z"), "en", "UTC").minutes).toBe(1);
     expect(shortTime("2026-12-26T00:05:00.000Z", at("2026-12-25T23:55:00.000Z"), "en", "UTC")).toContain("Dec 26");
     expect(shortTime(request.expiresAt, at(request.createdAt), "en", "No/Such_Zone")).not.toContain("2026");
+  });
+});
+
+describe("[TC-PDMCP-556] the answer with a new webhook is kept", () => {
+  const made = { kind: "stored" as const, stored: { ...stored(true), webhook: NEW_WEBHOOK } };
+
+  it("holds it through a refusal of a second press", () => {
+    const shown = keptWebhook(null, made);
+    expect(shown).toEqual(NEW_WEBHOOK);
+    expect(keptWebhook(shown, { kind: "closed", state: "stored" })).toEqual(NEW_WEBHOOK);
+    expect(keptWebhook(shown, { kind: "unreachable" })).toEqual(NEW_WEBHOOK);
+    expect(keptWebhook(shown, { kind: "stored", stored: stored() })).toEqual(NEW_WEBHOOK);
+    expect(keptWebhook(null, { kind: "closed", state: "stored" })).toBeNull();
+  });
+
+  it("is made by a press that sends no value", () => {
+    expect(canSave(webhook(), {}, false)).toBe(true);
+  });
+});
+
+describe("[TC-PDMCP-553] the token is sent in one body to ask what it reaches", () => {
+  it("is in the body only", async () => {
+    const asked = vi.fn(answering(200, JSON.stringify(CHOICES)));
+    await expect(readChoices(asked, ID, { apiToken: "s3cret" })).resolves.toEqual({ kind: "choices", choices: CHOICES });
+    const [address, init] = asked.mock.calls[0] as unknown as [string, RequestInit];
+    expect(address).toBe(`/api/secret-requests/${ID}/choices`);
+    expect(init).toMatchObject({ method: "POST", cache: "no-store", referrerPolicy: "no-referrer", body: JSON.stringify({ values: { apiToken: "s3cret" } }) });
+  });
+
+  it("reads a refusal as the value's route does", async () => {
+    const answer = refusal(502, "CLOUDFLARE_REQUEST_FAILED");
+    await expect(readChoices(answering(answer.status, answer.body), ID, { apiToken: "s3cret" })).resolves.toEqual({ kind: "refused", refusal: "cloudflareRefused" });
   });
 });
