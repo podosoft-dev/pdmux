@@ -321,3 +321,72 @@ describe("[TC-PDWEB-124] layout changes reach their own user only", () => {
     } finally { abort.abort(); await reader.cancel(); }
   });
 });
+
+describe("[TC-PDCOORD-313] notices that arise together", () => {
+  const all = (state: ReturnType<typeof fixture>): void => {
+    state.publish({ type: "host.heartbeat", hostId: "owned" });
+    state.publish({ type: "notes.changed", scopeId: "personal:owner" });
+    state.publish({ type: "conversations.changed", scopeId: "personal:owner", hostId: "owned" });
+    state.publish({ type: "chat.seen", userId: "owner" });
+  };
+  const ALL = ["hosts.changed", "notes.changed", "conversations.changed", "chat.seen"];
+  const types = (text: string): string[] => [...text.matchAll(/"type":"([^"]+)"/g)].map((found) => found[1]!).filter((type) => type !== "heartbeat");
+  /** What the reader is given until nothing came for `quietMs`. */
+  const rest = async (reader: { read(): Promise<{ value?: Uint8Array }> }, quietMs: number): Promise<string[]> => {
+    const decode = new TextDecoder();
+    let text = "";
+    for (;;) {
+      const chunk = await Promise.race([reader.read().then(({ value }) => decode.decode(value)), Bun.sleep(quietMs).then(() => null)]);
+      if (chunk === null) return types(text);
+      text += chunk;
+    }
+  };
+
+  it("[TC-PDCOORD-313] all go out, although nobody has read the first one yet", async (): Promise<void> => {
+    const state = fixture();
+    const abort = new AbortController();
+    const response = await fleetEventResponse(new Request("http://localhost/fleet/events", { signal: abort.signal }), state.dependencies);
+    const reader = response.body!.getReader();
+    try {
+      await reader.read();
+      all(state);
+      await Bun.sleep(400);
+      expect(await rest(reader, 600)).toEqual(ALL);
+    } finally { abort.abort(); await reader.cancel(); }
+  });
+
+  it("[TC-PDCOORD-313] wait for a reader that is behind, and then come once each", async (): Promise<void> => {
+    const state = fixture();
+    const abort = new AbortController();
+    const response = await fleetEventResponse(new Request("http://localhost/fleet/events", { signal: abort.signal }), state.dependencies);
+    const reader = response.body!.getReader();
+    try {
+      // `ready` is not taken yet, over two flushes with news in each.
+      all(state);
+      await Bun.sleep(300);
+      all(state);
+      await Bun.sleep(300);
+      expect(await rest(reader, 600)).toEqual(["ready", ...ALL]);
+    } finally { abort.abort(); await reader.cancel(); }
+  });
+
+  it("[TC-PDCOORD-313] reach a browser over HTTP within the second", async (): Promise<void> => {
+    const state = fixture();
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (request) => fleetEventResponse(request, state.dependencies) });
+    const abort = new AbortController();
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.port}/`, { signal: abort.signal });
+      let text = "";
+      const read = (async (): Promise<void> => {
+        const decode = new TextDecoder();
+        for await (const chunk of response.body!) text += decode.decode(chunk, { stream: true });
+      })().catch(() => undefined);
+      await Bun.sleep(100);
+      all(state);
+      await Bun.sleep(900);
+      expect(types(text)).toEqual(["ready", ...ALL]);
+      abort.abort();
+      await read;
+    } finally { abort.abort(); await server.stop(true); }
+  });
+});

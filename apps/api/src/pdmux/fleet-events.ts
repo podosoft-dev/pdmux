@@ -289,8 +289,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     start(controller): void {
       closeStream = (): void => { cleanup(); controller.close(); };
       const send = (type: string, detail: Record<string, unknown> = {}): boolean => {
-        // A slow reader gets the latest REST snapshot after reconnecting.
-        if (closed || (controller.desiredSize ?? 0) <= 0) return false;
+        if (closed) return false;
         controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type, ...detail })}\n\n`));
         return true;
       };
@@ -299,7 +298,10 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
           && claimScopes.size === 0 && noteScopes.size === 0 && layouts.size === 0 && !overflowed && !layoutsOverflowed
           && conversationPending.size === 0 && !conversationsOverflowed && !seenPending
           && sharedPending.size === 0 && !reachChanged;
-        if (closed || busy || (!resync && quiet && Date.now() - lastHeartbeat < 5_000)) return;
+        // ⚠ A READER THAT IS BEHIND WAITS, IT LOSES NOTHING: what came stays gathered until the last notices are taken, and
+        // then all of it goes. The queue holds one chunk, so asking before each notice dropped every one after the first.
+        if (closed || busy || (controller.desiredSize ?? 0) <= 0) return;
+        if (!resync && quiet && Date.now() - lastHeartbeat < 5_000) return;
         busy = true;
         const changed = new Set(pending);
         const changedScopes = new Set(pendingScopes);
@@ -340,7 +342,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
           const session = await dependencies.auth.requireSession(fresh);
           await dropLostOrganization(session, dependencies.isMember);
           if (resync) {
-            // Kept until a full queue has room: it covers every change since.
+            // It covers every change since.
             if (send("resync")) resync = false;
           } else {
             const scope = resolveScopeId(session);
