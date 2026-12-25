@@ -258,7 +258,7 @@ func RenderLinkUnit(binary, configPath string, env [][2]string) string {
 //     The engine also starts in its own session (setsid), so it is not in the
 //     job's group anyway; this key covers what the agent runs in its own group,
 //     such as the launchctl it runs to remove itself.
-//   - ProcessType Background, EnvironmentVariables, StandardOutPath and
+//   - ProcessType Standard, EnvironmentVariables, StandardOutPath and
 //     StandardErrorPath.
 //
 // A user agent runs only while its user is logged in and receives SIGTERM at
@@ -278,7 +278,7 @@ func RenderLinkPlist(label, binary, configPath, logPath string, env [][2]string)
 	body.WriteString("  <key>KeepAlive</key>\n  <true/>\n")
 	body.WriteString("  <key>ThrottleInterval</key>\n  <integer>5</integer>\n")
 	body.WriteString("  <key>AbandonProcessGroup</key>\n  <true/>\n")
-	writePlistString(&body, "ProcessType", "Background")
+	writePlistString(&body, "ProcessType", "Standard")
 	writePlistString(&body, "StandardOutPath", logPath)
 	writePlistString(&body, "StandardErrorPath", logPath)
 	if len(env) > 0 {

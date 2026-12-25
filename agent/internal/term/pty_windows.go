@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/UserExistsError/conpty"
+	"golang.org/x/sys/windows"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
@@ -18,6 +19,25 @@ import (
 
 // Spawn uses the operating system's pseudoconsole; no WSL or tmux is required.
 func Spawn(spec Spec) (Process, error) {
+	return spawnWithPriority(spec, lowerTerminalPriority)
+}
+
+// ConPTY still holds the process handle, so the pid cannot be recycled.
+// Respect an existing policy and never change the engine's priority.
+func lowerTerminalPriority(pid int) error {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_SET_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	class, err := windows.GetPriorityClass(h)
+	if err != nil || class != windows.NORMAL_PRIORITY_CLASS {
+		return err
+	}
+	return windows.SetPriorityClass(h, windows.BELOW_NORMAL_PRIORITY_CLASS)
+}
+
+func spawnWithPriority(spec Spec, lower func(int) error) (Process, error) {
 	file, err := exec.LookPath(spec.File)
 	if err != nil {
 		return nil, err
@@ -51,6 +71,7 @@ func Spawn(spec Spec) (Process, error) {
 		go func() { _ = console.Close() }()
 		return nil, err
 	}
+	_ = lower(console.Pid())
 	p := &windowsProcess{console: console, program: program, output: make(chan []byte, outputQueueDepth), exit: make(chan *int, 1), ended: make(chan struct{})}
 	// The reader has a channel of its own, so the relay can end the output without it.
 	raw, relayed := make(chan []byte), make(chan struct{})

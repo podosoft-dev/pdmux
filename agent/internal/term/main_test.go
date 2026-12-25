@@ -62,3 +62,38 @@ func TestNativeFrozenTest(t *testing.T) {
 		}
 	})
 }
+
+func TestNativePriorityDenied(t *testing.T) {
+	if os.Getenv("PDMUX_PRIORITY_CHILD") == "1" {
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		fmt.Println("received-" + strings.TrimSpace(line))
+		return
+	}
+	t.Run("[TC-PDAGENT-628] a refused scheduling hint leaves one usable terminal", func(t *testing.T) {
+		calls := 0
+		p, err := spawnWithPriority(Spec{File: os.Args[0], Args: []string{"-test.run=^TestNativePriorityDenied$"}, Env: append(os.Environ(), "PDMUX_PRIORITY_CHILD=1"), Cols: 80, Rows: 24}, func(pid int) error { calls++; return os.ErrPermission })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Kill()
+		if err := p.Write("probe\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		timeout := time.After(ptyTimeout)
+		for {
+			select {
+			case b, ok := <-p.Output():
+				if !ok {
+					if calls != 1 || !strings.Contains(out.String(), "received-probe") {
+						t.Fatalf("calls %d, output %q", calls, out.String())
+					}
+					return
+				}
+				out.Write(b)
+			case <-timeout:
+				t.Fatal("no reply")
+			}
+		}
+	})
+}

@@ -527,8 +527,8 @@ func RenderUnit(in InstallInput, execPath string) string {
 // start again whenever it exits, for any reason. ThrottleInterval is its
 // RestartSec — and unlike systemd, launchd has no start limit to disable, so
 // there is no macOS equivalent of the brick StartLimitIntervalSec=0 avoids.
-// ProcessType Background asks the scheduler to treat it as a daemon rather than
-// as something a user is waiting on.
+// Standard lets both the relay and its terminal children use normal scheduling.
+// A Background job constrains the entire tree, including interactive sessions.
 //
 // There is no counterpart to the unit's KillMode=process, and none is needed:
 // launchd cleans up a job by process group, and the tmux server a `session`
@@ -547,7 +547,7 @@ func RenderPlist(in InstallInput, execPath, logPath string) string {
 	body.WriteString("  <key>RunAtLoad</key>\n  <true/>\n")
 	body.WriteString("  <key>KeepAlive</key>\n  <true/>\n")
 	body.WriteString("  <key>ThrottleInterval</key>\n  <integer>5</integer>\n")
-	writePlistString(&body, "ProcessType", "Background")
+	writePlistString(&body, "ProcessType", "Standard")
 	// launchd has no journal: without these two the agent's log lines go nowhere
 	// and "why is this host offline" becomes unanswerable on macOS.
 	writePlistString(&body, "StandardOutPath", logPath)
