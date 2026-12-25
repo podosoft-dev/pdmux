@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
+
+import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DISPATCH_TEXT_MAX, type MuxAsk } from "@pdmux/protocol";
 import { claimsHarness } from "../claims/testing/claims-harness";
-import { answerRequest, reserve, sendRequest } from "./actions";
+import { answerRequest, conversationActions, type Typing, reserve, sendRequest } from "./actions";
 import { ConversationRequest } from "./conversation-request.entity";
 
 describe("Conversation input", () => {
@@ -44,5 +46,57 @@ describe("Conversation input", () => {
     }
     ask.questions[0].multi = true;
     expect(() => answerRequest(current, { askId: "a", choice: 1 })).toThrow();
+  });
+});
+
+describe("an answer's question", () => {
+  /** `answer` over a queue that reads the request as `ends`, one for each look; null for a refusal at submit. */
+  async function kept(ends: Array<{ status: string; sentAt: Date | null }> | null, failsAfterRow = false): Promise<number> {
+    const keys = new Set<string>();
+    let row: { id: string } | null = null;
+    let looks = 0;
+    const pdmux = {
+      conversations: { requireActive: async () => ({ id: "c1", organizationId: "o1", hostId: "h1", backend: "native", sessionKey: "s1", sessionCreatedAt: 1, cliId: null, provider: "claude", state: "waiting", ask: { id: "a1", kind: "permission", text: "read", questions: [] } }) },
+      agentRegistry: { connectedSince: () => 1, conversationAbility: () => true },
+      dataSource: {
+        getRepository: () => ({
+          insert: async (rows: { key: string }[]) => { for (const each of rows) keys.add(each.key); },
+          delete: async (where: { key?: { value: string[] } }) => { for (const each of where.key?.value ?? []) keys.delete(each); },
+        }),
+      },
+      sessionDispatch: {
+        submit: async (input: { id: string }) => {
+          if (ends === null) throw new Error("refused");
+          return (row = { id: input.id });
+        },
+        find: async () => row,
+        waitFor: async () => ({ ...row, ...ends![Math.min(looks++, ends!.length - 1)], createdAt: new Date(), activity: null }),
+      },
+    } as unknown as PdmuxServices;
+    const typing: Typing = {
+      session: { user: { id: "u1" } } as Typing["session"],
+      caller: { id: "u1", name: "Pat", via: "web" },
+      recorded: async (_action, _host, submit) => {
+        const made = await submit();
+        if (failsAfterRow) throw new Error("the record failed");
+        return made;
+      },
+    };
+    await conversationActions(pdmux).answer(typing, "c1", { askId: "a1", decision: "approve", requestId: "11111111-1111-4111-8111-111111111111" }).catch(() => undefined);
+    await Bun.sleep(1);
+    return keys.size;
+  }
+
+  it("[TC-PDMCP-477] is given back only when the agent was certainly never handed the answer", async () => {
+    const queued = { status: "queued", sentAt: null };
+    expect(await kept(null)).toBe(0);
+    expect(await kept([{ status: "refused", sentAt: null }])).toBe(0);
+    expect(await kept([queued, { status: "expired", sentAt: null }])).toBe(0);
+    expect(await kept([{ status: "done", sentAt: new Date() }])).toBe(2);
+    expect(await kept([{ status: "refused", sentAt: new Date() }])).toBe(2);
+    expect(await kept([{ status: "needs-attention", sentAt: new Date() }])).toBe(2);
+    expect(await kept([queued, { status: "done", sentAt: new Date() }])).toBe(2);
+    expect(await kept([queued])).toBe(2);
+    expect(await kept([{ status: "done", sentAt: new Date() }], true)).toBe(2);
   });
 });

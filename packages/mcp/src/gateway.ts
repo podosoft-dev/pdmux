@@ -27,6 +27,7 @@
  * future endpoint out of reach by default.
  */
 
+import type { PdmuxConversationGateway } from "./conversation-tools.js";
 import type { PdmuxHostSetupGateway } from "./host-setup.js";
 import type { PdmuxRepoFileGateway } from "./repo-files.js";
 import type { PdmuxServerAdminGateway } from "./server-admin.js";
@@ -734,6 +735,8 @@ export interface AiSignInInput {
 export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
   readonly hostSetup: PdmuxHostSetupGateway;
+  /** The AI chats, behind the extra permission conversations:use (`conversation-tools.ts`). */
+  readonly conversations: PdmuxConversationGateway;
   /** The repositories and the files of a host (`repo-files.ts`). */
   readonly repoFiles: PdmuxRepoFileGateway;
 

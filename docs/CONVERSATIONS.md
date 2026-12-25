@@ -20,6 +20,6 @@ Chat uses the audited terminal dispatch path. A receipt describes delivery. Only
 
 ## Retention and access
 
-Signed-in operators can read, send, answer and disconnect. API keys cannot use these endpoints. Disconnect stops capture without terminating the terminal. Reconnecting starts a separate history. The server stores message bodies in plain text in its database. Fleet administrators can set retention from 1 to 365 days, initially 30. The policy of the host's owning scope applies. Shortening it can immediately delete older messages. Database backups and the CLI's local files have separate lifetimes.
+Signed-in operators can read, send, answer and disconnect. An API key can only with the extra permission `conversations:use` ([MCP.md](MCP.md) §1), over REST and MCP, and then only in the organization it was made in, or without one on its person's own machines. Disconnect stops capture without terminating the terminal. Reconnecting starts a separate history. The server stores message bodies in plain text in its database. Fleet administrators can set retention from 1 to 365 days, initially 30. The policy of the host's owning scope applies. Shortening it can immediately delete older messages. Database backups and the CLI's local files have separate lifetimes.
 
 In-app notices announce new replies, questions, approvals and disconnections without quoting a message. Open the conversation to inspect it. A terminal remains the place to resolve unsupported prompts, recover from uncertain delivery or diagnose a hook that is not reporting.

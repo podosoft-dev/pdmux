@@ -726,6 +726,9 @@ other when it connects; what became of it is shown for each host (`docs/CONTRACT
   the issuer forget the token. A host may have the variable `GH_TOKEN` or `GITHUB_TOKEN` as well:
   the sign-in is stored all the same, and in a session that has the variable `gh` uses the variable. A host whose `gh` has two accounts cannot be signed out by itself
   (`CREDENTIAL_LOGOUT_FAILED`): run `gh auth logout` there.
+- **An API key with `conversations:use`** (`docs/MCP.md` §1) reads the chats of its scope and prompts their CLIs
+  in the person's name. In an organization that includes what colleagues wrote. Take the permission back on the
+  settings screen; the audit log names the key at every change and once a day for reading.
 - **Signing in with a device code** is one person's own account on one host. Everybody who can open a
   session there then works as that person, so it needs an administrator, or a key of theirs with the extra
   permission `hosts:ai-sign-in` (`docs/MCP.md` §1), and is in the audit log. To

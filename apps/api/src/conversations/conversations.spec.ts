@@ -1,5 +1,6 @@
 import type { PdmuxServices } from "../pdmux/pdmux.services";
-import { conversationSession } from "./conversations.http";
+import { AppException } from "../common/app-exception";
+import { conversationCaller } from "./conversations.http";
 import { randomUUID } from "node:crypto";
 import { agentLocalRequestSchema } from "@pdmux/protocol";
 import { AgentLocalService } from "../agents/agent-local.service";
@@ -126,10 +127,11 @@ describe("Conversation local operations", () => {
 });
 
 describe("Conversation admission", () => {
-  it("[TC-PDCOORD-224] denies every key tier, including an account session resolved from a key", async () => {
+  it("[TC-PDCOORD-224] denies every key tier without conversations:use, including an account session resolved from a key", async () => {
     const request = new Request("http://pdmux.test/conversations");
-    const identify = (session: unknown) => conversationSession({ auth: { requireSession: async () => session } } as unknown as PdmuxServices, request);
-    expect(await identify(who)).toEqual(who);
+    const none = async (): Promise<never> => { throw new AppException("API_KEY_FORBIDDEN", "missing permission", 403); };
+    const identify = (session: unknown) => conversationCaller({ auth: { requireSession: async () => session }, keyPermissions: { require: none } } as unknown as PdmuxServices, request);
+    expect(await identify(who)).toEqual({ session: who, used: null });
     for (const tier of ["read", "write", "admin"]) {
       await expect(identify({ ...admin, apiKey: { keyId: "key", tier } })).rejects.toThrow();
       await expect(identify({ ...admin, session: { ...admin.session, apiKey: { id: "key", tier } } })).rejects.toThrow();

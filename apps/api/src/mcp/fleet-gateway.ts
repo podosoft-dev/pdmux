@@ -51,6 +51,7 @@ import type {
   WorkflowScheduleInput,
   AiCliInstallInput,
   AiSignInInput,
+  PdmuxConversationGateway,
   WorkflowNodeRunInput,
   WorkflowTraceInput,
   AiProgramInput,
@@ -133,6 +134,7 @@ import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "
 import { AI_CLI_NEEDS_PERSON, SIGN_IN_NEEDS_PERSON, type SignInCaller } from "../fleet/credential-grant";
 import type { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
 import type { DeviceSignIns, SignInView } from "../host-credentials/device-sign-ins";
+import { ApiConversationTools, type FleetConversationTools } from "./conversation-tools";
 import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
 import type { McpAuthorityService } from "./mcp-authority.service";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, sessionSwitches, usageReport } from "./host-reports";
@@ -404,6 +406,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       aiHosts?: FleetAiHostTools | null;
       /** The extra permissions of this credential (`KeyPermissionsService.require`); absent, it has none. */
       allowed?: WorkflowActor["allowed"];
+      /** `null` until the composition root provides it; the conversation tools then answer CONVERSATION_UNSUPPORTED. */
+      conversations?: FleetConversationTools | null;
       /** `null` until the composition root provides it; the note tools then answer NOTES_UNAVAILABLE. */
       notes?: FleetNoteTools | null;
       /** `null` until the composition root provides it; the screen and notice tools then answer ACCOUNT_TOOLS_UNAVAILABLE. */
@@ -1947,6 +1951,16 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     if (!this.deps.allowed) throw new AppException(refusal.code, refusal.message, refusal.status);
     // The tier the permission needs is part of it (`tierAllows`).
     return this.deps.allowed(permission, refusal);
+  }
+
+  /** Wrapped like `hostSetup`. */
+  get conversations(): PdmuxConversationGateway {
+    return withPublicToolErrors(new ApiConversationTools(this.identity, {
+      tools: this.deps.conversations ?? null,
+      permitted: (permission, refusal) => this.permitted(permission, refusal),
+      nameOf: async (userId) => (await this.deps.notes?.nameOf(userId)) ?? null,
+      audit: this.deps.audit,
+    }));
   }
 
   private async managedClis(): Promise<{ installs: FleetAiHostTools["installs"]; used: HeldPermission }> {

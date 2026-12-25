@@ -32,7 +32,7 @@ export const DISPATCH_JOB = "pdmux.session.dispatch";
 export const DISPATCH_SWEEP_JOB = "pdmux.session.dispatch-sweep";
 
 /** A queued dispatch nobody could run for this long is given up rather than sent late. */
-const QUEUE_TTL_MS = 10 * 60_000;
+export const QUEUE_TTL_MS = 10 * 60_000;
 /** A queued row not woken for this long (longer than the longest back-off) is woken by the sweeper. */
 const MISSED_WAKEUP_MS = 45_000;
 /** The host could not be read just before a send: nothing was sent, and the row ends failed. */
@@ -574,17 +574,8 @@ export class SessionDispatchService {
    * this time.
    */
   async submit(input: DispatchSubmit): Promise<SessionDispatch> {
-    // What a person or an MCP caller typed is typed into the terminal as it is, so it is refused, not cleaned. A workflow step sends
-    // text its definition and its inputs made, and what an issue or a webhook put in them is cleaned on the way in (`WELL_FORMED_JSON`).
-    if (input.caller.via !== "flow") assertStorable({ request: input.request });
+    const { answer, nudge } = await this.judge(input);
     const textBytes = Buffer.byteLength(input.request.text ?? "", "utf8");
-    const answer = answerAskIdOf({ action: input.action, via: input.caller.via, personAnswer: input.personAnswer, askId: input.request.askId });
-    const nudge = isNoteNudge({ ...input.request, action: input.action, via: input.caller.via, noteNudge: input.noteNudge });
-    // pdmux wakes a session with its own sentence or not at all.
-    if (input.caller.via === "note" && !(input.action === "send" && isNoteLine(input.request.text))) throw new AppException("VALIDATION_FAILED", "Only pdmux's own sentence about notes can wake a session", 400);
-    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, { ...readsOnly(input.action), answer, nudge });
-    if (refusal) throw refusal;
-    await this.assertAgentFloor(input.organizationId, input.hostId, input.target, input.action, input.request);
     const held = input.leaseId ? (await this.slots.byHolder(input.leaseId, "lease"))?.sessionCreatedAt : null;
     const createdAt = input.sessionCreatedAt ?? held ?? (await this.createdAtOf(input.organizationId, input.hostId, input.target));
     const { noteNudge: _asked, sessionCreatedAt: _said, ...request } = noteKept(input.action, consentKept(input.action, input.request, input.caller.via), input.caller.via);
@@ -620,6 +611,21 @@ export class SessionDispatchService {
     this.changed(input.hostId);
     await this.wake(saved.id);
     return saved;
+  }
+
+  /** Throws what `submit` would refuse `input` for. Writes and sends nothing, so a tool's plan asks it too. */
+  async judge(input: DispatchSubmit): Promise<{ answer: string | undefined; nudge: boolean }> {
+    // What a person or an MCP caller typed is typed into the terminal as it is, so it is refused, not cleaned. A workflow step sends
+    // text its definition and its inputs made, and what an issue or a webhook put in them is cleaned on the way in (`WELL_FORMED_JSON`).
+    if (input.caller.via !== "flow") assertStorable({ request: input.request });
+    const answer = answerAskIdOf({ action: input.action, via: input.caller.via, personAnswer: input.personAnswer, askId: input.request.askId });
+    const nudge = isNoteNudge({ ...input.request, action: input.action, via: input.caller.via, noteNudge: input.noteNudge });
+    // pdmux wakes a session with its own sentence or not at all.
+    if (input.caller.via === "note" && !(input.action === "send" && isNoteLine(input.request.text))) throw new AppException("VALIDATION_FAILED", "Only pdmux's own sentence about notes can wake a session", 400);
+    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, { ...readsOnly(input.action), answer, nudge });
+    if (refusal) throw refusal;
+    await this.assertAgentFloor(input.organizationId, input.hostId, input.target, input.action, input.request);
+    return { answer, nudge };
   }
 
   /** The row as it stands, scoped. */

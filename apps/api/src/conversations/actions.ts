@@ -2,36 +2,40 @@ import { startAsksNothing } from "@pdmux/core";
 import { DISPATCH_TEXT_MAX, LAUNCH_VALUE_PATTERN, type MuxAsk } from "@pdmux/protocol";
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
 import { Elysia } from "elysia";
-import { LessThan, type Repository } from "typeorm";
+import { randomUUID } from "node:crypto";
+import { In, LessThan, type Repository } from "typeorm";
 
 import type { AuthSession } from "../auth/auth.service";
 import { isUniqueViolation } from "../automation/automation-slots";
 import { automationEnabled } from "../automation/automation-enabled";
 import { viewFor, webCaller } from "../automation/automation.http";
-import type { DispatchRequest } from "../automation/session-dispatch.entity";
-import { isFinal, type DispatchTarget } from "../automation/session-dispatch.service";
+import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
+import { isFinal, QUEUE_TTL_MS, type DispatchCaller, type DispatchTarget, type DispatchView } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
 import { dto } from "../common/dto";
+import { cutText } from "../common/text-cut";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import type { AppPlugin } from "../core/services";
 import { audit } from "../pdmux/pdmux.http";
-import { PDMUX } from "../pdmux/pdmux.services";
+import { permissionAudit } from "../key-permissions/key-permissions.service";
+import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { runSessions } from "../workflows/run-sessions";
 import { ConversationRequest } from "./conversation-request.entity";
-import { conversationSession } from "./conversations.http";
+import { conversationCaller } from "./conversations.http";
+import type { ConversationService } from "./conversations.service";
 
-class Once {
+export class Once {
   @IsUUID()
   requestId!: string;
 }
 
-class Send extends Once {
+export class Send extends Once {
   @IsString()
   @MaxLength(DISPATCH_TEXT_MAX)
   text!: string;
 }
 
-class Answer extends Once {
+export class Answer extends Once {
   @IsString()
   @MinLength(1)
   @MaxLength(64)
@@ -53,7 +57,7 @@ class Answer extends Once {
   text?: string;
 }
 
-class Start extends Once {
+export class Start extends Once {
   @IsUUID()
   hostId!: string;
 
@@ -99,6 +103,11 @@ function prompt(text: string): string {
   return text;
 }
 
+/** Whether a request ended before the agent was handed it, so that nothing of it was typed. */
+function neverSent(row: Pick<SessionDispatch, "status" | "sentAt">): boolean {
+  return (row.status === "refused" || row.status === "expired") && !row.sentAt;
+}
+
 type Current = { provider: string; state: string; ask?: MuxAsk | null };
 
 export function sendRequest(current: Current, text: string): DispatchRequest {
@@ -123,77 +132,177 @@ export function answerRequest({ provider, state, ask }: Current, input: Omit<Ans
   return { ...base, answer: { act: "choose", label } };
 }
 
-export const conversationActionsPlugin: AppPlugin = (context) => {
-  const pdmux = context.services.resolve(PDMUX);
-  const repo = pdmux.dataSource.getRepository(ConversationRequest);
-  const dispatch = async (
-    request: Request, set: { status?: number | string }, session: AuthSession,
-    scope: { id?: string; organizationId: string; hostId: string; sessionCreatedAt?: number },
-    target: DispatchTarget, action: "send" | "keys" | "start", payload: DispatchRequest,
-  ) => {
-    const { organizationId, hostId } = scope;
+/** Who types: the person, and for a key of theirs its name beside them. */
+export function sender(caller: DispatchCaller, keyName: string | null | undefined): DispatchCaller {
+  return keyName === undefined ? caller : { ...caller, name: cutText(`${caller.name} (API key ${keyName ?? "without a name"})`, 255).text };
+}
+
+/** Who asks for something to be typed, and how that door records it. */
+export interface Typing {
+  session: AuthSession;
+  caller: DispatchCaller;
+  /** Submits and writes the audit row of the dispatch. */
+  recorded(action: "send" | "keys" | "start", hostId: string, submit: () => Promise<SessionDispatch>): Promise<SessionDispatch>;
+}
+
+export interface Typed {
+  dispatch: DispatchView;
+  /** Whether the host has said how it ended; false answers 202. */
+  settled: boolean;
+}
+
+type Scope = { id?: string; organizationId: string; hostId: string; sessionCreatedAt?: number };
+type Active = Awaited<ReturnType<ConversationService["requireActive"]>>;
+
+/**
+ * What the conversation routes and the MCP tools both do when something is typed. Each `plan` and `prepare` judges and
+ * changes nothing, which is what a tool asked without `confirm` answers from.
+ */
+export function conversationActions(pdmux: PdmuxServices, automationOn: () => Promise<boolean> = automationEnabled) {
+  const repo = () => pdmux.dataSource.getRepository(ConversationRequest);
+  const connected = (hostId: string): number => {
     const since = pdmux.agentRegistry.connectedSince(hostId);
     if (since === null || !pdmux.agentRegistry.conversationAbility(hostId)) conflict("CONVERSATION_OFFLINE");
-    payload.conversationGuard = { since, ...(scope.id ? { id: scope.id } : {}) };
-    const row = await audit(pdmux, request, session, `session.dispatch.${action}`,
-      () => pdmux.sessionDispatch.submit({
-        organizationId, hostId, target, action, request: payload, caller: webCaller(session), leaseId: null,
-        ...(scope.sessionCreatedAt !== undefined ? { sessionCreatedAt: scope.sessionCreatedAt } : {}),
-      }),
-      (created) => ({ type: "host", id: hostId, metadata: { dispatchId: created.id, source: "conversation" } }));
+    return since;
+  };
+
+  const request = (scope: Scope, target: DispatchTarget, action: "send" | "keys" | "start", payload: DispatchRequest, caller: DispatchCaller) => ({
+    organizationId: scope.organizationId, hostId: scope.hostId, target, action, request: payload, caller, leaseId: null,
+    ...(scope.sessionCreatedAt !== undefined ? { sessionCreatedAt: scope.sessionCreatedAt } : {}),
+  });
+
+  /** `unsent` runs when it is certain that the agent was never handed the request. */
+  const dispatch = async (typing: Typing, scope: Scope, target: DispatchTarget, action: "send" | "keys" | "start", payload: DispatchRequest, unsent?: () => Promise<unknown>): Promise<Typed> => {
+    const { organizationId, hostId } = scope;
+    const id = randomUUID();
+    let row: SessionDispatch;
+    try {
+      payload.conversationGuard = { since: connected(hostId), ...(scope.id ? { id: scope.id } : {}) };
+      row = await typing.recorded(action, hostId, () => pdmux.sessionDispatch.submit({ ...request(scope, target, action, payload, typing.caller), id }));
+    } catch (error) {
+      // With no row nothing was handed on. With one, whatever failed after it, it may still go out.
+      if (unsent && !await pdmux.sessionDispatch.find(id)) await unsent();
+      throw error;
+    }
     const settled = await pdmux.sessionDispatch.waitFor(organizationId, row.id, action === "start" ? 5_000 : 15_000);
-    if (!isFinal(settled.status)) set.status = 202;
-    return { dispatch: viewFor(session, settled) };
+    if (unsent && neverSent(settled)) await unsent();
+    // Still queued behind another request: it can be refused when its turn comes.
+    else if (unsent && !isFinal(settled.status)) {
+      void pdmux.sessionDispatch.waitFor(organizationId, row.id, QUEUE_TTL_MS)
+        .then((late) => neverSent(late) ? unsent() : undefined)
+        .catch(() => undefined);
+    }
+    return { dispatch: viewFor(typing.session, settled), settled: isFinal(settled.status) };
+  };
+
+  const guarded = (payload: DispatchRequest, current: Active): DispatchRequest => {
+    payload.expectedProfile = current.provider;
+    if (current.cliId) payload.expectedCliId = current.cliId;
+    return payload;
+  };
+
+  const prepareSend = async (session: AuthSession, id: string, input: Pick<Send, "text">) => {
+    const current = await pdmux.conversations.requireActive(session, id);
+    return { current, payload: guarded(sendRequest(current, input.text), current) };
+  };
+
+  const prepareAnswer = async (session: AuthSession, id: string, input: Omit<Answer, "requestId">) => {
+    const current = await pdmux.conversations.requireActive(session, id);
+    return { current, payload: guarded(answerRequest(current, input), current) };
+  };
+
+  /** What typing into the chat's session would be refused for, asked of the same gate; nothing is written. */
+  const judge = async <T extends { current: Active; payload: DispatchRequest }>(prepared: T, action: "send" | "keys", caller: DispatchCaller): Promise<T> => {
+    const { current, payload } = prepared;
+    connected(current.hostId);
+    await pdmux.sessionDispatch.judge(request(current, { backend: current.backend, sessionKey: current.sessionKey }, action, payload, caller));
+    return prepared;
+  };
+
+  const prepareStart = async (session: AuthSession, input: Omit<Start, "requestId">) => {
+    const { hostId, provider: program } = input;
+    const { homeScope: organizationId } = await pdmux.access.session(session, hostId, "", "operate");
+    if (!await automationOn()) conflict("AUTOMATION_DISABLED");
+    const settings = await pdmux.fleetSettings.resolve(organizationId);
+    if (settings.automationPaused) conflict("AUTOMATION_PAUSED");
+    if (!settings.automatedInputDefault) conflict("SESSION_AUTOMATION_OFF");
+    const host = await pdmux.hosts.getView(organizationId, hostId);
+    if (!host.online) conflict("CONVERSATION_OFFLINE");
+    if (!pdmux.agentRegistry.conversationAbility(hostId) || !host.terminal?.nativeSessions || !host.terminal.dispatch
+      || !host.aiPrograms?.programs.some((cli) => cli.id === program)) conflict("CONVERSATION_UNSUPPORTED");
+    const payload: DispatchRequest = { program, expectedProfile: program, permissionMode: "default", ...(input.model ? { model: input.model } : {}), ...(input.cwd ? { cwd: input.cwd } : {}) };
+    if (startAsksNothing(payload, await pdmux.aiPrograms.catalog(organizationId))) conflict("CONVERSATION_UNSUPPORTED");
+    return { organizationId, hostId, hostLabel: host.label, payload };
+  };
+
+  return {
+    planSend: async (session: AuthSession, id: string, input: Pick<Send, "text">, caller: DispatchCaller) =>
+      judge(await prepareSend(session, id, input), "send", caller),
+    planAnswer: async (session: AuthSession, id: string, input: Omit<Answer, "requestId">, caller: DispatchCaller) =>
+      judge(await prepareAnswer(session, id, input), "keys", caller),
+    prepareStart,
+    async send(typing: Typing, id: string, input: Pick<Send, "text" | "requestId">): Promise<Typed> {
+      const { current, payload } = await prepareSend(typing.session, id, input);
+      await reserve(repo(), input.requestId);
+      return dispatch(typing, current, { backend: current.backend, sessionKey: current.sessionKey }, "send", payload);
+    },
+    async answer(typing: Typing, id: string, input: Answer): Promise<Typed> {
+      const { current, payload } = await prepareAnswer(typing.session, id, input);
+      const askKey = `${current.id}:${input.askId}`;
+      await reserve(repo(), input.requestId, askKey);
+      // ⚠ GIVEN BACK ONLY WHEN NOTHING CAN HAVE BEEN TYPED: an answer that went, or may have gone, never goes again.
+      const giveBack = () => repo().delete({ key: In([input.requestId.toLowerCase(), askKey]) });
+      return dispatch(typing, current, { backend: current.backend, sessionKey: current.sessionKey }, "keys", payload, giveBack);
+    },
+    async start(typing: Typing, input: Start): Promise<Typed & { target: { backend: "native"; sessionKey: string; hostId: string } }> {
+      const { organizationId, hostId, payload } = await prepareStart(typing.session, input);
+      await reserve(repo(), input.requestId);
+      const sessions = runSessions({
+        terminals: pdmux.headlessTerminal, mux: pdmux.terminalMux, hosts: pdmux.hosts, waitMs: 2_000,
+        ask: (id) => pdmux.agentRegistry.sendToHost(id, { type: "collect", what: "heartbeat" }),
+      });
+      const { sessionId: sessionKey } = await sessions.open({ scopeId: organizationId, userId: typing.session.user.id, userName: typing.caller.name },
+        hostId, input.name ?? `${input.provider}-${input.requestId.slice(0, 8)}`);
+      const target = { backend: "native", sessionKey } as const;
+      await sessions.report(hostId);
+      const result = await dispatch(typing, { organizationId, hostId }, target, "start", payload);
+      return { target: { ...target, hostId }, ...result };
+    },
+  };
+}
+export type ConversationActions = ReturnType<typeof conversationActions>;
+
+export const conversationActionsPlugin: AppPlugin = (context) => {
+  const pdmux = context.services.resolve(PDMUX);
+  const actions = conversationActions(pdmux);
+  pdmux.mcp.setConversationTools({ service: pdmux.conversations, actions });
+  const typing = async (request: Request): Promise<Typing> => {
+    const { session, used } = await conversationCaller(pdmux, request);
+    return {
+      session,
+      caller: sender(webCaller(session), session.apiKey?.name),
+      recorded: (action, hostId, submit) => audit(pdmux, request, session, `session.dispatch.${action}`, submit,
+        (created) => ({ type: "host", id: hostId, metadata: { dispatchId: created.id, source: "conversation", ...(used ? permissionAudit(used) : {}) } })),
+    };
+  };
+  const answered = <T extends Typed>({ settled, ...result }: T, set: { status?: number | string }) => {
+    if (!settled) set.status = 202;
+    return result;
   };
 
   return new Elysia({ name: "pdmux.conversations.actions" })
     .onBeforeHandle(() => pdmux.database.assertReady())
     .onBeforeHandle(refuseUnstorableInput)
     .post("/conversations/:id/send", async ({ params, request, set, body }) => {
-      const session = await conversationSession(pdmux, request);
-      const input = dto(Send, body);
-      const current = await pdmux.conversations.requireActive(session, params.id);
-      const payload = sendRequest(current, input.text);
-      payload.expectedProfile = current.provider;
-      if (current.cliId) payload.expectedCliId = current.cliId;
-      await reserve(repo, input.requestId);
-      return dispatch(request, set, session, current, { backend: current.backend, sessionKey: current.sessionKey }, "send", payload);
+      const who = await typing(request);
+      return answered(await actions.send(who, params.id, dto(Send, body)), set);
     })
     .post("/conversations/:id/answer", async ({ params, request, set, body }) => {
-      const session = await conversationSession(pdmux, request);
-      const input = dto(Answer, body);
-      const current = await pdmux.conversations.requireActive(session, params.id);
-      const payload = answerRequest(current, input);
-      payload.expectedProfile = current.provider;
-      if (current.cliId) payload.expectedCliId = current.cliId;
-      await reserve(repo, input.requestId, `${current.id}:${input.askId}`);
-      return dispatch(request, set, session, current, { backend: current.backend, sessionKey: current.sessionKey }, "keys", payload);
+      const who = await typing(request);
+      return answered(await actions.answer(who, params.id, dto(Answer, body)), set);
     })
     .post("/conversations/start", async ({ request, set, body }) => {
-      const session = await conversationSession(pdmux, request);
-      const input = dto(Start, body);
-      const { hostId, provider: program } = input;
-      const { homeScope: organizationId } = await pdmux.access.session(session, hostId, "", "operate");
-      if (!await automationEnabled()) conflict("AUTOMATION_DISABLED");
-      const settings = await pdmux.fleetSettings.resolve(organizationId);
-      if (settings.automationPaused) conflict("AUTOMATION_PAUSED");
-      if (!settings.automatedInputDefault) conflict("SESSION_AUTOMATION_OFF");
-      const host = await pdmux.hosts.getView(organizationId, hostId);
-      if (!host.online) conflict("CONVERSATION_OFFLINE");
-      if (!pdmux.agentRegistry.conversationAbility(hostId) || !host.terminal?.nativeSessions || !host.terminal.dispatch
-        || !host.aiPrograms?.programs.some((cli) => cli.id === program)) conflict("CONVERSATION_UNSUPPORTED");
-      const payload: DispatchRequest = { program, expectedProfile: program, permissionMode: "default", ...(input.model ? { model: input.model } : {}), ...(input.cwd ? { cwd: input.cwd } : {}) };
-      if (startAsksNothing(payload, await pdmux.aiPrograms.catalog(organizationId))) conflict("CONVERSATION_UNSUPPORTED");
-      await reserve(repo, input.requestId);
-      const sessions = runSessions({
-        terminals: pdmux.headlessTerminal, mux: pdmux.terminalMux, hosts: pdmux.hosts, waitMs: 2_000,
-        ask: (id) => pdmux.agentRegistry.sendToHost(id, { type: "collect", what: "heartbeat" }),
-      });
-      const { sessionId: sessionKey } = await sessions.open({ scopeId: organizationId, userId: session.user.id, userName: webCaller(session).name },
-        hostId, input.name ?? `${program}-${input.requestId.slice(0, 8)}`);
-      const target = { backend: "native", sessionKey } as const;
-      await sessions.report(hostId);
-      const result = await dispatch(request, set, session, { organizationId, hostId }, target, "start", payload);
-      return { target: { ...target, hostId }, ...result };
+      const who = await typing(request);
+      return answered(await actions.start(who, dto(Start, body)), set);
     });
 };

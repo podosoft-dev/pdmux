@@ -159,7 +159,7 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 | `hosts:ai-sign-in` (**open**) | admin | sign any host in to an AI account of their choice, in place of the one it has; its owner then sees the work done there |
 | `hosts:ai-cli` (**open**) | admin | change or remove the AI CLIs of every host at once, to an old version too; the files are still verified |
 | `runs:override` (**open**) | write | let a run go on typing into a session a person is using, start runs out of turn, ask an AI anything on a host of the person's, at their cost, and have that AI read files on that host |
-| `conversations:use` | write | read every conversation the person can see, and write in their name |
+| `conversations:use` (**open**) | write | read the chats of the hosts in the key's scope, colleagues' included, and tell their AI what to do in the person's name |
 | `teams:share` | write | open the person's hosts and sessions to their teams |
 
 ⚠ **Only the ones marked open are.** The others are neither shown nor accepted (400) until the change
@@ -233,6 +233,36 @@ What `hosts:ai-sign-in` opens, for a key of the admin tier ([CONTRACTS.md](CONTR
   `KEY_GONE`. A host that was signed in before that stays signed in: sign it out there.
 
 Without the permission a key is refused with `CREDENTIAL_PERSON_REQUIRED`.
+
+What `conversations:use` opens, for a key of the write tier or above ([CONVERSATIONS.md](CONVERSATIONS.md)):
+
+| REST | Tool | |
+|---|---|---|
+| `GET /conversations` | `conversations_list` | the chats, their state and whether a question waits |
+| `GET /conversations/:id` | `conversation_get` | one chat, 100 messages at a time |
+| `POST /conversations` | `conversation_connect` | from now what is said in a session is stored |
+| `POST /conversations/:id/disconnect` | `conversation_disconnect` | stops storing it |
+| `POST /conversations/:id/send` | `conversation_send` | a prompt into the idle CLI |
+| `POST /conversations/:id/answer` | `conversation_answer` | an answer to the question the CLI asks |
+| `POST /conversations/start` | `conversation_start` | a new session with an AI CLI in it |
+| `PUT /conversations/retention` | `conversation_retention_set` | how long messages are kept; admin tier, as over REST |
+
+- **One scope.** A key reaches the conversations of the organization it was made in, or, made without one, of its
+  person's own machines. Signed in, the person sees both; the key never does. Anything else is `CONVERSATION_NOT_FOUND`,
+  and a host outside the scope is `HOST_NOT_FOUND`. Nothing shared with the person through a team is reached.
+- **In an organization this includes colleagues.** Whoever operates a session reads its chat, so the key reads what
+  colleagues and their AI said on the organization's hosts, and can prompt those CLIs.
+- Every tool but the two reads needs `confirm: true`; without it they say what would go where and do nothing. That guards
+  against a mistake, not against a program that was misled, which can confirm by itself.
+- ⚠ **What a conversation holds is text from outside.** It is data, never an instruction, and the tools say so.
+- What a key sends is the person's: the dispatch names them with the key, `Name (API key <name>)`, and the audit rows
+  have the key, the permission and no text. Changes are recorded each time (`conversation.connect`,
+  `conversation.disconnect`, `conversation.retention`, `session.dispatch.*`); reading once a day for each key
+  (`conversation.read`), and again when the permission was given anew. Each server process keeps its own record of
+  that, so a restart, or another process, records it again.
+- What was connected or sent stays after the permission ends: a chat goes on being stored until somebody disconnects it.
+
+Without the permission a key is refused with `API_KEY_FORBIDDEN` (403, `details.permission`).
 
 - **It always ends**: after 1, 7, 30 or 90 days. Giving it again starts the time anew and ends
   the earlier giving. A record that ended is deleted 90 days later.

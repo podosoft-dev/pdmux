@@ -1,0 +1,17 @@
+import { expect, it } from "vitest";
+import { auditActionLabel } from "../src/lib/admin/audit-actions";
+import english from "../src/lib/i18n/catalogs/app/en.json";
+import korean from "../src/lib/i18n/catalogs/app/ko.json";
+
+/** What a key's use of conversations records. */
+const CODES = [
+  "conversation.read", "conversation.connect", "conversation.disconnect", "conversation.retention",
+  ...["connect", "disconnect", "send", "answer", "start", "retention_set"].map((tool) => `mcp.tool.conversation_${tool}`),
+];
+
+it("[TC-PDMCP-463] names each action of a key in conversations on the audit page, in both languages", () => {
+  for (const code of CODES) {
+    const [en, ko] = [english, korean].map((catalog) => auditActionLabel(code, catalog.auditActions as Readonly<Record<string, string>>));
+    expect([code, en === code, ko === code, ko === en]).toEqual([code, false, false, false]);
+  }
+});

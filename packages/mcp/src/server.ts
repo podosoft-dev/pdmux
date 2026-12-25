@@ -13,6 +13,7 @@ import {
   type PdmuxHostGateway,
   type PdmuxTier,
 } from "./gateway.js";
+import { CONVERSATION_ADMIN_TOOLS, CONVERSATION_OPERATE_TOOLS, registerConversationTools } from "./conversation-tools.js";
 import { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS, registerHostSetupTools } from "./host-setup.js";
 import { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS, registerRepoFileTools } from "./repo-files.js";
 import { PDMUX_SERVER_ADMIN_TOOL_NAMES, registerServerAdminTools } from "./server-admin.js";
@@ -497,6 +498,7 @@ function registerFleetTools(
   registerHostSetupTools(server, () => gateway.hostSetup, allows(tier, "admin"), { call, guard });
   registerRepoFileTools(server, () => gateway.repoFiles, allows(tier, "operate"), { call, guard });
   registerAccountTools(server, gateway, tier);
+  if (allows(tier, "operate")) registerConversationTools(server, () => gateway.conversations, allows(tier, "admin"), { call, guard });
 
   if (!allows(tier, "operate")) {
     // `run_command` alone keeps the register-and-refuse shape — see the comment above.
@@ -2511,6 +2513,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...NOTE_OPERATE_TOOLS,
     ...REPO_FILE_READ_TOOLS,
     ...REPO_FILE_OPERATE_TOOLS,
+    ...CONVERSATION_OPERATE_TOOLS,
   ],
   admin: [
     "pdmux_whoami",
@@ -2555,5 +2558,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...HOST_SETUP_ADMIN_TOOLS,
     ...REPO_FILE_READ_TOOLS,
     ...REPO_FILE_OPERATE_TOOLS,
+    ...CONVERSATION_OPERATE_TOOLS,
+    ...CONVERSATION_ADMIN_TOOLS,
   ],
 };

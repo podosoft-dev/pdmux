@@ -65,6 +65,10 @@ export interface AgentOptions {
   verify?: boolean;
   /** Installs AI CLIs: the answer to a list, null for none. Without it the hello does not say so. */
   aiClis?(list: AgentAiClis): AgentAiCliState | null;
+  /** More of what the hello says, over what it says by default. */
+  hello?: Record<string, unknown>;
+  /** Sees every frame the server sends, and may answer at any later time. */
+  frames?(frame: Record<string, unknown>, send: (frame: Record<string, unknown>) => void): void;
 }
 
 type HeaderSocket = new (url: string, options: { headers: Record<string, string> }) => WebSocket;
@@ -168,7 +172,9 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
           const state = credentials?.take(frame.credentials as AgentCredentials) ?? null;
           if (state) socket.send(JSON.stringify({ type: "credentialState", state }));
         }
-        credentials?.runs?.(frame, (answer) => socket.send(JSON.stringify(answer)));
+        const send = (answer: Record<string, unknown>): void => socket.send(JSON.stringify(answer));
+        credentials?.runs?.(frame, send);
+        options?.frames?.(frame, send);
         if (frame.type === "aiClis") {
           const state = options?.aiClis?.(frame.aiClis as AgentAiClis) ?? null;
           if (state) socket.send(JSON.stringify({ type: "aiCliState", state }));
@@ -183,6 +189,7 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
         terminal: { nativeSessions: true, screenProtocol: 1 },
         ...(credentials ? { credentials: credentials.ability } : {}),
         ...(options?.aiClis ? { aiClis: { install: true } } : {}),
+        ...options?.hello,
       } })));
       if (!(await until(() => greeted))) throw new Error("The server did not greet the agent");
       return { seen, close: () => socket.close() };

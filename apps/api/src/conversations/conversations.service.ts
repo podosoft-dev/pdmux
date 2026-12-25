@@ -7,6 +7,8 @@ import type { LocalCaller } from "../agents/agent-local.service";
 import type { AuthSession } from "../auth/auth.service";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
+import { recordAudit } from "../common/audit-text";
+import { permissionAudit, type HeldPermission } from "../key-permissions/key-permissions.service";
 import { assertStorable } from "../common/text-cut";
 import type { AccessService } from "../fleet/access";
 import { assertCanManageFleet, canManageFleet, resolveScopeId } from "../fleet/session-scope";
@@ -35,7 +37,10 @@ export interface Summary extends Target {
 type Last = Pick<ConversationMessage, "role" | "id" | "createdAt" | "conversationId">;
 type Message = { id: string; role: Role; text: string; createdAt: string };
 const missing = (): AppException => new AppException("CONVERSATION_NOT_FOUND", "Conversation not found", 404);
+const connectedAlready = (): AppException => new AppException("CONVERSATION_CONNECTED", "A conversation is already connected", 409);
 const PAGE = 100;
+/** How often a key's reading of conversations is recorded, under one giving of the permission. */
+const READ_RECORD_EVERY_MS = 86_400_000;
 
 function reported(host: Host, target: Target): MuxSession | undefined {
   return host.lastHeartbeat?.sessions.find((item) => sessionKeyOf(item, target.backend) === target.sessionKey);
@@ -62,6 +67,23 @@ export class ConversationService {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** When each key's reading was last recorded, by key and giving of the permission. */
+  private readonly read = new Map<string, number>();
+
+  /** A key read conversations. ⚠ ONE ROW A DAY FOR A KEY, WITH NAMES ALONE: the list is polled, and no text is recorded. */
+  async noteKeyRead(userId: string, key: { id: string; name: string | null }, used: HeldPermission): Promise<void> {
+    const now = this.now();
+    for (const [each, at] of this.read) if (now - at >= READ_RECORD_EVERY_MS) this.read.delete(each);
+    // A permission taken back and given again is recorded anew: the row names the giving.
+    const which = `${key.id}:${used.id}`;
+    if (this.read.has(which)) return;
+    this.read.set(which, now);
+    await recordAudit({
+      action: "conversation.read", actorId: userId, targetType: "api-key", targetId: key.id, targetLabel: key.name,
+      metadata: { apiKey: key, ...permissionAudit(used) },
+    });
+  }
+
   private async days(organizationId: string): Promise<number> {
     return (await this.db.getRepository(ConversationRetention).findOneBy({ organizationId }))?.days ?? 30;
   }
@@ -83,7 +105,9 @@ export class ConversationService {
   }
 
   private async authorized(session: AuthSession, row: Conversation): Promise<Host> {
-    const decision = await this.access.session(session, row.hostId, row.backend === "native" ? row.sessionKey : "", "operate");
+    // ⚠ WHAT THE CALLER DOES NOT REACH ANSWERS AS A CONVERSATION THAT IS NOT THERE, not as its host.
+    const decision = await this.access.session(session, row.hostId, row.backend === "native" ? row.sessionKey : "", "operate")
+      .catch((error: unknown) => { throw error instanceof AppException && error.statusCode === 404 ? missing() : error; });
     if (decision.homeScope !== row.organizationId) throw missing();
     const host = await this.db.getRepository(Host).findOneBy({ id: row.hostId, organizationId: row.organizationId });
     // A later grant on a replacement native session must not open its predecessor's history.
@@ -199,7 +223,8 @@ export class ConversationService {
     await this.db.getRepository(Conversation).update({ id, disconnectedAt: IsNull() }, { disconnectedAt: new Date(this.now()) });
   }
 
-  async connect(session: AuthSession, target: Target): Promise<Summary> {
+  /** What connecting would be refused for, and what it would connect; changes nothing. */
+  async judgeConnect(session: AuthSession, target: Target) {
     const { hostId, backend, sessionKey, provider } = target;
     const { homeScope: organizationId } = await this.access.session(session, hostId, backend === "native" ? sessionKey : "", "operate");
     const host = await this.db.getRepository(Host).findOneBy({ id: hostId, organizationId });
@@ -210,18 +235,27 @@ export class ConversationService {
     if (!current?.createdAt) throw new AppException("SESSION_NOT_FOUND", "The session is not reported with a creation time", 404);
     const activity = current.activity;
     if ((activity?.profile ?? activity?.program) !== provider) throw new AppException("CONVERSATION_CHANGED", "Check which program is running", 409);
+    const prior = await this.db.getRepository(Conversation).findOneBy({ hostId, backend, sessionKey, disconnectedAt: IsNull() });
+    const replaces = prior && (prior.organizationId !== organizationId || !matches(prior, current)) ? prior.id : null;
+    // One chat for a session: the unique index refuses a second one however it gets here.
+    if (prior && !replaces) throw connectedAlready();
+    return { organizationId, host, current, createdAt: current.createdAt, cliId: activity?.conversation?.id ?? null, replaces };
+  }
+
+  async connect(session: AuthSession, target: Target): Promise<Summary> {
+    const { hostId, backend, sessionKey, provider } = target;
+    const { organizationId, host, current, createdAt, cliId, replaces } = await this.judgeConnect(session, target);
     const repo = this.db.getRepository(Conversation);
-    const prior = await repo.findOneBy({ hostId, backend, sessionKey, disconnectedAt: IsNull() });
-    if (prior && (prior.organizationId !== organizationId || !matches(prior, current))) await this.close(prior.id);
+    if (replaces) await this.close(replaces);
     const id = randomUUID();
     const at = new Date(this.now());
     await repo.createQueryBuilder().insert().values({
       id, organizationId, hostId, backend, sessionKey, provider, name: current.name,
-      sessionCreatedAt: current.createdAt, cliId: activity?.conversation?.id ?? null,
+      sessionCreatedAt: createdAt, cliId,
       createdAt: at, updatedAt: at, disconnectedAt: null,
     }).orIgnore().execute();
     const row = await repo.findOneBy({ id });
-    if (!row) throw new AppException("CONVERSATION_CONNECTED", "A conversation is already connected", 409);
+    if (!row) throw connectedAlready();
     return this.summary(row, host);
   }
 

@@ -136,7 +136,8 @@ describe("giving an API key an extra permission", () => {
     expect(await names(key)).toEqual([...OPEN_KEY_PERMISSIONS].sort());
     // Let past the refusal of a key, each says what is wrong with the request itself.
     const next = (line: string): string => (line.includes("/sign-ins") ? line.replace(PERSON, "404 HOST_NOT_FOUND") : line).replace(RUN, "404 RUN_NOT_FOUND")
-      .replace(CLI, /DELETE|apply/.test(line) ? "404 AI_CLI_NOT_SET" : "400 VALIDATION_ERROR");
+      .replace(CLI, /DELETE|apply/.test(line) ? "404 AI_CLI_NOT_SET" : "400 VALIDATION_ERROR")
+      .replace(TALK, /^GET \/conversations:|retention/.test(line) ? "200" : /\/conversations\/0/.test(line) && !/send|answer/.test(line) ? "404 CONVERSATION_NOT_FOUND" : "400 VALIDATION_ERROR");
     expect(await answers()).toEqual(before.map(next));
     // Let past it too, this one is told that a delay cannot be run by itself.
     expect(await nodeRun()).toBe("400 VALIDATION_ERROR");
@@ -182,8 +183,8 @@ describe("giving an API key an extra permission", () => {
 
   it("[TC-PDMCP-205] what is not open yet is not listed, and giving it is refused, alone or with one that is", async () => {
     const key = await makeKey(owner, "admin");
-    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }]);
-    const closed = ["hosts:credentials", "conversations:use", "teams:share"];
+    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }, { name: "conversations:use", tier: "write" }]);
+    const closed = ["hosts:credentials", "teams:share"];
     for (const permissions of [...closed.map((name) => [name]), ["runs:override", "teams:share"]]) {
       expect([permissions, said(await api.ask(owner, "POST", AT, { keyId: key.id, permissions, days: 7 }))]).toEqual([permissions, "400 VALIDATION_ERROR"]);
     }

@@ -29,7 +29,7 @@ export const KEY_PERMISSION_NAMES = Object.keys(KEY_PERMISSIONS) as KeyPermissio
  * ⚠ THE ONE LIST OF THE PERMISSIONS THAT OPEN SOMETHING. Only these are shown, given and counted. A name joins it in the
  * change that opens its routes, never before: one given while it did nothing would start to work with an upgrade.
  */
-export const OPEN_KEY_PERMISSIONS: readonly KeyPermission[] = ["hosts:ai-sign-in", "hosts:ai-cli", "runs:override"];
+export const OPEN_KEY_PERMISSIONS: readonly KeyPermission[] = ["hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use"];
 
 /** For how many days one is given. ⚠ A CLOSED LIST: there is no permission without an end, and none beyond 90 days. */
 export const KEY_PERMISSION_DAYS = [1, 7, 30, 90] as const;
@@ -57,6 +57,8 @@ export interface PermissionRefusal {
   code: string;
   message: string;
   status: number;
+  /** What else the door's refusal always carried. */
+  details?: Record<string, unknown>;
   /** What it was about, for the audit row. */
   about?: { type: string; id: string };
 }
@@ -137,7 +139,7 @@ export class KeyPermissionsService {
       });
     }
     const why = unread ? `the server could not read whether this key has the permission ${permission}` : `missing permission: ${permission}`;
-    throw new AppException(refusal.code, `${refusal.message} (${why})`, refusal.status, { permission, ...(unread ? { unread } : {}) });
+    throw new AppException(refusal.code, `${refusal.message} (${why})`, refusal.status, { ...refusal.details, permission, ...(unread ? { unread } : {}) });
   }
 
   private recordsNow(refusal: string): boolean {

@@ -626,6 +626,13 @@ const FLEET_OPERATE_ADDS = [
   "language_set",
 
   "notifications_list",
+  "conversations_list",
+  "conversation_get",
+  "conversation_connect",
+  "conversation_disconnect",
+  "conversation_send",
+  "conversation_answer",
+  "conversation_start",
 ];
 /** A drain with two runs under way, as the server answers it. */
 const DRAIN = { state: "draining" as const, since: "2026-12-19T00:00:00.000Z", by: "Dana", running: 2, cleanups: 0, waitingForPerson: 1, queued: 3, standing: 0, workflowsOff: false };
@@ -698,6 +705,7 @@ const FLEET_ADMIN_ADDS = [
   "ai_update",
   "ai_delete",
   "ai_rested",
+  "conversation_retention_set",
 ];
 const FLEET_SURFACE: Record<PdmuxTier, string[]> = {
   read: FLEET_READ_TOOLS,

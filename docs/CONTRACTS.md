@@ -1723,3 +1723,16 @@ sign-in or sign-out by pdmux, and at most once a minute while a pick wants to kn
 - **After an install** a `login` credential for that CLI that failed is tried at once with all its tries. One
   that was applied is given again only if the CLI then says it is not signed in, and once.
 - Nothing pdmux runs approves the hooks that Codex asks about. That is a person's.
+
+## C11. What an extra permission of an API key opens to people's data
+
+Conversations and team shares are a signed-in person's. A server administrator can open each to one of their
+own API keys for a time ([MCP.md](MCP.md) §1). The permission lifts only the refusal of a key.
+
+### C11-1. Conversations (`conversations:use`)
+
+- The eight `/conversations` addresses take a key of the write tier or above. Without the permission:
+  `API_KEY_FORBIDDEN` (403) with `details.reason: "surface"` and `details.permission`.
+- The key's scope is the organization it was made in, or `personal:<its person>`. A conversation of any other
+  scope is `CONVERSATION_NOT_FOUND` (404), also one whose host the key does not reach.
+- `requestedByName` of a dispatch a key asked for is `Name (API key <name>)`.

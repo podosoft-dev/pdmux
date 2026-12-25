@@ -6,7 +6,8 @@ import { AppException } from "../common/app-exception";
 import { dto } from "../common/dto";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import type { AppPlugin } from "../core/services";
-import { assertCanManageFleet } from "../fleet/session-scope";
+import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
+import { permissionAudit, type HeldPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
 import { sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { sharesFor } from "../shares/shares.http";
@@ -41,13 +42,44 @@ class PageDto {
   before?: string;
 }
 
-/** Every conversation route is for signed-in people only, including reads. */
-export async function conversationSession(pdmux: PdmuxServices, request: Request): Promise<AuthSession> {
+/** How a key without `conversations:use` is refused, over REST and MCP alike. */
+export const CONVERSATIONS_NEED_PERSON: PermissionRefusal = {
+  code: "API_KEY_FORBIDDEN", message: "Conversations require a signed-in person", status: 403, details: { reason: "surface" },
+};
+
+/** Who asks: a person, or a key of theirs and the permission that lets it. */
+export interface ConversationCaller {
+  session: AuthSession;
+  used: HeldPermission | null;
+}
+
+/**
+ * Every conversation route, reads included, is for a signed-in person or an API key of theirs with `conversations:use`.
+ * What that key then reaches is the scope it was made in, which the service judges as for any session.
+ */
+export async function conversationCaller(pdmux: PdmuxServices, request: Request): Promise<ConversationCaller> {
   const session = await sessionFor(pdmux, request);
-  if (session.apiKey || apiKeyOfSession(session)) {
-    throw new AppException("API_KEY_FORBIDDEN", "Conversations require a signed-in person", 403, { reason: "surface" });
+  const { apiKey, user } = session;
+  if (apiKey) {
+    const key = { keyId: apiKey.keyId, name: apiKey.name ?? null, userId: user.id, tier: apiKey.tier };
+    return { session, used: await pdmux.keyPermissions.require(key, "conversations:use", CONVERSATIONS_NEED_PERSON) };
   }
-  return session;
+  // A key with no tier to judge it by holds no permission.
+  if (apiKeyOfSession(session)) {
+    const { code, message, status, details } = CONVERSATIONS_NEED_PERSON;
+    throw new AppException(code, message, status, details);
+  }
+  return { session, used: null };
+}
+
+/** What a key changed, named with its permission; a person's own changes of these are not audited. */
+async function keyChanged(pdmux: PdmuxServices, request: Request, { session, used }: ConversationCaller, action: string, target: { type: string; id: string; metadata?: Record<string, unknown> }): Promise<void> {
+  if (!used) return;
+  await pdmux.audit.recordRequest(action, request, session, { ...target, metadata: { ...target.metadata, ...permissionAudit(used) } });
+}
+
+async function keyRead(pdmux: PdmuxServices, { session, used }: ConversationCaller): Promise<void> {
+  if (used && session.apiKey) await pdmux.conversations.noteKeyRead(session.user.id, { id: session.apiKey.keyId, name: session.apiKey.name ?? null }, used);
 }
 
 export const conversationsPlugin: AppPlugin = (context) => {
@@ -57,24 +89,39 @@ export const conversationsPlugin: AppPlugin = (context) => {
     .onBeforeHandle(() => pdmux.database.assertReady())
     .onBeforeHandle(refuseUnstorableInput)
     .get("/conversations", async ({ request }) => {
-      const session = await conversationSession(pdmux, request);
+      const caller = await conversationCaller(pdmux, request);
       const shares = sharesFor(context, pdmux);
-      const hosts = await shares.sharedHosts(session);
-      const sessions = await shares.sharedSessions(session);
-      return service.list(session, [...new Set([...hosts, ...sessions].map((entry) => entry.hostId))]);
+      const hosts = await shares.sharedHosts(caller.session);
+      const sessions = await shares.sharedSessions(caller.session);
+      const listed = await service.list(caller.session, [...new Set([...hosts, ...sessions].map((entry) => entry.hostId))]);
+      await keyRead(pdmux, caller);
+      return listed;
     })
     .post("/conversations", async ({ request, body }) => {
-      const session = await conversationSession(pdmux, request);
+      const caller = await conversationCaller(pdmux, request);
       const target = dto(ConnectDto, body);
-      return { conversation: await service.connect(session, { ...target, hostId: target.hostId.toLowerCase() }) };
+      const conversation = await service.connect(caller.session, { ...target, hostId: target.hostId.toLowerCase() });
+      await keyChanged(pdmux, request, caller, "conversation.connect", { type: "conversation", id: conversation.id, metadata: { hostId: conversation.hostId } });
+      return { conversation };
     })
-    .get("/conversations/:id", async ({ request, params, query }) =>
-      service.detail(await conversationSession(pdmux, request), params.id, dto(PageDto, query).before))
-    .post("/conversations/:id/disconnect", async ({ request, params }) =>
-      service.disconnect(await conversationSession(pdmux, request), params.id))
+    .get("/conversations/:id", async ({ request, params, query }) => {
+      const caller = await conversationCaller(pdmux, request);
+      const detail = await service.detail(caller.session, params.id, dto(PageDto, query).before);
+      await keyRead(pdmux, caller);
+      return detail;
+    })
+    .post("/conversations/:id/disconnect", async ({ request, params }) => {
+      const caller = await conversationCaller(pdmux, request);
+      const done = await service.disconnect(caller.session, params.id);
+      await keyChanged(pdmux, request, caller, "conversation.disconnect", { type: "conversation", id: params.id });
+      return done;
+    })
     .put("/conversations/retention", async ({ request, body }) => {
-      const session = await conversationSession(pdmux, request);
-      assertCanManageFleet(session);
-      return service.setRetention(session, dto(RetentionDto, body).days);
+      const caller = await conversationCaller(pdmux, request);
+      assertCanManageFleet(caller.session);
+      const { days } = dto(RetentionDto, body);
+      const done = await service.setRetention(caller.session, days);
+      await keyChanged(pdmux, request, caller, "conversation.retention", { type: "organization", id: resolveScopeId(caller.session), metadata: { days } });
+      return done;
     });
 };
