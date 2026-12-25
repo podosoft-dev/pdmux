@@ -7,6 +7,7 @@ import { ROUTE_LEVELS } from "../fleet/access-levels";
 import { permissionAudit, type HeldPermission } from "../key-permissions/key-permissions.service";
 import { assertMayManageAiClis, assertMayManageCredentials, assertNoValueFromKey, type CredentialGranter, assertMayManageSignIns, granterOf, type SignInCaller } from "../fleet/credential-grant";
 import { MEMBERSHIPS } from "../auth/memberships";
+import { peopleHttpPlugin } from "../people/people.http";
 import type { MemberCheck } from "../fleet/member-scope";
 import { actorOf as shareActorOf, sharesFor, sharesHttpPlugin } from "../shares/shares.http";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
@@ -442,6 +443,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
   const team = memberships ? fleetTeamReach(services.access, sharedHostCandidates(services.dataSource, memberships)) : undefined;
   return new Elysia({ name: "pdmux.http" })
     .use(sharesHttpPlugin(context))
+    .use(peopleHttpPlugin(context))
     // The agent kit is read from the image, so it is served while the database is down.
     .get("/agent-kit/manifest", () => services.agentKit.manifest(), {
       detail: { hide: true },

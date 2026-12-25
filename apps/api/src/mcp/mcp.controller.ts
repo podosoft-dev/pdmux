@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { SharesService } from "../shares/shares.service";
+import type { PeopleService } from "../people/people.service";
 import type { FleetCredentialTools } from "./credential-tools";
 import type { FleetConversationTools } from "./conversation-tools";
 import { createPdmuxMcpServer } from "@pdmux/mcp";
@@ -181,6 +182,13 @@ export class McpController {
     this.shareTools = shares;
   }
 
+  private people: PeopleService | null = null;
+
+  /** What a key may do about people, for user_approve. Set once by its routes; none in the desktop app. */
+  setPeople(people: PeopleService | null): void {
+    this.people = people;
+  }
+
   private noteTools: FleetNoteTools | null = null;
 
   /** The session notes service, for the note tools. Set once by the composition root. */
@@ -349,6 +357,7 @@ export class McpController {
             notes: this.noteTools,
             conversations: this.conversationTools,
             shares: this.shareTools,
+            people: this.people,
             aiHosts: this.aiHostTools,
             credentials: this.credentialTools,
             holds: async (permission) => (await this.extraPermissions(identity).catch(() => [])).some(({ name }) => name === permission),

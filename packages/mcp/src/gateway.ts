@@ -29,6 +29,7 @@
 
 import type { PdmuxConversationGateway } from "./conversation-tools.js";
 import type { PdmuxCredentialGateway } from "./credential-tools.js";
+import type { PdmuxPeopleGateway } from "./people-tools.js";
 import type { PdmuxShareGateway } from "./share-tools.js";
 import type { PdmuxHostSetupGateway } from "./host-setup.js";
 import type { PdmuxRepoFileGateway } from "./repo-files.js";
@@ -741,6 +742,8 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   readonly conversations: PdmuxConversationGateway;
   /** Sharing with teams, behind the extra permission teams:share (`share-tools.ts`). */
   readonly shares: PdmuxShareGateway;
+  /** What a key does about people, behind an extra permission (`people-tools.ts`). */
+  readonly people: PdmuxPeopleGateway;
   /** Which hosts receive which stored credential; behind `hosts:credentials`. */
   readonly credentials: PdmuxCredentialGateway;
   /** The repositories and the files of a host (`repo-files.ts`). */

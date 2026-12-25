@@ -24,6 +24,8 @@
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.keyPermissions);
+  /** What a permission leaves behind after it is taken back, for those that leave something. */
+  const stays = $derived(copy.confirm.stays as Partial<Record<KeyPermissionName, string>>);
   const TIERS: readonly KeyTier[] = ["read", "write", "admin"];
   const USUAL_DAYS = 7;
 
@@ -199,5 +201,6 @@
   {busy}
 >
   {#if taking?.name === "hosts:credentials"}<p class="text-status-danger text-sm">{copy.confirm.leaked}</p>{/if}
+  {#if taking && stays[taking.name]}<p class="text-status-danger text-sm" data-testid="key-permission-stays">{stays[taking.name]}</p>{/if}
   <ConfirmActions label={copy.takeBack} {busy} testId="key-permission-take-back-confirm" onCancel={() => (taking = null)} onConfirm={() => void takeBack()} />
 </ConfirmFrame>

@@ -1744,8 +1744,8 @@ sign-in or sign-out by pdmux, and at most once a minute while a pick wants to kn
 
 ## C11. What an extra permission of an API key opens to people's data
 
-Conversations and team shares are a signed-in person's. A server administrator can open each to one of their
-own API keys for a time ([MCP.md](MCP.md) §1). The permission lifts only the refusal of a key.
+Conversations, team shares and sign-up approvals are a signed-in person's. A server administrator can open each to
+one of their own API keys for a time ([MCP.md](MCP.md) §1). The permission lifts only the refusal of a key.
 
 ### C11-1. Conversations (`conversations:use`)
 
@@ -1764,3 +1764,16 @@ own API keys for a time ([MCP.md](MCP.md) §1). The permission lifts only the re
   and a resource outside that scope `HOST_NOT_FOUND` or `WORKFLOW_NOT_FOUND`.
 - For a key, `GET /shares/resources` also has `teams: [{ id, name }]`, and `canManage` of `GET /shares` is false.
 - Audit rows of what a key did have `apiKey: { id, name }` and `permission: { id, name }` in their metadata.
+
+### C11-3. Sign-up approval (`users:approve`)
+
+- `POST /people/approvals` `{ userId, confirm? }` takes an API key of the admin tier only. Any other field is
+  `VALIDATION_ERROR` (400). A person's session is `API_KEY_REQUIRED` (403): they use the admin Users page.
+- The answer is `{ userId, name, email, emailVerified, createdAt, approved }`. Without `confirm: true`, `approved` is
+  false and nothing changed. The MCP tool `user_approve` takes the same arguments and answers the same.
+- Refusals: without the permission `API_KEY_FORBIDDEN` (403) with `details.permission`; a key made in an organization
+  `API_KEY_FORBIDDEN` with `details.reason: "organization"`; `USER_NOT_FOUND` (404); `USER_NOT_PENDING` (409);
+  `USER_APPROVAL_PERSON_ONLY` (409) for another role or a banned account; `USER_CHANGED` (409) when the role or the
+  ban changed while it was being approved, with nothing done: ask again; `PEOPLE_UNAVAILABLE` (404) in the desktop app.
+- The write is one update of `signupApproved`, only while the account still waits with the role it was read with and is
+  not banned. Of two calls at once one approves and records, the other is `USER_NOT_PENDING`.

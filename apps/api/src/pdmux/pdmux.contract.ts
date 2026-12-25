@@ -113,6 +113,7 @@ export const PDMUX_HTTP_ROUTES = [
   "POST /shares",
   "PATCH /shares/:shareId",
   "DELETE /shares/:shareId",
+  "POST /people/approvals",
   "GET /account/mcp-tokens",
   "POST /account/mcp-tokens",
   "DELETE /account/mcp-tokens/:id",

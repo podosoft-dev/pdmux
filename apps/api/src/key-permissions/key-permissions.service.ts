@@ -20,6 +20,7 @@ export const KEY_PERMISSIONS = {
   "runs:override": "write",
   "conversations:use": "write",
   "teams:share": "write",
+  "users:approve": "admin",
 } as const satisfies Record<string, "write" | "admin">;
 
 export type KeyPermission = keyof typeof KEY_PERMISSIONS;
@@ -29,7 +30,7 @@ export const KEY_PERMISSION_NAMES = Object.keys(KEY_PERMISSIONS) as KeyPermissio
  * ⚠ THE ONE LIST OF THE PERMISSIONS THAT OPEN SOMETHING. Only these are shown, given and counted. A name joins it in the
  * change that opens its routes, never before: one given while it did nothing would start to work with an upgrade.
  */
-export const OPEN_KEY_PERMISSIONS: readonly KeyPermission[] = ["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share"];
+export const OPEN_KEY_PERMISSIONS: readonly KeyPermission[] = ["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share", "users:approve"];
 
 /** For how many days one is given. ⚠ A CLOSED LIST: there is no permission without an end, and none beyond 90 days. */
 export const KEY_PERMISSION_DAYS = [1, 7, 30, 90] as const;

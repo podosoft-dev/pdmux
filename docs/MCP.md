@@ -162,8 +162,9 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 | `runs:override` (**open**) | write | let a run go on typing into a session a person is using, start runs out of turn, ask an AI anything on a host of the person's, at their cost, and have that AI read files on that host |
 | `conversations:use` (**open**) | write | read the chats of the hosts in the key's scope, colleagues' included, and tell their AI what to do in the person's name |
 | `teams:share` (**open**) | write | open the person's hosts, sessions and workflows to their teams, a shell on a host included |
+| `users:approve` (**open**) | admin | approve any waiting sign-up, so somebody the person does not know can sign in to the server |
 
-All six are open. One that a later version adds is neither shown nor accepted (400) until the change
+All seven are open. One that a later version adds is neither shown nor accepted (400) until the change
 that opens its routes, so nothing given today starts to do more with an upgrade.
 `OPEN_KEY_PERMISSIONS` in `apps/api/src/key-permissions/key-permissions.service.ts` is the one list.
 
@@ -290,6 +291,26 @@ What `teams:share` opens, for a key of the write tier or above:
   and the permission.
 
 Without the permission a key is answered as before, `TEAM_SHARING_DISABLED` (404), with `details.permission`.
+
+What `users:approve` opens, for a key of the admin tier ([CONTRACTS.md](CONTRACTS.md) C11-3). Who waits is read with
+`admin_users_list` (`status: "pending"`), which needs no permission.
+
+| REST | Tool | |
+|---|---|---|
+| `POST /people/approvals` | `user_approve` | approves one waiting sign-up |
+
+- **Without `confirm: true` it changes nothing** and answers `approved: false` with the name, the address, whether the
+  address is verified and when the account was made. That guards against a mistake, not against a program that was
+  misled, which can confirm by itself. The name and the address are text the person who signed up wrote.
+- **Only a key made outside any organization.** One made in an organization is refused (`details.reason: "organization"`).
+- **Only an account of the role `user` that is not banned** (`USER_APPROVAL_PERSON_ONLY` otherwise). The approval is
+  the only thing that changes: no role, address, ban or session. `USER_CHANGED` means that the account changed
+  meanwhile and nothing was done: ask again.
+- **An approval stays after the permission ends.** To shut the account out, ban or delete it on the admin Users page.
+- The audit row is `user.update`, with the key and the permission.
+- A key still cannot change a role, a password or a way to sign in, delete a user, or act as somebody else.
+
+Without the permission a key is refused with `API_KEY_FORBIDDEN` (403, `details.permission`).
 
 What `hosts:credentials` opens, for a key of the admin tier ([CONTRACTS.md](CONTRACTS.md) C8, C8-1):
 

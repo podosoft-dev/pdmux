@@ -7316,7 +7316,8 @@
       "hosts:ai-cli": "Install, change and remove AI programs on hosts",
       "runs:override": "Go on typing into sessions people are using, start waiting runs at once, and run single AI steps",
       "conversations:use": "Use conversations",
-      "teams:share": "Share with teams"
+      "teams:share": "Share with teams",
+      "users:approve": "Approve sign-ups"
     },
     "risk": {
       "hosts:credentials": "Whoever has the key can add their own machine as a host and get every credential of the organization the key was made in (your own, if it was made without one). If the key leaks, change the credentials themselves too.",
@@ -7324,12 +7325,16 @@
       "hosts:ai-cli": "Whoever has the key can change or remove the AI programs of all your hosts at once, an old version included. If they choose a tag, hosts that get the tag later get the program too.",
       "runs:override": "Whoever has the key can let a run go on typing into a session a person is using right now, start runs out of turn, ask an AI anything at your cost, and have that AI read files on your hosts.",
       "conversations:use": "Whoever has the key can read the chats of the organization's hosts, colleagues' included (of your own machines, if the key was made without an organization), and tell their AI what to do in your name.",
-      "teams:share": "Whoever has the key can open your hosts and sessions to a team, giving everybody in it a shell on your machines, and share your workflows. A key made in an organization has nothing to share."
+      "teams:share": "Whoever has the key can open your hosts and sessions to a team, giving everybody in it a shell on your machines, and share your workflows. A key made in an organization has nothing to share.",
+      "users:approve": "Whoever has the key can approve any waiting sign-up, so somebody you do not know can then sign in to this server. That account does not see other people's hosts. An approved account stays after the permission ends. A key made in an organization cannot approve."
     },
     "confirm": {
       "title": "Take back \"{permission}\"?",
       "what": "The key {name} can no longer do this from its next request.",
-      "leaked": "If the key has leaked, change the stored values too. A value that reached a host does not come back."
+      "leaked": "If the key has leaked, change the stored values too. A value that reached a host does not come back.",
+      "stays": {
+        "users:approve": "Accounts this key approved stay. To shut one out, ban or delete it on the admin Users page."
+      }
     },
     "errors": {
       "KEY_PERMISSION_PERSON_REQUIRED": "Sign in yourself in a browser to give extra permissions.",

@@ -191,7 +191,7 @@ describe("giving an API key an extra permission", () => {
 
   it("[TC-PDMCP-205] what is not open yet is not listed, and giving it is refused, alone or with one that is", async () => {
     const key = await makeKey(owner, "admin");
-    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:credentials", tier: "admin" }, { name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }, { name: "conversations:use", tier: "write" }, { name: "teams:share", tier: "write" }]);
+    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:credentials", tier: "admin" }, { name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }, { name: "conversations:use", tier: "write" }, { name: "teams:share", tier: "write" }, { name: "users:approve", tier: "admin" }]);
     for (const permissions of [["hosts:everything"], ["runs:override", "hosts:everything"]]) {
       expect([permissions, said(await api.ask(owner, "POST", AT, { keyId: key.id, permissions, days: 7 }))]).toEqual([permissions, "400 VALIDATION_ERROR"]);
     }

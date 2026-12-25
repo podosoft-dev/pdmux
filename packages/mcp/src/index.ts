@@ -10,6 +10,8 @@ export type * from "./credential-tools.js";
 export { CREDENTIAL_ADMIN_TOOLS } from "./credential-tools.js";
 export type * from "./share-tools.js";
 export { SHARE_OPERATE_TOOLS } from "./share-tools.js";
+export type * from "./people-tools.js";
+export { PEOPLE_TOOL_NAMES } from "./people-tools.js";
 export { APPROVAL_GATE_NOTE, CLAIM_STAGE_NAMES, SESSION_KEYS, SESSION_KEYS_MAX, VM_POWER_ACTIONS } from "./gateway.js";
 export type { PdmuxMcpServerOptions } from "./server.js";
 export type * from "./server-admin.js";

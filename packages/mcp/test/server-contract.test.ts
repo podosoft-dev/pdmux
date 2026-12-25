@@ -666,6 +666,7 @@ const FLEET_ADMIN_ADDS = [
   "host_ai_sign_in_start",
   "host_ai_sign_in_get",
   "host_ai_sign_in_cancel",
+  "user_approve",
   "app_flags_get",
   "app_flags_set",
   "workflow_drain_get",

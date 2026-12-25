@@ -54,6 +54,7 @@ import type {
   PdmuxConversationGateway,
   PdmuxCredentialGateway,
   PdmuxShareGateway,
+  PdmuxPeopleGateway,
   WorkflowNodeRunInput,
   WorkflowTraceInput,
   AiProgramInput,
@@ -137,8 +138,10 @@ import { AI_CLI_NEEDS_PERSON, type CredentialGranter, granterOf, SIGN_IN_NEEDS_P
 import type { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
 import type { DeviceSignIns, SignInView } from "../host-credentials/device-sign-ins";
 import type { SharesService } from "../shares/shares.service";
+import type { PeopleService } from "../people/people.service";
 import { ApiCredentialTools, credentialItems, effectsAudit, expecting, type FleetCredentialTools, listening } from "./credential-tools";
 import { keySession } from "./key-session";
+import { ProductLogger } from "../logging/product-logger";
 import { ApiShareTools } from "./share-tools";
 import { ApiConversationTools, type FleetConversationTools } from "./conversation-tools";
 import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
@@ -246,7 +249,7 @@ const MCP_FLAGS = ["mcpEnabled", "automationEnabled", "workflowsEnabled"] as con
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 import { ApiHostSetupTools, type FleetHostSetupDeps } from "./host-setup-tools";
 import { ApiRepoFileTools, type FleetRepoFileDeps } from "./repo-file-tools";
-import { withPublicToolErrors } from "./tool-errors";
+import { publicToolError, withPublicToolErrors } from "./tool-errors";
 
 /** Who asked, as the panes of the machine show it. A coding CLI's change reads as "MCP". */
 export interface VmToolActor {
@@ -351,6 +354,8 @@ function withoutStoredLayout(error: unknown): never {
 
 const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled", "handed-over"];
 
+const peopleLogger = new ProductLogger("McpPeopleTools");
+
 /**
  * A whole fleet's view of pdmux, assembled from the same services the dashboard's
  * controllers call.
@@ -420,6 +425,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       /** `null` until the composition root provides it; the conversation tools then answer CONVERSATION_UNSUPPORTED. */
       conversations?: FleetConversationTools | null;
       shares?: SharesService | null;
+      /** What a key may do about people, for user_approve; null in the desktop app. */
+      people?: PeopleService | null;
       /** `null` in the desktop app, which keeps no credentials. */
       credentials?: FleetCredentialTools | null;
       /** Whether this credential has an extra permission now, asked without leaving a trace of a refusal. */
@@ -2043,6 +2050,23 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       nameOf: async (userId) => (await this.deps.notes?.nameOf(userId)) ?? null,
       audit: this.deps.audit,
     }));
+  }
+
+  /** The service the REST route calls, with the session this credential stands for. */
+  get people(): PdmuxPeopleGateway {
+    return withPublicToolErrors<PdmuxPeopleGateway>({
+      approveSignUp: async (input) => {
+        const { people } = this.deps;
+        if (!people) throw new AppException("PEOPLE_UNAVAILABLE", "The desktop app has no sign-ups to approve", 404);
+        // What is not a refusal of the product's own answers as a plain 500, as over REST.
+        return people.approveSignUp(keySession(this.identity, null), this.deps.clientAddress ?? null, input).catch((error: unknown) => {
+          const said = publicToolError(error);
+          if (said instanceof AppException) throw said;
+          peopleLogger.error(`user_approve failed: ${error instanceof Error ? error.message : String(error)}`);
+          throw new AppException("INTERNAL_ERROR", "Internal server error", 500);
+        });
+      },
+    });
   }
 
   /** The `share_*` tools, wrapped the same way. */

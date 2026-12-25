@@ -253,6 +253,7 @@
     "httpConnections.dialog.siteUrlWhen": "format",
     "httpConnections.empty": "empty",
     "httpConnections.readOnly": "state",
+    "keyPermissions.confirm.stays.*": "danger",
     "keyPermissions.confirm.what": "danger",
     "keyPermissions.keysOff": "state",
     "keyPermissions.noKey": "empty",
