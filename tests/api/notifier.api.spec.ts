@@ -7,8 +7,8 @@ import { seededAdmin } from "../helpers/seeded-admin";
 // checked end to end where the local catchers run: the webhook and a Pushover
 // stand-in post to the dev sink (SMS_SINK_URL, /hooks/<name>; the API needs
 // PUSHOVER_API_URL=<sink>/hooks/pushover), and email lands in Mailpit. Targets
-// on the sink need NOTIFY_PRIVATE_HOSTS to name its host, because the sink is
-// on a private address.
+// and the operator webhook on the sink need NOTIFY_PRIVATE_HOSTS to name its
+// host, because the sink is on a private address.
 const base = process.env.E2E_BASE_URL ?? "http://localhost:5001";
 const SINK = process.env.SMS_SINK_URL ?? "http://localhost:8095";
 const MAILPIT = process.env.MAILPIT_URL ?? "http://localhost:8025";

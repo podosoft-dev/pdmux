@@ -56,8 +56,10 @@ describe("credentials that follow a tag", () => {
     expect(list.find(({ name }) => name === "a")?.hosts.map(({ hostId, state, code }) => [hostId, state, code])).toEqual([
       [both, "conflict", "CREDENTIAL_CONFLICT"], [one, "waiting", null], [direct, "overridden", null],
     ]);
-    // Settled by taking one tag off.
-    await h.hosts.update(ORG, both, { tags: ["x"] });
+    // Settled by taking one tag off, by somebody who may hand the other credential out.
+    expect(await refusal(h.hosts.update(ORG, both, { tags: ["x"] }))).toMatchObject({ code: "TAG_GRANTS_CREDENTIALS", status: 403 });
+    expect(await delivered(both)).toEqual([]);
+    await h.hosts.update(ORG, both, { tags: ["x"] }, PERSON);
     expect(await delivered(both)).toEqual(["a"]);
     expect((await states()).filter((row) => row.startsWith(both))).toEqual([`${both} a waiting`]);
   });

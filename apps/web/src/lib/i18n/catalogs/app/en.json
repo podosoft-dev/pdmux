@@ -1688,6 +1688,7 @@
     "appliesNow": "Applied immediately.",
     "socialAbout": "Paste OAuth credentials to enable sign-in with a provider. Secrets are stored encrypted.",
     "autoLogoutDialogReach": "The policy applies to every account and open browser tab.",
+    "siteLinkInvalid": "Terms URL and Privacy URL must start with https://, http:// or a single /.",
     "smtpPassMoved": "The mail server changed, or TLS was turned off. Enter the password again.",
     "smtpChanged": "The SMTP settings were changed meanwhile. Check the values shown now and save again.",
     "smtpAbout": "Outgoing mail for sign-in links, verification, and invitations.",

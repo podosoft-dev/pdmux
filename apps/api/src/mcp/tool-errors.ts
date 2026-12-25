@@ -11,7 +11,16 @@ const logger = new ProductLogger("McpTools");
 // Bounds the walk over wrapped errors, which may form a cycle.
 const MAX_WRAPPED_ERRORS = 16;
 
-/** Whether an error, or one it wraps, came from the database layer (TypeORM or Bun SQL). */
+/**
+ * Whether PostgreSQL answered with this error, read by the `pg` driver, which Better Auth's pool uses.
+ * By its fields and not its class: two copies of the driver have two classes.
+ */
+function isPgServerError(error: Error): boolean {
+  const { severity, code } = error as { severity?: unknown; code?: unknown };
+  return typeof severity === "string" && typeof code === "string" && /^[0-9A-Z]{5}$/.test(code);
+}
+
+/** Whether an error, or one it wraps, came from the database layer (TypeORM, Bun SQL or pg). */
 function isDatabaseError(error: unknown): boolean {
   const pending: unknown[] = [error];
   const seen = new Set<Error>();
@@ -19,7 +28,7 @@ function isDatabaseError(error: unknown): boolean {
     const current = pending.shift();
     if (!(current instanceof Error) || seen.has(current)) continue;
     seen.add(current);
-    if (current instanceof TypeORMError || current instanceof SQL.SQLError) return true;
+    if (current instanceof TypeORMError || current instanceof SQL.SQLError || isPgServerError(current)) return true;
     pending.push(current.cause, (current as { driverError?: unknown }).driverError);
   }
   return false;

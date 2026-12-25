@@ -15,6 +15,14 @@ describe('HTTP connections', () => {
 		expect(sameAddress('https://a@ntfy.example', 'https://ntfy.example')).toBe(false);
 	});
 
+	it('[TC-PDMCP-201] an address of many slashes takes a time that follows its length', () => {
+		// Measured alone: under 5 ms. Matching the slashes at the end took seconds.
+		const long = `https://ntfy.example/${'/'.repeat(100_000)}x`;
+		const started = performance.now();
+		expect([sameAddress(long, `${long}/`), sameAddress(long, 'https://ntfy.example/')]).toEqual([true, false]);
+		expect(performance.now() - started).toBeLessThan(500);
+	});
+
 	it('[TC-PDMCP-203] knows one mail server however its name is written', () => {
 		const home = { host: 'mail.example', port: 587, secure: false };
 		for (const host of ['mail.example', 'MAIL.example', ' mail.example ']) expect([host, keepsMailPassword(home, { ...home, host })]).toEqual([host, true]);

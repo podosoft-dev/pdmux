@@ -86,8 +86,24 @@ These surfaces are not governed by the method, so each has its own rule:
   recorded in the terminal's audit rows, never its text.
 - **The desktop bridge** (`/desktop/bridge/ws`): **no key**, whatever its tier. The bridge
   is for a desktop app signed in as a person.
-- **Who is in a team** (`GET /account/team-candidates`, `POST` and `DELETE /account/team-member`,
-  `PUT /account/team-manager`): **no key**, whatever its tier, as for the rest of an organization's
+- **How people sign in** (`PUT /account/auth-config`: the mail server, the sign-in providers, sign-up
+  approval): **no key**, whatever its tier (`API_KEY_FORBIDDEN`, reason `surface`). An admin key reads it.
+- **The operator webhook** (`webhook.url` of `PUT /admin/notifier/config`): **no key**, whatever its tier, sets or
+  removes the address (`API_KEY_FORBIDDEN`, reason `surface`, `details.refused` names it): every operator alert is
+  sent there. An admin key changes the rest of that request's settings.
+- **The site's icon** (`POST /site/favicon`): **no key**, whatever its tier. Every visitor is served the file; that
+  answer, and the one with a profile image, lets nothing in the image run.
+- **The switches and the site settings** (`PUT /account/settings`, `PUT /site/settings`): an admin key
+  changes what the tools `app_flags_set` (§12) and `site_settings_set` (§17) change, and nothing else. A
+  request that names an authentication switch, `teamSharing` or `mcpEnabled` is refused with
+  `API_KEY_FORBIDDEN` (`details.refused` names them), one with `allowSignup` with
+  `SITE_SETTING_PERSON_ONLY` (400), and nothing of it is saved. A script that sends every switch back has
+  to send only the ones it changes.
+- **The audit log** (`GET /audit-logs`, `audit_logs_list`): an invitation has no id (`targetId` is
+  `null`) for a key, and a stored credential no name unless the key has `hosts:credentials`: neither in
+  an entry nor by asking for it with `target`. Entries from before are answered the same way. A person sees all of it.
+- **Who is in an organization or a team** (`POST /account/org-member`, `GET /account/team-candidates`,
+  `POST` and `DELETE /account/team-member`, `PUT /account/team-manager`): **no key**, whatever its tier, as for the rest of an organization's
   people. `apps/api/src/auth/person-only-routes.ts` holds the refusal.
 - **Telegram and notification buttons** (`POST` and `DELETE /notify/telegram/link`,
   `POST /notify/actions/:token`): **no key**, whatever its tier. A linked Telegram account and a
@@ -405,6 +421,9 @@ permission back and **change the credentials themselves**, at whoever issued the
 - ⚠ **`host_update` that takes such a tag off a host asks too, whichever key calls it.** It used to do it at once; now it
   answers with the plan, and the host keeps its tags until the call comes again with `retryWith`. This needs no
   permission. A key without it is told that the host loses credentials but not which.
+- **Taking a tag off needs the permission when the host would then receive another credential**: while two
+  tags carry one for the same place, neither is sent, and without one of the tags the other is. Without the
+  permission that is `TAG_GRANTS_CREDENTIALS` (403), over REST, in a tool and in a desktop sync, and the host keeps its tags.
 - **A key cannot confirm a VM provider**, nor get round that: `VM_PROVIDER_UNCONFIRMED` (409) also when it gives a
   credential to a machine that pdmux made at a provider no person confirmed, or from another template than the
   confirmed provider's default one of that time. That is judged by what the machine could then come to hold, so also for
@@ -1289,10 +1308,12 @@ server without the admin routes, the desktop app among them, answers `ADMIN_TOOL
 **No answer holds a session token, a password or a stored secret.** Each answer is built field
 by field, so a field a service gains later stays behind until a tool names it. A stored secret
 is reported as `true` or `false`. In audit metadata, a value kept under a name that ends in
-`token`, `secret`, `password`, `cookie`, `authorization` or `userKey` is left out.
+`token`, `secret`, `password`, `cookie`, `authorization` or `userKey` is left out. `audit_logs_list`
+also leaves out the ids of invitations and the names of stored credentials, as the route does for a key (§1).
 
 **What stays a person's.** `site_settings_set` refuses `allowSignup`
-(`SITE_SETTING_PERSON_ONLY`). `notifier_config_set` refuses a token, a user key or a webhook
+(`SITE_SETTING_PERSON_ONLY`), and, as the settings page does, a `termsUrl` or `privacyUrl` that starts with
+neither `https://`, `http://` nor a single `/` (`SITE_LINK_INVALID`). `notifier_config_set` refuses a token, a user key or a webhook
 URL, `null` included (`NOTIFY_SECRET_NOT_ACCEPTED`). Nothing changes the sign-in
 configuration, and nothing uploads a favicon.
 

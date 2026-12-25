@@ -21,3 +21,9 @@ export const keyTeams = (): null => null;
 export const keyInvitations = (): null => null;
 // `notifications/target-address.ts`: no notification target keeps a secret here.
 export const registerTargetAddressRule = (): void => undefined;
+// `auth/key-limits.ts`: no API key reaches the desktop, and it has none of those admin routes.
+export const registerKeyLimits = (): void => undefined;
+// `settings/site-links.ts`: it has no settings an administrator writes for a public footer.
+export const registerSiteLinkRule = (): void => undefined;
+// `mail/plain-names.ts`: the desktop sends no mail.
+export const registerPlainNames = (): void => undefined;

@@ -43,7 +43,7 @@
   import { chatButtonName } from "#lib/chat/notice-words.js";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
-  import { joinIsolated, sessionRun, type RelativeAge, type SessionRun } from "@pdmux/core";
+  import { joinIsolated, openTarget, sessionRun, type RelativeAge, type SessionRun } from "@pdmux/core";
   import type { Translate } from "@pdmux/ui";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -478,7 +478,8 @@
           {#if row.services.length > 0}
             <DropdownMenu.Separator />
             {#each row.services as service (service.id)}
-              <DropdownMenu.Item onSelect={() => window.open(service.url, "_blank", "noopener")} data-testid="host-menu-service">
+              {@const url = openTarget({ value: service.url })}
+              <DropdownMenu.Item disabled={url === null} onSelect={() => { if (url) window.open(url, "_blank", "noopener"); }} data-testid="host-menu-service">
                 <ExternalLinkIcon aria-hidden="true" />{fmt(copy.openService, { name: service.label })}
               </DropdownMenu.Item>
             {/each}

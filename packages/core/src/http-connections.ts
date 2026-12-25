@@ -70,7 +70,11 @@ export function connectionTarget(baseUrl: string): ConnectionTarget | null {
 	}
 	if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
 	if (url.username || url.password || url.search || url.hash || url.hostname === '') return null;
-	const basePath = url.pathname.replace(/\/+$/, '');
+	// Counted, not matched: `/\/+$/` takes quadratic time over many slashes that are not at the end.
+	const path = url.pathname;
+	let end = path.length;
+	while (path[end - 1] === '/') end--;
+	const basePath = path.slice(0, end);
 	if (basePath.split('/').some((segment) => segment === '..' || segment === '.')) return null;
 	return { origin: url.origin, basePath };
 }

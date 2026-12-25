@@ -580,7 +580,7 @@ function registerFleetTools(
   server.registerTool(
     "host_update",
     {
-      description: "Rename, re-tag, re-describe or disable a host. Reversible by calling again. A tag may give the host stored credentials, or taking it off withdraw them: then a call without confirm: true says so and does nothing, and adding such a tag needs the extra permission hosts:credentials (TAG_GRANTS_CREDENTIALS without it).",
+      description: "Rename, re-tag, re-describe or disable a host. Reversible by calling again. A tag may give the host stored credentials, or taking it off withdraw them: then a call without confirm: true says so and does nothing. Adding such a tag, or taking one off when the host then receives another credential, needs the extra permission hosts:credentials (TAG_GRANTS_CREDENTIALS without it).",
       inputSchema: {
         hostId: HOST_ID,
         label: z.string().min(1).max(64).optional(),

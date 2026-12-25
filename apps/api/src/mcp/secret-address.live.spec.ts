@@ -116,6 +116,16 @@ describe("a notification target's stored secret", () => {
     expect(first.heard.at(-1)).toBe("");
   });
 
+  it("[TC-PDMCP-534] is not kept beside an address inside the network, however it is written, over REST or MCP", async () => {
+    const [server, message] = ["http://[::ffff:a9fe:a9fe]", "NOTIFY_PRIVATE_HOSTS"];
+    for (const who of [admin, key]) {
+      const answer = await api.ask(who, "POST", "/admin/notifier/targets", { name: "inside", channel: "ntfy", settings: { server, topic: "ops" } });
+      expect([answer.status, answer.code, JSON.stringify(answer.body).includes(message)]).toEqual([400, "VALIDATION_ERROR", true]);
+    }
+    const answer = await tool("notify_targets_create", { name: "inside", channel: "ntfy", settings: { server, topic: "ops" } });
+    expect([answer.failed, answer.text.includes(message)]).toEqual([true, true]);
+  });
+
   it("[TC-PDMCP-342] signs nothing for another webhook URL over REST or MCP, for a person or a key, until it is entered again", async () => {
     const signed: [string, boolean][] = [];
     const hooks = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => { signed.push([new URL(request.url).pathname, request.headers.has("x-podokit-signature")]); return new Response("ok"); } });

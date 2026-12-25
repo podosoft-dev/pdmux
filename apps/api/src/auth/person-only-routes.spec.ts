@@ -152,11 +152,26 @@ describe("what only a person does in an organization", () => {
   it("[TC-PDAUTO-231] a key of no tier chooses who is in a team, however the path is written", () => {
     const asked = (path: string, headers: Record<string, string> = { "x-api-key": "pdk_a-key" }): boolean =>
       refusesKey(new Request(`http://localhost${path}`, { headers }));
-    for (const path of ["/account/team-candidates?teamId=t", "/account/team-member", "/account/team-member/", "//account/team-manager", "/Account/Team-Manager", "/account/%74eam-member", "/account%2fteam-member"]) {
+    for (const path of ["/account/team-candidates?teamId=t", "/account/team-member", "/account/team-member/", "//account/team-manager", "/Account/Team-Manager", "/account/%74eam-member", "/account%2fteam-member", "/account/org-member", "/Account//org-member/"]) {
       expect([path, asked(path)]).toEqual([path, true]);
       expect([path, asked(path, { cookie: "login=1" })]).toEqual([path, false]);
     }
     // What a member may read there, a key may.
     for (const path of ["/account/teams", "/account/team-members?teamId=t"]) expect([path, asked(path)]).toEqual([path, false]);
+  });
+
+  it("[TC-PDMCP-489] a key reads the sign-in settings and does not write them, however the path is written", () => {
+    const asked = (method: string, path: string): boolean => refusesKey(new Request(`http://localhost${path}`, { method, headers: KEY }));
+    for (const path of ["/account/auth-config", "/account/auth-config/", "//account//auth-config", "/Account/Auth-Config", "/account/%61uth-config", "/account%2fauth-config?x=1"]) {
+      expect([path, asked("PUT", path), asked("GET", path)]).toEqual([path, true, false]);
+    }
+    expect(asked("PUT", "/account/settings")).toBe(false);
+  });
+
+  it("[TC-PDMCP-523] a key is served the site's icon and does not change it, however the path is written", () => {
+    const asked = (method: string, path: string): boolean => refusesKey(new Request(`http://localhost${path}`, { method, headers: KEY }));
+    for (const path of ["/site/favicon", "/site/favicon/", "//site//favicon", "/Site/Favicon", "/site/%66avicon", "/site%2ffavicon?x=1"]) {
+      expect([path, asked("POST", path), asked("DELETE", path), asked("GET", path)]).toEqual([path, true, true, false]);
+    }
   });
 });

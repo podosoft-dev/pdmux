@@ -1688,6 +1688,7 @@
     "appliesNow": "바로 적용됩니다.",
     "socialAbout": "OAuth 자격증명을 붙여넣으면 그 제공자로 로그인할 수 있습니다. 비밀은 암호화해 저장합니다.",
     "autoLogoutDialogReach": "모든 계정과 열린 브라우저 탭에 적용됩니다.",
+    "siteLinkInvalid": "약관 URL과 개인정보 URL은 https://, http:// 또는 / 하나로 시작해야 합니다.",
     "smtpPassMoved": "메일 서버를 바꾸거나 TLS를 껐습니다. 비밀번호를 다시 입력하세요.",
     "smtpChanged": "그사이 SMTP 설정이 바뀌었습니다. 지금 보이는 값을 확인하고 다시 저장하세요.",
     "smtpAbout": "로그인 링크, 인증, 초대 메일을 보낼 때 씁니다.",

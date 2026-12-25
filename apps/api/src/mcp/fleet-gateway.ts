@@ -126,6 +126,7 @@ import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
 import type { HttpConnectionsService, HttpConnectionView } from "../http-connections/http-connections.service";
 import type { NotifyService, TargetView } from "../notify/notify-service";
 import { APP_FLAG_DEFAULTS } from "../settings/app-flags";
+import { KEY_FLAGS, LOCKED_FLAGS, settableFlags } from "../settings/person-only-settings";
 import { flagUpdate, type SettingsService } from "../settings/settings.service";
 import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { WorkflowRunStatus } from "../workflows/workflow.entity";
@@ -239,17 +240,6 @@ function nodeRunOf({ outputs, subject, subjectUrl, ...rest }: WorkflowNodeRunInp
   return { ...rest, given: traceGivenOf(outputs), ...subjectGiven(subject, subjectUrl) };
 }
 
-/** The switch this surface cannot throw, and why. */
-const LOCKED_FLAGS: Record<string, string> = {
-  mcpEnabled: "Turning it off closes the channel this call came in on; only a person on the admin Settings page changes it.",
-};
-/**
- * The application switches the MCP tools report and change, named one by one: a switch added to
- * `APP_FLAG_DEFAULTS` stays out until it is chosen here. `teamSharing` is out on purpose: turning it
- * on lets team members reach hosts, terminals and workflows they do not own, which a person decides
- * on the admin Settings page, not a token.
- */
-const MCP_FLAGS = ["mcpEnabled", "automationEnabled", "workflowsEnabled"] as const satisfies readonly (keyof typeof APP_FLAG_DEFAULTS)[];
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 import { ApiHostSetupTools, type FleetHostSetupDeps } from "./host-setup-tools";
 import { ApiRepoFileTools, type FleetRepoFileDeps } from "./repo-file-tools";
@@ -621,7 +611,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const host = await this.deps.hosts.get(this.scope, hostId);
     await this.deps.hosts.judgeWrite(this.scope, host.id, patch, granter);
     if (effects.length === 0) return null;
-    // Taking a tag off needs no permission, and must not tell a key without it which credentials there are.
+    // Taking a tag off needs no permission unless it hands another credential out, and must not tell a key without it which credentials there are.
     const named = Boolean(granter.used) || Boolean(await this.deps.holds?.("hosts:credentials"));
     this.deps.audit({ tool: "host_update", target: { type: "host", id: host.id, label: host.label }, metadata: { tags: { before: host.tags, after: patch.tags }, ...effectsAudit(effects, granter.used, named), dryRun: true, confirmed: false } });
     return { willDestroy: credentialItems(effects, { named }), reversible: true, retryWith: { hostId, ...patch, confirm: true, shown: shown({ tool: "host_update", args: { hostId, ...patch } }) } };
@@ -2305,7 +2295,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       this.deps.audit({ tool: "app_flags_set", target: { type: "app-settings", id: "flags" }, metadata: { flags: update, refused: "MCP_FLAG_LOCKED" } });
       throw new AppException("MCP_FLAG_LOCKED", `${locked.join(", ")}: ${locked.map((name) => LOCKED_FLAGS[name]).join(" ")}`, 403, { locked });
     }
-    const unknown = names.filter((name) => !(MCP_FLAGS as readonly string[]).includes(name));
+    const unknown = names.filter((name) => !(KEY_FLAGS as readonly string[]).includes(name));
     if (unknown.length > 0) {
       throw new AppException("APP_FLAG_UNKNOWN", `Not a switch this tool changes: ${unknown.join(", ")}. Authentication settings and team sharing stay with a person on the admin Settings page.`, 400, {
         unknown,
@@ -2510,7 +2500,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async auditLogs(query: AuditLogsQuery): ReturnType<PdmuxFleetGateway["auditLogs"]> {
-    return listAuditLogs(await this.serverAdmin("read the audit log"), query);
+    const tools = await this.serverAdmin("read the audit log");
+    return listAuditLogs(tools, query, Boolean(await this.deps.holds?.("hosts:credentials")));
   }
 
   async auditActions(): Promise<string[]> {
@@ -2628,10 +2619,6 @@ function outcomeOf(row: SessionDispatch): DispatchOutcome {
   };
 }
 
-function settableFlags(): string[] {
-  return MCP_FLAGS.filter((name) => !Object.hasOwn(LOCKED_FLAGS, name));
-}
-
 function automationDefaultsOf(settings: FleetSettings): AutomationDefaults {
   return { automatedInput: settings.automatedInputDefault, wakeOnNotes: settings.wakeOnNotesDefault };
 }
@@ -2639,7 +2626,7 @@ function automationDefaultsOf(settings: FleetSettings): AutomationDefaults {
 /** The application's switches only; PodoKit's authentication settings are not reported or set here. */
 function flagsReport(all: Readonly<Record<string, boolean>>): AppFlagsReport {
   const flags = Object.fromEntries(
-    MCP_FLAGS.map((name) => [name, typeof all[name] === "boolean" ? all[name] : APP_FLAG_DEFAULTS[name]]),
+    KEY_FLAGS.map((name) => [name, typeof all[name] === "boolean" ? all[name] : APP_FLAG_DEFAULTS[name]]),
   );
   return { flags, settable: settableFlags(), locked: Object.entries(LOCKED_FLAGS).map(([name, why]) => ({ name, why })) };
 }

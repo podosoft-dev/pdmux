@@ -2,6 +2,8 @@ import { desktopModule } from "./desktop/desktop.module";
 import { initializeDesktopRuntime } from "./desktop/local-auth";
 import { SETTINGS } from "./auth/auth.module";
 import { postgresPool } from "./auth/db";
+import { registerInheritedRoutes } from "./auth/inherited-routes";
+import { registerKeyLimits } from "./auth/key-limits";
 import { registerPersonOnlyRoutes } from "./auth/person-only-routes";
 import { RATE_LIMIT_ROUTES } from "@podosoft/podokit-runtime";
 import { FILE_RESOLVE_BUDGET } from "./agents/file-resolve-budget";
@@ -9,11 +11,13 @@ import { CLAIMS_BUDGET } from "./claims/claims.contract";
 import { API_KEY_SCOPES, LOGGER, REQUEST_GUARDS, type PodokitModule, type ServiceRegistry } from "./core/services";
 import { surviveConnectionLoss } from "./database/connection-loss";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
+import { registerPlainNames } from "./mail/plain-names";
 import { registerSmtpAddressRule } from "./mail/smtp-address";
 import { registerPdmuxKeyScopes } from "./mcp/podokit-key-identity";
 import { registerTargetAddressRule } from "./notifications/target-address";
 import { CONNECTION_BUDGETS } from "./pdmux/connection-budgets";
 import { pdmuxModule } from "./pdmux/pdmux.module";
+import { registerSiteLinkRule } from "./settings/site-links";
 import { SESSION_PICTURE_BUDGET } from "./terminal/session-picture";
 import { vmModule } from "./vm/vm.module";
 import { workflowModule } from "./workflows/workflow.module";
@@ -43,8 +47,14 @@ export function configureServices(services: ServiceRegistry): void {
   const keyScopes = services.tryResolve(API_KEY_SCOPES);
   if (keyScopes) registerPdmuxKeyScopes(keyScopes);
   registerPersonOnlyRoutes(services.resolve(REQUEST_GUARDS));
+  registerInheritedRoutes(services.resolve(REQUEST_GUARDS));
   registerTargetAddressRule(services);
   registerSmtpAddressRule(services);
+  // At start and not here: it takes the mail transport of the whole process, which a test that only configures
+  // services would leave taken for the next one.
+  services.onStart(registerPlainNames);
+  registerSiteLinkRule(services);
+  registerKeyLimits(services);
 }
 
 export const extensionModules: PodokitModule[] = [pdmuxModule, desktopModule, vmModule, workflowModule];

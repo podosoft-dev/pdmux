@@ -119,9 +119,9 @@ function ipv6Groups(address: string): number[] | null {
 
 /** Non-public IPv6 space: `[groups of the network, prefix]`. */
 const IPV6_BLOCKED: ReadonlyArray<readonly [string, number]> = [
-  ["::", 127], // unspecified and loopback
+  ["::", 96], // unspecified, loopback and IPv4-compatible
   ["::ffff:0:0", 96], // IPv4-mapped: the IPv4 address is what is reached
-  ["64:ff9b::", 96], ["64:ff9b:1::", 48], // NAT64
+  ["64:ff9b:1::", 48], // NAT64 with a prefix of one network
   ["100::", 64], // discard
   ["2001::", 23], // IETF protocol assignments, Teredo included
   ["2001:db8::", 32], // documentation
@@ -131,9 +131,17 @@ const IPV6_BLOCKED: ReadonlyArray<readonly [string, number]> = [
   ["ff00::", 8], // multicast
 ];
 
+/** The well-known NAT64 prefix, 64:ff9b::/96 (RFC 6052). */
+const NAT64 = [0x64, 0xff9b, 0, 0, 0, 0] as const;
+
 function ipv6Blocked(address: string): boolean {
   const groups = ipv6Groups(address);
   if (!groups) return true;
+  // Behind DNS64 every IPv4-only name resolves to one of these: the IPv4 address in it is what is reached.
+  if (NAT64.every((group, index) => groups[index] === group)) {
+    const [high, low] = [groups[6] ?? 0, groups[7] ?? 0];
+    return ipv4Blocked([high >> 8, high & 0xff, low >> 8, low & 0xff].join("."));
+  }
   return IPV6_BLOCKED.some(([network, prefix]) => {
     const base = ipv6Groups(network);
     if (!base) return false;

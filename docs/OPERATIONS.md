@@ -681,10 +681,17 @@ Notifications**: targets (Telegram, Slack, Discord, Teams, ntfy, a signed webhoo
 and rules (an event glob, a minimum severity, a throttle). The **pdmux events** tab beside it lists
 every event with its default severity; the names are a contract with saved rules and only grow.
 
+The address a notification goes to has to be public, also that of the operator channels' webhook (the
+settings page or `NOTIFY_WEBHOOK_URL`). For a receiver inside the network, list its host in
+`NOTIFY_PRIVATE_HOSTS` (comma-separated) and restart the API. Until then nothing is sent there, and the
+settings page's test and the API log say `private address not allowed`. The operator webhook follows no
+redirect: enter the address it leads to. Only a signed-in administrator changes its address, no API key.
+
 A target's stored secret goes only to the server it was entered for: another ntfy server is refused
 (`TARGET_SECRET_REQUIRED`) until its access token is entered again or removed, and another webhook URL
 until its signing secret is. The SMTP password is kept the same way: another host or port, or turning
-TLS off, is refused (`SMTP_PASSWORD_REQUIRED`) until it is entered again.
+TLS off, is refused (`SMTP_PASSWORD_REQUIRED`) until it is entered again. Only a signed-in administrator
+changes the mail server and the other sign-in settings; an API key is refused (`docs/MCP.md` §1).
 
 | Event | Sent |
 |---|---|
@@ -732,7 +739,8 @@ other when it connects; what became of it is shown for each host (`docs/CONTRACT
   Until an administrator opens it in Settings, checks the addresses shown there and saves it, no machine
   with a tag that carries a credential is made there (`VM_PROVIDER_UNCONFIRMED`). Other machines are not affected.
 - **A tag that carries a credential is an administrator's too.** An API key or a coding CLI that
-  creates hosts or changes their tags is refused for such a tag, and cannot have an install code or a
+  creates hosts or changes their tags is refused for such a tag, also for taking one off when the host would then
+  receive the credential of another tag, and cannot have an install code or a
   token made for a host that receives a credential (`docs/CONTRACTS.md` C8-1), without that permission. A script
   that does this today needs a tag without credentials, or a person for that step. Before the first credential goes on
   a tag, look at the codes and tokens its hosts already have: they keep working.

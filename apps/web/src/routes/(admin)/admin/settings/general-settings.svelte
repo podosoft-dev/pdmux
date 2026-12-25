@@ -14,6 +14,7 @@
   import * as Card from "#lib/components/ui/card/index.js";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
+  import { errorCode } from "#lib/dashboard/api.js";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { getI18n } from "#lib/i18n/index.js";
   import { defaultLocale, LOCALES, localeNames, resolveLocale } from "#lib/i18n/messages.js";
@@ -68,8 +69,8 @@
       await api.put("/site/settings", payload);
       site.patch(payload as Partial<SiteSettings>); // live: browser title updates now
       toast.success(t.saved);
-    } catch {
-      toast.error(t.saveError);
+    } catch (cause) {
+      toast.error(errorCode(cause) === "SITE_LINK_INVALID" ? i18n.t.settings.siteLinkInvalid : t.saveError);
     } finally {
       saving = false;
     }

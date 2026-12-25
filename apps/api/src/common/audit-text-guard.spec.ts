@@ -54,9 +54,12 @@ describe("[TC-PDFLOW-587] every app-owned way into the audit log goes through th
     }
   });
 
-  it("the audit service of the registry is resolved in one app-owned place, and wrapped there", () => {
-    const resolving = FILES.filter(({ source }) => /resolve\(AUDIT\)/.test(source)).map(({ key }) => key);
-    expect(resolving).toEqual(["apps/api/src/pdmux/pdmux.services.ts"]);
-    expect(FILES.find(({ key }) => key === resolving[0])?.source).toMatch(/guardedAudit\(services\.resolve\(AUDIT\)\)/);
+  it("the audit service of the registry is resolved to record in one app-owned place, and wrapped there", () => {
+    const resolving = FILES.filter(({ source }) => /resolve\(AUDIT\)/.test(source)).map(({ key }) => key).sort();
+    // The first one changes what a key reads of the log, and records nothing.
+    expect(resolving).toEqual(["apps/api/src/auth/key-limits.ts", "apps/api/src/pdmux/pdmux.services.ts"]);
+    const sourceOf = (file: string | undefined): string => FILES.find(({ key }) => key === file)?.source ?? "";
+    expect(sourceOf(resolving[0])).not.toMatch(/\brecord\w*\b/);
+    expect(sourceOf(resolving[1])).toMatch(/guardedAudit\(services\.resolve\(AUDIT\)\)/);
   });
 });

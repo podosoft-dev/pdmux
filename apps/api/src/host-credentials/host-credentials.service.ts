@@ -116,6 +116,11 @@ function effectsOf(before: Scope, after: Scope): CredentialEffect[] {
   });
 }
 
+/** As if no host were a computer of a desktop app: it may stop being one. */
+function allEligible(scope: Scope): Scope {
+  return { ...scope, hosts: scope.hosts.map((host) => ({ ...host, eligible: true })) };
+}
+
 /**
  * The hosts that would hold a credential, or could come to hold one, that they were not to be sent before.
  *
@@ -124,7 +129,7 @@ function effectsOf(before: Scope, after: Scope): CredentialEffect[] {
  * assigned to it, and again when one that waited is sent. A computer of a desktop app counts too: it may stop being one.
  */
 function gaining(before: Scope, after: Scope): string[] {
-  const outcomes = (scope: Scope): Plan => planHostCredentials(planned(scope), scope.hosts.map((host) => ({ ...host, eligible: true })));
+  const outcomes = (scope: Scope): Plan => planHostCredentials(planned(scope), allEligible(scope).hosts);
   const [was, will] = [outcomes(before), outcomes(after)];
   const replaces = new Set(after.credentials.filter(({ id, replaceExisting }) => replaceExisting && before.credentials.some((old) => old.id === id && !old.replaceExisting)).map(({ id }) => id));
   return after.hosts.map(({ id }) => id).filter((hostId) => hostId !== "" && (will.get(hostId) ?? []).some(({ credentialId, outcome }) => {
@@ -314,6 +319,14 @@ export class HostCredentialsService implements HostCredentialGate {
       ? [...before.hosts, { id: "", label: "", tags: [...tags], eligible: true }]
       : before.hosts.map((host) => (host.id === hostId ? { ...host, tags: [...tags] } : host));
     const after = { ...before, hosts };
+    // A tag that goes may have been all that kept another credential from being sent (`planHostCredentials`): taking it
+    // off then hands that one out, as adding a tag does.
+    if (carried.length === 0 && effectsOf(allEligible(before), allEligible(after)).some(({ change }) => change === "receives")) {
+      const off = (before.hosts.find(({ id }) => id === hostId)?.tags ?? []).filter((tag) => !tags.includes(tag));
+      await assertGrants(granter, organizationId, {
+        code: "TAG_GRANTS_CREDENTIALS", message: "Without this tag the host would receive another credential: a signed-in fleet administrator has to take it off", status: 403, details: { tags: carryingOf(before, off) },
+      });
+    }
     const full = overfull(before, after);
     if (full.size > 0) throw this.hostsFull(after, full);
     await this.judged(organizationId, granter, effectsOf(before, after), gaining(before, after), before.hosts.find(({ id }) => id === hostId)?.tags ?? null);

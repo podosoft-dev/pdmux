@@ -24,5 +24,5 @@ export const appPaths: Partial<AppPaths> = {
   themeToggle: null,
   // The API answers a key only `/get-session` on `/api/auth/*` (`apps/api/src/auth/key-boundary.ts`).
   authRouterOpenToKeys: false,
-  memberAddDenials: { organization: undefined, team: "surface" },
+  memberAddDenials: { organization: "organization", team: "surface" },
 };

@@ -3315,8 +3315,9 @@
       "outHash": "sha256:3f8e00ba9a6d4b43c94ed30aa29bd8fcdbf833351a63dea9e98acda180acf644"
     },
     "tests/api/redis.api.spec.ts": {
-      "tier": "managed",
-      "outHash": "sha256:12664ae74f6a0f5898e48520f32cdb990f1af8f24a9117def0c9912fac1cdaf5"
+      "tier": "owned",
+      "outHash": "sha256:12664ae74f6a0f5898e48520f32cdb990f1af8f24a9117def0c9912fac1cdaf5",
+      "templateHash": "sha256:12664ae74f6a0f5898e48520f32cdb990f1af8f24a9117def0c9912fac1cdaf5"
     },
     "tests/api/site-settings.api.spec.ts": {
       "tier": "managed",

@@ -118,4 +118,22 @@ describe("ProxmoxClient", () => {
     const notFound = fake(() => new Response("", { status: 404 }));
     expect(await new ProxmoxClient(credentials, notFound.fetch).delete("/nodes/n1/qemu/500")).toBeNull();
   });
+
+  it("[TC-PDMCP-202] follows no redirect: the secret goes to the address it was entered for and no further", async () => {
+    const heard: (string | null)[] = [];
+    const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => { heard.push(request.headers.get("authorization")); return Response.json({ data: "elsewhere" }); } });
+    // On the same host too: `fetch` keeps the header there.
+    const first = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => new URL(request.url).pathname.startsWith("/api2")
+      ? new Response(null, { status: 307, headers: { location: request.method === "GET" ? "/moved" : `http://127.0.0.1:${other.port}/` } })
+      : (heard.push(request.headers.get("authorization")), Response.json({ data: "moved" })) });
+    try {
+      const client = new ProxmoxClient({ ...credentials, baseUrl: `http://127.0.0.1:${first.port}`, caCertificate: null });
+      for (const call of [client.get("/version"), client.post("/nodes/n1/qemu/500/status/start"), client.put("/x"), client.delete("/x")]) {
+        expect((await failure(call)).code).toBe("VM_PROVIDER_UNAVAILABLE");
+      }
+      expect(heard).toEqual([]);
+    } finally {
+      await Promise.all([first.stop(true), other.stop(true)]);
+    }
+  });
 });

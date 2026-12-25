@@ -82,7 +82,7 @@ function bodyFor(name: string): unknown {
     "POST /account/team-member": person,
     "PUT /account/team-manager": { teamId: team, userId: memberId, manager: true },
     "POST /admin/notifier/rules": { event: "*", targetId: NOWHERE },
-    "POST /admin/notifier/targets": { name: "hook", channel: "webhook", settings: { url: "https://203.0.113.10/hook" } },
+    "POST /admin/notifier/targets": { name: "hook", channel: "webhook", settings: { url: "https://hooks.example.com/hook" } },
     "POST /events": { message: "hello" },
     "POST /site/favicon": icon,
   } as Record<string, unknown>)[name] ?? {};

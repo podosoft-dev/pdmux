@@ -569,8 +569,10 @@ the method, a path and a body.
   exactly one `{{ path }}` takes the value with its type. A value cannot add a key or close a
   string. `GET` sends no body (`HTTP_BODY_NOT_ALLOWED`).
 - **Private addresses need an internal connection.** Otherwise a name that resolves to a loopback,
-  private, link-local, carrier-grade NAT, unique-local or multicast address (IPv4, IPv6, mapped
-  and NAT64 forms) is refused before connecting (`HTTP_PRIVATE_ADDRESS`, never retried). The check
+  private, link-local, carrier-grade NAT, unique-local or multicast address (IPv4, IPv6 and mapped
+  forms) is refused before connecting (`HTTP_PRIVATE_ADDRESS`, never retried). An address of the NAT64
+  prefix `64:ff9b::/96`, which a server behind DNS64 gets for every IPv4-only name, is judged by the
+  IPv4 address in it. The check
   is made on the addresses the request actually connects to, so a name that resolves differently a
   second time (DNS rebinding) is caught. A connection that is not internal must use https, since
   its headers would otherwise cross the network in the clear.

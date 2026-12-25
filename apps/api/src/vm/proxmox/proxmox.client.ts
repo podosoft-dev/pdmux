@@ -68,6 +68,8 @@ export class ProxmoxClient {
       },
       ...(query ? {} : { body: encoded.toString() }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      // The API never redirects, and following one would go to an address nobody entered the secret for.
+      redirect: "error",
       ...(this.credentials.caCertificate ? { tls: { ca: this.credentials.caCertificate } } : {}),
     };
 

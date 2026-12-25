@@ -193,7 +193,8 @@
     "apps/web/src/lib/server/non-indexable-paths.ts",
     "apps/web/src/lib/admin/app-nav.ts",
     "apps/web/src/lib/admin/app-flags.ts",
-    "apps/api/src/worker.extensions.ts"
+    "apps/api/src/worker.extensions.ts",
+    "tests/api/redis.api.spec.ts"
   ],
   "managedOverrides": [
     ".claude/skills/podokit-*/**",

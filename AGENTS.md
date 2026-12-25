@@ -360,6 +360,9 @@ pdmux keeps a managed file as PodoKit renders it whenever an app-owned place exi
   `mcpEnabled` is one. Worker queues go in `apps/api/src/worker.extensions.ts`, API routes the
   contract must find in `apps/api/src/core/api-contract.extensions.ts`, Vite options in
   `apps/web/vite.extensions.ts`, and styles in `apps/web/src/app.extensions.css`.
+- A template spec that pdmux cannot satisfy and `app-paths.ts` has no entry for is ejected (`podo eject`) and
+  deleted; its owned entry in `.podokit/files.lock` keeps `podo update` from bringing it back. Today that is
+  `tests/api/redis.api.spec.ts`: the cache routes it calls are not served (`apps/api/src/auth/inherited-routes.ts`).
 - The managed e2e specs read pdmux's screens from `tests/helpers/app-paths.ts`. pdmux's own
   accounts, host, and helpers are in `tests/helpers/pdmux-accounts.ts`,
   `tests/helpers/pdmux-test.ts`, `tests/helpers/pdmux-hydration.ts`, and

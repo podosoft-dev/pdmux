@@ -1411,7 +1411,8 @@ scope or in the organization they have open, or an admin key of theirs with the 
 `hosts:credentials` ([MCP.md](MCP.md) §1), in the one scope that key was made in. Any other API key, and MCP with it, is refused
 with 403, and `details.permission` names what is missing:
 
-- `TAG_GRANTS_CREDENTIALS` (`details.tags`): adding such a tag to a host. `POST /hosts`,
+- `TAG_GRANTS_CREDENTIALS` (`details.tags`): adding such a tag to a host, or taking one off that clashes with
+  another when the host would then receive the other one's credential. `POST /hosts`,
   `PATCH /hosts/:id`, `POST /vm/machines`, `POST /desktop/sync`, and the tools `host_create`,
   `host_update` and `vm_create`. The host is left as it was; a sync stops at that record.
 - `HOST_HOLDS_CREDENTIALS`: `POST /hosts/:id/enrollments`, `POST /hosts/:id/tokens`,
@@ -1442,7 +1443,7 @@ with 403, and `details.permission` names what is missing:
   provider is unconfirmed, each of its machines is refused. A refusal for an existing machine names its host in
   `details.hostId`.
 
-Removing a tag, and everything about hosts and tags without a credential, needs what it needed before.
+Removing any other tag, and everything about hosts and tags without a credential, needs what it needed before.
 A code or token made before the credential was assigned keeps working. The audit entries `host.update`
 and `mcp.tool.host_update` have `tags: { before, after }` when the tags changed.
 

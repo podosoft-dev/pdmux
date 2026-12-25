@@ -4,8 +4,11 @@ import type { SQL } from "bun";
 import { AppException } from "../common/app-exception";
 import { DATABASE, type ServiceRegistry } from "../core/services";
 import { DEFAULT_NTFY_SERVER, TARGET_CHANNELS } from "../notify/notify-channels";
+import { setNotifyChannel } from "../notify/notifier";
 import type { NotifyService, TargetInput } from "../notify/notify-service";
 import { NOTIFY_SERVICE } from "../notify/notifier.module";
+import { operatorWebhook } from "./operator-webhook";
+import { assertSavableAddresses, sendOnlyOutside } from "./target-egress";
 
 /**
  * A notification target's stored secret goes only to the address it was entered for: a change of the
@@ -25,17 +28,27 @@ import { NOTIFY_SERVICE } from "../notify/notifier.module";
  */
 export function registerTargetAddressRule(services: ServiceRegistry): void {
   const service = services.tryResolve(NOTIFY_SERVICE);
-  if (service) keepSecretsAtTheirAddress(service, services.resolve(DATABASE).sql);
+  if (!service) return;
+  keepSecretsAtTheirAddress(service, services.resolve(DATABASE).sql);
+  sendOnlyOutside(service);
+  setNotifyChannel("webhook", operatorWebhook());
 }
 
 /** A target as it is stored: its settings, and its secrets sealed, both as JSON text. */
 interface StoredTarget { channel: string; settings: string; secrets: string }
 
-export function keepSecretsAtTheirAddress(service: Pick<NotifyService, "updateTarget">, sql: SQL): void {
+/** The rules for saving a target: its secrets stay with its address, and that is a public one (`target-egress.ts`). */
+export function keepSecretsAtTheirAddress(service: Pick<NotifyService, "createTarget" | "updateTarget">, sql: SQL, env: NodeJS.ProcessEnv = process.env): void {
+  const create = service.createTarget.bind(service);
+  service.createTarget = async (input, actorId) => {
+    assertSavableAddresses(input.channel, input.settings, env);
+    return create(input, actorId);
+  };
   const update = service.updateTarget.bind(service);
   service.updateTarget = async (id, input, actorId) => {
     if (!input.settings) return update(id, input, actorId);
     const [target] = await sql<StoredTarget[]>`SELECT "channel", "settings", "secrets" FROM "notify_targets" WHERE "id" = ${id}`;
+    if (target) assertSavableAddresses(target.channel, input.settings, env, JSON.parse(target.settings) as Record<string, string>);
     // Without one the service refuses the change itself.
     return update(id, target ? { ...input, settings: boundSettings(target, input.settings) } : input, actorId);
   };

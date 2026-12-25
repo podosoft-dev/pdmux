@@ -9,7 +9,7 @@ import { DATABASE, type ServiceRegistry } from "../core/services";
 
 /**
  * The stored SMTP password goes only to the server it was entered for: a change of the host or the port
- * asks for the password again, and so does turning TLS off. Without this, whoever may change the settings (a key of the admin tier)
+ * asks for the password again, and so does turning TLS off. Without this, whoever may change the settings
  * could point them at a server of their own and read the password there.
  *
  * ⚠ THIS CAN GO WHEN PODOKIT DOES IT. The service is PodoKit's (`auth-config/auth-config.service.ts`, a

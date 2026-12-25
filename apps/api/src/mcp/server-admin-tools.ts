@@ -18,6 +18,7 @@ import type {
 import type { AdminSessionsService } from "../admin-sessions/admin-sessions.service";
 import type { AdminUsersService } from "../admin-users/admin-users.service";
 import type { AgentAuthFailuresService } from "../agents/agent-auth-failures.service";
+import { auditPageForKey } from "../audit/audit-for-keys";
 import type { AuditService } from "../audit/audit.service";
 import type { AuthConfigService } from "../auth-config/auth-config.service";
 import { AppException } from "../common/app-exception";
@@ -25,6 +26,7 @@ import { assertStorable } from "../common/text-cut";
 import type { NotifierSettings, NotifierUpdate } from "../notify/notifier-config";
 import type { NotifyResult } from "../notify/notifier";
 import type { NotifyService } from "../notify/notify-service";
+import { assertKeySiteSettings } from "../settings/person-only-settings";
 import { PUBLIC_SITE_KEYS, type SiteSettingsService } from "../site-settings/site-settings.service";
 import { validateSiteSetting } from "../site-settings/site-settings.validation";
 
@@ -110,8 +112,9 @@ export function withoutSecrets(value: unknown): unknown {
   );
 }
 
-export async function listAuditLogs(tools: FleetServerAdminTools, query: AuditLogsQuery): Promise<{ entries: AuditLogBrief[]; nextCursor: string | null }> {
-  const page = await tools.audit.list(query);
+/** `namesCredentials`: whether the key may know what stored credentials are called. */
+export async function listAuditLogs(tools: FleetServerAdminTools, query: AuditLogsQuery, namesCredentials: boolean): Promise<{ entries: AuditLogBrief[]; nextCursor: string | null }> {
+  const page = await auditPageForKey(tools.audit, query, namesCredentials);
   return {
     entries: page.entries.map((entry) => ({
       id: entry.id,
@@ -154,10 +157,7 @@ export async function readSiteSettings(tools: FleetServerAdminTools): Promise<Si
 
 /** Every key is checked before any is saved. Answers the keys it saved, for the record. */
 export async function changeSiteSettings(tools: FleetServerAdminTools, settings: Record<string, string>): Promise<string[]> {
-  // Sign-up is a sign-in setting: opening it lets anybody make an account, which a person decides.
-  if (Object.hasOwn(settings, "allowSignup")) {
-    throw new AppException("SITE_SETTING_PERSON_ONLY", "allowSignup is changed by a person on the admin Settings page", 400);
-  }
+  assertKeySiteSettings(settings);
   assertStorable(settings);
   const update = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, validateSiteSetting(key, value)]));
   await tools.site.setMany(update);

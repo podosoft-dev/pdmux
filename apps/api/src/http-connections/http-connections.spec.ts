@@ -3,7 +3,7 @@ import { AppException } from "../common/app-exception";
 import { FakeRepository } from "../testing/fake-repository";
 import type { HttpConnectionDto } from "./dto/http-connection.dto";
 import { HttpConnection } from "./http-connection.entity";
-import { createEgressSender, EgressError, isNonPublicAddress } from "./http-egress";
+import { checkedAddresses, createEgressSender, EgressError, isNonPublicAddress } from "./http-egress";
 import { HttpConnectionsService } from "./http-connections.service";
 
 const ORG = "org-a";
@@ -110,6 +110,26 @@ describe("[TC-PDFLOW-032] a connection says which tracker it reaches", () => {
     const plain = await connections.update(ORG, jira.id, input({ name: "jira", ...fields, kind: "http" }));
     expect(plain).toMatchObject({ kind: "http", deployment: null, siteUrl: null });
   });
+});
+
+it("[TC-PDMCP-534] an IPv6 address that carries an IPv4 one is not public, in the old compatible form either", () => {
+  for (const address of ["::7f00:1", "::a9fe:a9fe", "::10.0.0.7", "::5db8:d822", "::ffff:a9fe:a9fe", "64:ff9b::7f00:1", "2002:7f00:1::1", "fec0::1"]) {
+    expect([address, isNonPublicAddress(address)]).toEqual([address, true]);
+  }
+  expect(isNonPublicAddress("0:0:0:1::7f00:1")).toBe(false);
+});
+
+it("[TC-PDMCP-534] an address of the NAT64 prefix is judged by the IPv4 one in it, and is the one the request goes to", async () => {
+  for (const address of ["64:ff9b::7f00:1", "64:ff9b::10.0.0.7", "64:ff9b::a9fe:a9fe", "64:ff9b::c0a8:101", "64:ff9b::6440:1", "64:ff9b::", "64:ff9b:1::5db8:d822", "64:ff9b:1::a00:7"]) {
+    expect([address, isNonPublicAddress(address)]).toEqual([address, true]);
+  }
+  for (const address of ["64:ff9b::5db8:d822", "64:ff9b::93.184.216.34", "64:FF9B:0:0:0:0:5DB8:D822"]) {
+    expect([address, isNonPublicAddress(address)]).toEqual([address, false]);
+  }
+  const behindDns64 = { address: "64:ff9b::5db8:d822", family: 6 as const };
+  expect(await checkedAddresses("tracker.example", false, async () => [behindDns64])).toEqual([behindDns64]);
+  const mixed = checkedAddresses("tracker.example", false, async () => [behindDns64, { address: "64:ff9b::a00:7", family: 6 }]);
+  expect(await mixed.catch((error: unknown) => error)).toMatchObject({ code: "HTTP_PRIVATE_ADDRESS" });
 });
 
 describe("[TC-PDFLOW-030] a request reaches only the public internet, unless its connection is internal", () => {

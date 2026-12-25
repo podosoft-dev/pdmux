@@ -222,7 +222,7 @@ export function registerServerAdminTools(server: McpServer, gateway: PdmuxServer
   server.registerTool(
     "audit_logs_list",
     {
-      description: `The server's audit log, newest first unless order is asc. action, actor (email) and target (label) match exactly. Pass nextCursor back as cursor for the next page. Read-only. ${DATA_NOTE} ${ADMIN_NOTE}`,
+      description: `The server's audit log, newest first unless order is asc. action, actor (email) and target (label) match exactly. Pass nextCursor back as cursor for the next page. An invitation's id is left out, and so is a stored credential's name unless the key has the extra permission hosts:credentials. Read-only. ${DATA_NOTE} ${ADMIN_NOTE}`,
       inputSchema: {
         cursor: z.string().max(512).optional(),
         limit: z.number().int().min(1).max(100).optional().describe("Default 50"),
@@ -258,7 +258,7 @@ export function registerServerAdminTools(server: McpServer, gateway: PdmuxServer
   server.registerTool(
     "site_settings_set",
     {
-      description: `Change site settings, as the admin Settings page does, by key from site_settings_get; an empty value clears one. All are checked before any is saved. maintenanceMode "true" holds everyone but administrators on a maintenance page of the web app. allowSignup is refused (SITE_SETTING_PERSON_ONLY): a person opens or closes sign-up on the admin Settings page. It changes the site for everyone, so do it only when the person asked for it. ${ADMIN_NOTE}`,
+      description: `Change site settings, as the admin Settings page does, by key from site_settings_get; an empty value clears one. termsUrl and privacyUrl start with https://, http:// or a single /. All are checked before any is saved. maintenanceMode "true" holds everyone but administrators on a maintenance page of the web app. allowSignup is refused (SITE_SETTING_PERSON_ONLY): a person opens or closes sign-up on the admin Settings page. It changes the site for everyone, so do it only when the person asked for it. ${ADMIN_NOTE}`,
       inputSchema: { settings: z.record(z.string().max(64), z.string().max(4096)).describe("Setting key → new value") },
     },
     ({ settings }) => call(() => gateway.siteSettingsSet(settings)),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { AppException } from "@podosoft/podokit-contracts";
+import { DatabaseError } from "pg";
 import { QueryFailedError } from "typeorm";
 
 import { publicToolError, withPublicToolErrors } from "./tool-errors";
@@ -39,6 +40,26 @@ describe("[TC-PDMCP-085] the error a tool caller reads", () => {
     expect(publicToolError(app)).toBe(app);
     const tracker = Object.assign(new Error("GitHub answered 401"), { code: "TRACKER_UNAUTHORIZED" });
     expect(publicToolError(tracker)).toBe(tracker);
+  });
+});
+
+describe("[TC-PDMCP-494] an error of the pg driver names no table to a tool caller", () => {
+  const text = 'relation "member" does not exist';
+  const fields = { severity: "ERROR", code: "42P01" };
+
+  it("is INTERNAL_ERROR from this copy of the driver, from another one, and wrapped", () => {
+    const own = Object.assign(new DatabaseError(text, 100, "error"), fields);
+    const otherCopy = Object.assign(new Error(text), { name: "error", length: 100 }, fields);
+    for (const error of [own, otherCopy, new Error("load failed", { cause: own })]) {
+      const answered = publicToolError(error);
+      expect(answered).toMatchObject({ code: "INTERNAL_ERROR", message: "Internal server error", statusCode: 500 });
+      expect(String(answered)).not.toContain("member");
+    }
+  });
+
+  it("does not take a coded error of another kind for one", () => {
+    const system = Object.assign(new Error("resource busy"), { code: "EBUSY" });
+    expect(publicToolError(system)).toBe(system);
   });
 });
 

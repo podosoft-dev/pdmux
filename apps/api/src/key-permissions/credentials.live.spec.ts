@@ -47,6 +47,8 @@ async function store(targets: Json[] = [], more: Json = {}): Promise<{ id: strin
   const name = `held-${(made += 1)}`;
   return { id: String((await ok(owner, "POST", "/host-credentials", { name, kind: "env", target: name.toUpperCase().replace("-", "_"), value: VALUE, targets, ...more })).id), name };
 }
+/** Takes them away again: a scope holds only so many. */
+const discard = async (ids: string[]): Promise<void> => { for (const id of ids) await ok(owner, "DELETE", `/host-credentials/${id}`); };
 const on = async (id: string): Promise<string[]> => {
   const { credentials } = await ok(owner, "GET", "/host-credentials") as { credentials: { id: string; hosts: { hostId: string; state: string }[] }[] };
   return (credentials.find((one) => one.id === id)?.hosts ?? []).map(({ hostId }) => hostId).sort();
@@ -569,6 +571,80 @@ describe("the host actions that credentials hang on", () => {
     expect(JSON.stringify(row)).not.toContain(name);
     await tool(yes, "host_update", { hostId: host, tags: [] });
     expect(await lastOnce("mcp.tool.host_update", (last) => last.keyName === yes.name)).toMatchObject({ keyName: yes.name, credentials: [{ change: "loses", hostId: host, name }] });
+  });
+
+  it("[TC-PDMCP-493] without the permission no key hands a credential out by taking the tag off that kept it back, over REST, MCP or a sync", async () => {
+    const [no, yes] = [await makeKey(), await makeKey()];
+    await give(yes, "hosts:credentials");
+    const target = `CLASH_${(made += 1)}`;
+    const [first, second] = [await store([{ tag: "clash-a" }], { target }), await store([{ tag: "clash-b" }], { target })];
+    const tags = ["clash-a", "clash-b", "plain"];
+    const host = await addHost(tags);
+    const states = async (): Promise<unknown> => [await stands(first.id, host), await stands(second.id, host)];
+    expect(await states()).toEqual(["conflict", "conflict"]);
+
+    const left = ["clash-b", "plain"];
+    const refused = { code: "TAG_GRANTS_CREDENTIALS" };
+    const answer = await rest(no, "PATCH", `/hosts/${host}`, { tags: left });
+    expect([answer.status, answer.code, answer.text.includes(second.name)]).toEqual([403, refused.code, false]);
+    expect(answer.text).toContain("missing permission: hosts:credentials");
+    expect((await tool(no, "host_update", { hostId: host, tags: left })).code).toBe(refused.code);
+    expect((await sync(no, host, left)).code).toBe(refused.code);
+    expect([await tagsOf(host), await states()]).toEqual([tags, ["conflict", "conflict"]]);
+
+    // What hands nothing out goes on working: a tag without a credential, both at once, and the last one.
+    expect((await rest(no, "PATCH", `/hosts/${host}`, { tags: ["clash-a", "clash-b"] })).status).toBe(200);
+    expect((await rest(no, "PATCH", `/hosts/${host}`, { tags: [] })).status).toBe(200);
+    expect(await states()).toEqual([null, null]);
+    const single = await addHost(["clash-a"]);
+    expect((await rest(no, "PATCH", `/hosts/${single}`, { tags: [] })).status).toBe(200);
+
+    // A person does it, and a key with the permission, which its record then names.
+    for (const who of [owner, yes.who]) {
+      const again = await addHost(tags);
+      expect((await api.ask(who, "PATCH", `/hosts/${again}`, { tags: left })).status).toBe(200);
+      expect(await stands(second.id, again)).toBe("waiting");
+    }
+    expect(audits("host.update").at(-1)).toMatchObject({ apiKey: { id: yes.id }, permission: { name: "hosts:credentials" } });
+    await discard([first.id, second.id]);
+  }, 20_000);
+
+  it("[TC-PDMCP-493] of three that clash, a tag may go while the other two still do", async () => {
+    const key = await makeKey();
+    const target = `CLASH_${(made += 1)}`;
+    const ids: string[] = [];
+    for (const tag of ["three-a", "three-b", "three-c"]) ids.push((await store([{ tag }], { target })).id);
+    const host = await addHost(["three-a", "three-b", "three-c"]);
+    expect((await rest(key, "PATCH", `/hosts/${host}`, { tags: ["three-b", "three-c"] })).status).toBe(200);
+    expect(await Promise.all(ids.map((id) => stands(id, host)))).toEqual([null, "conflict", "conflict"]);
+    expect((await rest(key, "PATCH", `/hosts/${host}`, { tags: ["three-c"] })).code).toBe("TAG_GRANTS_CREDENTIALS");
+    await discard(ids);
+  });
+
+  it("[TC-PDMCP-494] the audit log names stored credentials to a person and a key with the permission, and to no other key", async () => {
+    const [no, yes] = [await makeKey(), await makeKey()];
+    await give(yes, "hosts:credentials");
+    const { id, name } = await store([{ tag: "logged-name" }]);
+    const variable = name.toUpperCase().replace("-", "_");
+    const host = await addHost(["logged-name"]);
+    // A plan that names it in its own words.
+    await tool(yes, "host_update", { hostId: host, tags: [] });
+    const log = async (who: Who, query = "limit=100"): Promise<string> => (await fetch(`http://127.0.0.1:${api.port}/audit-logs?${query}`, { headers: who })).text();
+
+    for (const who of [owner, yes.who]) {
+      const text = await log(who);
+      expect([text.includes(`"${name}"`), text.includes(variable)]).toEqual([true, true]);
+      expect(JSON.parse(await log(who, `target=${name}`))).not.toEqual([]);
+    }
+    const [text, said] = [await log(no.who), await tool(no, "audit_logs_list", { limit: 100 })];
+    for (const answered of [text, said.text]) {
+      expect(answered).toContain("host-credential.create");
+      expect([answered.includes(`"${name}"`), answered.includes(variable)]).toEqual([false, false]);
+    }
+    expect(JSON.parse(await log(no.who, `target=${name}`))).toEqual([]);
+    expect((await tool(no, "audit_logs_list", { target: name })).body.entries).toEqual([]);
+    expect((await tool(yes, "audit_logs_list", { limit: 100 })).text).toContain(`"${name}"`);
+    await discard([id]);
   });
 
   it("[TC-PDMCP-475] every change is recorded with the key's name and the permission, over REST and MCP", async () => {
