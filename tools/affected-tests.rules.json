@@ -3,6 +3,7 @@
   "rules": [
     {"id": "lockfile-and-toolchain", "globs": ["bun.lock", "package.json", "bunfig.toml", ".podokit/**", ".devcontainer/**"], "full": ["unit", "e2e", "gates"]},
     {"id": "container-config", "globs": ["Dockerfile.dev", "compose.dev.yaml", ".dockerignore", ".env.example", ".env.docker.example", "infra/**", "apps/*/Dockerfile", "apps/*/image.extensions.sh"], "full": ["e2e", "gates"], "e2e": "none", "unit": "none"},
+    {"id": "type-check-runner", "globs": ["scripts/type-check.mjs"], "full": ["gates"], "e2e": "none", "unit": "none"},
     {"id": "workspace-manifest", "globs": ["{apps,packages}/*/package.json"], "full": ["unit", "e2e", "gates"]},
     {"id": "contract", "globs": ["packages/protocol/{src,schema,scripts,conformance}/**"], "full": ["unit", "go", "e2e", "gates"]},
     {"id": "shell-stylesheets-and-hooks", "globs": ["packages/ui/src/styles.css", "apps/web/src/lib/cn.extensions.ts", "apps/web/src/{app.css,app.extensions.css,app.html,error.html,hooks.server.ts}", "apps/web/src/routes/+layout*", "apps/web/src/routes/(shell)/+layout*", "apps/web/{vite.config.ts,vite.extensions.ts,svelte.config.js}"], "full": ["e2e"]},

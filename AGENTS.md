@@ -176,7 +176,11 @@ Merge added module settings from `.env.example` into an existing `.env`.
   `tests/helpers/app-paths.ts` (and `app-accounts.ts` with admin-dashboard): change those
   instead of editing or ejecting a managed spec, and test the app's own screens in specs of its own.
 - Playwright officially runs on Node, so `bunx playwright` respects its Node
-  shebang. Node LTS is a test-tool dependency only; product runtimes and builds use Bun.
+  shebang. Product runtimes, builds and unit tests use Bun.
+- The `lint` scripts run `tsc` and `svelte-check` through `scripts/type-check.mjs`:
+  on Node when the `node` on PATH is 22.17 or newer (far less memory in an app of this
+  size), otherwise on Bun. Do not replace it with a bare `bunx`, which would hand the
+  check to whatever old Node a machine has. Nothing else but Playwright needs Node.
 
 **Always** verify a change by building the affected workspace (and `svelte-check`
 for web) before considering it done. UI changes need a Playwright test; API

@@ -382,3 +382,23 @@ describe("what a run leaves out", () => {
     expect(YAML.parse(read(WORKFLOW)).on.pull_request.types).toEqual(["opened", "synchronize", "reopened", "ready_for_review"]);
   });
 });
+
+describe("the type checks of lint", () => {
+  test("[TC-PDCI-020] the web app and the API check their types through the runner, which passes a failure on", () => {
+    const lint = (app) => JSON.parse(read(`apps/${app}/package.json`)).scripts.lint;
+    expect(lint("api")).toBe("bun ../../scripts/type-check.mjs tsc -p tsconfig.json --noEmit");
+    expect(lint("web")).toBe("bunx --bun svelte-kit sync && bun ../../scripts/type-check.mjs svelte-check --tsconfig ./tsconfig.json");
+
+    const folder = mkdtempSync(join(tmpdir(), "pdmux-type-check-"));
+    made.push(folder);
+    writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, types: [] }, files: ["a.ts"] }));
+    const check = (source) => {
+      writeFileSync(join(folder, "a.ts"), source);
+      return spawnSync("bun", [join(ROOT, "scripts/type-check.mjs"), "tsc", "-p", folder, "--noEmit"], { cwd: join(ROOT, "apps/api"), encoding: "utf8" });
+    };
+    expect(check("export const n: number = 1;\n").status).toBe(0);
+    const wrong = check('export const n: number = "1";\n');
+    expect(wrong.stdout).toContain("TS2322");
+    expect(wrong.status).not.toBe(0);
+  }, 30_000);
+});

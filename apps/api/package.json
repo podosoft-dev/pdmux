@@ -6,7 +6,7 @@
     "dev": "bun --watch src/main.ts",
     "build": "bun scripts/build.mjs",
     "start": "bun dist/main.js",
-    "lint": "bunx --bun tsc -p tsconfig.json --noEmit",
+    "lint": "bun ../../scripts/type-check.mjs tsc -p tsconfig.json --noEmit",
     "test": "bun test src",
     "contract": "bun scripts/verify-api-contract.ts",
     "migrate:all": "bun scripts/run-migrations.mjs",
