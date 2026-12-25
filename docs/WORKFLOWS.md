@@ -590,6 +590,22 @@ the method, a path and a body.
   (`CONNECTION_HEADER_VALUE_REQUIRED`), so a saved value never goes to an address it was not
   entered for. An edit that another one overtook is refused (`CONNECTION_CHANGED`). `Host`,
   `Content-Length` and the other framing headers are refused.
+- **A stored value is taken out of what comes back.** A server may repeat a request header in its answer. Before a step, an issue
+  step, an attachment, the lists of the editor, a run's trace or a log gets the body, a header or an error's words, each stored header value of the connection
+  is written as `[hidden]`, whoever entered it: as it was sent, without its scheme (`Bearer`, `ApiKey` or any other), each cookie and each named value
+  (`token="…"`) alone unless it is ordinary words (below), the user name and password that a `Basic` value holds and that password alone, each also as base64 and base64url, percent-encoded
+  and escaped for JSON. JSON stays JSON: a number that is hidden becomes the text `"[hidden]"`. `bytes` counts what the server sent.
+  - ⚠ **Only a whole value is hidden, and an answer is cut after the search.** Hiding the beginning of one at the cut would tell whoever wrote the text there
+    whether a beginning they guessed is right, one letter at a time. pdmux reads a little past the limit instead, so a value that begins before
+    it is seen whole. An answer that the server itself ends within a value keeps that part.
+  - **Fewer than 8 characters are not looked for**, because they turn up in ordinary answers. A shorter token is hidden only together with its scheme,
+    and a shorter password only with its user name. A date (`2022-11-28`) and a list of media types (`application/json`) are no secrets and stay.
+  - **A part that is ordinary words stays readable alone**: a name, a path or an address made of words (`acme/app` of a cookie `repo`, "Platform" of
+    `X-Org: Acme Platform`), and a cookie's attributes (`Path`, `Domain`). It is hidden alone when the header, the scheme or its own name says that it is a
+    secret (key, token, secret, password, signature, session, auth and the like), or when it is anything else than words. The whole value is always hidden.
+  - ⚠ A value that is no secret, for example an organization's name in a header, is hidden as well, in links too. Do not store it
+    where a later step needs it from the answer.
+  - ⚠ A server that changes a value in another way (letter case, HTML entities, compression, encryption or a hash, a part of it) can still give it away. Runs that were saved before are not changed.
 - **Limits.** 30 seconds by default (the node's `timeoutMs`, 1 s to 120 s); at most 256 KiB of
   response, past which the body is cut and `truncated` is true. A JSON answer is parsed; anything
   else keeps its first 16 KiB as `text`. Of the response headers only `content-type`,

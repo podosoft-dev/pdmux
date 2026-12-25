@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { ISSUE_SAVE_LIMITS, type IssueSaveSkipReason, type TrackedIssueDetail } from "@pdmux/core";
 import { cutText, wellFormed } from "../common/text-cut";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
+import { sendOver } from "../http-connections/connection-send";
 import { EgressError, type EgressSender } from "../http-connections/http-egress";
 import { githubWebOrigin } from "./github";
 import { cleanName } from "./issue-detail";
@@ -224,7 +225,7 @@ export type AttachmentFetch = { ok: true; body: Buffer; mediaType: string | null
  *   address by the sender on every hop;
  * - at most `ATTACHMENT_REDIRECTS_MAX` redirects, each followed by hand;
  * - the connection's headers go only to the connection's own API paths, and once a request has gone anywhere else, to nobody;
- * - at most `maxBytes` + 1 byte are read, and a body longer than `maxBytes` is dropped: a declared length is never trusted.
+ * - no more than `maxBytes` + 1 byte are asked for (`sendOver` reads a little past that and returns none of it), and a body longer than `maxBytes` is dropped: a declared length is never trusted.
  */
 export async function fetchAttachment(
   connection: ResolvedConnection,
@@ -252,14 +253,14 @@ export async function fetchAttachment(
     if (!policy.credentials(url)) left = true;
     let response;
     try {
-      response = await send({
+      response = await sendOver(connection, send, {
         url,
         method: "GET",
-        headers: { accept: "*/*", "user-agent": "pdmux-workflow", ...(left ? {} : connection.headers) },
+        headers: { accept: "*/*", "user-agent": "pdmux-workflow" },
         timeoutMs: remaining,
         maxBytes: options.maxBytes + 1,
         allowPrivate: connection.internal && policy.ownOrigins.has(url.origin),
-      });
+      }, { credentials: !left });
     } catch (error) {
       return { ok: false, reason: error instanceof EgressError && error.code === "HTTP_PRIVATE_ADDRESS" ? "blocked-address" : "fetch-failed" };
     }
@@ -277,7 +278,8 @@ export async function fetchAttachment(
       continue;
     }
     if (response.status < 200 || response.status >= 300) return { ok: false, reason: "fetch-failed" };
-    if (response.truncated || response.body.length > options.maxBytes) return { ok: false, reason: "too-large" };
+    // By what was sent, and by what is written instead: `[hidden]` may be longer than what it stands for.
+    if (response.truncated || Math.max(response.bytes, response.body.length) > options.maxBytes) return { ok: false, reason: "too-large" };
     const type = response.headers["content-type"];
     const first = (Array.isArray(type) ? type[0] : type)?.split(";")[0]?.trim().toLowerCase() ?? "";
     return { ok: true, body: response.body, mediaType: /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(first) && first.length <= 100 ? first : null };

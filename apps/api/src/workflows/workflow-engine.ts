@@ -161,6 +161,7 @@ import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
 import { AGENT_RUN_GRACE_MS, agentRunCommand, agentRunWouldSend, hadConversation, HELD_BY_EARLIER, HOST_JOB_CAPACITY, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
 import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps, type JobPlace } from "./agent-run-jobs";
+import { sendOver, type ConnectionResponse } from "../http-connections/connection-send";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { issueTrackerClient, systemClock, TrackerFailure, TrackerMemory, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
@@ -1205,9 +1206,9 @@ function headersKept(headers: EgressResponse["headers"]): Record<string, string>
 }
 
 /** A response as a step's output keeps it: JSON parsed when it is whole and says it is JSON, else the start of the text. */
-function responseOutput(response: EgressResponse): Record<string, unknown> {
+export function responseOutput(response: ConnectionResponse): Record<string, unknown> {
   const headers = headersKept(response.headers);
-  const base = { status: response.status, headers, bytes: response.body.length, truncated: response.truncated };
+  const base = { status: response.status, headers, bytes: response.bytes, truncated: response.truncated };
   const text = response.body.toString("utf8");
   if (!response.truncated && /\bjson\b/i.test(headers["content-type"] ?? "")) {
     try {
@@ -6069,14 +6070,13 @@ export class WorkflowEngine {
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, deadlineAt, updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
     const request = { connection: connection.name, method, path: target.url.pathname };
-    void send({
+    void sendOver(connection, send, {
       url: target.url,
       method,
       headers: {
         accept: "application/json, text/plain;q=0.9, */*;q=0.5",
         "user-agent": "pdmux-workflow",
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
-        ...connection.headers,
       },
       ...(body !== undefined ? { body } : {}),
       timeoutMs,
@@ -6095,7 +6095,7 @@ export class WorkflowEngine {
     requestId: string,
     connection: ResolvedConnection,
     request: { connection: string; method: string; path: string },
-    outcome: { response: EgressResponse } | { error: unknown },
+    outcome: { response: ConnectionResponse } | { error: unknown },
   ): Promise<void> {
     let result: Record<string, unknown>;
     if ("response" in outcome) {

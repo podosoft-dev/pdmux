@@ -10,6 +10,7 @@ import { cutText } from "../common/text-cut";
 import type { RawComment } from "./issue-detail";
 import { connectionRequestUrl, ISSUE_RATE_LIMIT_WAIT_MAX_MS, type IssueFindOrder, type IssueStage, type TrackedCommentHead, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
+import { sendOver } from "../http-connections/connection-send";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 
 /** What `issue.find` looks for. Which fields a tracker accepts is the tracker client's to say. */
@@ -293,7 +294,7 @@ export function trackerRequester(
       throw new TrackerFailure("ISSUE_STEP_TIME_UP", "The step's time ran out before this call was sent", "policy");
     }
     try {
-      return await send({
+      return await sendOver(connection, send, {
         url,
         method: call.method,
         headers: {
@@ -301,7 +302,6 @@ export function trackerRequester(
           ...(call.projectV2 ? { "x-github-api-version": "2026-03-10" } : {}),
           "user-agent": "pdmux-workflow",
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
-          ...connection.headers,
         },
         ...(body !== undefined ? { body } : {}),
         timeoutMs,

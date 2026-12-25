@@ -6,11 +6,15 @@ import { FILE_TRANSFER_CHUNK_BYTES } from "@pdmux/protocol";
 import { ISSUE_SAVE_LIMITS, type TrackedIssueDetail } from "@pdmux/core";
 import { AppException } from "../common/app-exception";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
+import { hiderOf } from "../http-connections/hidden-values";
 import { EgressError, type EgressRequest, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import { checkedFolder, attachmentPolicy, ATTACHMENT_REDIRECTS_MAX, fetchAttachment, issueMarkdown, savedFolder, savedName, SAVED_NAME_MAX_BYTES } from "./issue-save";
 import { saveIssue, SaveSlots, saveSettings } from "./issue-save-step";
 import { SAVE_TIMEOUT_MESSAGE, transferFingerprint, transferWriter, writeFiles, type SaveTransfers } from "./issue-save-write";
 import { TrackerFailure } from "./tracker";
+
+/** What is read past a limit to see a stored value whole (`connection-send.ts`). None of it is returned. */
+const BEYOND = hiderOf({ authorization: "Bearer s3cret" }).beyond;
 
 function conn(kind: "github" | "jira", base: string, overrides: Partial<ResolvedConnection> = {}): ResolvedConnection {
   const url = new URL(base);
@@ -366,7 +370,8 @@ describe("[TC-PDFLOW-234] at most the limit and one byte are read, and no declar
   it("asks the sender for limit + 1 bytes and drops a body that reached past the limit", async () => {
     const over = sender([reply(200, { body: Buffer.alloc(1_001), truncated: true })]);
     expect(await run(conn("github", "https://api.github.com"), over.send, ref)).toEqual({ ok: false, reason: "too-large" });
-    expect(over.asked[0]?.maxBytes).toBe(1_001);
+    expect(over.asked[0]?.maxBytes).toBe(1_001 + BEYOND);
+    expect(BEYOND).toBeLessThan(2_000);
     const exact = sender([reply(200, { body: Buffer.alloc(1_000) })]);
     expect((await run(conn("github", "https://api.github.com"), exact.send, ref)).ok).toBe(true);
     const longer = sender([reply(200, { body: Buffer.alloc(1_001) })]);
@@ -676,7 +681,7 @@ describe("[TC-PDFLOW-236] the limits: per file, count, and the total of a step",
     const unknown = serving(24 * MIB);
     const withoutSizes = await saveIssue(context(unknown.send, fakeTransfers().api), detail(4), saveSettings({ attachments: true, maxFileMiB: 25 }, "f"));
     expect(unknown.asked.length).toBe(4);
-    for (const requested of unknown.asked.slice(2)) expect(requested).toBeLessThanOrEqual(total - 2 * 24 * MIB + 1);
+    for (const requested of unknown.asked.slice(2)) expect(requested).toBeLessThanOrEqual(total - 2 * 24 * MIB + 1 + BEYOND);
     expect(withoutSizes.saved.bytes).toBeLessThanOrEqual(total);
     expect(withoutSizes.skipped.map((entry) => entry.reason)).toEqual(["over-total", "over-total"]);
   });

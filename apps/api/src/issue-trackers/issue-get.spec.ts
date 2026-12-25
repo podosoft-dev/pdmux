@@ -549,11 +549,12 @@ describe("[TC-PDFLOW-216] a tracker's own claims bound nothing: comment paging a
 });
 
 describe("[TC-PDFLOW-220] every string a tracker supplies is capped, not only the bodies", () => {
-  const HUGE = "x".repeat(1_000_000);
+  // All of an answer stays under the 2 MiB that a step reads of one: past that it is refused as a whole.
+  const HUGE = "x".repeat(150_000);
 
   it("[TC-PDFLOW-220] GitHub: title, labels, state, author, url, comment id, author and time", async () => {
-    // Five times as many labels as are kept, each 25 times as long as one may be: with `HUGE` ones this answer took gigabytes.
-    const label = "x".repeat(5_000);
+    // Five times as many labels as are kept, each ten times as long as one may be: with `HUGE` ones this answer took gigabytes.
+    const label = "x".repeat(2_000);
     const hostile = { ...issue47, title: HUGE, labels: Array.from({ length: 500 }, () => ({ name: label })), state: HUGE, user: { login: HUGE }, html_url: `https://github.com/${HUGE}`, assignee: { login: HUGE } };
     const { send } = fakeTracker({
       "GET /repos/acme/app/issues/47": { status: 200, json: { ...hostile, comments: 1 } },
