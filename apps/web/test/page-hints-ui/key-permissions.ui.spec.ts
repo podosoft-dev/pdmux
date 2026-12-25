@@ -25,8 +25,8 @@ const answer = (keys: ReturnType<typeof key>[], more: Record<string, unknown> = 
 
 const MANY = Array.from({ length: 24 }, (_, index) => key(`k${index}`, `build runner ${index + 1}`, "admin", index < 6 ? [held(`m${index}`, PERMISSIONS[index]!.name, index + 1)] : []));
 const STATES: Record<string, ReturnType<typeof answer>> = {
-  // As the server answers today: five groups are open.
-  today: answer([key("k1", "deploy", "admin", [held("t1", "runs:override", 6)]), key("k2", "reader", "read")], { permissions: PERMISSIONS.filter(({ name }) => ["hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share"].includes(name)) }),
+  // As the server answers today: all six groups are open.
+  today: answer([key("k1", "deploy", "admin", [held("t1", "runs:override", 6)]), key("k2", "reader", "read")], { permissions: PERMISSIONS }),
   many: answer(MANY),
   long: answer([key("k1", LONG, "admin", PERMISSIONS.map(({ name }, index) => held(`l${index}`, name, 90)))]),
   expired: answer([key("k1", "deploy", "admin", [held("e1", "hosts:credentials", -1), held("e2", "runs:override", 6)]), key("k2", "old laptop", "write", [held("e3", "teams:share", 2)], false)]),
@@ -130,9 +130,20 @@ test("[TC-PDMCP-194] each state says what it is: ended ones, a key too low for s
 });
 
 test("[TC-PDMCP-205] offers only what the server lists as open", async ({ page }) => {
-  const card = await open(page, STATES.today);
+  let card = await open(page, answer([key("k1", "deploy", "admin")], { permissions: PERMISSIONS.filter(({ name }) => name !== "hosts:credentials") }));
   await expect(card.getByTestId("key-permissions-form").getByRole("checkbox")).toHaveCount(5);
+  card = await open(page, STATES.today);
+  await expect(card.getByTestId("key-permissions-form").getByRole("checkbox")).toHaveCount(6);
   await expect(card.getByTestId("key-permission-runs:override")).toContainText(WORDS.en.keyPermissions.name["runs:override"]);
+});
+
+test("[TC-PDMCP-475] says of host credentials that somebody with the key can take them all, and that they have to be changed after a leak", async ({ page }) => {
+  for (const said of [/get every credential/, /change the credentials themselves/]) expect(WORDS.en.keyPermissions.risk["hosts:credentials"]).toMatch(said);
+  for (const lang of ["en", "ko"] as const) {
+    await page.unrouteAll();
+    const card = await open(page, STATES.today, `&lang=${lang}`);
+    await expect(card.getByTestId("key-permission-hosts:credentials")).toContainText(WORDS[lang].keyPermissions.risk["hosts:credentials"]);
+  }
 });
 
 test("[TC-PDMCP-194] gives what is ticked to the chosen key for the chosen time, and takes one back after asking", async ({ page }) => {

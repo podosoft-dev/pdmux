@@ -18,6 +18,13 @@ it("[TC-PDMCP-463] names each action of a key in conversations on the audit page
   }
 });
 
+it("[TC-PDMCP-475] names what a tool did with host credentials on the audit page, in both languages", () => {
+  for (const code of ["mcp.tool.credential_update", "mcp.tool.credential_apply", "mcp.tool.credential_delete"]) {
+    const [en, ko] = [english, korean].map((catalog) => auditActionLabel(code, catalog.auditActions as Readonly<Record<string, string>>));
+    expect([code, en === code, ko === code, ko === en]).toEqual([code, false, false, false]);
+  }
+});
+
 it("[TC-PDMCP-469] names each action of the share log on the audit page, in both languages", () => {
   for (const code of SHARE_CODES) {
     const [en, ko] = [english, korean].map((catalog) => auditActionLabel(code, catalog.auditActions as Readonly<Record<string, string>>));

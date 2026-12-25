@@ -178,6 +178,11 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     services: (hostId) => note(`services:${hostId}`, []),
     usage: (hostId) => note(`usage:${hostId}`, OFFLINE_USAGE),
     repos: (hostId) => note(`repos:${hostId}`, []),
+    // Its tools are `credential-contract.test.ts`'s.
+    credentials: {} as PdmuxFleetGateway["credentials"],
+    createHostPlan: () => Promise.resolve(null),
+    updateHostPlan: () => Promise.resolve(null),
+    vmCreatePlan: () => Promise.resolve(null),
     createHost: (input) => note("createHost", { hostId: "h-new", hostLabel: input.label ?? "" }),
     updateHost: (hostId) => note(`updateHost:${hostId}`, { id: hostId }),
     enrollment: (hostId) => note(`enrollment:${hostId}`, { hostId }),
@@ -648,6 +653,12 @@ const FLEET_ADMIN_ADDS = [
   "host_delete",
   "vm_create",
   "vm_delete",
+  "credentials_list",
+  "host_credentials",
+  "credential_preview",
+  "credential_update",
+  "credential_delete",
+  "credential_apply",
   "ai_cli_install_preview",
   "ai_cli_install_set",
   "ai_cli_install_remove",
@@ -713,6 +724,7 @@ const FLEET_ADMIN_ADDS = [
   "ai_rested",
   "conversation_retention_set",
 ];
+const CREDENTIALS_ASSIGNED = ["credentials_list", "host_credentials", "credential_preview", "credential_update", "credential_delete", "credential_apply"];
 const FLEET_SURFACE: Record<PdmuxTier, string[]> = {
   read: FLEET_READ_TOOLS,
   operate: [...FLEET_READ_TOOLS, ...FLEET_OPERATE_ADDS],
@@ -758,8 +770,9 @@ describe("[TC-PDMCP-070] the fleet surface grows with the tier and nothing else"
       ...(await Promise.all((["read", "operate", "admin"] as const).map(async (t) => (await connectFleet(t)).client))),
     ];
     for (const client of surfaces) {
-      const names = (await client.listTools()).tools.map((tool) => tool.name).join(" ");
-      expect(names).not.toMatch(/mcp[_-]?key|token|credential|secret/i);
+      // Six assign a stored credential to hosts, or withdraw it; none makes one or takes a value.
+      const names = (await client.listTools()).tools.map((tool) => tool.name).filter((name) => !CREDENTIALS_ASSIGNED.includes(name));
+      expect(names.join(" ")).not.toMatch(/mcp[_-]?key|token|credential|secret/i);
     }
   });
 

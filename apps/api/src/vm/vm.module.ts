@@ -63,6 +63,7 @@ export const vmModule: PodokitModule = {
       authBaseUrl,
     );
     services.register(VM, { providers, machines, operations, lifecycle });
+    pdmux.hostCredentials.setMachineGuard((organizationId, hostIds) => lifecycle.assertConfirmedMachines(organizationId, hostIds));
     pdmux.mcp.setVmTools(new VmFleetTools({ providers, machines, operations, lifecycle }, pdmux.hosts));
     services.register(VM_OPERATIONS, operations, () => operations.stop());
     services.onStart(() => {

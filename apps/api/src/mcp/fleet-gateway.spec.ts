@@ -46,6 +46,7 @@ const IDENTITY: McpUserIdentity = {
  * a host in another scope is not "forbidden", it is not found.
  */
 function fakeHosts() {
+  const noCredentials = async (): Promise<void> => undefined;
   const notFound = () => new AppException("HOST_NOT_FOUND", "Host not found", 404);
   const row = (id: string) => ({
     id,
@@ -63,6 +64,8 @@ function fakeHosts() {
     lastUpdate: null,
   });
   return {
+    assertMayHandOut: mock(noCredentials),
+    judgeWrite: mock(noCredentials),
     get: mock(async (scope: string, id: string) => {
       if (scope !== SCOPE || id !== MINE) throw notFound();
       return row(id);

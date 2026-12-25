@@ -38,7 +38,7 @@ beforeEach(() => {
     vmCalls.push("called");
     throw new Error("the VM tools were reached");
   };
-  const vm: FleetVmTools = { status: reached, catalog: reached, powerPlan: reached, power: reached, create: reached, deletePlan: reached, remove: reached, link: reached, unlinkPlan: reached, unlink: reached, enrollPlan: reached, enroll: reached };
+  const vm: FleetVmTools = { status: reached, catalog: reached, powerPlan: reached, power: reached, createPlan: reached, create: reached, deletePlan: reached, remove: reached, link: reached, unlinkPlan: reached, unlink: reached, enrollPlan: reached, enroll: reached };
   harness = hostSetupHarness({ vm });
 });
 

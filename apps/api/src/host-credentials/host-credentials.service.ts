@@ -7,7 +7,7 @@ import {
 import { In, type DataSource, type EntityManager } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { KeyedMutex } from "../desktop/keyed-mutex";
-import type { CredentialGranter, HostCredentialGate } from "../fleet/credential-grant";
+import { assertGrants, type CredentialEffect, type CredentialGranter, type HostCredentialGate } from "../fleet/credential-grant";
 import { viewClock } from "../hosts/host-clock";
 import { Host } from "../hosts/host.entity";
 import type { HostsService } from "../hosts/hosts.service";
@@ -96,6 +96,49 @@ function overfull(before: Scope, after: Scope): Set<string> {
   }));
 }
 
+/** What becomes of each credential on each host when `before` becomes `after`. */
+function effectsOf(before: Scope, after: Scope): CredentialEffect[] {
+  const [was, will] = [planHostCredentials(planned(before), before.hosts), planHostCredentials(planned(after), after.hosts)];
+  const outcomes = (plan: Plan, hostId: string) => new Map((plan.get(hostId) ?? []).map(({ credentialId, outcome }) => [credentialId, outcome]));
+  return after.hosts.flatMap(({ id: hostId, label }) => {
+    const [from, to] = [outcomes(was, hostId), outcomes(will, hostId)];
+    return [...new Set([...from.keys(), ...to.keys()])].flatMap((credentialId) => {
+      const [old, row] = [before, after].map(({ credentials }) => credentials.find(({ id }) => id === credentialId));
+      const effect = (change: CredentialEffect["change"]): CredentialEffect => ({ change, hostId: hostId || null, label, credentialId, name: (row ?? old)?.name ?? "" });
+      const [had, has] = [from.get(credentialId), to.get(credentialId)];
+      const wanted = has === "deliver" || has === "conflict";
+      const moved: CredentialEffect[] = had === has ? []
+        : has === "deliver" ? [effect("receives")]
+          : has === "conflict" ? [effect("clashes")]
+            : had === "deliver" || had === "conflict" ? [effect("loses")] : [];
+      return old && row && wanted && row.replaceExisting && !old.replaceExisting ? [...moved, effect("replaces")] : moved;
+    });
+  });
+}
+
+/**
+ * The hosts that would hold a credential, or could come to hold one, that they were not to be sent before.
+ *
+ * ⚠ NOT ONLY WHERE ONE IS SENT NOW. One that clashes or is overridden goes out as soon as what is in its way is gone, and
+ * taking a tag off, deleting another credential or changing its targets does that. So a host counts as soon as one is
+ * assigned to it, and again when one that waited is sent. A computer of a desktop app counts too: it may stop being one.
+ */
+function gaining(before: Scope, after: Scope): string[] {
+  const outcomes = (scope: Scope): Plan => planHostCredentials(planned(scope), scope.hosts.map((host) => ({ ...host, eligible: true })));
+  const [was, will] = [outcomes(before), outcomes(after)];
+  const replaces = new Set(after.credentials.filter(({ id, replaceExisting }) => replaceExisting && before.credentials.some((old) => old.id === id && !old.replaceExisting)).map(({ id }) => id));
+  return after.hosts.map(({ id }) => id).filter((hostId) => hostId !== "" && (will.get(hostId) ?? []).some(({ credentialId, outcome }) => {
+    const had = was.get(hostId)?.find((one) => one.credentialId === credentialId)?.outcome;
+    return had === undefined || (had !== outcome && had !== "deliver") || replaces.has(credentialId);
+  }));
+}
+
+/** What a credential starts from, in an order that does not change by itself. */
+function assignmentOf(scope: Scope, id: string): unknown {
+  const row = scope.credentials.find((entry) => entry.id === id);
+  return { replaceExisting: row?.replaceExisting ?? null, targets: (scope.targets.get(id) ?? []).map((target) => JSON.stringify(target)).sort() };
+}
+
 function carryingOf({ targets }: Scope, tags: readonly string[]): string[] {
   const carrying = new Set([...targets.values()].flat().flatMap((target) => ("tag" in target ? [target.tag] : [])));
   return tags.filter((tag) => carrying.has(tag));
@@ -121,12 +164,24 @@ export class HostCredentialsService implements HostCredentialGate {
   private readonly logger = new ProductLogger(HostCredentialsService.name);
   private readonly lock = new KeyedMutex();
   private delivery: HostCredentialDelivery | null = null;
+  private machineGuard: ((organizationId: string, hostIds: readonly string[]) => Promise<void>) | null = null;
 
   constructor(private readonly dataSource: DataSource, private readonly hosts: Pick<HostsService, "desktopShared"> & Partial<Pick<HostsService, "clockBehind">>) {}
 
   /** Called once at startup by what sends credentials to agents. */
   setDelivery(delivery: HostCredentialDelivery): void {
     this.delivery = delivery;
+  }
+
+  /** Called once by the VM module: throws when one of these hosts is a machine from settings that no person confirmed. */
+  setMachineGuard(guard: (organizationId: string, hostIds: readonly string[]) => Promise<void>): void {
+    this.machineGuard = guard;
+  }
+
+  /** What a key may not do although it may grant (`gains`: `gaining`), and then the word to whoever asked what it changes. */
+  private async judged(organizationId: string, granter: CredentialGranter, effects: readonly CredentialEffect[], gains: readonly string[], now: unknown): Promise<void> {
+    if (!granter.mayGrant(organizationId) && gains.length > 0) await this.machineGuard?.(organizationId, [...new Set(gains)]);
+    granter.shown?.(effects, now);
   }
 
   async list(organizationId: string): Promise<HostCredentialList> {
@@ -169,7 +224,7 @@ export class HostCredentialsService implements HostCredentialGate {
   }
 
   /** Changes where a credential goes and, only when one is given, its value. */
-  async update(organizationId: string, id: string, dto: Omit<HostCredentialUpdate, "targets"> & { targets: readonly { tag?: string; hostId?: string }[] }): Promise<HostCredentialView> {
+  async update(organizationId: string, id: string, dto: Omit<HostCredentialUpdate, "targets"> & { targets: readonly { tag?: string; hostId?: string }[] }, granter?: CredentialGranter): Promise<HostCredentialView> {
     const targets = targetsOf(dto.targets);
     return this.change(organizationId, async (before) => {
       const row = this.find(before, id);
@@ -190,6 +245,7 @@ export class HostCredentialsService implements HostCredentialGate {
       return {
         after: this.assigned({ ...before, credentials }, before, row.id, targets),
         id: row.id,
+        now: assignmentOf(before, row.id),
         // What failed because a file was in the way is tried again once replacing it is allowed.
         retry: replaceExisting !== row.replaceExisting,
         write: async (manager) => {
@@ -198,11 +254,11 @@ export class HostCredentialsService implements HostCredentialGate {
           await this.writeTargets(manager, row.id, targets);
         },
       };
-    });
+    }, granter);
   }
 
   /** Deletes a credential. The hosts it was sent to stay listed until each confirms the removal. */
-  async remove(organizationId: string, id: string): Promise<HostCredentialView> {
+  async remove(organizationId: string, id: string, granter?: CredentialGranter): Promise<HostCredentialView> {
     let removed: HostCredentialView | undefined;
     await this.change(organizationId, async (before) => {
       const row = this.find(before, id);
@@ -210,9 +266,10 @@ export class HostCredentialsService implements HostCredentialGate {
       return {
         after: { ...before, credentials: before.credentials.filter((entry) => entry.id !== row.id) },
         id: null,
+        now: assignmentOf(before, row.id),
         write: async (manager) => { await manager.delete(HostCredential, { id: row.id }); },
       };
-    });
+    }, granter);
     return removed!;
   }
 
@@ -247,10 +304,11 @@ export class HostCredentialsService implements HostCredentialGate {
 
   async judgeTags(organizationId: string, hostId: string | null, added: readonly string[], tags: readonly string[], granter: CredentialGranter): Promise<void> {
     const before = await this.load(organizationId);
-    if (!granter.mayGrant(organizationId)) {
-      const refused = carryingOf(before, added);
-      if (refused.length === 0) return;
-      throw new AppException("TAG_GRANTS_CREDENTIALS", "This tag gives a host credentials: a signed-in fleet administrator has to add it", 403, { tags: refused });
+    const carried = carryingOf(before, added);
+    if (carried.length > 0) {
+      await assertGrants(granter, organizationId, {
+        code: "TAG_GRANTS_CREDENTIALS", message: "This tag gives a host credentials: a signed-in fleet administrator has to add it", status: 403, details: { tags: carried },
+      });
     }
     const hosts = hostId === null
       ? [...before.hosts, { id: "", label: "", tags: [...tags], eligible: true }]
@@ -258,6 +316,16 @@ export class HostCredentialsService implements HostCredentialGate {
     const after = { ...before, hosts };
     const full = overfull(before, after);
     if (full.size > 0) throw this.hostsFull(after, full);
+    await this.judged(organizationId, granter, effectsOf(before, after), gaining(before, after), before.hosts.find(({ id }) => id === hostId)?.tags ?? null);
+  }
+
+  async judgeHandOut(organizationId: string, hostId: string, granter: CredentialGranter): Promise<void> {
+    const scope = await this.load(organizationId);
+    const label = scope.hosts.find(({ id }) => id === hostId)?.label ?? "";
+    const effects = wantedOn(planHostCredentials(planned(scope), scope.hosts), hostId).map(({ credentialId, outcome }): CredentialEffect => ({
+      change: outcome === "conflict" ? "clashes" : "receives", hostId, label, credentialId, name: this.find(scope, credentialId).name,
+    }));
+    await this.judged(organizationId, granter, effects, effects.length > 0 ? [hostId] : [], null);
   }
 
   async carrying(organizationId: string, tags: readonly string[]): Promise<string[]> {
@@ -351,7 +419,7 @@ export class HostCredentialsService implements HostCredentialGate {
    * ⚠ THIS IS ALSO WHAT ACCEPTS THAT A HOST HAS VALUES THIS SERVER NEVER GAVE IT: from here on they are replaced and taken
    * away like its own.
    */
-  async apply(organizationId: string, id: string, hostId?: string): Promise<HostCredentialApplied> {
+  async apply(organizationId: string, id: string, hostId?: string, granter?: CredentialGranter): Promise<HostCredentialApplied> {
     const credentialId = id.toLowerCase();
     const answer = await this.lock.run([organizationId], async () => {
       const before = await this.load(organizationId);
@@ -361,6 +429,11 @@ export class HostCredentialsService implements HostCredentialGate {
       if (name === undefined) throw new AppException("CREDENTIAL_NOT_FOUND", "Credential not found", 404);
       const asked = hostId === undefined ? states : states.filter((state) => state.hostId === hostId.toLowerCase());
       if (hostId !== undefined && asked.length === 0) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+      if (granter) {
+        const effects = this.sentAgain(before, credentialId, asked);
+        const gains = effects.flatMap(({ change, hostId: at }) => (change === "again" && at !== null ? [at] : []));
+        await this.judged(organizationId, granter, effects, gains, assignmentOf(before, credentialId));
+      }
       const changedAt = new Date();
       for (const { hostId: at, wanted, state, code } of asked) {
         // What works stays as it is; a clash is not the host's to end.
@@ -374,6 +447,17 @@ export class HostCredentialsService implements HostCredentialGate {
     });
     this.delivery?.again(answer.hosts.map((host) => host.hostId), credentialId);
     return answer;
+  }
+
+  /** What sending this credential again to these hosts does. ⚠ ON A HOST WITH VALUES THIS SERVER NEVER GAVE IT, to all it has. */
+  private sentAgain(scope: Scope, credentialId: string, asked: readonly HostCredentialStateRow[]): CredentialEffect[] {
+    return asked.flatMap(({ hostId }) => {
+      const here = scope.states.filter((state) => state.hostId === hostId);
+      const accepted = here.some(({ unknownRevision }) => unknownRevision !== null);
+      const label = scope.hosts.find(({ id }) => id === hostId)?.label ?? "";
+      return here.filter((state) => accepted || state.credentialId === credentialId)
+        .map((state) => ({ change: state.wanted ? "again" as const : "loses" as const, hostId, label, credentialId: state.credentialId, name: state.credentialName }));
+    });
   }
 
   /**
@@ -405,13 +489,15 @@ export class HostCredentialsService implements HostCredentialGate {
 
   private async change(
     organizationId: string,
-    judge: (before: Scope) => Promise<{ after: Scope; id: string | null; retry?: boolean; write: (manager: EntityManager) => Promise<void> }>,
+    judge: (before: Scope) => Promise<{ after: Scope; id: string | null; now?: unknown; retry?: boolean; write: (manager: EntityManager) => Promise<void> }>,
+    granter?: CredentialGranter,
   ): Promise<HostCredentialView> {
     const { view, changed } = await this.lock.run([organizationId], async () => {
       const before = await this.load(organizationId);
-      const { after, id, retry, write } = await judge(before);
+      const { after, id, now: from, retry, write } = await judge(before);
       const full = overfull(before, after);
       if (full.size > 0) throw this.hostsFull(after, full);
+      if (granter) await this.judged(organizationId, granter, effectsOf(before, after), gaining(before, after), from);
       const changed = await this.dataSource.transaction(async (manager) => {
         await write(manager);
         return this.settle(manager, after, retry ? id : null);

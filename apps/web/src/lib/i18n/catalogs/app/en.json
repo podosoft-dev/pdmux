@@ -6439,6 +6439,9 @@
     "mcp_tool_share_create": "MCP shared with a team",
     "mcp_tool_share_update": "MCP changed a share",
     "mcp_tool_share_revoke": "MCP revoked a share",
+    "mcp_tool_credential_update": "MCP changed where a host credential goes",
+    "mcp_tool_credential_delete": "MCP withdrew and deleted a host credential",
+    "mcp_tool_credential_apply": "MCP sent a host credential again",
     "workflow_issue_forgotten": "A workflow forgot issue values",
     "agent_collect": "Collected host diagnostics",
     "agent_enrollment_create": "Created an install code",
@@ -7315,7 +7318,7 @@
       "teams:share": "Share with teams"
     },
     "risk": {
-      "hosts:credentials": "Whoever has the key can add their own machine as a host and send every stored value to it.",
+      "hosts:credentials": "Whoever has the key can add their own machine as a host and get every credential of the organization the key was made in (your own, if it was made without one). If the key leaks, change the credentials themselves too.",
       "hosts:ai-sign-in": "Whoever has the key can sign any of your hosts in to an AI account of their choice. Its owner then sees the work done there.",
       "hosts:ai-cli": "Whoever has the key can change or remove the AI programs of all your hosts at once, an old version included. If they choose a tag, hosts that get the tag later get the program too.",
       "runs:override": "Whoever has the key can let a run go on typing into a session a person is using right now, start runs out of turn, ask an AI anything at your cost, and have that AI read files on your hosts.",

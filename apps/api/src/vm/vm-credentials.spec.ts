@@ -9,6 +9,8 @@ import { AppException } from "../common/app-exception";
 import { ServiceRegistry, type AppContext } from "../core/services";
 import { granterOf, JUDGED_EARLIER, NOBODY } from "../fleet/credential-grant";
 import { credentialsHarness, refusal, type CredentialsHarness } from "../host-credentials/host-credentials.fixture";
+import type { KeyPermissionsService } from "../key-permissions/key-permissions.service";
+import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { isConfirmed } from "./vm-providers.service";
 import { ORG, providerInput, SERVER_URL, vmHarness, type VmHarness } from "./testing/vm-harness";
@@ -28,6 +30,12 @@ beforeEach(async () => {
 });
 afterEach(async () => { await credentials.close(); });
 
+/** `hosts:credentials` for the key named `credentials`, and a refusal that names it for any other. */
+const PERMITTED: KeyPermissionsService["require"] = async (asked, permission, { code, message, status }) => {
+  if (asked.name !== "credentials" || permission !== "hosts:credentials") throw new AppException(code, `${message} (missing permission: ${permission})`, status, { permission });
+  return { id: "held", name: permission, givenAt: new Date(0), expiresAt: new Date(0) } as never;
+};
+
 type Answer = { status: number; id?: string; hostId?: string; code?: string; confirmed?: boolean; settingsKey?: string };
 interface Server { harness: VmHarness; providerId: string; receiving: Set<string>; ask: (path: string, body?: unknown, method?: string, as?: unknown) => Promise<Answer>; audits: unknown[] }
 
@@ -42,6 +50,10 @@ async function server(session: unknown): Promise<Server> {
     judgeTags: (...asked) => credentials.service.judgeTags(...asked),
     settled: async () => undefined,
     receives: async (_scope, hostId) => receiving.has(hostId) || (await harness.hosts.get(ORG, hostId)).tags.includes("vault"),
+    judgeHandOut: async (scope, hostId, granter) => {
+      if (!granter.mayGrant(scope)) await harness.lifecycle.assertConfirmedMachines(scope, [hostId]);
+      granter.shown?.([{ change: "receives", hostId, label: "Build box", credentialId: "c1", name: "gh" }], null);
+    },
   });
   const providerId = (await harness.providers.create(ORG, providerInput(), true)).id;
   const services = new ServiceRegistry();
@@ -50,6 +62,9 @@ async function server(session: unknown): Promise<Server> {
     auth: { requireSession: async () => asking },
     database: { assertReady: () => undefined },
     hosts: harness.hosts,
+    // What the check of extra permissions answers is told by the key's name.
+    keyPermissions: { require: PERMITTED },
+    access: { host: async () => ({ via: "home", homeScope: ORG }) },
     audit: { recordRequest: async (action: string, _request: Request, _session: unknown, target: { metadata?: unknown }) => { audits.push([action, target.metadata]); } },
   } as unknown as PdmuxServices);
   const { providers, machines, operations, lifecycle } = harness;
@@ -111,6 +126,149 @@ describe("a machine and the credentials its tags carry", () => {
     expect((await refusal(enrollments.create(ORG, host, null))).code).toBe("HOST_HOLDS_CREDENTIALS");
     expect((await enrollments.create(ORG, host, null, null, JUDGED_EARLIER)).status).toBe("live");
     expect((await machineEnrollment(enrollments).mint(ORG, host, null)).code).toBeTruthy();
+  });
+});
+
+describe("a key with hosts:credentials and the machines of a provider", () => {
+  const may = { ...(key as object), apiKey: { keyId: "k2", name: "credentials", tier: "admin" } };
+  const used = { permission: { id: "held", name: "hosts:credentials" } };
+  const guarded = async (): Promise<Server> => {
+    const at = await server(person);
+    credentials.service.setMachineGuard((scope, hostIds) => at.harness.lifecycle.assertConfirmedMachines(scope, hostIds));
+    return at;
+  };
+  const machine = (at: Server, name: string, more: object, as: unknown = may): Promise<Answer> => at.ask("/vm/machines", { label: name, idempotencyKey: `create-${name}`, ...more }, "POST", as);
+
+  it("[TC-PDMCP-473] makes one with such a tag and enrolls it again, recorded with the permission; without it neither", async () => {
+    const at = await guarded();
+    expect(await machine(at, "refused", { tags: ["vault"] }, key)).toEqual({ status: 403, code: "TAG_GRANTS_CREDENTIALS" });
+    at.harness.enrollment.autoEnroll = false;
+    const { status, hostId = "" } = await machine(at, "carries", { tags: ["vault"] });
+    expect(status).toBe(202);
+    await at.harness.operations.settled();
+    expect(at.audits.at(-1)).toEqual(["vm.create.request", expect.objectContaining({ tags: ["vault"], ...used })]);
+    at.harness.enrollment.autoEnroll = true;
+    expect(await at.ask(`/hosts/${hostId}/vm/enroll`, {}, "POST", key)).toEqual({ status: 403, code: "HOST_HOLDS_CREDENTIALS" });
+    expect((await at.ask(`/hosts/${hostId}/vm/enroll`, {}, "POST", may)).status).toBe(202);
+    await at.harness.operations.settled();
+    expect(at.audits.at(-1)).toEqual(["vm.enroll.request", expect.objectContaining(used)]);
+  });
+
+  it("[TC-PDMCP-473] confirms no provider, and does not get round that by another template or by the tag afterwards", async () => {
+    const at = await guarded();
+    const path = `/vm/providers/${at.providerId}`;
+    // Another template than the confirmed one: only a person may choose it for such a machine.
+    expect((await machine(at, "other-template", { tags: ["vault"], templateNode: "n1", templateVmid: 9002 })).code).toBe("VM_PROVIDER_UNCONFIRMED");
+    expect((await machine(at, "same-template", { tags: ["vault"], templateNode: "n1", templateVmid: 9001 })).status).toBe(202);
+    await at.harness.operations.settled();
+    // Made without a credential, then given one: on the host itself, as a tag and as a target.
+    const guard = (hostId: string): Promise<unknown> => at.harness.lifecycle.assertConfirmedMachines(ORG, [hostId]);
+    const { hostId: odd = "" } = await machine(at, "odd", { templateNode: "n1", templateVmid: 9002 });
+    await at.harness.operations.settled();
+    expect((await refusal(guard(odd))).code).toBe("VM_PROVIDER_UNCONFIRMED");
+    const { hostId: plain = "" } = await machine(at, "plain", {});
+    await at.harness.operations.settled();
+    await guard(plain);
+    const changed = await at.ask(path, { enrollUrl: "https://elsewhere.example.test" }, "PATCH", may);
+    expect(changed).toMatchObject({ status: 200, confirmed: false });
+    expect(await at.ask(path, { confirms: changed.settingsKey }, "PATCH", may)).toMatchObject({ status: 200, confirmed: false });
+    expect((await refusal(guard(plain))).code).toBe("VM_PROVIDER_UNCONFIRMED");
+    expect((await machine(at, "carries", { tags: ["vault"] })).code).toBe("VM_PROVIDER_UNCONFIRMED");
+  });
+
+  it("[TC-PDMCP-473] the service asks that guard for a tag and for a target of a key, and not for a person's", async () => {
+    const host = await credentials.host(["other"]);
+    const id = (await credentials.service.list(ORG)).credentials[0]?.id ?? "";
+    const asked: string[][] = [];
+    credentials.service.setMachineGuard(async (_scope, hostIds) => { asked.push([...hostIds]); throw new AppException("VM_PROVIDER_UNCONFIRMED", "no", 409); });
+    const granter = granterOf(may as never, { require: PERMITTED });
+    expect((await refusal(credentials.hosts.update(ORG, host, { tags: ["vault"] }, { granter }))).code).toBe("VM_PROVIDER_UNCONFIRMED");
+    expect((await refusal(credentials.service.update(ORG, id, { targets: [{ hostId: host }] }, granter))).code).toBe("VM_PROVIDER_UNCONFIRMED");
+    expect(asked).toEqual([[host], [host]]);
+    expect((await credentials.hosts.get(ORG, host)).tags).toEqual(["other"]);
+    await credentials.hosts.update(ORG, host, { tags: ["vault"] }, { granter: granterOf(person as never) });
+    expect(asked).toHaveLength(2);
+  });
+
+  it("[TC-PDMCP-480] the settings it was made with count, also after they were put back, and those of every step", async () => {
+    const at = await guarded();
+    const path = `/vm/providers/${at.providerId}`;
+    const guard = async (hostId = ""): Promise<string> => at.harness.lifecycle.assertConfirmedMachines(ORG, [hostId]).then(() => "passes", (error: AppException) => error.code);
+    const elsewhere = { enrollUrl: "https://elsewhere.example.test" };
+    const { hostId: before } = await machine(at, "before", {});
+    await at.harness.operations.settled();
+    await at.ask(path, elsewhere, "PATCH", may);
+    const { hostId: during } = await machine(at, "during", {});
+    await at.harness.operations.settled();
+    // The same settings again are the confirmed ones, for a machine made with them.
+    expect(await at.ask(path, { enrollUrl: null }, "PATCH", may)).toMatchObject({ status: 200, confirmed: true });
+    expect([await guard(before), await guard(during)]).toEqual(["passes", "VM_PROVIDER_UNCONFIRMED"]);
+
+    const { driver } = at.harness;
+    const clone = driver.clone.bind(driver);
+    driver.clone = async (request) => { const task = await clone(request); await at.ask(path, elsewhere, "PATCH", may); return task; };
+    const { hostId: under } = await machine(at, "under-way", {});
+    await at.harness.operations.settled();
+    await at.ask(path, { enrollUrl: null }, "PATCH", may);
+    expect([await guard(before), await guard(under)]).toEqual(["passes", "VM_PROVIDER_UNCONFIRMED"]);
+  });
+
+  it("[TC-PDMCP-480] is judged between the write of its host and that of its machine, and its tags once more with that of its host", async () => {
+    const at = await guarded();
+    const { hosts, driver, lifecycle } = at.harness;
+    await at.ask(`/vm/providers/${at.providerId}`, { enrollUrl: "https://elsewhere.example.test" }, "PATCH", may);
+    const create = hosts.create.bind(hosts);
+    let between = "";
+    let rows = -1;
+    hosts.create = async (...asked) => {
+      const host = await create(...asked);
+      rows = (await at.harness.machineRows.find()).length;
+      between = (await refusal(lifecycle.assertConfirmedMachines(ORG, [host.id]))).code;
+      return host;
+    };
+    expect((await machine(at, "between", {})).status).toBe(202);
+    expect([rows, between]).toEqual([0, "VM_PROVIDER_UNCONFIRMED"]);
+    await at.harness.operations.settled();
+
+    // The tag carries nothing when the machine is asked for, and a credential by the time a place for it was found.
+    const id = (await credentials.service.list(ORG)).credentials[0]?.id ?? "";
+    const discover = driver.discover.bind(driver);
+    driver.discover = async () => { await credentials.service.update(ORG, id, { targets: [{ tag: "late" }] }); return discover(); };
+    const left = (await at.harness.hostRows.find()).length;
+    expect(await machine(at, "late", { tags: ["late"] })).toMatchObject({ status: 409, code: "VM_PROVIDER_UNCONFIRMED" });
+    expect(await at.harness.hostRows.find()).toHaveLength(left);
+  });
+
+  it("[TC-PDMCP-474] over MCP it is shown what a machine gets, and nothing is made or enrolled until confirm", async () => {
+    const at = await guarded();
+    const { providers, machines, operations, lifecycle } = at.harness;
+    const gateway = new ApiFleetGateway({ organizationId: ORG, userId: "u-admin", tier: "admin", effectiveTier: "admin", keyId: "k2", keyName: "credentials" } as never, {
+      hosts: at.harness.hosts, vm: new VmFleetTools({ providers, machines, operations, lifecycle }, at.harness.hosts), enrollments: { current: async () => null },
+      allowed: (permission: "hosts:credentials", refused: never) => PERMITTED({ keyId: "k2", name: "credentials", userId: "u-admin", tier: "admin" }, permission, refused),
+      audit: (entry: unknown) => { at.audits.push(entry); }, origin: "https://pdmux.example.test", scopeLabel: "lab",
+    } as never);
+    const asked = { label: "by-mcp", tags: ["vault"], idempotencyKey: "create-by-mcp" };
+    const plan = await gateway.vmCreatePlan(asked);
+    // Read first: a matcher that holds takes the place of what it matched.
+    const shown = String(plan?.retryWith.shown);
+    expect(plan).toMatchObject({ willDestroy: [{ label: "by-mcp", note: expect.stringContaining('"gh"') }], retryWith: { ...asked, confirm: true, shown: expect.stringMatching(/^[0-9a-f]{32}$/) } });
+    expect(await at.harness.hostRows.find()).toEqual([]);
+    expect((await refusal(gateway.vmCreate(asked))).code).toBe("CREDENTIAL_PLAN_CHANGED");
+    expect(await at.harness.hostRows.find()).toEqual([]);
+    at.harness.enrollment.autoEnroll = false;
+    const { hostId } = await gateway.vmCreate(asked, shown) as { hostId: string };
+    await operations.settled();
+    expect(at.audits.at(-1)).toMatchObject({ tool: "vm_create", metadata: { confirmed: true, ...used } });
+    // A plan refuses what the call itself would: the name is taken by now, and an id of the provider is no template.
+    expect((await refusal(gateway.vmCreatePlan({ ...asked, idempotencyKey: "create-by-mcp-2" }))).code).toBe("HOST_LABEL_TAKEN");
+    expect(await gateway.vmCreatePlan(asked)).toBeNull();
+    const enroll = await gateway.hostSetup.vmEnrollPlan(hostId);
+    expect(enroll.willDestroy).toContainEqual(expect.objectContaining({ id: hostId, note: expect.stringContaining('"gh"') }));
+    const minted = at.harness.enrollment.minted.length;
+    expect((await refusal(gateway.hostSetup.vmEnroll(hostId))).code).toBe("CREDENTIAL_PLAN_CHANGED");
+    await gateway.hostSetup.vmEnroll(hostId, String(enroll.retryWith.shown));
+    await operations.settled();
+    expect(at.harness.enrollment.minted).toHaveLength(minted + 1);
   });
 });
 

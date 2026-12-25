@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { destructive, needsInput } from "./confirm.js";
+import { destructive, destructiveAsShown, needsInput } from "./confirm.js";
 import {
   APPROVAL_GATE_NOTE,
   CLAIM_STAGE_NAMES,
@@ -14,6 +14,7 @@ import {
   type PdmuxTier,
 } from "./gateway.js";
 import { CONVERSATION_ADMIN_TOOLS, CONVERSATION_OPERATE_TOOLS, registerConversationTools } from "./conversation-tools.js";
+import { CREDENTIAL_ADMIN_TOOLS, registerCredentialTools, SHOWN } from "./credential-tools.js";
 import { registerShareTools, SHARE_OPERATE_TOOLS } from "./share-tools.js";
 import { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS, registerHostSetupTools } from "./host-setup.js";
 import { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS, registerRepoFileTools } from "./repo-files.js";
@@ -501,6 +502,7 @@ function registerFleetTools(
   registerAccountTools(server, gateway, tier);
   if (allows(tier, "operate")) registerConversationTools(server, () => gateway.conversations, allows(tier, "admin"), { call, guard });
   if (allows(tier, "operate")) registerShareTools(server, () => gateway.shares, { call, guard });
+  if (allows(tier, "admin")) registerCredentialTools(server, () => gateway.credentials, { call, guard });
 
   if (!allows(tier, "operate")) {
     // `run_command` alone keeps the register-and-refuse shape — see the comment above.
@@ -531,7 +533,7 @@ function registerFleetTools(
     "host_create",
     {
       description:
-        "Register a machine and get the one-line install command for it, with a single-use code already in it. NOTHING IS REQUIRED: call it with no arguments and it tells you what it needs, so you can ask the user. It does NOT install anything — pdmux never connects to a host; you run the command yourself over your own ssh.",
+        "Register a machine and get the one-line install command for it, with a single-use code already in it. NOTHING IS REQUIRED: call it with no arguments and it tells you what it needs, so you can ask the user. It does NOT install anything — pdmux never connects to a host; you run the command yourself over your own ssh. A tag may give the host stored credentials: then a key needs the extra permission hosts:credentials (TAG_GRANTS_CREDENTIALS without it), and a call without confirm: true names them and does nothing.",
       inputSchema: {
         label: z.string().min(1).max(64).optional().describe("How the host appears in pdmux. Unique in this fleet."),
         address: z
@@ -541,9 +543,11 @@ function registerFleetTools(
           .describe("Operator context ONLY — pdmux never connects to it. Free-form text."),
         description: z.string().max(512).optional(),
         tags: z.array(z.string().max(32)).max(32).optional(),
+        confirm: z.boolean().optional(),
+        shown: SHOWN,
       },
     },
-    async (input) => {
+    async ({ confirm, shown, ...input }) => {
       if (!input.label || input.label.trim().length === 0) {
         return needsInput(
           "host_create",
@@ -565,14 +569,14 @@ function registerFleetTools(
           "Ask the user for these in your own conversation and call host_create again. Do not invent a label, and do not treat 'address' as somewhere pdmux will connect.",
         );
       }
-      return call(() => gateway.createHost(input));
+      return guard(() => destructiveAsShown("host_create", { confirm }, () => gateway.createHostPlan(input), () => gateway.createHost(input, shown), text));
     },
   );
 
   server.registerTool(
     "host_update",
     {
-      description: "Rename, re-tag, re-describe or disable a host. Reversible by calling again.",
+      description: "Rename, re-tag, re-describe or disable a host. Reversible by calling again. A tag may give the host stored credentials, or taking it off withdraw them: then a call without confirm: true says so and does nothing, and adding such a tag needs the extra permission hosts:credentials (TAG_GRANTS_CREDENTIALS without it).",
       inputSchema: {
         hostId: HOST_ID,
         label: z.string().min(1).max(64).optional(),
@@ -580,25 +584,27 @@ function registerFleetTools(
         description: z.string().max(512).optional(),
         tags: z.array(z.string().max(32)).max(32).optional(),
         enabled: z.boolean().optional(),
+        confirm: z.boolean().optional(),
+        shown: SHOWN,
       },
     },
-    ({ hostId, ...patch }) => call(() => gateway.updateHost(hostId, patch)),
+    ({ hostId, confirm, shown, ...patch }) => guard(() => destructiveAsShown("host_update", { confirm }, () => gateway.updateHostPlan(hostId, patch), () => gateway.updateHost(hostId, patch, shown), text)),
   );
 
   server.registerTool(
     "host_install_command",
     {
       description:
-        "Mint a fresh single-use enrollment code for an existing host and return the finished install command. It does NOT run anything — pdmux never connects to a host, so you run it over your own ssh and ask the user for access if you do not have it. Minting retires any live code, so this asks for confirm when one exists.",
-      inputSchema: { hostId: HOST_ID, confirm: z.boolean().default(false) },
+        "Mint a fresh single-use enrollment code for an existing host and return the finished install command. It does NOT run anything — pdmux never connects to a host, so you run it over your own ssh and ask the user for access if you do not have it. Minting retires any live code, so this asks for confirm when one exists, and also when the host receives stored credentials: whoever runs the command gets them, and a key needs the extra permission hosts:credentials (HOST_HOLDS_CREDENTIALS without it).",
+      inputSchema: { hostId: HOST_ID, confirm: z.boolean().default(false), shown: SHOWN },
     },
     (input) =>
       guard(() =>
-        destructive(
+        destructiveAsShown(
           "host_install_command",
           input,
           () => gateway.enrollmentPlan(input.hostId),
-          () => gateway.enrollment(input.hostId),
+          () => gateway.enrollment(input.hostId, input.shown),
         ),
       ),
   );
@@ -699,7 +705,7 @@ function registerFleetTools(
     "vm_create",
     {
       description:
-        "Create a machine from a template at the fleet's VM provider; it becomes a new host and registers itself on first boot — nothing to install, nothing to run over ssh. Returns at once with the host, its operation `create`; poll vm_status (or host_detail for online). Pass the same idempotencyKey when retrying a call whose answer you did not get.",
+        "Create a machine from a template at the fleet's VM provider; it becomes a new host and registers itself on first boot — nothing to install, nothing to run over ssh. Returns at once with the host, its operation `create`; poll vm_status (or host_detail for online). Pass the same idempotencyKey when retrying a call whose answer you did not get. A tag may give the machine stored credentials: then a key needs the extra permission hosts:credentials (TAG_GRANTS_CREDENTIALS without it), the provider must have been confirmed by a signed-in person and its default template used (VM_PROVIDER_UNCONFIRMED), and a call without confirm: true names them and does nothing.",
       inputSchema: {
         label: z.string().max(64).optional().describe("The new host's label; the machine is named after it"),
         providerId: z.string().max(64).optional().describe("Omit when the fleet has one provider — see vm_status"),
@@ -710,9 +716,11 @@ function registerFleetTools(
         diskGb: z.number().int().min(8).max(65_536).optional().describe("Omit sizes for the provider's defaults"),
         tags: z.array(z.string().max(32).regex(/^\S+$/)).max(32).optional().describe("The new host's tags, by which workflows find it: each without spaces. Omit for none"),
         idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+        confirm: z.boolean().optional(),
+        shown: SHOWN,
       },
     },
-    async (input) => {
+    async ({ confirm, shown, ...input }) => {
       if (!input.label?.trim()) {
         return needsInput(
           "vm_create",
@@ -722,7 +730,8 @@ function registerFleetTools(
           "Ask the user what to call the machine, and which provider or template if vm_status lists more than one. Do not invent a name.",
         );
       }
-      return call(() => gateway.vmCreate({ ...input, label: input.label?.trim() ?? "" }));
+      const asked = { ...input, label: input.label.trim() };
+      return guard(() => destructiveAsShown("vm_create", { confirm }, () => gateway.vmCreatePlan(asked), () => gateway.vmCreate(asked, shown), text));
     },
   );
 
@@ -2563,6 +2572,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...REPO_FILE_OPERATE_TOOLS,
     ...CONVERSATION_OPERATE_TOOLS,
     ...SHARE_OPERATE_TOOLS,
+    ...CREDENTIAL_ADMIN_TOOLS,
     ...CONVERSATION_ADMIN_TOOLS,
   ],
 };

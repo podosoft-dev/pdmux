@@ -43,6 +43,7 @@ function recordingTools(calls: string[]): FleetVmTools {
     status: async (scope, hostId) => { calls.push(`status ${scope} ${hostId}`); return {}; },
     powerPlan: async (scope, hostId, action) => { calls.push(`plan ${scope} ${hostId} ${action}`); return { willDestroy: [{ type: "x" }], reversible: true, retryWith: {} }; },
     power: async (scope, hostId, action, actor) => { calls.push(`power ${scope} ${hostId} ${action} ${actor.name}`); return { name: "vm-1" }; },
+    createPlan: async () => undefined,
     create: async (scope, input) => { calls.push(`create ${scope} ${input.label} ${input.idempotencyKey.length > 0}`); return { hostId: "h9", label: input.label }; },
     deletePlan: async (scope, hostId) => { calls.push(`deletePlan ${scope} ${hostId}`); return { willDestroy: [], reversible: false, retryWith: {} }; },
     remove: async (scope, hostId, confirmName) => { calls.push(`remove ${scope} ${hostId} ${confirmName}`); return { name: "vm-1" }; },

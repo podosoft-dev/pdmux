@@ -52,6 +52,7 @@ import type {
   AiCliInstallInput,
   AiSignInInput,
   PdmuxConversationGateway,
+  PdmuxCredentialGateway,
   PdmuxShareGateway,
   WorkflowNodeRunInput,
   WorkflowTraceInput,
@@ -132,10 +133,12 @@ import { readsHostPaths } from "../hosts/host-view";
 import type { WorkflowDrain } from "../workflows/workflow-drain";
 import { assertNodeRunHost, TRIGGER_WITHHELD, type NodeRunInput } from "../workflows/node-run";
 import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
-import { AI_CLI_NEEDS_PERSON, SIGN_IN_NEEDS_PERSON, type SignInCaller } from "../fleet/credential-grant";
+import { AI_CLI_NEEDS_PERSON, type CredentialGranter, granterOf, SIGN_IN_NEEDS_PERSON, type SignInCaller } from "../fleet/credential-grant";
 import type { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
 import type { DeviceSignIns, SignInView } from "../host-credentials/device-sign-ins";
 import type { SharesService } from "../shares/shares.service";
+import { ApiCredentialTools, credentialItems, effectsAudit, expecting, type FleetCredentialTools, listening } from "./credential-tools";
+import { keySession } from "./key-session";
 import { ApiShareTools } from "./share-tools";
 import { ApiConversationTools, type FleetConversationTools } from "./conversation-tools";
 import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
@@ -249,6 +252,8 @@ import { withPublicToolErrors } from "./tool-errors";
 export interface VmToolActor {
   id: string;
   name: string;
+  /** Whether they may give a machine the credentials its tags carry; absent: they may not. */
+  granter?: CredentialGranter;
 }
 
 /**
@@ -265,6 +270,8 @@ export interface FleetVmTools {
   status(scope: string, hostId: string | null): Promise<unknown>;
   powerPlan(scope: string, hostId: string, action: VmPowerAction): Promise<DestroyPlan | null>;
   power(scope: string, hostId: string, action: VmPowerAction, actor: VmToolActor): Promise<{ name: string }>;
+  /** What `create` would refuse for the credentials of the machine's tags; `granter.shown` hears which it gets. */
+  createPlan(scope: string, input: VmCreateRequest & { idempotencyKey: string }, granter: CredentialGranter): Promise<void>;
   create(scope: string, input: VmCreateRequest & { idempotencyKey: string }, actor: VmToolActor): Promise<{ hostId: string; label: string }>;
   deletePlan(scope: string, hostId: string): Promise<DestroyPlan>;
   remove(scope: string, hostId: string, confirmName: string, actor: VmToolActor): Promise<{ name: string }>;
@@ -359,8 +366,9 @@ const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "runnin
  * way and it must not be "improved": 403 confirms the id exists, which is a fact the
  * caller was not entitled to.
  *
- * ⚠ NOTHING HERE HANDS OUT A HOST CREDENTIAL. No call passes a granter (`fleet/credential-grant.ts`), so a tag that
- * carries one, and a code for a host that receives one, are refused whoever the key belongs to.
+ * ⚠ A HOST CREDENTIAL IS HANDED OUT ONLY WITH `hosts:credentials`. Every call that could passes `granter`
+ * (`fleet/credential-grant.ts`), which asks for that permission of this one key; so a tag that carries one, and a code
+ * for a host that receives one, are refused to any other, whoever it belongs to. Values have no way in or out here.
  *
  * ⚠ NOTHING HERE MINTS A CREDENTIAL, and no tool reaches the routes that do. The
  * enrollment code is the apparent exception and is not one — it is single-use, dies
@@ -412,6 +420,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       /** `null` until the composition root provides it; the conversation tools then answer CONVERSATION_UNSUPPORTED. */
       conversations?: FleetConversationTools | null;
       shares?: SharesService | null;
+      /** `null` in the desktop app, which keeps no credentials. */
+      credentials?: FleetCredentialTools | null;
+      /** Whether this credential has an extra permission now, asked without leaving a trace of a refusal. */
+      holds?: (permission: KeyPermission) => Promise<boolean>;
       /** `null` until the composition root provides it; the note tools then answer NOTES_UNAVAILABLE. */
       notes?: FleetNoteTools | null;
       /** `null` until the composition root provides it; the screen and notice tools then answer ACCOUNT_TOOLS_UNAVAILABLE. */
@@ -432,7 +444,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   /** ⚠ Wrapped here: the boundary's `withPublicToolErrors` reaches the gateway's own methods only. */
   get hostSetup(): PdmuxHostSetupGateway {
     return withPublicToolErrors(new ApiHostSetupTools(
-      { scope: this.scope, userId: this.identity.userId, tier: this.tier },
+      { scope: this.scope, userId: this.identity.userId, tier: this.tier, granter: () => this.granter() },
       {
         hosts: this.deps.hosts,
         hostServices: this.deps.hostServices,
@@ -530,15 +542,38 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.deps.git.listRepos(this.scope, hostId);
   }
 
-  async createHost(input: CreateHostInput): Promise<FleetEnrollmentOffer> {
+  /** Whether this key may hand out credentials: only by the permission, never by what its person may do. */
+  private granter(): CredentialGranter {
+    const { allowed } = this.deps;
+    return granterOf(keySession(this.identity, null), allowed ? { require: (_key, permission, refusal) => allowed(permission, refusal) } : undefined);
+  }
+
+  async createHostPlan(input: CreateHostInput): Promise<DestroyPlan | null> {
+    const { granter, effects, shown } = listening(this.granter());
+    await this.deps.hosts.judgeWrite(this.scope, null, input, granter);
+    if (effects.length === 0) return null;
+    this.deps.audit({ tool: "host_create", target: { type: "host", label: input.label }, metadata: { tags: input.tags, ...effectsAudit(effects, granter.used), dryRun: true, confirmed: false } });
+    return {
+      willDestroy: [
+        { type: "enrollment-code", label: input.label, note: "whoever runs the install command becomes this host and gets what is listed here" },
+        ...credentialItems(effects, { host: input.label }),
+      ],
+      reversible: false,
+      retryWith: { ...input, confirm: true, shown: shown({ tool: "host_create", args: input }) },
+    };
+  }
+
+  async createHost(input: CreateHostInput, shown?: string): Promise<FleetEnrollmentOffer> {
+    const granter = expecting(this.granter(), { tool: "host_create", args: input }, shown);
     // One call registers the host AND mints its code — `createWithEnrollment` exists
     // because a row in a table is not a host until a command runs on the machine.
     const created = await this.deps.hosts.createWithEnrollment(
       this.scope,
       { label: input.label ?? "", address: input.address, description: input.description, tags: input.tags },
       this.identity.userId,
+      { granter },
     );
-    this.deps.audit({ tool: "host_create", target: { type: "host", id: created.id, label: created.label } });
+    this.deps.audit({ tool: "host_create", target: { type: "host", id: created.id, label: created.label }, ...(granter.used ? { metadata: { tags: created.tags, confirmed: true, ...permissionAudit(granter.used) } } : {}) });
     if (!created.enrollment) {
       // ⚠ NOT A FAILED CREATE. `createWithEnrollment` deliberately swallows a mint
       // failure because "the host is the durable thing"; the caller asks for a code
@@ -553,42 +588,61 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.offer(created.id, created.label, created.enrollment);
   }
 
-  async updateHost(hostId: string, patch: CreateHostInput & { enabled?: boolean }): Promise<HostSummary> {
+  async updateHostPlan(hostId: string, patch: CreateHostInput & { enabled?: boolean }): Promise<DestroyPlan | null> {
+    if (patch.tags === undefined) return null;
+    const { granter, effects, shown } = listening(this.granter());
+    const host = await this.deps.hosts.get(this.scope, hostId);
+    await this.deps.hosts.judgeWrite(this.scope, host.id, patch, granter);
+    if (effects.length === 0) return null;
+    // Taking a tag off needs no permission, and must not tell a key without it which credentials there are.
+    const named = Boolean(granter.used) || Boolean(await this.deps.holds?.("hosts:credentials"));
+    this.deps.audit({ tool: "host_update", target: { type: "host", id: host.id, label: host.label }, metadata: { tags: { before: host.tags, after: patch.tags }, ...effectsAudit(effects, granter.used, named), dryRun: true, confirmed: false } });
+    return { willDestroy: credentialItems(effects, { named }), reversible: true, retryWith: { hostId, ...patch, confirm: true, shown: shown({ tool: "host_update", args: { hostId, ...patch } }) } };
+  }
+
+  async updateHost(hostId: string, patch: CreateHostInput & { enabled?: boolean }, shown?: string): Promise<HostSummary> {
+    const granter = expecting(this.granter(), { tool: "host_update", args: { hostId, ...patch } }, shown);
     let tags: { before: string[]; after: string[] } | undefined;
-    await this.deps.hosts.update(this.scope, hostId, patch, { tagsChanged: (change) => { tags = change; } });
-    this.deps.audit({ tool: "host_update", target: { type: "host", id: hostId }, metadata: { fields: Object.keys(patch), ...(tags ? { tags } : {}) } });
+    await this.deps.hosts.update(this.scope, hostId, patch, { granter, tagsChanged: (change) => { tags = change; } });
+    this.deps.audit({ tool: "host_update", target: { type: "host", id: hostId }, metadata: { fields: Object.keys(patch), ...(tags ? { tags } : {}), ...(granter.used ? { confirmed: true, ...permissionAudit(granter.used) } : {}) } });
     return this.detail(hostId);
   }
 
-  async enrollment(hostId: string): Promise<FleetEnrollmentOffer> {
+  async enrollment(hostId: string, shown?: string): Promise<FleetEnrollmentOffer> {
     const host = await this.deps.hosts.get(this.scope, hostId);
-    const minted = await this.deps.enrollments.create(this.scope, hostId, this.identity.userId);
-    this.deps.audit({ tool: "host_install_command", target: { type: "host", id: hostId, label: host.label } });
+    const granter = expecting(this.granter(), { tool: "host_install_command", args: { hostId } }, shown);
+    const minted = await this.deps.enrollments.create(this.scope, hostId, this.identity.userId, null, granter);
+    this.deps.audit({ tool: "host_install_command", target: { type: "host", id: hostId, label: host.label }, ...(granter.used ? { metadata: { confirmed: true, ...permissionAudit(granter.used) } } : {}) });
     return this.offer(host.id, host.label, minted);
   }
 
   async enrollmentPlan(hostId: string): Promise<DestroyPlan | null> {
     const live = await this.deps.enrollments.current(this.scope, hostId);
-    if (live) {
+    const { granter, effects, shown } = listening(this.granter());
+    await this.deps.hosts.get(this.scope, hostId, true);
+    await this.deps.hosts.assertMayHandOut(this.scope, hostId, granter);
+    if (live || effects.length > 0) {
       this.deps.audit({
         tool: "host_install_command",
         target: { type: "host", id: hostId },
-        metadata: { dryRun: true, confirmed: false },
+        metadata: { ...effectsAudit(effects, granter.used), dryRun: true, confirmed: false },
       });
     }
     // Nothing live means nothing is voided, so minting needs no confirmation — which
     // is what keeps a fresh host frictionless.
-    if (!live) return null;
+    if (!live && effects.length === 0) return null;
     return {
       willDestroy: [
-        {
+        ...(live ? [{
           type: "enrollment-code",
           count: 1,
           note: "a live code for this host — minting a new one retires it, so an install somebody is part-way through will fail",
-        },
+        }] : []),
+        ...(effects.length > 0 ? [{ type: "enrollment-code", note: "whoever runs the new install command becomes this host and gets what is listed here" }] : []),
+        ...credentialItems(effects),
       ],
       reversible: false,
-      retryWith: { hostId, confirm: true },
+      retryWith: { hostId, confirm: true, ...(effects.length > 0 ? { shown: shown({ tool: "host_install_command", args: { hostId } }) } : {}) },
     };
   }
 
@@ -762,10 +816,23 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return view;
   }
 
-  async vmCreate(input: VmCreateRequest): Promise<unknown> {
+  async vmCreatePlan(input: VmCreateRequest): Promise<DestroyPlan | null> {
     this.assertTier("admin", "create a machine");
-    const created = await this.vm.create(this.scope, { ...input, idempotencyKey: input.idempotencyKey ?? crypto.randomUUID() }, this.vmActor);
-    this.deps.audit({ tool: "vm_create", target: { type: "host", id: created.hostId, label: created.label } });
+    const { granter, effects, shown } = listening(this.granter());
+    // Fixed here, so that the confirmed call is the one that was shown.
+    const asked = { ...input, idempotencyKey: input.idempotencyKey ?? crypto.randomUUID() };
+    await this.vm.createPlan(this.scope, asked, granter);
+    if (effects.length === 0) return null;
+    this.deps.audit({ tool: "vm_create", target: { type: "host", label: input.label }, metadata: { tags: input.tags, ...effectsAudit(effects, granter.used), dryRun: true, confirmed: false } });
+    return { willDestroy: credentialItems(effects, { host: input.label }), reversible: false, retryWith: { ...asked, confirm: true, shown: shown({ tool: "vm_create", args: asked }) } };
+  }
+
+  async vmCreate(input: VmCreateRequest, shown?: string): Promise<unknown> {
+    this.assertTier("admin", "create a machine");
+    const asked = { ...input, idempotencyKey: input.idempotencyKey ?? crypto.randomUUID() };
+    const granter = expecting(this.granter(), { tool: "vm_create", args: asked }, shown);
+    const created = await this.vm.create(this.scope, asked, { ...this.vmActor, granter });
+    this.deps.audit({ tool: "vm_create", target: { type: "host", id: created.hostId, label: created.label }, ...(granter.used ? { metadata: { tags: input.tags, confirmed: true, ...permissionAudit(granter.used) } } : {}) });
     return created;
   }
 
@@ -1955,6 +2022,17 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     if (!this.deps.allowed) throw new AppException(refusal.code, refusal.message, refusal.status);
     // The tier the permission needs is part of it (`tierAllows`).
     return this.deps.allowed(permission, refusal);
+  }
+
+  get credentials(): PdmuxCredentialGateway {
+    return withPublicToolErrors(new ApiCredentialTools({
+      scope: this.scope,
+      credentials: this.deps.credentials ?? null,
+      hosts: this.deps.hosts,
+      granter: () => this.granter(),
+      permitted: (permission, refusal) => this.permitted(permission, refusal),
+      audit: this.deps.audit,
+    }));
   }
 
   /** Wrapped like `hostSetup`. */

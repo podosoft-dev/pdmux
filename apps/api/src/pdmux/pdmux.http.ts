@@ -5,7 +5,7 @@ import { isDesktopRuntime } from "../desktop/local-auth";
 import type { AccessDecision } from "../fleet/access";
 import { ROUTE_LEVELS } from "../fleet/access-levels";
 import { permissionAudit, type HeldPermission } from "../key-permissions/key-permissions.service";
-import { assertMayManageAiClis, assertMayManageCredentials, assertMayManageSignIns, granterOf, type SignInCaller } from "../fleet/credential-grant";
+import { assertMayManageAiClis, assertMayManageCredentials, assertNoValueFromKey, type CredentialGranter, assertMayManageSignIns, granterOf, type SignInCaller } from "../fleet/credential-grant";
 import { MEMBERSHIPS } from "../auth/memberships";
 import type { MemberCheck } from "../fleet/member-scope";
 import { actorOf as shareActorOf, sharesFor, sharesHttpPlugin } from "../shares/shares.http";
@@ -167,13 +167,16 @@ function sharedPaths(level: string, own: Required<HostPathsShown>): Required<Hos
   return level === "view" ? { hostPaths: false, hookBinary: false } : own;
 }
 
-/** The scope whose host credentials this request manages: a signed-in fleet administrator's, on a server. */
-async function credentialScope(services: PdmuxServices, request: Request): Promise<{ session: AuthSession; scope: string }> {
+/**
+ * The scope whose host credentials this request manages, on a server: a signed-in fleet administrator's, or that of a key
+ * of theirs with `hosts:credentials`, which `used` then names for the audit row.
+ */
+async function credentialScope(services: PdmuxServices, request: Request): Promise<{ session: AuthSession; scope: string; used: Record<string, unknown>; granter: CredentialGranter }> {
   // A desktop app keeps no organization's secrets, and removing it would leave no way to withdraw them.
   if (isDesktopRuntime()) throw new AppException("CREDENTIALS_UNAVAILABLE", "The desktop app has no host credentials", 404);
   const session = await sessionFor(services, request);
-  assertMayManageCredentials(session);
-  return { session, scope: resolveScopeId(session) };
+  const used = usedAudit(await assertMayManageCredentials(session, services.keyPermissions));
+  return { session, scope: resolveScopeId(session), used, granter: granterOf(session, services.keyPermissions) };
 }
 
 /** The sign-ins of hosts and who asks for them: the person who manages credentials, or a key of theirs that may. */
@@ -184,15 +187,15 @@ async function signInScope(services: PdmuxServices, request: Request): Promise<{
 }
 
 /** A credential's audit entry: names, places and ids. ⚠ NEVER THE VALUE, or anything about it such as its length. */
-function credentialAudit(view: HostCredentialView): { type: string; id: string; label: string; metadata: Record<string, unknown> } {
+function credentialAudit(view: HostCredentialView, used: Record<string, unknown> = {}): { type: string; id: string; label: string; metadata: Record<string, unknown> } {
   return {
     type: "host-credential", id: view.id, label: view.name,
-    metadata: { kind: view.kind, target: view.target, targets: view.targets, hosts: view.hosts.map((host) => host.hostId), revision: view.revision },
+    metadata: { kind: view.kind, target: view.target, targets: view.targets, hosts: view.hosts.map((host) => host.hostId), revision: view.revision, ...used },
   };
 }
 
 /** What an audit row says of the extra permission a key used; nothing for a person. */
-function usedAudit(used: HeldPermission | null): Record<string, unknown> {
+export function usedAudit(used: HeldPermission | null | undefined): Record<string, unknown> {
   return used ? permissionAudit(used) : {};
 }
 
@@ -587,30 +590,33 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         services.httpConnections.remove(resolveScopeId(session), params.id),
       (result) => ({ type: "http-connection", id: result.id, label: result.name }));
     })
-    // The scope's host credentials (docs/CONTRACTS.md C8): a signed-in fleet administrator's alone, reading included.
-    // A value goes in and never comes out.
+    // The scope's host credentials (docs/CONTRACTS.md C8): a signed-in fleet administrator's, reading included, or a key's
+    // of theirs with `hosts:credentials`. A value goes in, from a person only, and never comes out.
     .get("/host-credentials", async ({ request }) => {
       const { scope } = await credentialScope(services, request);
       return services.hostCredentials.list(scope);
     })
     .post("/host-credentials", async ({ request, body, set }) => {
       const { session, scope } = await credentialScope(services, request);
+      // There is no credential without a value.
+      assertNoValueFromKey(session, true);
       const input = dto(CreateHostCredentialDto, body);
       const view = await audit(services, request, session, "host-credential.create", () =>
-        services.hostCredentials.create(scope, input, userId(session)), credentialAudit);
+        services.hostCredentials.create(scope, input, userId(session)), (made) => credentialAudit(made));
       set.status = 201;
       return view;
     })
     .put("/host-credentials/:id", async ({ request, params, body }) => {
-      const { session, scope } = await credentialScope(services, request);
+      const { session, scope, used, granter } = await credentialScope(services, request);
+      assertNoValueFromKey(session, Object.hasOwn(record(body), "value"));
       const input = dto(UpdateHostCredentialDto, body);
       return audit(services, request, session, input.value === undefined ? "host-credential.update" : "host-credential.replace", () =>
-        services.hostCredentials.update(scope, params.id, input), credentialAudit);
+        services.hostCredentials.update(scope, params.id, input, granter), (view) => credentialAudit(view, used));
     })
     .delete("/host-credentials/:id", async ({ request, params }) => {
-      const { session, scope } = await credentialScope(services, request);
+      const { session, scope, used, granter } = await credentialScope(services, request);
       const removed = await audit(services, request, session, "host-credential.delete", () =>
-        services.hostCredentials.remove(scope, params.id), credentialAudit);
+        services.hostCredentials.remove(scope, params.id, granter), (view) => credentialAudit(view, used));
       return { id: removed.id, name: removed.name };
     })
     // A read, sent as a POST for its body: which hosts an assignment would reach, before it is saved.
@@ -619,11 +625,11 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       return services.hostCredentials.preview(scope, dto(PreviewHostCredentialDto, body));
     })
     .post("/host-credentials/:id/apply", async ({ request, params, body }) => {
-      const { session, scope } = await credentialScope(services, request);
+      const { session, scope, used, granter } = await credentialScope(services, request);
       const input = dto(ApplyHostCredentialDto, body ?? {});
       return audit(services, request, session, "host-credential.apply", () =>
-        services.hostCredentials.apply(scope, params.id, input.hostId),
-      (result) => ({ type: "host-credential", id: result.id, label: result.name, metadata: { hosts: result.hosts.map((host) => host.hostId) } }));
+        services.hostCredentials.apply(scope, params.id, input.hostId, granter),
+      (result) => ({ type: "host-credential", id: result.id, label: result.name, metadata: { hosts: result.hosts.map((host) => host.hostId), ...used } }));
     })
     .post("/integrations/cloudflare/discover", async ({ request, body }) => {
       const session = await sessionFor(services, request);
@@ -712,7 +718,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         "x-content-type-options": "nosniff",
       } });
     })
-    // Names and states only, and still the administrator's alone; never through a share.
+    // Names and states only, and still for who manages credentials alone; never through a share.
     .get("/hosts/:hostId/credentials", async ({ request, params }) => {
       const { session } = await credentialScope(services, request);
       const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/credentials");
@@ -746,9 +752,10 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       if (changesIcon(body)) assertCanManageFleet(session);
       else assertCanOperateFleet(session);
       const input = dto(CreateHostDto, body);
+      const granter = granterOf(session, services.keyPermissions);
       set.status = 201;
       return audit(services, request, session, "host.create", () =>
-        services.hosts.createWithEnrollment(resolveScopeId(session), input, userId(session), { granter: granterOf(session) }),
+        services.hosts.createWithEnrollment(resolveScopeId(session), input, userId(session), { granter }),
       (result) => ({
         type: "host",
         id: result.id,
@@ -757,6 +764,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
           enrollmentIssued: Boolean(result.enrollment),
           enrollmentId: result.enrollment?.id ?? null,
           ...(result.tags.length > 0 ? { tags: result.tags } : {}),
+          ...usedAudit(granter.used),
         },
       }));
     })
@@ -764,9 +772,10 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(services, request);
       const access = await hostAccess(services, session, params.hostId, "PATCH /hosts/:hostId", { ownGuard: changesIcon(body) ? assertCanManageFleet : assertCanOperateFleet });
       let tags: { before: string[]; after: string[] } | undefined;
+      const granter = granterOf(session, services.keyPermissions);
       return audit(services, request, session, "host.update", () =>
-        services.hosts.update(access.homeScope, params.hostId, dto(UpdateHostDto, body), { granter: granterOf(session), tagsChanged: (change) => { tags = change; } }),
-      (result) => ({ type: "host", id: result.id, label: result.label, ...(tags ? { metadata: { tags } } : {}) }));
+        services.hosts.update(access.homeScope, params.hostId, dto(UpdateHostDto, body), { granter, tagsChanged: (change) => { tags = change; } }),
+      (result) => ({ type: "host", id: result.id, label: result.label, ...(tags ? { metadata: { tags, ...usedAudit(granter.used) } } : {}) }));
     })
     .delete("/hosts/:hostId", async ({ request, params }) => {
       const session = await sessionFor(services, request);
@@ -776,7 +785,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         const { credentialsLeft, ...removed } = await services.hosts.remove(access.homeScope, params.hostId);
         // The foreign key has removed the host's shares with it; this says so in the audit log.
         await shares.end(ending, "resource-deleted", shareActorOf(session));
-        // A key reads nothing of credentials, their names included; the audit log has them either way.
+        // Deleting a host takes no permission for its credentials, so a key is not told their names; the audit log has them.
         return { ...removed, ...(credentialsLeft && !session.apiKey ? { credentialsLeft } : {}) };
       },
       (result) => ({ type: "host", id: result.id, label: result.label }));
@@ -794,8 +803,9 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/move", { ownGuard: assertCanManageFleet });
       const input = dto(MoveHostDto, body);
       const ending = await shares.ofHost(params.hostId);
+      const granter = granterOf(session, services.keyPermissions);
       return audit(services, request, session, "host.move", async () => {
-        const moved = await services.hosts.move(access.homeScope, params.hostId, input.targetEmail, { granter: granterOf(session) });
+        const moved = await services.hosts.move(access.homeScope, params.hostId, input.targetEmail, { granter });
         // A share never follows the host to another scope, and moving it back does not bring it back.
         await shares.end(ending, "host-moved", shareActorOf(session));
         return moved;
@@ -804,7 +814,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         type: "host",
         id: result.id,
         label: result.label,
-        metadata: { targetEmail: input.targetEmail },
+        metadata: { targetEmail: input.targetEmail, ...usedAudit(granter.used) },
       }));
     })
     .put("/hosts/reorder", async ({ request, body }) => {
@@ -1024,6 +1034,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(services, request);
       const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/enrollments", { ownGuard: assertCanOperateFleet });
       const input = dto(CreateAgentEnrollmentDto, body);
+      const granter = granterOf(session, services.keyPermissions);
       set.status = 201;
       return audit(services, request, session, "agent.enrollment.create", () =>
         services.agentEnrollments.create(
@@ -1031,12 +1042,12 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
           params.hostId,
           userId(session),
           input.tokenExpiresInDays ?? null,
-          granterOf(session),
+          granter,
         ),
       (result) => ({
         type: "agent-enrollment",
         id: result.id,
-        metadata: { hostId: result.hostId, expiresAt: result.expiresAt },
+        metadata: { hostId: result.hostId, expiresAt: result.expiresAt, ...usedAudit(granter.used) },
       }));
     })
     .get("/hosts/:hostId/enrollments/current", async ({ request, params }) => {
@@ -1060,17 +1071,19 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(services, request);
       const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/tokens", { ownGuard: assertCanOperateFleet });
       const input = dto(CreateAgentTokenDto, body);
+      const granter = granterOf(session, services.keyPermissions);
       set.status = 201;
       return audit(services, request, session, "agent.token.create", () =>
-        services.agentTokens.mint(access.homeScope, params.hostId, input.name, input.expiresInDays ?? null, granterOf(session)),
-      (result) => ({ type: "agent-token", id: result.id, label: result.name }));
+        services.agentTokens.mint(access.homeScope, params.hostId, input.name, input.expiresInDays ?? null, granter),
+      (result) => ({ type: "agent-token", id: result.id, label: result.name, ...(granter.used ? { metadata: { hostId: params.hostId, ...usedAudit(granter.used) } } : {}) }));
     })
     .post("/hosts/:hostId/tokens/:id/rotate", async ({ request, params }) => {
       const session = await sessionFor(services, request);
       const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/tokens/:id/rotate", { ownGuard: assertCanManageFleet });
+      const granter = granterOf(session, services.keyPermissions);
       return audit(services, request, session, "agent.token.rotate", () =>
-        services.agentTokens.rotate(access.homeScope, params.hostId, params.id, granterOf(session)),
-      (result) => ({ type: "agent-token", id: result.id, label: result.name }));
+        services.agentTokens.rotate(access.homeScope, params.hostId, params.id, granter),
+      (result) => ({ type: "agent-token", id: result.id, label: result.name, ...(granter.used ? { metadata: { hostId: params.hostId, ...usedAudit(granter.used) } } : {}) }));
     })
     .delete("/hosts/:hostId/tokens/:id", async ({ request, params }) => {
       const session = await sessionFor(services, request);

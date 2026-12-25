@@ -63,7 +63,8 @@ const PASSES: Array<[string, Record<string, unknown>, unknown[]]> = [
   ["vm_unlink", {}, ["vmUnlinkPlan", HOST]],
   ["vm_unlink", { confirm: true }, ["vmUnlink", HOST]],
   ["vm_enroll", {}, ["vmEnrollPlan", HOST]],
-  ["vm_enroll", { confirm: true }, ["vmEnroll", HOST]],
+  ["vm_enroll", { confirm: true }, ["vmEnroll", HOST, undefined]],
+  ["vm_enroll", { confirm: true, shown: "what-was-shown" }, ["vmEnroll", HOST, "what-was-shown"]],
 ];
 
 const MALFORMED: Array<[string, Record<string, unknown>]> = [

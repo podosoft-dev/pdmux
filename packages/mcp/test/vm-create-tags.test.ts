@@ -7,7 +7,7 @@ import { createPdmuxMcpServer, type PdmuxFleetGateway, type VmCreateRequest } fr
 async function connect() {
   const asked: VmCreateRequest[] = [];
   const gateway = new Proxy({} as PdmuxFleetGateway, {
-    get: (_target, name) => (name === "vmCreate" ? async (input: VmCreateRequest) => { asked.push(input); return { hostId: "h-vm" }; } : undefined),
+    get: (_target, name) => (name === "vmCreate" ? async (input: VmCreateRequest) => { asked.push(input); return { hostId: "h-vm" }; } : name === "vmCreatePlan" ? async () => null : undefined),
   });
   const server = createPdmuxMcpServer({ mode: "fleet", gateway, scopeLabel: "my fleet", origin: "https://pdmux.example.test", tier: "admin" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

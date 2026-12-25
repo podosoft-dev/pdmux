@@ -28,6 +28,7 @@
  */
 
 import type { PdmuxConversationGateway } from "./conversation-tools.js";
+import type { PdmuxCredentialGateway } from "./credential-tools.js";
 import type { PdmuxShareGateway } from "./share-tools.js";
 import type { PdmuxHostSetupGateway } from "./host-setup.js";
 import type { PdmuxRepoFileGateway } from "./repo-files.js";
@@ -740,6 +741,8 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   readonly conversations: PdmuxConversationGateway;
   /** Sharing with teams, behind the extra permission teams:share (`share-tools.ts`). */
   readonly shares: PdmuxShareGateway;
+  /** Which hosts receive which stored credential; behind `hosts:credentials`. */
+  readonly credentials: PdmuxCredentialGateway;
   /** The repositories and the files of a host (`repo-files.ts`). */
   readonly repoFiles: PdmuxRepoFileGateway;
 
@@ -752,10 +755,16 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   usage(hostId: string): Promise<HostUsageReport>;
   repos(hostId: string): Promise<unknown>;
 
-  createHost(input: CreateHostInput): Promise<FleetEnrollmentOffer>;
-  updateHost(hostId: string, patch: CreateHostInput & { enabled?: boolean }): Promise<HostSummary>;
+  /**
+   * The four changes below, and `hostSetup.vmEnroll`, may hand stored credentials to a host. Then their plan is not null
+   * and says so, and `shown` holds the change to what the plan said; it refuses with `CREDENTIAL_PLAN_CHANGED` otherwise.
+   */
+  createHostPlan(input: CreateHostInput): Promise<DestroyPlan | null>;
+  createHost(input: CreateHostInput, shown?: string): Promise<FleetEnrollmentOffer>;
+  updateHostPlan(hostId: string, patch: CreateHostInput & { enabled?: boolean }): Promise<DestroyPlan | null>;
+  updateHost(hostId: string, patch: CreateHostInput & { enabled?: boolean }, shown?: string): Promise<HostSummary>;
 
-  enrollment(hostId: string): Promise<FleetEnrollmentOffer>;
+  enrollment(hostId: string, shown?: string): Promise<FleetEnrollmentOffer>;
   /** `null` when there is no live code to void — then minting needs no confirmation. */
   enrollmentPlan(hostId: string): Promise<DestroyPlan | null>;
   enrollmentStatus(hostId: string): Promise<EnrollmentStatusReport>;
@@ -775,7 +784,8 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** `null` when the change cuts nobody off — then it runs without confirmation. */
   vmPowerPlan(hostId: string, action: VmPowerAction): Promise<DestroyPlan | null>;
   vmPower(hostId: string, action: VmPowerAction): Promise<unknown>;
-  vmCreate(input: VmCreateRequest): Promise<unknown>;
+  vmCreatePlan(input: VmCreateRequest): Promise<DestroyPlan | null>;
+  vmCreate(input: VmCreateRequest, shown?: string): Promise<unknown>;
   vmDeletePlan(hostId: string): Promise<DestroyPlan>;
   /** `confirmName` must be the machine's name, as the plan's `retryWith` carries it. */
   vmDelete(hostId: string, confirmName: string): Promise<unknown>;

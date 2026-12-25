@@ -1,7 +1,7 @@
 import type { HostIconDto } from "../hosts/dto/host-icon.dto";
-import type { Repository } from "typeorm";
+import { In, type Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
-import { NOBODY } from "../fleet/credential-grant";
+import { type CredentialGranter, NOBODY } from "../fleet/credential-grant";
 import type { HostsService } from "../hosts/hosts.service";
 import { ProductLogger } from "../logging/product-logger";
 import type { HostEvents } from "../pdmux/host-events";
@@ -103,7 +103,20 @@ function taggedTemplate(catalog: VmCatalog): VmRef {
   );
 }
 
-function templateOf(row: HostVm): VmRef {
+function sameRef(one: VmRef, other: VmRef | null | undefined): boolean {
+  return one.node === other?.node && one.vmid === other.vmid;
+}
+
+function notForKeys(provider: VmProvider): AppException {
+  return new AppException("VM_PROVIDER_UNCONFIRMED", "This machine would receive credentials: an API key gives them only to one made with settings that an administrator confirmed, from the provider's own default template", 409, { provider: provider.name });
+}
+
+/** Whether a machine from this template is made as a person confirmed it; null: the provider's own choice. */
+function madeAsConfirmed(provider: VmProvider, template: VmRef | null | undefined): boolean {
+  return isConfirmed(provider) && (!template || sameRef(template, provider.config.defaults.template));
+}
+
+function templateOf(row: Pick<HostVm, "location" | "spec">): VmRef {
   const [node = row.location, vmid = "0"] = (row.spec.template ?? "").split("/");
   return { node, vmid: Number(vmid) };
 }
@@ -127,6 +140,8 @@ export class VmLifecycleService implements VmLifecycleRunner {
   private readonly logger = new ProductLogger(VmLifecycleService.name);
   /** Requests with the same key in flight in this process share one create. */
   private readonly creating = new Map<string, Promise<CreatedVm>>();
+  /** By the same key: what the machine of a new host will be, from the write of the host until that of its machine. */
+  private readonly unwritten = new Map<string, Pick<HostVm, "hostId" | "providerId" | "location" | "spec">>();
 
   constructor(
     private readonly rows: Repository<HostVm>,
@@ -157,7 +172,10 @@ export class VmLifecycleService implements VmLifecycleRunner {
     const key = `${organizationId}:${input.idempotencyKey}`;
     const pending = this.creating.get(key);
     if (pending) return pending;
-    const work = this.createOnce(organizationId, input, actor).finally(() => this.creating.delete(key));
+    const work = this.createOnce(organizationId, input, actor).finally(() => {
+      this.creating.delete(key);
+      this.unwritten.delete(key);
+    });
     this.creating.set(key, work);
     return work;
   }
@@ -198,10 +216,82 @@ export class VmLifecycleService implements VmLifecycleRunner {
     return { row, provider };
   }
 
+  /** What `create` would refuse; `granter.shown` hears which credentials the machine gets. Nothing, when it was made already. Reads only. */
+  async createPlan(organizationId: string, input: CreateVmInput, granter: CredentialGranter): Promise<void> {
+    if (await this.rows.findOne({ where: { organizationId, idempotencyKey: input.idempotencyKey } })) return;
+    const provider = await this.providers.row(organizationId, input.providerId);
+    await this.place(organizationId, provider, input, granter);
+    await this.hosts.judgeWrite(organizationId, null, { label: input.label, tags: input.tags ?? [] }, granter);
+  }
+
+  /** Where a new machine comes from and which id it gets, after judging whether it may be made at all. */
+  private async place(organizationId: string, provider: VmProvider, input: CreateVmInput, granter: CredentialGranter) {
+    await this.judgeCreate(organizationId, provider, input, { ...granter, shown: undefined });
+    const { defaults } = provider.config;
+    const driver = this.providers.driver(provider);
+    const catalog = await driver.discover();
+    const template = input.template ?? defaults.template ?? taggedTemplate(catalog);
+    // A pool named `pdmux` is where a token set up as documented may create machines.
+    const pool = defaults.pool ?? (catalog.pools.includes(DEFAULT_POOL) ? DEFAULT_POOL : null);
+    const backupStores = catalog.storages
+      .filter((store) => store.node === template.node && store.content.includes("backup"))
+      .map((store) => store.id);
+    const ours = new Set((await this.rows.find({ where: { providerId: provider.id } })).map((row) => row.externalId));
+    const vmid = await this.nextFree(driver, defaults.vmidMin, defaults.vmidMax, template.node, backupStores, ours);
+    return { driver, template, pool, backupStores, ours, vmid };
+  }
+
+  private async judgeCreate(organizationId: string, provider: VmProvider, input: Pick<CreateVmInput, "tags" | "template">, granter: CredentialGranter): Promise<void> {
+    const tags = input.tags ?? [];
+    if (!(await this.hosts.wouldReceiveCredentials(organizationId, { tags }))) return;
+    await this.hosts.judgeWrite(organizationId, null, { tags }, granter);
+    if (!isConfirmed(provider)) throw unconfirmed(provider);
+    // The template is one of the settings that were confirmed: a key that names another has not had it confirmed.
+    if (!granter.mayGrant(organizationId) && !madeAsConfirmed(provider, input.template)) throw notForKeys(provider);
+  }
+
+  /**
+   * `granter` for the write of the host itself: finding a place takes a while, and a tag that carried nothing before may
+   * carry a credential by then, or the provider have other settings.
+   */
+  private judgingAgain(organizationId: string, input: CreateVmInput, granter: CredentialGranter): CredentialGranter {
+    const { permit } = granter;
+    if (!permit) return granter;
+    return {
+      ...granter,
+      permit: async (scope, refusal) => {
+        await permit(scope, refusal);
+        const provider = await this.providers.row(organizationId, input.providerId);
+        if (!madeAsConfirmed(provider, input.template)) throw isConfirmed(provider) ? notForKeys(provider) : unconfirmed(provider);
+      },
+    };
+  }
+
+  /** Throws when one of these hosts is a machine that pdmux made, or is about to make, from settings no person confirmed. */
+  async assertConfirmedMachines(organizationId: string, hostIds: readonly string[]): Promise<void> {
+    const coming = [...this.unwritten.values()].filter(({ hostId }) => hostIds.includes(hostId));
+    const made = await this.rows.find({ where: { organizationId, hostId: In([...hostIds]), origin: "created" } });
+    for (const row of [...coming, ...made]) {
+      const provider = await this.providers.row(organizationId, row.providerId);
+      if (!isConfirmed(provider)) throw unconfirmed(provider);
+      const { template } = provider.config.defaults;
+      // ⚠ CONFIRMED NOW IS NOT CONFIRMED THEN: settings can be changed, used and put back, and are then the confirmed ones again.
+      if (row.spec.confirmed === false || (!sameRef(templateOf(row), template) && (template || !row.spec.confirmed))) throw notForKeys(provider);
+    }
+  }
+
+  /** Remembers that a step of making this machine ran with settings that nobody had confirmed. */
+  private async noteSettings(row: HostVm, provider: VmProvider): Promise<void> {
+    if (isConfirmed(provider) || row.spec.confirmed === false) return;
+    row.spec = { ...row.spec, confirmed: false };
+    await this.rows.update({ id: row.id }, { spec: row.spec });
+  }
+
   async run(row: HostVm, generation: number, kit: VmStepKit): Promise<void> {
     const provider = await this.providers.row(row.organizationId, row.providerId);
     const driver = this.providers.driver(provider);
     try {
+      if (row.operation === "create" || row.operation === "enroll") await this.noteSettings(row, provider);
       if (row.operation === "create") return await this.runCreate(row, provider, driver, generation, kit);
       if (row.operation === "enroll") return await this.runEnroll(row, provider, driver, generation, kit);
       if (row.operation === "delete") return await this.runDelete(row, provider, driver, generation, kit);
@@ -216,21 +306,21 @@ export class VmLifecycleService implements VmLifecycleRunner {
     if (earlier) return this.answer(organizationId, earlier);
 
     const provider = await this.providers.row(organizationId, input.providerId);
-    // Who may not hand out credentials at all is told so when the host is made.
-    if (!isConfirmed(provider) && actor.granter?.mayGrant(organizationId) && await this.hosts.wouldReceiveCredentials(organizationId, { tags: input.tags ?? [] })) throw unconfirmed(provider);
     const { defaults } = provider.config;
-    const driver = this.providers.driver(provider);
-    const catalog = await driver.discover();
-    const template = input.template ?? defaults.template ?? taggedTemplate(catalog);
-    // A pool named `pdmux` is where a token set up as documented may create machines.
-    const pool = defaults.pool ?? (catalog.pools.includes(DEFAULT_POOL) ? DEFAULT_POOL : null);
-    const backupStores = catalog.storages
-      .filter((store) => store.node === template.node && store.content.includes("backup"))
-      .map((store) => store.id);
-    const ours = new Set((await this.rows.find({ where: { providerId: provider.id } })).map((row) => row.externalId));
-
-    let vmid = await this.nextFree(driver, defaults.vmidMin, defaults.vmidMax, template.node, backupStores, ours);
-    const host = await this.hosts.create(organizationId, { label: input.label, tags: input.tags ?? [], iconMode: input.iconMode, iconKey: input.iconKey, iconImage: input.iconImage }, actor.granter ? { granter: actor.granter } : {});
+    const { driver, template, pool, backupStores, ours, vmid: first } = await this.place(organizationId, provider, input, actor.granter ?? NOBODY);
+    const spec: HostVm["spec"] = {
+      cores: input.cores ?? defaults.cores,
+      memoryMb: input.memoryMb ?? defaults.memoryMb,
+      diskGb: input.diskGb ?? defaults.diskGb ?? null,
+      template: `${template.node}/${template.vmid}`,
+      pool,
+      confirmed: madeAsConfirmed(provider, input.template),
+    };
+    let vmid = first;
+    const host = await this.hosts.create(organizationId, { label: input.label, tags: input.tags ?? [], iconMode: input.iconMode, iconKey: input.iconKey, iconImage: input.iconImage }, {
+      granter: this.judgingAgain(organizationId, input, actor.granter ?? NOBODY),
+      inserted: (hostId) => { this.unwritten.set(`${organizationId}:${input.idempotencyKey}`, { hostId, providerId: provider.id, location: template.node, spec }); },
+    });
     const now = new Date();
     for (;;) {
       try {
@@ -242,13 +332,7 @@ export class VmLifecycleService implements VmLifecycleRunner {
           externalId: String(vmid),
           name: machineName(input.label, vmid),
           origin: "created",
-          spec: {
-            cores: input.cores ?? defaults.cores,
-            memoryMb: input.memoryMb ?? defaults.memoryMb,
-            diskGb: input.diskGb ?? defaults.diskGb ?? null,
-            template: `${template.node}/${template.vmid}`,
-            pool,
-          },
+          spec,
           tags: [],
           observedState: "unknown",
           observedAt: null,
@@ -385,6 +469,7 @@ export class VmLifecycleService implements VmLifecycleRunner {
       if (!isConfirmed(now) && await this.hosts.wouldReceiveCredentials(row.organizationId, { hostId: row.hostId })) {
         return kit.finish(row, now, driver, unconfirmed(now).code, generation);
       }
+      await this.noteSettings(row, now);
       const enrollUrl = now.config.enrollUrl ?? this.serverUrl();
       const { code } = await this.enrollment.mint(row.organizationId, row.hostId, row.operationRequestedById);
       await this.providers.driver(now).configure(ref, { firmware: { serial: code, sku: enrollUrl } });

@@ -14,6 +14,9 @@ import type {
 import type { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import type { CollectResult } from "../agents/collect-now";
 import { AppException } from "../common/app-exception";
+import type { CredentialGranter } from "../fleet/credential-grant";
+import { permissionAudit } from "../key-permissions/key-permissions.service";
+import { credentialItems, effectsAudit, expecting, listening } from "./credential-tools";
 import { dto } from "../common/dto";
 import { CreateHostGitRootDto, UpdateHostGitRootDto } from "../hosts/dto/host-git-root.dto";
 import { HostIconDto } from "../hosts/dto/host-icon.dto";
@@ -58,7 +61,7 @@ function exposureItems(exposure: ServiceExposureView, last: boolean): DestroyIte
  */
 export class ApiHostSetupTools implements PdmuxHostSetupGateway {
   constructor(
-    private readonly caller: { scope: string; userId: string; tier: PdmuxTier },
+    private readonly caller: { scope: string; userId: string; tier: PdmuxTier; granter: () => CredentialGranter },
     private readonly deps: {
       hosts: HostsService;
       hostServices: HostServicesService;
@@ -295,20 +298,25 @@ export class ApiHostSetupTools implements PdmuxHostSetupGateway {
 
   async vmEnrollPlan(hostId: string): Promise<DestroyPlan> {
     await this.administer(hostId);
-    const plan = await this.vm.enrollPlan(this.scope, hostId, this.actor);
+    const { granter, effects, shown } = listening(this.caller.granter());
+    const plan = await this.vm.enrollPlan(this.scope, hostId, { ...this.actor, granter });
     const live = await this.liveCode(hostId);
-    this.deps.audit({ tool: "vm_enroll", target: { type: "host", id: hostId }, metadata: PLANNED });
-    if (!live) return plan;
+    this.deps.audit({ tool: "vm_enroll", target: { type: "host", id: hostId }, metadata: { ...effectsAudit(effects, granter.used), ...PLANNED } });
+    const willDestroy = [...plan.willDestroy, ...credentialItems(effects)];
+    const retryWith = { ...plan.retryWith, ...(effects.length > 0 ? { shown: shown({ tool: "vm_enroll", args: { hostId } }) } : {}) };
+    if (!live) return { ...plan, willDestroy, retryWith };
     return {
       ...plan,
-      willDestroy: [...plan.willDestroy, { type: "enrollment-code", id: live.id, note: "the code that can be used now stops working: a new one is made" }],
+      retryWith,
+      willDestroy: [...willDestroy, { type: "enrollment-code", id: live.id, note: "the code that can be used now stops working: a new one is made" }],
     };
   }
 
-  async vmEnroll(hostId: string): Promise<unknown> {
+  async vmEnroll(hostId: string, shown?: string): Promise<unknown> {
     await this.administer(hostId);
-    const accepted = await this.vm.enroll(this.scope, hostId, this.actor);
-    this.deps.audit({ tool: "vm_enroll", target: { type: "host", id: hostId, label: accepted.name }, metadata: CONFIRMED });
+    const granter = expecting(this.caller.granter(), { tool: "vm_enroll", args: { hostId } }, shown);
+    const accepted = await this.vm.enroll(this.scope, hostId, { ...this.actor, granter });
+    this.deps.audit({ tool: "vm_enroll", target: { type: "host", id: hostId, label: accepted.name }, metadata: { ...CONFIRMED, ...(granter.used ? permissionAudit(granter.used) : {}) } });
     return accepted;
   }
 
@@ -316,7 +324,7 @@ export class ApiHostSetupTools implements PdmuxHostSetupGateway {
     return this.caller.scope;
   }
 
-  /** ⚠ No `granter`: a key hands no credential to a host, as over REST. */
+  /** ⚠ No `granter` here: only what may hand a credential to a host adds one (`vmEnroll`). */
   private get actor(): { id: string; name: string } {
     return { id: this.caller.userId, name: "MCP" };
   }

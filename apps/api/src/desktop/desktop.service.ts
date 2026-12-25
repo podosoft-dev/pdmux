@@ -4,6 +4,8 @@ import type { QueryDeepPartialEntity, Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import type { AuthSession } from "../auth/auth.service";
 import { granterOf } from "../fleet/credential-grant";
+import { recordAudit } from "../common/audit-text";
+import { permissionAudit } from "../key-permissions/key-permissions.service";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRecord } from "./desktop-record.entity";
@@ -170,7 +172,16 @@ export class DesktopService {
         await this.remember(session, record, binding.hostId); return;
       }
       if (!binding?.hostId) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
-      await this.pdmux.hosts.update(scope, binding.hostId, select(value, hostKeys), { granter: granterOf(session) });
+      const granter = granterOf(session, this.pdmux.keyPermissions);
+      let tags: { before: string[]; after: string[] } | undefined;
+      const saved = await this.pdmux.hosts.update(scope, binding.hostId, select(value, hostKeys), { granter, tagsChanged: (change) => { tags = change; } });
+      // A sync leaves no audit row, but what a key did with an extra permission always does.
+      if (granter.used && session.apiKey) {
+        await recordAudit({
+          action: "host.update", actorId: session.user.id, targetType: "host", targetId: saved.id, targetLabel: saved.label,
+          metadata: { via: "desktop-sync", tags, apiKey: { id: session.apiKey.keyId, name: session.apiKey.name ?? null }, ...permissionAudit(granter.used) },
+        });
+      }
       await this.mirrorChildren(scope, binding.hostId, value);
     } else if (record.kind === "layout") {
       const name = record.key.slice("layout:".length);

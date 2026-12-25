@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { SharesService } from "../shares/shares.service";
+import type { FleetCredentialTools } from "./credential-tools";
 import type { FleetConversationTools } from "./conversation-tools";
 import { createPdmuxMcpServer } from "@pdmux/mcp";
 import { AppException } from "@podosoft/podokit-contracts";
@@ -207,6 +208,13 @@ export class McpController {
     this.aiHostTools = tools;
   }
 
+  private credentialTools: FleetCredentialTools | null = null;
+
+  /** The stored host credentials, for the credential_* tools. Set once by the composition root; none in the desktop app. */
+  setCredentialTools(tools: FleetCredentialTools | null): void {
+    this.credentialTools = tools;
+  }
+
   private adminTools: FleetAdminTools | null = null;
 
   /** Connections, switches and notifications, for the admin settings tools. Set once by the composition root. */
@@ -342,6 +350,8 @@ export class McpController {
             conversations: this.conversationTools,
             shares: this.shareTools,
             aiHosts: this.aiHostTools,
+            credentials: this.credentialTools,
+            holds: async (permission) => (await this.extraPermissions(identity).catch(() => [])).some(({ name }) => name === permission),
             ...(permissions ? { allowed: (permission, refusal) => permissions.require(permissionKeyOf(identity), permission, refusal) } : {}),
             account: this.accountTools,
           }),

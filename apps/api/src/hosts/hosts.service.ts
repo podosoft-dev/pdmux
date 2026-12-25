@@ -6,7 +6,7 @@ import { normalizeAccountLabels } from "@pdmux/core";
 import type { AgentHello, Heartbeat, MuxSession, UpdateStatus } from "@pdmux/protocol";
 import { AgentReleaseService } from "../agents/agent-release.service";
 import { AppException } from "../common/app-exception";
-import { type CredentialGranter, type HostCredentialGate, NOBODY } from "../fleet/credential-grant";
+import { assertGrants, type CredentialGranter, type HostCredentialGate, NOBODY } from "../fleet/credential-grant";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { CreateHostDto } from "./dto/create-host.dto";
 import { UpdateHostDto } from "./dto/update-host.dto";
@@ -83,6 +83,8 @@ export interface RemovedHost {
 /** Who is asking, where credentials are concerned, and what to tell about the tags. */
 export interface HostWrite {
   granter?: CredentialGranter;
+  /** Called with a new host's id in the same turn as its write, before anything else can judge it. */
+  inserted?: (hostId: string) => void;
   /** Called after a write that changed the tags. */
   tagsChanged?: (tags: { before: string[]; after: string[] }) => void;
 }
@@ -437,10 +439,29 @@ export class HostsService {
    * only somebody who may grant them can have one made.
    */
   async assertMayHandOut(organizationId: string, hostId: string, granter: CredentialGranter): Promise<void> {
-    if (!this.credentialGate || granter.mayGrant(organizationId)) return;
-    if (await this.credentialGate.receives(organizationId, hostId)) {
-      throw new AppException("HOST_HOLDS_CREDENTIALS", "This host receives credentials: a signed-in fleet administrator has to do this", 403);
+    if (!this.credentialGate || granter.mayGrant(organizationId) || !(await this.credentialGate.receives(organizationId, hostId))) {
+      granter.shown?.([], null);
+      return;
     }
+    await assertGrants(granter, organizationId, { code: "HOST_HOLDS_CREDENTIALS", message: "This host receives credentials: a signed-in fleet administrator has to do this", status: 403 });
+    await this.credentialGate.judgeHandOut(organizationId, hostId, granter);
+  }
+
+  /** What `create` (`hostId` null) and `update` would refuse; `granter.shown` hears which credentials they move. Writes nothing. */
+  async judgeWrite(organizationId: string, hostId: string | null, dto: Pick<UpdateHostDto, "label" | "address" | "description" | "tags">, granter: CredentialGranter): Promise<void> {
+    assertStorable({ label: dto.label, address: dto.address, description: dto.description, tags: dto.tags });
+    const host = hostId === null ? null : await this.get(organizationId, hostId);
+    if (dto.label !== undefined && dto.label !== host?.label) await this.assertLabelFree(organizationId, dto.label, host?.id ?? null);
+    const [own, tags] = [host?.tags ?? [], dto.tags ?? []];
+    if (dto.tags !== undefined && !sameTags(own, tags)) {
+      await this.judgeTags(organizationId, host?.id ?? null, own, tags, granter);
+    }
+  }
+
+  /** ⚠ ALSO WHEN A TAG ONLY GOES: it may have kept a credential from being sent (`gaining` in `HostCredentialsService`). */
+  private async judgeTags(organizationId: string, hostId: string | null, own: readonly string[], tags: readonly string[], granter: CredentialGranter): Promise<void> {
+    if (this.credentialGate && !sameTags(own, tags)) await this.credentialGate.judgeTags(organizationId, hostId, tags.filter((tag) => !own.includes(tag)), tags, granter);
+    else granter.shown?.([], own);
   }
 
   /** Whether this host is assigned a credential, or a new one with these tags would be. */
@@ -450,17 +471,17 @@ export class HostsService {
       || (hostId !== undefined && await this.credentialGate.receives(organizationId, hostId));
   }
 
-  async create(organizationId: string, dto: CreateHostDto, { granter = NOBODY }: HostWrite = {}): Promise<Host> {
+  async create(organizationId: string, dto: CreateHostDto, { granter = NOBODY, inserted }: HostWrite = {}): Promise<Host> {
     assertStorable({ label: dto.label, address: dto.address, description: dto.description, tags: dto.tags });
-    const saved = await this.writing([organizationId], () => this.insertHost(organizationId, dto, granter));
+    const saved = await this.writing([organizationId], () => this.insertHost(organizationId, dto, granter, inserted));
     this.announce("host.created", saved.id, organizationId);
     return saved;
   }
 
-  private async insertHost(organizationId: string, dto: CreateHostDto, granter: CredentialGranter): Promise<Host> {
+  private async insertHost(organizationId: string, dto: CreateHostDto, granter: CredentialGranter, inserted?: HostWrite["inserted"]): Promise<Host> {
     await this.assertLabelFree(organizationId, dto.label, null);
     const tags = dto.tags ?? [];
-    if (tags.length > 0) await this.credentialGate?.judgeTags(organizationId, null, tags, tags, granter);
+    await this.judgeTags(organizationId, null, [], tags, granter);
     const sortOrder = dto.sortOrder ?? (await this.nextSortOrder(organizationId));
     const host = this.hosts.create({
       organizationId,
@@ -475,6 +496,7 @@ export class HostsService {
       connectorCapabilities: { cloudflared: false },
     });
     const saved = await this.hosts.save(host);
+    inserted?.(saved.id);
     delete saved.iconImage;
     if (tags.length > 0) await this.credentialGate?.settled(organizationId);
     return saved;
@@ -495,7 +517,9 @@ export class HostsService {
     write: HostWrite = {},
   ): Promise<CreatedHost> {
     const host = await this.create(organizationId, dto, write);
-    return { ...host, enrollment: await this.issueEnrollment(organizationId, host.id, createdByUserId, write.granter ?? NOBODY) };
+    // Told already, for a host that had no id yet: the code gives what its tags do.
+    const granter = { ...(write.granter ?? NOBODY), shown: undefined };
+    return { ...host, enrollment: await this.issueEnrollment(organizationId, host.id, createdByUserId, granter) };
   }
 
   /**
@@ -550,10 +574,7 @@ export class HostsService {
     }
     if (dto.address !== undefined) host.address = dto.address ?? null;
     if (dto.description !== undefined) host.description = dto.description ?? null;
-    if (dto.tags !== undefined && !sameTags(before, dto.tags)) {
-      const added = dto.tags.filter((tag) => !before.includes(tag));
-      if (added.length > 0) await this.credentialGate?.judgeTags(organizationId, host.id, added, dto.tags, granter);
-    }
+    await this.judgeTags(organizationId, host.id, before, dto.tags ?? before, granter);
     if (dto.tags !== undefined) host.tags = dto.tags;
     if (dto.sortOrder !== undefined) host.sortOrder = dto.sortOrder;
     if (dto.enabled !== undefined) host.enabled = dto.enabled;

@@ -47,7 +47,9 @@ export class HostVm {
   origin!: HostVmOrigin;
 
   @Column({ type: "jsonb", default: () => "'{}'::jsonb", transformer: WELL_FORMED_JSON })
-  spec!: { cores?: number; memoryMb?: number; diskGb?: number | null; template?: string; pool?: string | null };
+  spec!: { cores?: number; memoryMb?: number; diskGb?: number | null; template?: string; pool?: string | null;
+    /** Whether every setting it was made with was confirmed then (`isConfirmed`), its template included. Absent on one from before this was kept. */
+    confirmed?: boolean };
 
   @Column({ type: "jsonb", default: () => "'[]'::jsonb", transformer: WELL_FORMED_JSON })
   tags!: string[];

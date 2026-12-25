@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { destructive, type ToolResult } from "./confirm.js";
+import { destructive, destructiveAsShown, type ToolResult } from "./confirm.js";
+import { SHOWN } from "./credential-tools.js";
 import type { DestroyPlan } from "./gateway.js";
 
 /**
@@ -81,7 +82,7 @@ export interface PdmuxHostSetupGateway {
   vmUnlinkPlan(hostId: string): Promise<DestroyPlan>;
   vmUnlink(hostId: string): Promise<unknown>;
   vmEnrollPlan(hostId: string): Promise<DestroyPlan>;
-  vmEnroll(hostId: string): Promise<unknown>;
+  vmEnroll(hostId: string, shown?: string): Promise<unknown>;
 }
 
 export const HOST_SETUP_READ_TOOLS = ["host_exposures", "host_git_roots"] as const;
@@ -371,9 +372,9 @@ export function registerHostSetupTools(
   server.registerTool(
     "vm_enroll",
     {
-      description: "For a machine pdmux created whose agent never registered: put a new code into it from outside. The machine is RESTARTED, so a call without confirm: true says so and changes nothing. A host that receives credentials is refused (HOST_HOLDS_CREDENTIALS): a signed-in fleet administrator does that. It answers when the change is accepted; follow it with vm_status. Admin tier.",
-      inputSchema: { hostId: HOST_ID, confirm: CONFIRM },
+      description: "For a machine pdmux created whose agent never registered: put a new code into it from outside. The machine is RESTARTED, so a call without confirm: true says so and changes nothing. A host that receives stored credentials is refused (HOST_HOLDS_CREDENTIALS) to a key without the extra permission hosts:credentials; with it, the call without confirm names them. It answers when the change is accepted; follow it with vm_status. Admin tier.",
+      inputSchema: { hostId: HOST_ID, confirm: CONFIRM, shown: SHOWN },
     },
-    ({ hostId, confirm }) => guard(() => destructive("vm_enroll", { confirm }, () => gateway().vmEnrollPlan(hostId), () => gateway().vmEnroll(hostId))),
+    ({ hostId, confirm, shown }) => guard(() => destructiveAsShown("vm_enroll", { confirm }, () => gateway().vmEnrollPlan(hostId), () => gateway().vmEnroll(hostId, shown))),
   );
 }

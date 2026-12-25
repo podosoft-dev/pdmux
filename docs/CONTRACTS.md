@@ -1363,7 +1363,9 @@ validator (`hostCredentialProblems`) and the function that works out which host 
   error, the audit log or a log line. A client cannot show it, only replace it.
 - **Who.** A person who may change the fleet, signed in. A member is refused with
   `FLEET_ADMIN_REQUIRED` and an API key of any tier with `CREDENTIAL_PERSON_REQUIRED`, both 403 and
-  both for reading too. MCP has no tool for them. The desktop app answers 404
+  both for reading too. An admin key with the extra permission `hosts:credentials` ([MCP.md](MCP.md) §1) does all
+  of it, also with MCP tools, except what has a value: `POST`, and a `PUT` with the field `value`, whatever is in it,
+  answer it 403 `CREDENTIAL_VALUE_PERSON_REQUIRED`. The desktop app answers 404
   `CREDENTIALS_UNAVAILABLE`. The names and states on one host (`GET /hosts/:hostId/credentials`) are no
   exception, and a share of the host does not open them.
 - **`target`** is a variable's name (`[A-Z][A-Z0-9_]{0,63}`), a path below the home folder (empty:
@@ -1388,17 +1390,20 @@ validator (`hostCredentialProblems`) and the function that works out which host 
 
 A tag that carries a credential, and a code or a token of a host that receives one, would hand the
 values to whoever asked. So only a signed-in person who may change the fleet does these, in their own
-scope or in the organization they have open. An API key of any tier and MCP are refused with 403:
+scope or in the organization they have open, or an admin key of theirs with the extra permission
+`hosts:credentials` ([MCP.md](MCP.md) §1), in the one scope that key was made in. Any other API key, and MCP with it, is refused
+with 403, and `details.permission` names what is missing:
 
 - `TAG_GRANTS_CREDENTIALS` (`details.tags`): adding such a tag to a host. `POST /hosts`,
   `PATCH /hosts/:id`, `POST /vm/machines`, `POST /desktop/sync`, and the tools `host_create`,
   `host_update` and `vm_create`. The host is left as it was; a sync stops at that record.
 - `HOST_HOLDS_CREDENTIALS`: `POST /hosts/:id/enrollments`, `POST /hosts/:id/tokens`,
-  `POST /hosts/:id/tokens/:tokenId/rotate`, `POST /hosts/:id/vm/enroll`, and the tool
-  `host_install_command`.
+  `POST /hosts/:id/tokens/:tokenId/rotate`, `POST /hosts/:id/vm/enroll`, and the tools
+  `host_install_command` and `vm_enroll`.
 - `POST /hosts/:id/move` answers 409 `HOST_HOLDS_CREDENTIALS` to everybody while the host is assigned
   a credential or has not confirmed removing one, and `TAG_GRANTS_CREDENTIALS` when one of its tags
-  carries a credential in the scope it would join and that scope is not the caller's own.
+  carries a credential in the scope it would join and that scope is not the caller's own. To an API key that is every
+  other scope, and it is not told which tags.
 
 - `VM_PROVIDER_UNCONFIRMED` (409), to that person too: a machine that would receive a credential, on a
   VM provider whose settings nobody of theirs confirmed. An API key may write a provider, and its
@@ -1410,6 +1415,11 @@ scope or in the organization they have open. An API key of any tier and MCP are 
   confirmed. It is judged for `POST /vm/machines` and `POST /hosts/:id/vm/enroll`, and again before the
   code is made, so a machine under way then ends with this code and can be enrolled again. Machines
   that receive no credential are made as before, by a key as well.
+  No key confirms, also one with `hosts:credentials`. Such a key gets the same code when it names another template than
+  the provider's default one for a machine with such a tag, and for every change after which a machine that pdmux made at
+  an unconfirmed provider or from another template would hold a credential, or could come to hold one, that it was not
+  sent before: `PATCH /hosts/:id` and `POST /desktop/sync` with a tag more or less, `PUT`, `DELETE` and `apply` of a
+  credential, and a code or a token for it. The settings such a machine was made with count, also when they were put back.
 
 Removing a tag, and everything about hosts and tags without a credential, needs what it needed before.
 A code or token made before the credential was assigned keeps working. The audit entries `host.update`
@@ -1553,6 +1563,8 @@ null. `apiKey` is `{ id, name }` of the API key that started it, null when a per
 |---|---|---|
 | `CREDENTIAL_INVALID` | 400 | `details.problems`: `{ field, code }` for each problem, without the input |
 | `CREDENTIAL_NAME_TAKEN` | 409 | |
+| `CREDENTIAL_PERSON_REQUIRED` | 403 | an API key without `hosts:credentials`; `details.permission` names it |
+| `CREDENTIAL_VALUE_PERSON_REQUIRED` | 403 | an API key that has it, for storing or replacing a value |
 | `CREDENTIAL_LIMIT` | 409 | the scope's limit, or a host's: then `details.hosts` names them. Also when a tag would take a host past it |
 | `CREDENTIAL_NOT_FOUND`, `HOST_NOT_FOUND` | 404 | also for another scope's |
 | `CREDENTIAL_UNREADABLE` | | not an error of a request: a credential's `code` when its value cannot be decrypted; a new value clears it |

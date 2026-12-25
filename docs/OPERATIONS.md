@@ -699,15 +699,21 @@ database with `BETTER_AUTH_SECRET`, together with the row and the scope they bel
 log line or audit entry returns them. A connected host is sent what it should have at once, and any
 other when it connects; what became of it is shown for each host (`docs/CONTRACTS.md` C8-2).
 
-- **Administrators only, signed in.** An API key cannot list, add or assign them, whatever its tier.
+- **Administrators only, signed in.** An API key cannot list, add or assign them, whatever its tier, unless it was
+  given the extra permission `hosts:credentials`. No key adds one or replaces a value.
+- ⚠ **An API key with `hosts:credentials`** (`docs/MCP.md` §1) is as good as every credential of the scope it was made in: whoever has it
+  can add a machine of their own as a host and have the values sent there. Give it for a day, not for months. After a
+  leak, (1) take the permission back or delete the key, (2) change every credential at its issuer and enter the new
+  value here, (3) look in the audit log for what the key did (each row names it and the permission): tags, targets,
+  hosts, install codes and host tokens all stay.
 - **A VM provider is confirmed before its machines receive credentials.** After an update every provider
   is unconfirmed, and it is again when an API key changes where its machines come from or report to.
   Until an administrator opens it in Settings, checks the addresses shown there and saves it, no machine
   with a tag that carries a credential is made there (`VM_PROVIDER_UNCONFIRMED`). Other machines are not affected.
 - **A tag that carries a credential is an administrator's too.** An API key or a coding CLI that
   creates hosts or changes their tags is refused for such a tag, and cannot have an install code or a
-  token made for a host that receives a credential (`docs/CONTRACTS.md` C8-1). A script that does this
-  today needs a tag without credentials, or a person for that step. Before the first credential goes on
+  token made for a host that receives a credential (`docs/CONTRACTS.md` C8-1), without that permission. A script
+  that does this today needs a tag without credentials, or a person for that step. Before the first credential goes on
   a tag, look at the codes and tokens its hosts already have: they keep working.
 - **Prefer a credential made for one purpose, with an expiry.** Whoever can open a session on a host
   can read what that host was given, and removing a credential here does not make its issuer forget

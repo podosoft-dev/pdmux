@@ -1,10 +1,15 @@
 import type { DestroyItem, DestroyPlan, VmCreateRequest, VmLinkInput, VmPowerAction } from "@pdmux/mcp";
 import { AppException } from "../common/app-exception";
+import type { CredentialGranter } from "../fleet/credential-grant";
 import type { HostsService } from "../hosts/hosts.service";
 import type { FleetVmTools, VmToolActor } from "../mcp/fleet-gateway";
-import type { CreatedVm } from "./vm-lifecycle.service";
+import type { CreatedVm, CreateVmInput } from "./vm-lifecycle.service";
 import type { HostVmView } from "./host-vms.service";
 import type { VmServices } from "./vm.module-key";
+
+function templateOf({ templateNode, templateVmid }: VmCreateRequest): { node: string; vmid: number } | null {
+  return templateNode && templateVmid ? { node: templateNode, vmid: templateVmid } : null;
+}
 
 /** Changes that cut power without asking the guest. */
 const FORCED: ReadonlySet<VmPowerAction> = new Set(["stop", "reset"]);
@@ -111,8 +116,14 @@ export class VmFleetTools implements FleetVmTools {
     return this.vm.operations.power(scope, hostId, action, actor);
   }
 
-  async create(scope: string, input: VmCreateRequest & { idempotencyKey: string }, actor: VmToolActor): Promise<CreatedVm> {
-    let providerId = input.providerId;
+  async createPlan(scope: string, input: VmCreateRequest & { idempotencyKey: string }, granter: CredentialGranter): Promise<void> {
+    // Without a credential on its tags nothing is asked about it, not even which provider it would be.
+    if (!(await this.hosts.wouldReceiveCredentials(scope, { tags: input.tags ?? [] }))) return;
+    await this.vm.lifecycle.createPlan(scope, await this.inputOf(scope, input), granter);
+  }
+
+  private async providerOf(scope: string, named?: string): Promise<string> {
+    let providerId = named;
     if (!providerId) {
       const providers = await this.vm.providers.list(scope);
       if (providers.length === 0) throw new AppException("VM_PROVIDERS_NONE", "This fleet has no VM provider", 400);
@@ -121,17 +132,24 @@ export class VmFleetTools implements FleetVmTools {
       }
       providerId = providers[0]?.id ?? "";
     }
-    const template = input.templateNode && input.templateVmid ? { node: input.templateNode, vmid: input.templateVmid } : null;
-    return this.vm.lifecycle.create(scope, {
-      providerId,
+    return providerId;
+  }
+
+  async create(scope: string, input: VmCreateRequest & { idempotencyKey: string }, actor: VmToolActor): Promise<CreatedVm> {
+    return this.vm.lifecycle.create(scope, await this.inputOf(scope, input), actor);
+  }
+
+  private async inputOf(scope: string, input: VmCreateRequest & { idempotencyKey: string }): Promise<CreateVmInput> {
+    return {
+      providerId: await this.providerOf(scope, input.providerId),
       label: input.label,
-      template,
+      template: templateOf(input),
       cores: input.cores ?? null,
       memoryMb: input.memoryMb ?? null,
       diskGb: input.diskGb ?? null,
       tags: input.tags ?? [],
       idempotencyKey: input.idempotencyKey,
-    }, actor);
+    };
   }
 
   async deletePlan(scope: string, hostId: string): Promise<DestroyPlan> {

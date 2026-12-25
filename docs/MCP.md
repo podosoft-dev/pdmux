@@ -130,7 +130,8 @@ routes and on the MCP run tools alike. A transfer leaves out what the agent keep
 without saying that it did.
 
 A **write** key can make a credential for a machine that is already connected (a host token or
-an install command, `POST /hosts/:id/tokens`, MCP `host_install_command`). That credential does
+an install command, `POST /hosts/:id/tokens`, MCP `host_install_command`), unless that machine receives stored
+credentials: then the key needs `hosts:credentials` (below). That credential does
 not expire and is not tied to the key: revoking the key does not revoke it. Revoke the host's
 tokens as well when you revoke a write key.
 
@@ -155,15 +156,15 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 
 | Permission | Key tier it needs | What somebody who has the key can do with it |
 |---|---|---|
-| `hosts:credentials` | admin | add a machine of theirs as a host and send every stored value to it |
+| `hosts:credentials` (**open**) | admin | add a machine of theirs as a host and have every stored value sent to it |
 | `hosts:ai-sign-in` (**open**) | admin | sign any host in to an AI account of their choice, in place of the one it has; its owner then sees the work done there |
 | `hosts:ai-cli` (**open**) | admin | change or remove the AI CLIs of every host at once, to an old version too; the files are still verified |
 | `runs:override` (**open**) | write | let a run go on typing into a session a person is using, start runs out of turn, ask an AI anything on a host of the person's, at their cost, and have that AI read files on that host |
 | `conversations:use` (**open**) | write | read the chats of the hosts in the key's scope, colleagues' included, and tell their AI what to do in the person's name |
 | `teams:share` (**open**) | write | open the person's hosts, sessions and workflows to their teams, a shell on a host included |
 
-⚠ **Only the ones marked open are.** The others are neither shown nor accepted (400) until the change
-that opens their routes, so nothing given today starts to do more with an upgrade.
+All six are open. One that a later version adds is neither shown nor accepted (400) until the change
+that opens its routes, so nothing given today starts to do more with an upgrade.
 `OPEN_KEY_PERMISSIONS` in `apps/api/src/key-permissions/key-permissions.service.ts` is the one list.
 
 What `runs:override` opens, over REST and here with the same check and the same answer:
@@ -290,6 +291,52 @@ What `teams:share` opens, for a key of the write tier or above:
 
 Without the permission a key is answered as before, `TEAM_SHARING_DISABLED` (404), with `details.permission`.
 
+What `hosts:credentials` opens, for a key of the admin tier ([CONTRACTS.md](CONTRACTS.md) C8, C8-1):
+
+⚠ **Whoever has such a key can get every stored value.** They bring in a machine of their own as a host, give it the
+right tag, and it is sent the value. That is what the permission is; nothing below prevents it. After a leak, take the
+permission back and **change the credentials themselves**, at whoever issued them.
+
+| REST | Tool | |
+|---|---|---|
+| `GET /host-credentials` | `credentials_list` | names, kinds, targets and states |
+| `GET /hosts/:hostId/credentials` | `host_credentials` | those of one host |
+| `POST /host-credentials/preview` | `credential_preview` | which hosts some targets would reach |
+| `PUT /host-credentials/:id` | `credential_update` | sets `targets` and `replaceExisting`, and nothing else |
+| `DELETE /host-credentials/:id` | `credential_delete` | deletes it and withdraws it from its hosts |
+| `POST /host-credentials/:id/apply` | `credential_apply` | sends it, or its removal, again |
+| `POST /hosts`, `PATCH /hosts/:id` with a tag that carries one | `host_create`, `host_update` | |
+| `POST /hosts/:id/enrollments` of a host that receives one | `host_install_command` | |
+| `POST /hosts/:id/tokens`, `POST /hosts/:id/tokens/:tokenId/rotate` of such a host | | |
+| `POST /vm/machines` with such a tag, `POST /hosts/:id/vm/enroll` | `vm_create`, `vm_enroll` | |
+
+- **No key hands over a value**, with this permission or any other, over REST or MCP. There is no credential without
+  one, so `POST /host-credentials` answers every key `CREDENTIAL_VALUE_PERSON_REQUIRED` (403) and there is no tool for
+  it; so does a `PUT` that has a `value`. No value is in an answer, a plan, an error, the audit or the log.
+- **Only the scope the key was made in.** A key made in an organization handles that organization's credentials, one made
+  without an organization its person's own, and neither the other's. So a key cannot move a host to an account where a
+  tag of it carries a credential: `TAG_GRANTS_CREDENTIALS` (403), without saying which tag.
+- **A tool does nothing without `confirm: true` where a credential would move.** It names each host and credential that
+  would be received or lost, and `retryWith.shown` stands for that answer: the tool, all its arguments, the targets or
+  tags as they are now, and the list. All of it is worked out again in the same turn as the change. When anything
+  differs, nothing is done and the new list is shown. The same when `confirm` came without `shown`: always for
+  `credential_update`, `credential_delete` and `credential_apply`, also while the credential is on no host, and for the
+  other tools where a credential would move. Where none does, `host_create`, `host_update` and `vm_create` ask nothing.
+- ⚠ **`host_update` that takes such a tag off a host asks too, whichever key calls it.** It used to do it at once; now it
+  answers with the plan, and the host keeps its tags until the call comes again with `retryWith`. This needs no
+  permission. A key without it is told that the host loses credentials but not which.
+- **A key cannot confirm a VM provider**, nor get round that: `VM_PROVIDER_UNCONFIRMED` (409) also when it gives a
+  credential to a machine that pdmux made at a provider no person confirmed, or from another template than the
+  confirmed provider's default one. That is judged by what the machine could then come to hold, so also for a credential
+  that clashes with another or is overridden, when a tag is taken off or the credential in the way is deleted, when one
+  is sent again, and for a code or a token of such a machine. The settings it was made with count, also after they were
+  put back. A machine that somebody adds as a host by hand is not covered.
+- ⚠ **What was done with it stays** after the permission ends: tags, targets, install codes that are still valid and
+  host tokens. A host that gets an assigned tag later receives the credential too.
+
+Without the permission a key is refused as before, `CREDENTIAL_PERSON_REQUIRED`, `TAG_GRANTS_CREDENTIALS` or
+`HOST_HOLDS_CREDENTIALS` (403), with `details.permission`.
+
 - **It always ends**: after 1, 7, 30 or 90 days. Giving it again starts the time anew and ends
   the earlier giving. A record that ended is deleted 90 days later.
 - **It is given only signed in**, by a server administrator as themselves: not with a key, not
@@ -302,7 +349,7 @@ Without the permission a key is answered as before, `TEAM_SHARING_DISABLED` (404
   approving a run the key started, skipping an approval, stored secrets, or confirming a VM
   provider.
 - Taking one back, or deleting the key, ends it from the next call, and a sign-in under way as said above. A credential value that
-  already reached a host does not come back: after a leak, change the value too.
+  already reached a host does not come back: after a leak, change the credential itself too.
 
 `GET`, `POST` and `DELETE /account/api-key-permissions` are the screen's own routes. The audit
 records `key.permission.give` and `key.permission.revoke` with the key's name and the permission,
@@ -356,7 +403,8 @@ The old contract test also forbade any tool whose name matched `/register|create
 rule is gone, replaced by the one it actually meant: **no tool mints a credential**,
 asserted for every mode and every tier. The concern was never the word — it was a
 credential growing its own scope. Creating a host row does not: the row lands inside the
-scope the token already had.
+scope the token already had. The six tools with `credential` in their name assign one that a person stored, and none
+makes one or takes a value.
 
 ---
 
@@ -414,10 +462,10 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `host_delete` | always | cascades tokens, keys, services and history; the machine is refused until re-enrolled |
 | `fleet_agent_update` | always | N machines each replace their binary and exit, and there is no downgrade tool |
 | `host_agent_update` | only with `force` | the plain path is one machine and the agent restores itself if the new binary cannot connect |
-| `host_install_command` | only when a code is live | minting retires the previous code, voiding an install somebody is part-way through. It also needs **write** (`operate`) in both modes: the code it returns is redeemable for an agent token that outlives the credential that minted it |
+| `host_install_command` | when a code is live, or the host receives credentials | minting retires the previous code, voiding an install somebody is part-way through. It also needs **write** (`operate`) in both modes: the code it returns is redeemable for an agent token that outlives the credential that minted it |
 | `vm_delete` | always | the machine is deleted at its provider with its disks, then its host as `host_delete` would; the plan's `retryWith` carries the machine's name and the server compares it — the tool's form of typing the name on the screen. Machines pdmux only linked are refused (`VM_NOT_CREATED_BY_PDMUX`) |
 | `vm_power` | `stop`/`reset` always; the others when they cut someone off | a forced change loses unsaved work in the guest (and needs an **admin** token). `shutdown`/`reboot` end the machine's sessions, `hibernate` cuts open terminals until it is woken — a model cannot see who is working on a machine, so those are described first. A change that cuts nobody off runs at once, and `start` never asks |
-| `vm_create` | no | it adds a machine and a host; `vm_delete` takes them back. Admin only, and asks for a label instead of inventing one |
+| `vm_create` | only when its tags carry a credential | it adds a machine and a host; `vm_delete` takes them back. Admin only, and asks for a label instead of inventing one |
 | `workflow_run_continue` | when the step types into a session | the new run's first step types into a session or starts a program in it, and a person may be using that session now; a step that types nothing continues at once |
 | `workflow_issue_forget` | always | forget the selected values for one issue. Omit `names` to forget them all and reset tries. |
 | `workflow_delete` | always | the workflow goes with every version and every run's history; one with open runs is refused (`WORKFLOW_RUNNING`), and the plan counts them |
@@ -433,7 +481,8 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `workflow_cleanup_stop` | always | a stopped clean-up does not start again |
 | `app_flags_set` | no | reversible by calling again; the one switch that is not (`mcpEnabled`) is refused (§12) |
 | `workflow_drain_set` | no | reversible by calling again: new runs wait meanwhile and none is lost (§12) |
-| `host_update` | no | reversible by calling again, including `enabled: false` |
+| `host_create`, `host_update` | only when a credential would move | the tags decide which stored credentials a host has (§1); otherwise reversible by calling again, including `enabled: false` |
+| `credential_update`, `credential_delete`, `credential_apply` | always | hosts receive or lose stored credentials; the plan names them (§1) |
 | `site_settings_set` | no | reversible by calling again; the one setting that opens the server to new people (`allowSignup`) is refused (§17) |
 | `notifier_config_set` | no | reversible by calling again: it takes and drops no secret (§17) |
 | `notifier_test`, `notify_targets_test` | no | a fixed test message that changes nothing; the page's buttons send at once too |
@@ -1121,8 +1170,8 @@ none of them, and a host outside the token's scope answers `HOST_NOT_FOUND`.
 | `vm_unlink` | admin | yes | detaches it; a machine pdmux created is deleted with `vm_delete` instead |
 | `vm_enroll` | admin | yes | puts a new code into a created machine whose agent never registered, and restarts it |
 
-A host that receives credentials refuses `vm_enroll` with `HOST_HOLDS_CREDENTIALS`: a signed-in
-fleet administrator does that. An uploaded icon's bytes are in no answer and no audit entry.
+A host that receives credentials refuses `vm_enroll` with `HOST_HOLDS_CREDENTIALS`: that takes a signed-in
+fleet administrator, or a key with `hosts:credentials` (§1). An uploaded icon's bytes are in no answer and no audit entry.
 Cloudflare's API token and a tunnel's token are never answered.
 
 Every change, and every plan of one that asks for `confirm`, is audited as `mcp.tool.<name>`

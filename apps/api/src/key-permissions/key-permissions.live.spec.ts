@@ -135,9 +135,13 @@ describe("giving an API key an extra permission", () => {
     await give(owner, key, OPEN_KEY_PERMISSIONS);
     expect(await names(key)).toEqual([...OPEN_KEY_PERMISSIONS].sort());
     // Let past the refusal of a key, each says what is wrong with the request itself.
-    const next = (line: string): string => (line.includes("/sign-ins") ? line.replace(PERSON, "404 HOST_NOT_FOUND") : line).replace(RUN, "404 RUN_NOT_FOUND")
+    const next = (line: string): string => (line.includes("host-credentials") || line.endsWith(`/hosts/${NOWHERE}/credentials: ${PERSON}`) ? line.replace(PERSON, credential(line)) : line.includes("/sign-ins") ? line.replace(PERSON, "404 HOST_NOT_FOUND") : line).replace(RUN, "404 RUN_NOT_FOUND")
       .replace(CLI, /DELETE|apply/.test(line) ? "404 AI_CLI_NOT_SET" : "400 VALIDATION_ERROR")
       .replace(TALK, /^GET \/conversations:|retention/.test(line) ? "200" : /\/conversations\/0/.test(line) && !/send|answer/.test(line) ? "404 CONVERSATION_NOT_FOUND" : "400 VALIDATION_ERROR");
+    // Making a credential takes a value, which no key gives.
+    const credential = (line: string): string => line.startsWith("POST /host-credentials:") ? "403 CREDENTIAL_VALUE_PERSON_REQUIRED"
+      : line.startsWith("GET /host-credentials:") ? "200" : line.startsWith("GET /hosts/") ? "404 HOST_NOT_FOUND"
+        : /^DELETE|apply/.test(line) ? "404 CREDENTIAL_NOT_FOUND" : "400 VALIDATION_ERROR";
     // With teams:share, every share address but the one that lists what others shared with the person.
     const shared = (line: string): string => line.startsWith("GET /shares/sessions:") ? line : line
       .replace(/(\/shares\?teamId=x: ).*/, "$1404 TEAM_NOT_FOUND").replace(/(\/shares\/(mine|resources): ).*/, "$1200")
@@ -187,9 +191,8 @@ describe("giving an API key an extra permission", () => {
 
   it("[TC-PDMCP-205] what is not open yet is not listed, and giving it is refused, alone or with one that is", async () => {
     const key = await makeKey(owner, "admin");
-    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }, { name: "conversations:use", tier: "write" }, { name: "teams:share", tier: "write" }]);
-    const closed = ["hosts:credentials"];
-    for (const permissions of [...closed.map((name) => [name]), ["runs:override", "hosts:credentials"]]) {
+    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:credentials", tier: "admin" }, { name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }, { name: "conversations:use", tier: "write" }, { name: "teams:share", tier: "write" }]);
+    for (const permissions of [["hosts:everything"], ["runs:override", "hosts:everything"]]) {
       expect([permissions, said(await api.ask(owner, "POST", AT, { keyId: key.id, permissions, days: 7 }))]).toEqual([permissions, "400 VALIDATION_ERROR"]);
     }
     expect(rows("SELECT * FROM api_key_permissions WHERE keyId = ?", key.id)).toEqual([]);
@@ -279,6 +282,7 @@ describe("a key with every extra permission", () => {
     key = await makeKey(owner, "admin", ["workflow:approve"]);
     await give(owner, key, OPEN_KEY_PERMISSIONS);
     expect(await names(key)).toEqual([...OPEN_KEY_PERMISSIONS].sort());
+    expect(OPEN_KEY_PERMISSIONS).toContain("hosts:credentials");
   });
 
   it("[TC-PDMCP-196] makes no key or token, gives and extends no permission, and changes no role or login", async () => {
@@ -292,7 +296,12 @@ describe("a key with every extra permission", () => {
       ["POST", "/api/auth/admin/impersonate-user", { userId: plain.id }], ["POST", "/api/auth/change-password", { currentPassword: "x", newPassword: "another-Passw0rd!" }],
       ["POST", "/api/auth/api-key/create", { name: "more" }], ["POST", "/api/auth/two-factor/disable", { password: "x" }],
     ];
-    for (const [method, path, body] of asks) expect([method, path, (await api.ask(key.who, method, path, body)).status]).toEqual([method, path, 403]);
+    // Before and after it handed a credential to a host: that is no way to any of them.
+    const refused = async (): Promise<void> => { for (const [method, path, body] of asks) expect([method, path, (await api.ask(key.who, method, path, body)).status]).toEqual([method, path, 403]); };
+    await refused();
+    await ok(owner, "POST", "/host-credentials", { name: "for-a-key", kind: "env", target: "FOR_A_KEY", value: SECRET, targets: [{ tag: "for-a-key" }] });
+    await ok(key.who, "POST", "/hosts", { label: "by a key", tags: ["for-a-key"] });
+    await refused();
     expect(rows("SELECT role FROM user WHERE id = ?", plain.id)).toEqual([{ role: "user" }]);
     expect((await whoami(second))?.map(({ expiresAt }) => expiresAt)).toEqual([held?.expiresAt ?? ""]);
   });
@@ -323,6 +332,8 @@ describe("a key with every extra permission", () => {
       }
       throw new Error("the approval never waited");
     };
+    // It is the key that hands out credentials, and still not the one that approves.
+    expect((await api.ask(key.who, "GET", "/host-credentials")).status).toBe(200);
     const own = await waiting(key.who);
     expect(said(await api.ask(key.who, "POST", `/workflows/approvals/${own.stepId}`, { option: "go" }))).toBe("403 APPROVAL_STARTED_BY_THIS_KEY");
     const persons = await waiting(owner);
@@ -346,13 +357,18 @@ describe("a key with every extra permission", () => {
     expect(made.confirmed).toBe(false);
     const saved = await ok(key.who, "PATCH", `/vm/providers/${String(made.id)}`, { confirms: made.settingsKey });
     expect(saved.confirmed).toBe(false);
+    const credential = await ok(owner, "POST", "/host-credentials", { name: "held", kind: "env", target: "HELD", value: SECRET, targets: [{ tag: "held" }] });
+    const machine = { providerId: made.id, label: "by a key", tags: ["held"], idempotencyKey: "create-key-1" };
+    expect(said(await api.ask(key.who, "POST", "/vm/machines", machine))).toBe("409 VM_PROVIDER_UNCONFIRMED");
     // The same save by the person confirms it, so it was the key that did not.
     expect((await ok(owner, "PATCH", `/vm/providers/${String(made.id)}`, { confirms: saved.settingsKey })).confirmed).toBe(true);
 
-    const credential = await ok(owner, "POST", "/host-credentials", { name: "held", kind: "env", target: "HELD", value: SECRET, targets: [] });
+    for (const [method, path] of [["POST", "/host-credentials"], ["PUT", `/host-credentials/${String(credential.id)}`]] as const) {
+      expect(said(await api.ask(key.who, method, path, { name: "more", kind: "env", target: "MORE", value: "another-secret-value", targets: [] }))).toBe("403 CREDENTIAL_VALUE_PERSON_REQUIRED");
+    }
     await ok(owner, "POST", "/http-connections", { name: "hook", baseUrl: "https://example.com", methods: ["GET"], headers: [{ name: "X-Token", value: SECRET }] });
     const reads: [string, number][] = [
-      ["/host-credentials", 403], ["/vm/providers", 200], ["/http-connections", 200],
+      ["/host-credentials", 200], ["/vm/providers", 200], ["/http-connections", 200],
       ["/integrations/cloudflare", 200], ["/fleet/settings", 200],
     ];
     for (const [path, status] of reads) {

@@ -54,6 +54,49 @@ export function needsInput(tool: string, needs: NeedsField[], hint: string): Too
   return json({ pdmux: "needs-input", tool, needs, hint, next: tool });
 }
 
+/** The code of a gateway's refusal to do what differs from what was shown; `destructiveAsShown` then shows it again. */
+export const CREDENTIAL_PLAN_CHANGED = "CREDENTIAL_PLAN_CHANGED";
+
+/**
+ * `destructive`, for a change whose effect depends on what others do meanwhile: which hosts receive which credentials.
+ * `act` works that out once more and refuses what is not what `plan` showed, for these arguments; then the plan is shown
+ * again, as it is now. Where there is nothing left to show, the refusal itself is the answer.
+ */
+export async function destructiveAsShown<T>(
+  tool: string,
+  input: { confirm?: boolean },
+  plan: () => Promise<DestroyPlan | null>,
+  act: () => Promise<T>,
+  done?: (result: T) => ToolResult,
+): Promise<ToolResult> {
+  try {
+    return await destructive(tool, input, plan, act, done);
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== CREDENTIAL_PLAN_CHANGED) throw error;
+    const now = await plan();
+    if (!now) throw error;
+    return dryRun(tool, now, "Nothing was done: this is not what was shown before, or nothing was shown. ");
+  }
+}
+
+function dryRun(tool: string, preview: DestroyPlan, first = ""): ToolResult {
+  return json({
+    pdmux: "dry-run",
+    tool,
+    confirmed: false,
+    reversible: preview.reversible,
+    willDestroy: preview.willDestroy,
+    // ⚠ VERBATIM ARGUMENTS. The model does not rebuild the call, so it cannot
+    // confirm something other than what it just showed the person.
+    retryWith: preview.retryWith,
+    hint:
+      first +
+      "Show this list to the user in your own words and call again with retryWith " +
+      "ONLY after they agree. Do not assume consent from an earlier instruction — " +
+      "'clean up the test hosts' is not agreement to twelve deletions.",
+  });
+}
+
 /**
  * Run a destructive operation, or describe it.
  *
@@ -67,26 +110,12 @@ export async function destructive<T>(
   input: { confirm?: boolean },
   plan: () => Promise<DestroyPlan | null>,
   act: () => Promise<T>,
+  /** For a tool that answered its bare result before it could ask for `confirm`. */
+  done: (result: T) => ToolResult = (result) => json({ pdmux: "done", tool, confirmed: input.confirm === true, result }),
 ): Promise<ToolResult> {
   if (!input.confirm) {
     const preview = await plan();
-    if (preview) {
-      return json({
-        pdmux: "dry-run",
-        tool,
-        confirmed: false,
-        reversible: preview.reversible,
-        willDestroy: preview.willDestroy,
-        // ⚠ VERBATIM ARGUMENTS. The model does not rebuild the call, so it cannot
-        // confirm something other than what it just showed the person.
-        retryWith: preview.retryWith,
-        hint:
-          "Show this list to the user in your own words and call again with retryWith " +
-          "ONLY after they agree. Do not assume consent from an earlier instruction — " +
-          "'clean up the test hosts' is not agreement to twelve deletions.",
-      });
-    }
+    if (preview) return dryRun(tool, preview);
   }
-  const result = await act();
-  return json({ pdmux: "done", tool, confirmed: input.confirm === true, result });
+  return done(await act());
 }

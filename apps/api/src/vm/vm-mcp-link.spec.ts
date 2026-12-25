@@ -155,6 +155,7 @@ describe("MCP registering a machine's agent again", () => {
       judgeTags: async () => undefined,
       settled: async () => undefined,
       receives: async () => true,
+      judgeHandOut: async () => undefined,
     });
 
     for (const args of [{ hostId }, { hostId, confirm: true }]) {

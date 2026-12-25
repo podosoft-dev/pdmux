@@ -1,10 +1,10 @@
 import { Elysia } from "elysia";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import type { AppPlugin } from "../core/services";
-import { granterOf } from "../fleet/credential-grant";
+import { type CredentialGranter, granterOf } from "../fleet/credential-grant";
 import { assertCanManageFleet, assertCanOperateHostPower, assertMayReadFleetSetup, resolveScopeId } from "../fleet/session-scope";
 import { dto } from "../common/dto";
-import { audit, hostAccess, sessionFor, sharedVia } from "../pdmux/pdmux.http";
+import { audit, hostAccess, sessionFor, sharedVia, usedAudit } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { CreateVmDto, DeleteVmDto, LinkHostVmDto, PowerVmDto, UpdateVmProviderDto, VmProviderDto } from "./dto/vm.dto";
 import { FORCED_VM_ACTIONS } from "./vm.contract";
@@ -68,13 +68,13 @@ function providerPatch(input: UpdateVmProviderDto): Partial<VmProviderInput> {
   return patch;
 }
 
-/** Whether what this session writes counts as confirmed by somebody who may hand out credentials. */
+/** Whether what this session writes counts as confirmed by a person who may hand out credentials. ⚠ NEVER FOR A KEY, whatever it was given. */
 const mayGrant = (session: Awaited<ReturnType<typeof sessionFor>>): boolean => granterOf(session).mayGrant(resolveScopeId(session));
 
 /** Who asked, as every pane shows it while the change runs. */
-function actorOf(session: Awaited<ReturnType<typeof sessionFor>>): VmActor {
+function actorOf(session: Awaited<ReturnType<typeof sessionFor>>, granter: CredentialGranter = granterOf(session)): VmActor {
   const user = session.user as { id: string; name?: unknown; email?: unknown };
-  return { id: user.id, name: [user.name, user.email].find((value): value is string => typeof value === "string" && value.length > 0) ?? user.id, granter: granterOf(session) };
+  return { id: user.id, name: [user.name, user.email].find((value): value is string => typeof value === "string" && value.length > 0) ?? user.id, granter };
 }
 
 /**
@@ -169,6 +169,7 @@ export const vmHttpPlugin: AppPlugin = (context) => {
       assertCanManageFleet(session);
       const input = dto(CreateVmDto, body);
       const template = input.templateNode && input.templateVmid ? { node: input.templateNode, vmid: input.templateVmid } : null;
+      const granter = granterOf(session, pdmux.keyPermissions);
       const created = await audit(pdmux, request, session, "vm.create.request",
         () => vm.lifecycle.create(resolveScopeId(session), {
           providerId: input.providerId,
@@ -182,8 +183,8 @@ export const vmHttpPlugin: AppPlugin = (context) => {
           iconKey: input.iconKey,
           iconImage: input.iconImage,
           idempotencyKey: input.idempotencyKey,
-        }, actorOf(session)),
-        (result) => ({ type: "host", id: result.hostId, label: result.label, metadata: { provider: result.vm.provider.name, location: result.vm.location, externalId: result.vm.externalId, ...(input.tags?.length ? { tags: input.tags } : {}) } }));
+        }, actorOf(session, granter)),
+        (result) => ({ type: "host", id: result.hostId, label: result.label, metadata: { provider: result.vm.provider.name, location: result.vm.location, externalId: result.vm.externalId, ...(input.tags?.length ? { tags: input.tags } : {}), ...usedAudit(granter.used) } }));
       set.status = 202;
       return created;
     })
@@ -200,9 +201,10 @@ export const vmHttpPlugin: AppPlugin = (context) => {
     .post("/hosts/:hostId/vm/enroll", async ({ request, params, set }) => {
       const session = await sessionFor(pdmux, request);
       const access = await hostAccess(pdmux, session, params.hostId, "POST /hosts/:hostId/vm/enroll", { ownGuard: assertCanManageFleet });
+      const granter = granterOf(session, pdmux.keyPermissions);
       const view = await audit(pdmux, request, session, "vm.enroll.request",
-        () => vm.lifecycle.reenroll(access.homeScope, params.hostId, actorOf(session)),
-        (result) => ({ type: "host", id: params.hostId, label: result.name, metadata: { provider: result.provider.name } }));
+        () => vm.lifecycle.reenroll(access.homeScope, params.hostId, actorOf(session, granter)),
+        (result) => ({ type: "host", id: params.hostId, label: result.name, metadata: { provider: result.provider.name, ...usedAudit(granter.used) } }));
       set.status = 202;
       return view;
     });
