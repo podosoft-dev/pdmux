@@ -247,6 +247,8 @@ interface HostConnection {
   /** Ping watchdog: its timer, the last frame of any kind, and whether this socket's server answers pings. */
   pingHandle: unknown;
   lastInboundAt: number;
+  /** When the oldest ping that nothing has come back for was sent; null when none is waiting. */
+  unansweredSince: number | null;
   pongSeen: boolean;
 }
 
@@ -522,6 +524,7 @@ export class TerminalRelay implements TerminalAdapter {
       reachable: null,
       pingHandle: null,
       lastInboundAt: 0,
+      unansweredSince: null,
       pongSeen: false,
     };
     this.connections.set(hostId, created);
@@ -772,6 +775,7 @@ export class TerminalRelay implements TerminalAdapter {
 
   private receive(connection: HostConnection, raw: unknown): void {
     connection.lastInboundAt = this.now();
+    connection.unansweredSince = null;
     let payload: unknown;
     try {
       payload = JSON.parse(String(raw));
@@ -918,18 +922,28 @@ export class TerminalRelay implements TerminalAdapter {
    * ⚠ ONLY A SERVER THAT HAS ANSWERED ONE IS HELD TO IT. An older server ignores the ping, and
    * dropping its socket for silence would reconnect a healthy terminal every half minute. Any
    * frame counts as life, so a busy pane is never dropped for a late pong.
+   *
+   * ⚠ SILENCE ALONE IS NOT PROOF: SOMETHING MUST HAVE BEEN ASKED AND NOT ANSWERED. A browser runs
+   * the timers of a hidden tab once a minute, so the last pong is always a minute old when the
+   * tick comes, however fast the server answered. Judged by its age alone, every quiet terminal
+   * in a hidden tab was dropped after two minutes, dialled again a minute later, and so on.
    */
   private watch(connection: HostConnection, socket: RelaySocket): void {
     connection.lastInboundAt = this.now();
     connection.pongSeen = false;
+    connection.unansweredSince = null;
     const tick = (): void => {
       connection.pingHandle = null;
       if (connection.socket !== socket || socket.readyState !== OPEN) return;
-      if (connection.pongSeen && this.now() - connection.lastInboundAt > this.pingIntervalMs * PING_MISSES) {
+      const now = this.now();
+      const silent = now - connection.lastInboundAt > this.pingIntervalMs * PING_MISSES;
+      const waiting = connection.unansweredSince !== null && now - connection.unansweredSince >= this.pingIntervalMs;
+      if (connection.pongSeen && silent && waiting) {
         this.dropped(connection);
         return;
       }
-      try { socket.send(JSON.stringify({ type: "ping", termId: "", ts: this.now() })); } catch { this.dropped(connection); return; }
+      connection.unansweredSince ??= now;
+      try { socket.send(JSON.stringify({ type: "ping", termId: "", ts: now })); } catch { this.dropped(connection); return; }
       connection.pingHandle = this.schedule(tick, this.pingIntervalMs);
     };
     if (connection.pingHandle !== null) this.cancel(connection.pingHandle);

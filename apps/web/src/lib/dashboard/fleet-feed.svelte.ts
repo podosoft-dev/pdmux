@@ -67,6 +67,8 @@ export class FleetFeed {
   private historyBusy = false;
   private reading: Promise<void> | null = null;
   private rereading: Promise<void> | null = null;
+  private noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  private noticeReadAt = Number.NEGATIVE_INFINITY;
   private readonly ended = new EndedSessions();
   private readonly events: FleetEvents;
   private readonly workflowListeners = new Set<() => void>();
@@ -81,7 +83,7 @@ export class FleetFeed {
 
   constructor(options: FleetFeedOptions = {}) {
     this.connection = options.connection ?? new ServerConnection();
-    this.events = new FleetEvents(() => this.refresh(), () => this.reload(), {
+    this.events = new FleetEvents(() => this.noticed(), () => this.reload(), {
       connection: this.connection,
       workflows: () => {
         for (const listener of this.workflowListeners) listener();
@@ -188,8 +190,10 @@ export class FleetFeed {
     this.stopRecover = null;
     if (this.hostTimer) clearInterval(this.hostTimer);
     if (this.historyTimer) clearInterval(this.historyTimer);
+    if (this.noticeTimer) clearTimeout(this.noticeTimer);
     this.hostTimer = null;
     this.historyTimer = null;
+    this.noticeTimer = null;
   }
 
   /** A session was ended from this screen: it leaves the list now, not at its host's next report. */
@@ -221,6 +225,31 @@ export class FleetFeed {
       return this.read();
     });
     return this.rereading;
+  }
+
+  /**
+   * The stream said that hosts changed: read them, at most once every `MIN_POLL_MS`.
+   *
+   * ⚠ EVERY HEARTBEAT OF EVERY HOST IS SUCH A NOTICE. Read one for one, a small fleet cost a screen
+   * about two hundred requests a minute, two thirds of a person's budget; opening a few pages spent
+   * the rest, and the refused stream and terminals looked like a lost server. The first notice reads
+   * at once and the ones after it share a read at the end of the interval, so the last change is
+   * always read. What a person did calls `refresh()` and never waits here.
+   */
+  private async noticed(): Promise<void> {
+    if (this.noticeTimer) return;
+    const wait = this.noticeReadAt + MIN_POLL_MS - Date.now();
+    if (wait <= 0) return this.noticeRead();
+    // Never longer than the interval, also when the clock was set back.
+    this.noticeTimer = setTimeout(() => {
+      this.noticeTimer = null;
+      void this.noticeRead();
+    }, Math.min(wait, MIN_POLL_MS));
+  }
+
+  private noticeRead(): Promise<void> {
+    this.noticeReadAt = Date.now();
+    return this.refresh();
   }
 
   private read(): Promise<void> {

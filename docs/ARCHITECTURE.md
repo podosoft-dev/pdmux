@@ -52,7 +52,11 @@ Visible fleet cards subscribe to same-origin `/api/fleet/events`. The API sends 
 REST reads. What a running command prints never travels here: the open run page asks for it
 ([WORKFLOWS.md](WORKFLOWS.md) §3.19). Changes are coalesced, filtered to the current scope, and the session is rechecked during
 the connection. Hidden pages close the stream. Reconnection refreshes the snapshot, while existing
-polling continues to recover when streaming is unavailable. Host change notices reach every API
+polling continues to recover when streaming is unavailable. Every heartbeat of a host is a
+`hosts.changed`, so the dashboard reads for these at most once every two seconds, and always once
+after the last one. `/fleet/events` and `/terminal/ws` each have a request budget of their own, 120
+a minute per caller (`apps/api/src/pdmux/connection-budgets.ts`), not the general `RATE_LIMIT_MAX`:
+a screen that has spent its reads can still connect. Host change notices reach every API
 replica through the events provider (Redis on a server, in-process on the desktop) on their own bus
 topic; they never reach a browser except as this stream's scoped invalidation. Notices published
 while the bus was interrupted, such as during a Redis restart, never arrive, so when it delivers

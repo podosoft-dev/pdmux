@@ -10,6 +10,7 @@ import { API_KEY_SCOPES, LOGGER, REQUEST_GUARDS, type PodokitModule, type Servic
 import { surviveConnectionLoss } from "./database/connection-loss";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
 import { registerPdmuxKeyScopes } from "./mcp/podokit-key-identity";
+import { CONNECTION_BUDGETS } from "./pdmux/connection-budgets";
 import { pdmuxModule } from "./pdmux/pdmux.module";
 import { SESSION_PICTURE_BUDGET } from "./terminal/session-picture";
 import { vmModule } from "./vm/vm.module";
@@ -36,6 +37,7 @@ export function configureServices(services: ServiceRegistry): void {
   budgets?.register(FILE_RESOLVE_BUDGET);
   budgets?.register(CLAIMS_BUDGET);
   budgets?.register(SESSION_PICTURE_BUDGET);
+  for (const budget of CONNECTION_BUDGETS) budgets?.register(budget);
   const keyScopes = services.tryResolve(API_KEY_SCOPES);
   if (keyScopes) registerPdmuxKeyScopes(keyScopes);
   registerPersonOnlyRoutes(services.resolve(REQUEST_GUARDS));

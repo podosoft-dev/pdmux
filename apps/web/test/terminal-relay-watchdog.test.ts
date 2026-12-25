@@ -29,7 +29,8 @@ class FakeSocket implements RelaySocket {
 
 const PING = 1_000;
 
-function harness(messages?: Partial<RelayMessages> | (() => Partial<RelayMessages>)) {
+/** `slowest`: the shortest delay the browser grants a timer, as it does to a hidden tab. */
+function harness(messages?: Partial<RelayMessages> | (() => Partial<RelayMessages>), slowest = 0) {
   let clock = 0;
   const sockets: FakeSocket[] = [];
   const timers: { at: number; fn: () => void; id: number }[] = [];
@@ -41,7 +42,7 @@ function harness(messages?: Partial<RelayMessages> | (() => Partial<RelayMessage
     now: () => clock,
     pingIntervalMs: PING,
     random: () => 0.5,
-    schedule: (fn, ms) => { const id = nextId++; timers.push({ at: clock + ms, fn, id }); return id; },
+    schedule: (fn, ms) => { const id = nextId++; timers.push({ at: clock + Math.max(ms, slowest), fn, id }); return id; },
     cancel: (handle) => { const index = timers.findIndex((timer) => timer.id === handle); if (index >= 0) timers.splice(index, 1); },
   });
   /** Move the clock, running every timer that falls due on the way, in order. */
@@ -122,6 +123,50 @@ describe("[TC-PDWEB-049] a socket whose server stopped answering is replaced", (
     advance(PING * 20);
     expect(socket.closed).toBe(false);
     expect(socket.pings()).toBe(20);
+    relay.dispose();
+  });
+});
+
+/** A hidden tab runs its timers once a minute while the ping interval is ten seconds. */
+const HIDDEN = PING * 6;
+
+describe("[TC-PDWEB-609] a hidden tab keeps the terminals its server answers for", () => {
+  it("does not drop a quiet socket whose every ping was answered at once", () => {
+    const { relay, sockets, advance } = harness(undefined, HIDDEN);
+    relay.open(target);
+    const socket = sockets[0]!;
+    const send = socket.send.bind(socket);
+    socket.send = (data: string): void => {
+      send(data);
+      if ((JSON.parse(data) as { type?: string }).type === "ping") socket.deliver({ type: "pong", termId: "" });
+    };
+    socket.accept();
+    socket.deliver({ type: "ready", termId: "t1", pid: 1 });
+
+    advance(HIDDEN * 60);
+    expect(socket.pings()).toBe(60);
+    expect(socket.closed).toBe(false);
+    expect(sockets).toHaveLength(1);
+    expect(relay.statusOf("h1")).toBe("open");
+    relay.dispose();
+  });
+});
+
+describe("[TC-PDWEB-610] a hidden tab still replaces a socket whose server went away", () => {
+  it("drops it at the first tick after a ping that nothing answered, and dials again", () => {
+    const { relay, sockets, advance } = harness(undefined, HIDDEN);
+    relay.open(target);
+    const socket = sockets[0]!;
+    socket.accept();
+    advance(HIDDEN);
+    socket.deliver({ type: "pong", termId: "" });
+
+    advance(HIDDEN);
+    expect(socket.closed).toBe(false);
+    advance(HIDDEN);
+    expect(socket.closed).toBe(true);
+    advance(HIDDEN);
+    expect(sockets).toHaveLength(2);
     relay.dispose();
   });
 });
