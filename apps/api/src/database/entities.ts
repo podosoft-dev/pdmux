@@ -1,3 +1,4 @@
+import { ChatSeen, ChatSeenSince } from "../chat/chat-seen.entity";
 import { ConversationRequest } from "../conversations/conversation-request.entity";
 import { Conversation, ConversationMessage, ConversationRetention } from "../conversations/conversation.entity";
 import { DesktopConnection } from "../desktop/desktop-connection.entity";
@@ -49,6 +50,8 @@ import { WorkflowIssueMove } from "../workflows/issue-move.entity";
 export type AppEntities = NonNullable<DataSourceOptions["entities"]>;
 
 export const APP_ENTITIES = [
+  ChatSeen,
+  ChatSeenSince,
   DesktopRecord,
   DesktopConnection,
   DesktopLink,

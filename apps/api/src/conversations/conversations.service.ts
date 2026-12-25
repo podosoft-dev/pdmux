@@ -1,8 +1,8 @@
 import { cutoff, expireConversations, sweepConversations } from "./retention";
 import { isUUID } from "class-validator";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { LocalConversation, MuxAsk, MuxSession } from "@pdmux/protocol";
-import { In, IsNull, LessThan, MoreThan, type DataSource } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, type DataSource, type FindOptionsWhere } from "typeorm";
 import type { LocalCaller } from "../agents/agent-local.service";
 import type { AuthSession } from "../auth/auth.service";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
@@ -17,6 +17,21 @@ import { refusesAccess } from "../terminal/terminal-access";
 import { Conversation, ConversationMessage, ConversationRetention } from "./conversation.entity";
 
 type Target = Pick<Conversation, "hostId" | "backend" | "sessionKey" | "provider">;
+/**
+ * Which ask this is. An agent that predates ids gives none: what is asked then stands for it, so only the same thing
+ * asked twice in a row reads as one.
+ */
+export function askIdentity(ask: MuxAsk): string {
+  return ask.id ?? `text:${createHash("sha256").update(JSON.stringify(ask)).digest("hex").slice(0, 32)}`;
+}
+
+/** Between two notices that one host's chats have new messages. */
+export const MESSAGE_NOTICE_MS = 1_000;
+
+/** Told when an organization's chats change; the notice carries no text. */
+export interface ConversationEvents {
+  publishConversationsChanged(scopeId: string, hostId: string): void;
+}
 type Registry = { isConnected(id: string): boolean; conversationAbility(id: string): boolean };
 type Role = ConversationMessage["role"];
 export interface Summary extends Target {
@@ -34,7 +49,7 @@ export interface Summary extends Target {
   lastMessageId?: string;
 }
 
-type Last = Pick<ConversationMessage, "role" | "id" | "createdAt" | "conversationId">;
+export type Last = Pick<ConversationMessage, "role" | "id" | "createdAt" | "conversationId">;
 type Message = { id: string; role: Role; text: string; createdAt: string };
 const missing = (): AppException => new AppException("CONVERSATION_NOT_FOUND", "Conversation not found", 404);
 const connectedAlready = (): AppException => new AppException("CONVERSATION_CONNECTED", "A conversation is already connected", 409);
@@ -42,7 +57,7 @@ const PAGE = 100;
 /** How often a key's reading of conversations is recorded, under one giving of the permission. */
 const READ_RECORD_EVERY_MS = 86_400_000;
 
-function reported(host: Host, target: Target): MuxSession | undefined {
+export function reported(host: Pick<Host, "lastHeartbeat">, target: Pick<Target, "backend" | "sessionKey">): MuxSession | undefined {
   return host.lastHeartbeat?.sessions.find((item) => sessionKeyOf(item, target.backend) === target.sessionKey);
 }
 
@@ -65,6 +80,7 @@ export class ConversationService {
     private readonly access: Pick<AccessService, "session" | "ownScope">,
     private readonly registry: Registry,
     private readonly now: () => number = Date.now,
+    private readonly events?: ConversationEvents,
   ) {}
 
   /** When each key's reading was last recorded, by key and giving of the permission. */
@@ -88,7 +104,8 @@ export class ConversationService {
     return (await this.db.getRepository(ConversationRetention).findOneBy({ organizationId }))?.days ?? 30;
   }
 
-  private async since(organizationId: string): Promise<Date> {
+  /** A message of the organization's chats this old or older is past its retention. */
+  async since(organizationId: string): Promise<Date> {
     return cutoff(this.now(), await this.days(organizationId));
   }
 
@@ -96,13 +113,15 @@ export class ConversationService {
     assertCanManageFleet(session);
     const organizationId = resolveScopeId(session);
     await this.db.getRepository(ConversationRetention).upsert({ organizationId, days }, ["organizationId"]);
-    await expireConversations(this.db, organizationId, await this.since(organizationId));
+    await expireConversations(this.db, organizationId, await this.since(organizationId), this.changed);
     return { retentionDays: days };
   }
 
   async sweep(): Promise<void> {
-    await sweepConversations(this.db, this.now());
+    await sweepConversations(this.db, this.now(), this.changed);
   }
+
+  private readonly changed = (organizationId: string, hostId: string): void => this.events?.publishConversationsChanged(organizationId, hostId);
 
   private async authorized(session: AuthSession, row: Conversation): Promise<Host> {
     // ⚠ WHAT THE CALLER DOES NOT REACH ANSWERS AS A CONVERSATION THAT IS NOT THERE, not as its host.
@@ -115,6 +134,16 @@ export class ConversationService {
     return host;
   }
 
+  private async grants(session: AuthSession, row: Conversation): Promise<boolean> {
+    try {
+      await this.authorized(session, row);
+      return true;
+    } catch (error) {
+      if (refusesAccess(error)) return false;
+      throw error;
+    }
+  }
+
   private async find(session: AuthSession, id: string): Promise<{ row: Conversation; host: Host }> {
     if (!isUUID(id)) throw missing();
     const row = await this.db.getRepository(Conversation).findOneBy({ id });
@@ -122,18 +151,37 @@ export class ConversationService {
     return { row, host: await this.authorized(session, row) };
   }
 
-  async list(session: AuthSession, sharedHosts: string[] = []): Promise<{ conversations: Summary[]; retentionDays: number; canManage: boolean }> {
+  /** The scopes a caller reads whole: the active organization, and their personal one beside it. */
+  async scopesOf(session: AuthSession): Promise<string[]> {
     const organizationId = resolveScopeId(session);
     const personal = "personal:" + session.user.id;
-    const scopes = organizationId !== personal && await this.access.ownScope(session, personal) ? [organizationId, personal] : [organizationId];
-    const rows = await this.db.getRepository(Conversation).find({
-      where: [{ organizationId: In(scopes) }, ...(sharedHosts.length ? [{ hostId: In(sharedHosts) }] : [])],
+    return organizationId !== personal && await this.access.ownScope(session, personal) ? [organizationId, personal] : [organizationId];
+  }
+
+  /**
+   * The chats the caller reaches, newest first, with their hosts: the active organization, the personal scope beside
+   * it, and what is shared to them. `scopes` are the first two, which the caller reaches whole. `ids` narrows it to
+   * these, however many.
+   */
+  async reachable(
+    session: AuthSession, sharedHosts: string[] = [], only?: FindOptionsWhere<Conversation>, ids?: readonly string[],
+  ): Promise<{ scopes: string[]; chats: { row: Conversation; host: Host }[] }> {
+    const scopes = await this.scopesOf(session);
+    // A narrowing that names a host leaves no other host to ask about.
+    const shared = typeof only?.hostId === "string" ? sharedHosts.filter((hostId) => hostId === only.hostId) : sharedHosts;
+    const find = (which?: FindOptionsWhere<Conversation>): Promise<Conversation[]> => this.db.getRepository(Conversation).find({
+      where: [{ organizationId: In(scopes), ...which }, ...(shared.length ? [{ hostId: In(shared), ...which }] : [])],
       order: { updatedAt: "DESC", id: "DESC" },
     });
-    const conversations: Summary[] = [];
-    // The list is polled. Fetch host reports and last-message metadata in batches, never bodies.
+    let rows: Conversation[] = [];
+    if (ids) {
+      for (let start = 0; start < ids.length; start += 400) rows = rows.concat(await find({ ...only, id: In(ids.slice(start, start + 400)) }));
+      rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || (a.id < b.id ? 1 : -1));
+    } else rows = await find(only);
+    const chats: { row: Conversation; host: Host }[] = [];
+    /** What a share answered for a session in this read: every chat of one session has the same answer. */
+    const granted = new Map<string, boolean>();
     // Home hosts all grant operate. A share still needs the current decision for this exact session.
-    const cutoff = new Map<string, Date>();
     for (let start = 0; start < rows.length; start += 400) {
       const batch = rows.slice(start, start + 400);
       const hosts = await this.db.getRepository(Host).find({
@@ -141,22 +189,37 @@ export class ConversationService {
         select: { id: true, organizationId: true, label: true, lastHeartbeat: true },
       });
       const byHost = new Map(hosts.map((host) => [host.id, host]));
-      const latest = await this.db.getRepository(ConversationMessage).createQueryBuilder("m")
-        .select(["m.id", "m.role", "m.conversationId", "m.createdAt"])
-        .where('m.sequence IN (SELECT MAX("sequence") FROM "conversation_messages" WHERE "conversationId" IN (:...ids) GROUP BY "conversationId")',
-          { ids: batch.map((row) => row.id) }).getMany();
-      const byConversation = new Map(latest.map((message) => [message.conversationId, message]));
       for (const row of batch) {
         const host = byHost.get(row.hostId);
         if (!host || host.organizationId !== row.organizationId) continue;
         if (!scopes.includes(row.organizationId)) {
-          try {
-            await this.authorized(session, row);
-          } catch (error) {
-            if (refusesAccess(error)) continue;
-            throw error;
-          }
+          // `authorized` refuses a shared chat of a session that ended. Left out here, it costs no statement: a host
+          // keeps hundreds of them, and every notice about it asks this.
+          if (!matches(row, reported(host, row))) continue;
+          const target = `${row.hostId} ${row.backend === "native" ? row.sessionKey : ""}`;
+          if (!granted.has(target)) granted.set(target, await this.grants(session, row));
+          if (!granted.get(target)) continue;
         }
+        chats.push({ row, host });
+      }
+    }
+    return { scopes, chats };
+  }
+
+  async list(session: AuthSession, sharedHosts: string[] = []): Promise<{ conversations: Summary[]; retentionDays: number; canManage: boolean }> {
+    const organizationId = resolveScopeId(session);
+    const { chats } = await this.reachable(session, sharedHosts);
+    const conversations: Summary[] = [];
+    // The list is polled. Fetch last-message metadata in batches, never bodies.
+    const cutoff = new Map<string, Date>();
+    for (let start = 0; start < chats.length; start += 400) {
+      const batch = chats.slice(start, start + 400);
+      const latest = await this.db.getRepository(ConversationMessage).createQueryBuilder("m")
+        .select(["m.id", "m.role", "m.conversationId", "m.createdAt"])
+        .where('m.sequence IN (SELECT MAX("sequence") FROM "conversation_messages" WHERE "conversationId" IN (:...ids) GROUP BY "conversationId")',
+          { ids: batch.map(({ row }) => row.id) }).getMany();
+      const byConversation = new Map(latest.map((message) => [message.conversationId, message]));
+      for (const { row, host } of batch) {
         const since = cutoff.get(row.organizationId) ?? await this.since(row.organizationId);
         cutoff.set(row.organizationId, since);
         const last = byConversation.get(row.id);
@@ -166,7 +229,7 @@ export class ConversationService {
     return { conversations, retentionDays: await this.days(organizationId), canManage: canManageFleet(session) };
   }
 
-  private async summary(row: Conversation, host: Host, includeAsk = false, knownLast?: Last | null): Promise<Summary> {
+  async summary(row: Conversation, host: Host, includeAsk = false, knownLast?: Last | null): Promise<Summary> {
     const current = reported(host, row);
     const same = matches(row, current);
     const online = this.registry.isConnected(row.hostId);
@@ -214,13 +277,15 @@ export class ConversationService {
   }
 
   async disconnect(session: AuthSession, id: string): Promise<{ ok: true }> {
-    await this.find(session, id);
-    await this.close(id);
+    const { row } = await this.find(session, id);
+    await this.close(row);
     return { ok: true };
   }
 
-  private async close(id: string): Promise<void> {
-    await this.db.getRepository(Conversation).update({ id, disconnectedAt: IsNull() }, { disconnectedAt: new Date(this.now()) });
+  private async close(row: Pick<Conversation, "id" | "organizationId" | "hostId">): Promise<void> {
+    const closed = await this.db.getRepository(Conversation).update({ id: row.id, disconnectedAt: IsNull() }, { disconnectedAt: new Date(this.now()) });
+    this.asks.delete(row.id);
+    if (closed.affected) this.changed(row.organizationId, row.hostId);
   }
 
   /** What connecting would be refused for, and what it would connect; changes nothing. */
@@ -236,7 +301,7 @@ export class ConversationService {
     const activity = current.activity;
     if ((activity?.profile ?? activity?.program) !== provider) throw new AppException("CONVERSATION_CHANGED", "Check which program is running", 409);
     const prior = await this.db.getRepository(Conversation).findOneBy({ hostId, backend, sessionKey, disconnectedAt: IsNull() });
-    const replaces = prior && (prior.organizationId !== organizationId || !matches(prior, current)) ? prior.id : null;
+    const replaces = prior && (prior.organizationId !== organizationId || !matches(prior, current)) ? prior : null;
     // One chat for a session: the unique index refuses a second one however it gets here.
     if (prior && !replaces) throw connectedAlready();
     return { organizationId, host, current, createdAt: current.createdAt, cliId: activity?.conversation?.id ?? null, replaces };
@@ -256,11 +321,53 @@ export class ConversationService {
     }).orIgnore().execute();
     const row = await repo.findOneBy({ id });
     if (!row) throw connectedAlready();
+    this.changed(organizationId, hostId);
     return this.summary(row, host);
   }
 
   async hostLeft(hostId: string, organizationId: string): Promise<void> {
-    await this.db.getRepository(Conversation).update({ hostId, organizationId, disconnectedAt: IsNull() }, { disconnectedAt: new Date(this.now()) });
+    const rows = await this.db.getRepository(Conversation).find({ where: { hostId, organizationId, disconnectedAt: IsNull() }, select: { id: true, organizationId: true, hostId: true } });
+    for (const row of rows) await this.close(row);
+  }
+
+  /** The question or approval last reported for each connected chat, so that only a change is told. */
+  private readonly asks = new Map<string, string>();
+
+  /**
+   * A host's agent went or came: what its chats wait for changed with it, whatever was last reported. What was kept of
+   * their asks is forgotten, so the next report of one is told again.
+   */
+  async connectionChanged(hostId: string): Promise<void> {
+    const rows = await this.db.getRepository(Conversation).find({ where: { hostId, disconnectedAt: IsNull() }, select: { id: true, organizationId: true } });
+    for (const row of rows) this.asks.delete(row.id);
+    for (const organizationId of new Set(rows.map((row) => row.organizationId))) this.changed(organizationId, hostId);
+  }
+
+  /** The hosts whose new messages were told a moment ago; true where more arrived since. */
+  private readonly told = new Map<string, boolean>();
+
+  /** A host's new messages: the first is told at once, then at most one a second, and the last one is always told. */
+  private messageAdded(organizationId: string, hostId: string): void {
+    const key = `${organizationId} ${hostId}`;
+    if (this.told.has(key)) {
+      this.told.set(key, true);
+      return;
+    }
+    this.changed(organizationId, hostId);
+    this.told.set(key, false);
+    const later = setTimeout(() => {
+      const more = this.told.get(key);
+      this.told.delete(key);
+      if (more) this.messageAdded(organizationId, hostId);
+    }, MESSAGE_NOTICE_MS);
+    later.unref?.();
+  }
+
+  private noteAsk(row: Conversation, askId: string | undefined): void {
+    if (this.asks.get(row.id) === askId) return;
+    if (askId === undefined) this.asks.delete(row.id);
+    else this.asks.set(row.id, askId);
+    this.changed(row.organizationId, row.hostId);
   }
 
   /** Stop collecting after a session or program replacement, even if the id subsequently returns. */
@@ -269,7 +376,8 @@ export class ConversationService {
     for (const row of rows) {
       const current = sessions.find((item) => sessionKeyOf(item, row.backend) === row.sessionKey);
       if (!current && (sessions.length >= 256 || (row.backend === "native" && !nativeListed && !sessions.some((s) => s.backend === "native")))) continue;
-      if (!matches(row, current)) await this.close(row.id);
+      if (!matches(row, current)) await this.close(row);
+      else this.noteAsk(row, current?.activity?.ask ? askIdentity(current.activity.ask) : undefined);
     }
   }
 
@@ -322,7 +430,7 @@ export class ConversationService {
     const row = await this.capture(caller, event);
     if (row?.id !== id) return false;
     const at = new Date(this.now());
-    return this.db.transaction(async (tx) => {
+    const kept = await this.db.transaction(async (tx) => {
       // Lock before the insert. A disconnect or another CLI winning the first write closes this gate.
       const changed = await tx.update(Conversation, [
         { id, disconnectedAt: IsNull(), cliId: IsNull() }, { id, disconnectedAt: IsNull(), cliId },
@@ -333,5 +441,7 @@ export class ConversationService {
         .values({ id: message, conversationId: id, eventId, role, text, createdAt: at }).orIgnore().execute();
       return tx.existsBy(ConversationMessage, { id: message });
     });
+    if (kept) this.messageAdded(row.organizationId, row.hostId);
+    return kept;
   }
 }

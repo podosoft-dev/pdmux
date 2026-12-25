@@ -107,6 +107,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "HostConnector.organizationId", "FileTransfer.userId", "FileTransfer.organizationId",
     "HttpConnection.organizationId", "HostCredential.organizationId", "AiCliInstall.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
     "VmProvider.organizationId", "SessionNote.organizationId", "SessionNoteMute.organizationId",
+    "ChatSeen.userId", "ChatSeenSince.userId", "ChatSeenSince.organizationId",
     // `personal:` and the signed-in account's id.
     "ResourceShare.homeScope",
   ],
@@ -119,6 +120,9 @@ const VARCHAR_SAFE: Record<string, string[]> = {
   "a share's session: SharesService.create takes a native session's UUID only (400 otherwise), and the access decision looks up a UUID only": [
     "ResourceShare.sessionKey",
   ],
+  "the key of a session that has a note or an AI chat already: a mark is written only for a session the read found; the route refuses unstorable input": [
+    "ChatSeen.sessionKey",
+  ],
   "a word of ours (a status, a kind, a mode)": [
     "Host.iconMode", "Host.iconKey",
     // The share schemas' closed lists (`@pdmux/protocol/shares`), and the migration's check.
@@ -129,7 +133,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     // knownWhy: a word of FOLDER_TRUST_WHY, else `other`.
     "SessionDispatch.folderTrustWhy",
     "ApiKeyPermission.permission",
-    "UserMcpKey.tier", "DesktopRecord.kind", "DesktopRecord.origin",
+    "ChatSeen.backend", "UserMcpKey.tier", "DesktopRecord.kind", "DesktopRecord.origin",
     "Workflow.triggerType", "WorkflowRun.ownerTier", "WorkflowRun.trigger",
     "WorkflowRun.status", "WorkflowRun.cleanupStatus", "WorkflowRun.lockMode", "WorkflowStep.nodeType",
     "WorkflowStep.status", "WorkflowStep.wakeKind", "RepoRef.kind",

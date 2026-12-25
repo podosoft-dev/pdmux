@@ -569,9 +569,12 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     events,
     async (organizationId) => (await fleetSettings.resolve(organizationId)).sessionNoteRetentionDays,
   );
-  const conversations = new ConversationService(dataSource, access, agentRegistry);
+  const conversations = new ConversationService(dataSource, access, agentRegistry, Date.now, events);
   agentIngest.setConversations(conversations);
   sessionDispatch.setChatActive((id) => conversations.active(id));
+  const chatsFollow = (hostId: string): void => void conversations.connectionChanged(hostId).catch(() => undefined);
+  agentRegistry.onHostConnect(chatsFollow);
+  agentRegistry.onHostDisconnect(chatsFollow);
   notesOf = notes;
   claims.setNotes(notes);
   agentIngest.setNotes(notes);

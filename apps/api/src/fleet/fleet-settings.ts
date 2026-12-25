@@ -207,6 +207,9 @@ const NUMBER_BOUNDS: Record<string, { min: number; max: number }> = {
   staleHostRetentionDays: { min: 0, max: 3650 },
 };
 
+/** The longest an organization can have its session notes kept for people. */
+export const MAX_NOTE_RETENTION_DAYS = NUMBER_BOUNDS.sessionNoteRetentionDays!.max;
+
 function clampNumber(key: string, value: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
   const bounds = NUMBER_BOUNDS[key];

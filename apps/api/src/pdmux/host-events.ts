@@ -71,6 +71,22 @@ export interface LayoutChangedEvent {
   deleted?: boolean;
 }
 
+/**
+ * A chat of the organization connected, disconnected, got a message, lost some, or its question changed. `/fleet/events`
+ * says `conversations.changed` alone to the scope and to people the host is shared with: no text, no session.
+ */
+export interface ConversationsChangedEvent {
+  type: "conversations.changed";
+  scopeId: string;
+  hostId: string;
+}
+
+/** What a person has seen moved; only that person's own streams hear `chat.seen`. */
+export interface ChatSeenEvent {
+  type: "chat.seen";
+  userId: string;
+}
+
 export type HostEventListener = (event: unknown) => void;
 
 /** Fans host change notices out to every API replica through the events provider. */
@@ -123,6 +139,22 @@ export class HostEvents {
     const event: LayoutChangedEvent = { type: "layout.changed", ...change };
     void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
       this.logger.warn(`Publish layout event failed name=${change.name}: ${String(error)}`);
+    });
+  }
+
+  /** Best-effort, like `publish`: a screen that misses it re-reads on its next slow check. */
+  publishConversationsChanged(scopeId: string, hostId: string): void {
+    const event: ConversationsChangedEvent = { type: "conversations.changed", scopeId, hostId };
+    void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
+      this.logger.warn(`Publish conversation event failed scope=${scopeId}: ${String(error)}`);
+    });
+  }
+
+  /** Best-effort, like `publish`. */
+  publishChatSeen(userId: string): void {
+    const event: ChatSeenEvent = { type: "chat.seen", userId };
+    void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
+      this.logger.warn(`Publish chat seen event failed: ${String(error)}`);
     });
   }
 

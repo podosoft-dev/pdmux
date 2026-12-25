@@ -23,6 +23,19 @@ export interface FleetEventDependencies {
   isMember?: MemberCheck;
   /** The hosts shared to the person through teams. Absent where there are no teams (the desktop app). */
   team?: FleetTeamReach;
+  /** Who reads a chat of a shared host. Absent where there are no teams. */
+  chats?: ChatReach;
+}
+
+/**
+ * Chats are read by `operate`, not by every share: a host shared to view shows none, and one session shared to operate
+ * shows its own. So a chat notice of somebody else's scope asks this, and not the hosts' reach above.
+ */
+export interface ChatReach {
+  /** The hosts the person has any share of, whole or one session. */
+  hosts(session: ScopedSession): Promise<string[]>;
+  /** Whether the person reads a chat of this host in that scope, read now. */
+  reads(session: ScopedSession, scopeId: string, hostId: string): Promise<boolean>;
 }
 
 /**
@@ -146,6 +159,12 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   /** The latest notice per layout name, for this stream's own user only. */
   const layouts = new Map<string, LayoutNotice>();
   let layoutsOverflowed = false;
+  /** Chats that changed, by scope and host: told to the scope, or to whom the host is shared. */
+  const conversationPending = new Map<string, { scopeId: string; hostId: string }>();
+  let conversationsOverflowed = false;
+  /** The shared hosts, by scope and host, of which the person read a chat at the last notice: the end of the last one is told too. */
+  const chatsRead = new Set<string>();
+  let seenPending = false;
   let overflowed = false;
   let closed = false;
   let busy = false;
@@ -193,6 +212,18 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
       // Scoped the same way, and never a word of a note: the screen re-reads the counts.
       const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
       if (scopeId !== null && (noteScopes.size < PENDING_LIMIT || noteScopes.has(scopeId))) noteScopes.add(scopeId);
+      return;
+    }
+    if (event.type === "chat.seen") {
+      // What one person has seen is nobody else's business.
+      if ("userId" in event && event.userId === owner) seenPending = true;
+      return;
+    }
+    if (event.type === "conversations.changed") {
+      if (!("scopeId" in event) || !("hostId" in event) || typeof event.scopeId !== "string" || typeof event.hostId !== "string") return;
+      const key = `${event.scopeId} ${event.hostId}`;
+      if (conversationPending.size < PENDING_LIMIT || conversationPending.has(key)) conversationPending.set(key, { scopeId: event.scopeId, hostId: event.hostId });
+      else conversationsOverflowed = true;
       return;
     }
     if (!("hostId" in event)) return;
@@ -250,6 +281,8 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     noteScopes.clear();
     credentialHosts.clear();
     layouts.clear();
+    conversationPending.clear();
+    chatsRead.clear();
     request.signal.removeEventListener("abort", closeStream);
   };
   const stream = new ReadableStream<Uint8Array>({
@@ -264,6 +297,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
       const flush = async (): Promise<void> => {
         const quiet = pending.size === 0 && pendingScopes.size === 0 && workflowScopes.size === 0 && noticeScopes.size === 0
           && claimScopes.size === 0 && noteScopes.size === 0 && layouts.size === 0 && !overflowed && !layoutsOverflowed
+          && conversationPending.size === 0 && !conversationsOverflowed && !seenPending
           && sharedPending.size === 0 && !reachChanged;
         if (closed || busy || (!resync && quiet && Date.now() - lastHeartbeat < 5_000)) return;
         busy = true;
@@ -280,6 +314,12 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         const layoutOverflow = layoutsOverflowed;
         const changedShared = [...sharedPending];
         const reachMoved = reachChanged;
+        const changedChats = [...conversationPending.values()];
+        const chatsOverflow = conversationsOverflowed;
+        const seenMoved = seenPending;
+        conversationPending.clear();
+        conversationsOverflowed = false;
+        seenPending = false;
         sharedPending.clear();
         reachChanged = false;
         layouts.clear();
@@ -326,6 +366,26 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
             if (changedNotices.has(scope)) send("notifications.changed");
             if (changedClaims.has(scope)) send("claims.changed");
             if (changedNotes.has(scope)) send("notes.changed");
+            const othersChats = changedChats.filter((chat) => !mine.includes(chat.scopeId));
+            let chatsChanged = chatsOverflow || othersChats.length < changedChats.length;
+            // Chats of shared hosts: asked now, and each of them although the notice goes out anyway, since the next one
+            // goes by what is remembered here. Somebody who read a chat and reads none any more hears it once; somebody who
+            // never did hears nothing. A check that failed changes nothing of what is remembered.
+            if (othersChats.length > 0 && dependencies.chats) {
+              const shared = await dependencies.chats.hosts(session).then((ids) => new Set(ids), () => null);
+              for (const { scopeId, hostId } of othersChats) {
+                const key = `${scopeId} ${hostId}`;
+                const before = chatsRead.has(key);
+                let reads = shared ? shared.has(hostId) : before;
+                if (shared && reads) reads = await dependencies.chats.reads(session, scopeId, hostId).catch(() => before);
+                if (closed) return;
+                if (reads) chatsRead.add(key);
+                else chatsRead.delete(key);
+                chatsChanged ||= reads || before;
+              }
+            }
+            if (chatsChanged) send("conversations.changed");
+            if (seenMoved) send("chat.seen");
             // Only of the scope's own hosts: a person whom a host is shared with has no credentials of it to read.
             if (credentialsOverflow || (changedCredentials.size > 0 && (await dependencies.hosts.listIds(scope)).some((id) => changedCredentials.has(id)))) send("credentials.changed");
             // Without a name the screen reads every layout again.

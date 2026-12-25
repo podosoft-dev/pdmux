@@ -75,6 +75,7 @@ import { ApplyHostCredentialDto, CreateHostCredentialDto, PreviewHostCredentialD
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
 import { stageValues } from "../issue-trackers/stage-values";
 import { fleetEventResponse, fleetTeamReach, sharedHostCandidates } from "./fleet-events";
+import { chatReach } from "../chat/chat-reach";
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -442,6 +443,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
   // Whole hosts shared to the person through a team; none where there are no teams (the desktop app).
   // Each is heard only while the access decision still grants it (owner still in the team, switch on).
   const team = memberships ? fleetTeamReach(services.access, sharedHostCandidates(services.dataSource, memberships)) : undefined;
+  const chats = memberships ? chatReach(services.conversations, async (session) => [...await shares.sharedHosts(session), ...await shares.sharedSessions(session)]) : undefined;
   return new Elysia({ name: "pdmux.http" })
     .use(sharesHttpPlugin(context))
     .use(peopleHttpPlugin(context))
@@ -463,7 +465,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     .get("/fleet/events", ({ request, server }) => {
       server?.timeout(request, 0);
       return fleetEventResponse(request, {
-        auth: services.auth, hosts: services.hosts, events: services.hostEvents, shutdown: context.shutdown, isMember, team,
+        auth: services.auth, hosts: services.hosts, events: services.hostEvents, shutdown: context.shutdown, isMember, team, chats,
       });
     })
     .get("/fleet/scope", async ({ request }) => {

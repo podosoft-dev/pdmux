@@ -12,6 +12,7 @@ import { sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { sharesFor } from "../shares/shares.http";
 import type { Provider } from "./conversation.entity";
+import { MAX_CONVERSATION_DAYS } from "./retention";
 
 class ConnectDto {
   @IsUUID()
@@ -32,7 +33,7 @@ class ConnectDto {
 class RetentionDto {
   @IsInt()
   @Min(1)
-  @Max(365)
+  @Max(MAX_CONVERSATION_DAYS)
   days!: number;
 }
 

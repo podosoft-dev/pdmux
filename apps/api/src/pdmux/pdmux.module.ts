@@ -1,3 +1,4 @@
+import { chatPlugin } from "../chat/chat.http";
 import { conversationsPlugin } from "../conversations/conversations.http";
 import { conversationActionsPlugin } from "../conversations/actions";
 import { AGENT_WS_PATH, TERMINAL_WS_PATH } from "@pdmux/protocol";
@@ -46,6 +47,7 @@ export const pdmuxModule: PodokitModule = {
     .use(notesHttpPlugin(context))
     .use(keyPermissionsPlugin(context))
     .use(conversationsPlugin(context))
+    .use(chatPlugin(context))
     .use(conversationActionsPlugin(context))
     .use(pdmuxWsPlugin(context)),
 };

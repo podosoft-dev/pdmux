@@ -86,7 +86,7 @@ export interface ExchangesPage {
   retentionDays: number;
 }
 
-interface Reading {
+export interface Reading {
   organizationId: string;
   now: number;
   retentionDays: number;
@@ -127,7 +127,7 @@ function after(cursor: string | undefined): { sql: string; parameters: Record<st
 }
 
 /** Runs SQL with `:name` parameters on either database. */
-function query<T>(notes: Repository<SessionNote>, sql: string, parameters: Record<string, unknown>): Promise<T[]> {
+export function query<T>(notes: Repository<SessionNote>, sql: string, parameters: Record<string, unknown>): Promise<T[]> {
   const [text, values] = notes.manager.connection.driver.escapeQueryWithParameters(sql, parameters, {});
   return notes.manager.query(text, values) as Promise<T[]>;
 }
@@ -137,15 +137,15 @@ function query<T>(notes: Repository<SessionNote>, sql: string, parameters: Recor
  * organization's. A sending session's host is in its key (`sessionSenderKey`); `fromHost` is null for
  * any other sender, and for a host that was removed.
  */
-const VISIBLE_FROM = `
+export const VISIBLE_FROM = `
   FROM "session_notes" note
   LEFT JOIN "hosts" "toHost" ON "toHost"."id" = note."hostId"
   LEFT JOIN "hosts" "fromHost" ON note."senderKind" = 'session' AND CAST("fromHost"."id" AS varchar(36)) = substr(note."senderKey", 9, 36)
   WHERE note."organizationId" = :organizationId AND ${READABLE_SQL}
     AND ("toHost"."organizationId" = :organizationId OR "fromHost"."organizationId" = :organizationId)`;
 
-const TO_HIDDEN = `"toHost"."organizationId" <> :organizationId`;
-const FROM_HIDDEN = `COALESCE("fromHost"."organizationId", :organizationId) <> :organizationId`;
+export const TO_HIDDEN = `"toHost"."organizationId" <> :organizationId`;
+export const FROM_HIDDEN = `COALESCE("fromHost"."organizationId", :organizationId) <> :organizationId`;
 
 /** The two ends as text, to group by (`endKey` says the same of a row). An ended session is not the one that has its tmux id now, and every hidden end is one. */
 const TO_KEY = `CASE WHEN ${TO_HIDDEN} THEN 'hidden'
@@ -178,7 +178,7 @@ export async function endedSince(notes: Repository<SessionNote>, organizationId:
  * What a search looks through: the stored text, the words the reader sees in its place (`textFor`), and
  * the two names. ⚠ A HIDDEN END'S NAME IS NOT SEARCHED: an answer would say that the name exists.
  */
-function matches(locale: NoticeLocale | undefined): string {
+export function matches(locale: NoticeLocale | undefined): string {
   const has = (value: string): string => `LOWER(${value}) LIKE LOWER(:pattern) ESCAPE '\\'`;
   const words = locale && WORDS_IN[locale];
   return `(${has('note."text"')}${words ? ` OR ${has(`note."${words}"`)}` : ""}
@@ -187,11 +187,11 @@ function matches(locale: NoticeLocale | undefined): string {
 }
 
 /** A typed text as a pattern that holds it anywhere: `%`, `_` and the escape itself are literal. */
-function containing(typed: string): string {
+export function containing(typed: string): string {
   return `%${typed.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 }
 
-function parametersOf(reading: Reading): Record<string, unknown> {
+export function parametersOf(reading: Reading): Record<string, unknown> {
   return { organizationId: reading.organizationId, now: new Date(reading.now), since: keptSince(reading.now, reading.retentionDays) };
 }
 
@@ -380,10 +380,21 @@ function nextOf(more: boolean, page: readonly Loaded[]): string | null {
 }
 
 /** The notes with these ids, in this order, as a reader of the organization gets them. */
-async function load(notes: Repository<SessionNote>, reading: Reading, ids: readonly string[]): Promise<Loaded[]> {
+export async function load(
+  notes: Repository<SessionNote>, reading: Reading, ids: readonly string[],
+  /** Reads these in place of the whole texts, for a reader that shows a part of them. A note deleted since has none and is left out. */
+  parts?: (ids: readonly string[]) => Promise<{ id: string; text: string; textKo: string | null }[]>,
+): Promise<Loaded[]> {
   if (ids.length === 0) return [];
-  const found = new Map((await notes.find({ where: { id: In([...ids]) } })).map((row) => [row.id, row]));
-  const rows = ids.flatMap((id) => found.get(id) ?? []);
+  const select = parts && notes.metadata.columns.map((column) => column.propertyName).filter((name) => name !== "text" && name !== "textKo");
+  const found = new Map((await notes.find({ where: { id: In([...ids]) }, ...(select ? { select: select as (keyof SessionNote)[] } : {}) })).map((row) => [row.id, row]));
+  const words = parts && new Map((await parts(ids)).map((part) => [part.id, part]));
+  const rows = ids.flatMap((id) => {
+    const row = found.get(id);
+    const part = words?.get(id);
+    if (!row || (words && !part)) return [];
+    return part ? Object.assign(row, { text: part.text, textKo: part.textKo }) : row;
+  });
   const hosts = await hostsOf(notes, reading, rows);
   return rows.map((row) => ({ row, note: noteOf(row, hosts, reading) }));
 }

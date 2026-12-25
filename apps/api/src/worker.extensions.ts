@@ -1,6 +1,9 @@
-import { CONVERSATION_SWEEP, sweepConversations } from "./conversations/retention";
+import { CONVERSATION_SWEEP, sweepJob } from "./conversations/retention";
 import { Queue } from "bullmq";
 import { DataSource } from "typeorm";
+import { PROVIDERS } from "./config/providers";
+import { RedisEventBus } from "./events-provider-redis/redis-event.bus";
+import { HostEvents } from "./pdmux/host-events";
 import { auditEnabled } from "./audit/audit-enabled";
 import { AuditService } from "./audit/audit.service";
 import { configureAuthQueryDatabase, postgresPool } from "./auth/db";
@@ -54,6 +57,14 @@ export async function configureWorkers(setup: WorkerSetup): Promise<WorkerDefini
     new MetricsRetentionService(dataSource.getRepository(Host), settings, metrics),
   );
 
+  // Screens hear that chats were removed only where the API's replicas are reached through Redis.
+  let events: HostEvents | null = null;
+  if (PROVIDERS.events === "redis") {
+    const bus = new RedisEventBus();
+    setup.onClose(() => bus.close());
+    events = new HostEvents(bus);
+  }
+
   const database = new Database(validateEnv(process.env));
   setup.onClose(() => database.close());
   // The audit toggle is read through the auth settings store, as in the API.
@@ -73,9 +84,10 @@ export async function configureWorkers(setup: WorkerSetup): Promise<WorkerDefini
     (error: unknown) => { process.stderr.write(`Remove legacy maintenance repeats failed: ${error instanceof Error ? error.message : String(error)}\n`); },
   );
 
+  const sweep = sweepJob(dataSource, events);
   return [
     { queue: STALE_HOSTS_QUEUE, processor: () => withSafeErrors(() => stale.process()) },
     { queue: METRICS_QUEUE, processor: () => withSafeErrors(() => retention.process()) },
-    { queue: CONVERSATION_SWEEP, processor: () => withSafeErrors(() => sweepConversations(dataSource, Date.now())) },
+    { queue: CONVERSATION_SWEEP, processor: () => withSafeErrors(sweep) },
   ];
 }
