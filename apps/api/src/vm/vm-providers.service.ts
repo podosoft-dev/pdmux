@@ -170,8 +170,9 @@ export function isConfirmed(row: VmProvider): boolean {
   return row.confirmedSettings === settingsKey(row);
 }
 
-export function unconfirmed(row: VmProvider): AppException {
-  return new AppException("VM_PROVIDER_UNCONFIRMED", "This machine would receive credentials: a signed-in fleet administrator has to open the VM provider and save it first", 409, { provider: row.name });
+/** `hostId`: the existing machine that is refused; none for one that is still to be made. */
+export function unconfirmed(row: VmProvider, hostId?: string): AppException {
+  return new AppException("VM_PROVIDER_UNCONFIRMED", "This machine would receive credentials: a signed-in fleet administrator has to open the VM provider and save it first", 409, { provider: row.name, ...(hostId ? { hostId } : {}) });
 }
 
 /**

@@ -107,8 +107,8 @@ function sameRef(one: VmRef, other: VmRef | null | undefined): boolean {
   return one.node === other?.node && one.vmid === other.vmid;
 }
 
-function notForKeys(provider: VmProvider): AppException {
-  return new AppException("VM_PROVIDER_UNCONFIRMED", "This machine would receive credentials: an API key gives them only to one made with settings that an administrator confirmed, from the provider's own default template", 409, { provider: provider.name });
+function notForKeys(provider: VmProvider, hostId?: string): AppException {
+  return new AppException("VM_PROVIDER_UNCONFIRMED", "This machine would receive credentials: an API key gives them only to one made with settings that an administrator confirmed, from the provider's own default template", 409, { provider: provider.name, ...(hostId ? { hostId } : {}) });
 }
 
 /** Whether a machine from this template is made as a person confirmed it; null: the provider's own choice. */
@@ -267,16 +267,20 @@ export class VmLifecycleService implements VmLifecycleRunner {
     };
   }
 
-  /** Throws when one of these hosts is a machine that pdmux made, or is about to make, from settings no person confirmed. */
+  /**
+   * Throws when one of these hosts is a machine that pdmux made, or is about to make, from settings no person confirmed.
+   * The refusal names that host, so the caller passes hosts of the asking scope only.
+   */
   async assertConfirmedMachines(organizationId: string, hostIds: readonly string[]): Promise<void> {
     const coming = [...this.unwritten.values()].filter(({ hostId }) => hostIds.includes(hostId));
     const made = await this.rows.find({ where: { organizationId, hostId: In([...hostIds]), origin: "created" } });
     for (const row of [...coming, ...made]) {
       const provider = await this.providers.row(organizationId, row.providerId);
-      if (!isConfirmed(provider)) throw unconfirmed(provider);
-      const { template } = provider.config.defaults;
-      // ⚠ CONFIRMED NOW IS NOT CONFIRMED THEN: settings can be changed, used and put back, and are then the confirmed ones again.
-      if (row.spec.confirmed === false || (!sameRef(templateOf(row), template) && (template || !row.spec.confirmed))) throw notForKeys(provider);
+      if (!isConfirmed(provider)) throw unconfirmed(provider, row.hostId);
+      // ⚠ CONFIRMED NOW IS NOT CONFIRMED THEN: settings can be changed, used and put back, and are then the confirmed ones
+      // again. So what was noted when the machine was made decides, also after the default template moved. Only one from
+      // before that was noted is judged by the default of today.
+      if (!(row.spec.confirmed ?? sameRef(templateOf(row), provider.config.defaults.template))) throw notForKeys(provider, row.hostId);
     }
   }
 

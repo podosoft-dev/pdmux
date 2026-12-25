@@ -327,10 +327,12 @@ permission back and **change the credentials themselves**, at whoever issued the
   permission. A key without it is told that the host loses credentials but not which.
 - **A key cannot confirm a VM provider**, nor get round that: `VM_PROVIDER_UNCONFIRMED` (409) also when it gives a
   credential to a machine that pdmux made at a provider no person confirmed, or from another template than the
-  confirmed provider's default one. That is judged by what the machine could then come to hold, so also for a credential
-  that clashes with another or is overridden, when a tag is taken off or the credential in the way is deleted, when one
-  is sent again, and for a code or a token of such a machine. The settings it was made with count, also after they were
-  put back. A machine that somebody adds as a host by hand is not covered.
+  confirmed provider's default one of that time. That is judged by what the machine could then come to hold, so also for
+  a credential that clashes with another or is overridden, when a tag is taken off or the credential in the way is
+  deleted, when one is sent again, and for a code or a token of such a machine. The settings it was made with count, also
+  after they were put back, and after the default template moved. A machine from before pdmux noted them is judged by
+  today's default template. `details.hostId` names the refused machine's host. A machine that somebody adds as a host by
+  hand is not covered.
 - ⚠ **What was done with it stays** after the permission ends: tags, targets, install codes that are still valid and
   host tokens. A host that gets an assigned tag later receives the credential too.
 

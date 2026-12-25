@@ -239,6 +239,83 @@ describe("a key with hosts:credentials and the machines of a provider", () => {
     expect(await at.harness.hostRows.find()).toHaveLength(left);
   });
 
+  /** The administrator saves the provider with this default template (`null`: none), which confirms it. */
+  const defaultTemplate = async (at: Server, vmid: number | null): Promise<void> => {
+    const confirms = (await at.harness.providers.get(ORG, at.providerId)).settingsKey;
+    const body = { defaultTemplateNode: vmid ? "n1" : null, defaultTemplateVmid: vmid, confirms };
+    expect(await at.ask(`/vm/providers/${at.providerId}`, body, "PATCH", person)).toMatchObject({ status: 200, confirmed: true });
+  };
+  const made = async (at: Server, name: string, more: object = {}): Promise<string> => {
+    const { hostId = "" } = await machine(at, name, more);
+    await at.harness.operations.settled();
+    return hostId;
+  };
+  const judged = (at: Server, ...hostIds: string[]): Promise<unknown> =>
+    at.harness.lifecycle.assertConfirmedMachines(ORG, hostIds).then(() => "passes", ({ code, details }: AppException) => ({ code, details }));
+  const refused = (hostId: string): object => ({ code: "VM_PROVIDER_UNCONFIRMED", details: { provider: "lab", hostId } });
+  const ODD = { templateNode: "n1", templateVmid: 9002 };
+  const ELSEWHERE = { enrollUrl: "https://elsewhere.example.test" };
+
+  it("[TC-PDMCP-484] keeps one that was made as confirmed, after the default template moved or went", async () => {
+    const at = await guarded();
+    at.harness.driver.templates = [{ ref: { node: "n1", vmid: 9001 }, name: "base", tags: ["pdmux-template"] }];
+    at.harness.enrollment.autoEnroll = false;
+    const before = await made(at, "before", { tags: ["vault"] });
+    for (const vmid of [9002, null]) {
+      await defaultTemplate(at, vmid);
+      expect([vmid, await judged(at, before)]).toEqual([vmid, "passes"]);
+    }
+    // Made while the provider had no default, from the one the platform tags; then there is one.
+    const untold = await made(at, "untold");
+    await defaultTemplate(at, 9002);
+    expect(await judged(at, before, untold)).toBe("passes");
+    // A new code for it is the key's to ask for as well.
+    at.harness.enrollment.autoEnroll = true;
+    expect((await at.ask(`/hosts/${before}/vm/enroll`, {}, "POST", may)).status).toBe(202);
+    await at.harness.operations.settled();
+  });
+
+  it("[TC-PDMCP-485] refuses one that was not made as confirmed, also once its settings are the confirmed ones", async () => {
+    const at = await guarded();
+    const path = `/vm/providers/${at.providerId}`;
+    // From another template than the default, and from the default while a key had written where it reports to.
+    const other = await made(at, "other", ODD);
+    await at.ask(path, ELSEWHERE, "PATCH", may);
+    const during = await made(at, "during");
+    await at.ask(path, { enrollUrl: null }, "PATCH", may);
+    expect(await judged(at, during)).toEqual(refused(during));
+    await defaultTemplate(at, 9002);
+    expect(await judged(at, other)).toEqual(refused(other));
+  });
+
+  it("[TC-PDMCP-486] judges one from before this was noted by the default template of today", async () => {
+    const at = await guarded();
+    const old = await made(at, "old");
+    await at.harness.machineRows.update({ hostId: old }, { spec: { template: "n1/9001" } });
+    expect(await judged(at, old)).toBe("passes");
+    for (const vmid of [9002, null]) {
+      await defaultTemplate(at, vmid);
+      expect([vmid, await judged(at, old)]).toEqual([vmid, refused(old)]);
+    }
+  });
+
+  it("[TC-PDMCP-488] names only a machine that was asked about, and none for one still to be made", async () => {
+    const at = await guarded();
+    const fine = await made(at, "fine");
+    const one = await made(at, "one", ODD);
+    const two = await made(at, "two", ODD);
+    expect(await judged(at, fine)).toBe("passes");
+    expect([await judged(at, fine, two), await judged(at, one, fine)]).toEqual([refused(two), refused(one)]);
+    // Nobody confirmed the provider any more: every machine of it is refused, by name.
+    await at.ask(`/vm/providers/${at.providerId}`, ELSEWHERE, "PATCH", may);
+    expect(await judged(at, fine)).toEqual(refused(fine));
+    await at.ask(`/vm/providers/${at.providerId}`, { enrollUrl: null }, "PATCH", may);
+    const input = { providerId: at.providerId, label: "new", template: { node: "n1", vmid: 9002 }, cores: null, memoryMb: null, tags: ["vault"], idempotencyKey: "create-new" };
+    const plan = await refusal(at.harness.lifecycle.createPlan(ORG, input, granterOf(may as never, { require: PERMITTED })));
+    // The helper's `text` ends with the details, so a host named there would show.
+    expect([plan.code, plan.text]).toEqual(["VM_PROVIDER_UNCONFIRMED", expect.stringContaining('default template {"provider":"lab"}')]);
+  });
+
   it("[TC-PDMCP-474] over MCP it is shown what a machine gets, and nothing is made or enrolled until confirm", async () => {
     const at = await guarded();
     const { providers, machines, operations, lifecycle } = at.harness;

@@ -64,8 +64,11 @@ async function sync(key: Key, host: string, tags: string[]): Promise<Said> {
   return rest(key, "POST", "/desktop/sync", { ...device, changes: [{ ...record, value: { ...record.value, tags }, base: hash }] });
 }
 
-/** The machine pdmux made for a new host, at a provider that a person confirmed or not. Straight into the database: no provider is there to make one. */
-async function machine(tags: string[], { confirmed = false, template = 9001 } = {}): Promise<string> {
+/**
+ * The machine pdmux made for a new host, at a provider that a person confirmed or not. Straight into the database: no
+ * provider is there to make one. `noted`: what was noted when it was made, nothing for one from before that was kept.
+ */
+async function machine(tags: string[], { confirmed = false, template = 9001, noted }: { confirmed?: boolean; template?: number; noted?: boolean } = {}): Promise<string> {
   const host = await addHost(tags);
   const provider = crypto.randomUUID();
   const settings = {
@@ -77,7 +80,7 @@ async function machine(tags: string[], { confirmed = false, template = 9001 } = 
   db.query('INSERT INTO vm_providers (id, "organizationId", kind, name, config, secret, "confirmedSettings") VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(provider, org, settings.kind, `lab-${provider.slice(0, 8)}`, JSON.stringify(settings.config), settings.secret, confirmed ? settingsKey(settings) : null);
   db.query('INSERT INTO host_vms (id, "organizationId", "hostId", "providerId", location, "externalId", name, origin, spec, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(crypto.randomUUID(), org, host, provider, "n1", "500", "box-500", "created", JSON.stringify({ template: `n1/${template}` }), "[]");
+    .run(crypto.randomUUID(), org, host, provider, "n1", "500", "box-500", "created", JSON.stringify({ template: `n1/${template}`, confirmed: noted }), "[]");
   db.close();
   return host;
 }
@@ -362,6 +365,54 @@ describe("the host actions that credentials hang on", () => {
       expect((await rest(key, "PUT", `/host-credentials/${under.id}`, { targets: [] })).status).toBe(200);
       expect((await rest(key, "DELETE", `/host-credentials/${direct.id}`)).status).toBeLessThan(300);
     }, 40_000);
+  });
+
+  /** `details` of a refusal: in the envelope over REST, on the second line of what a tool says. */
+  const details = ({ status, body, text }: Said): unknown =>
+    (status === 0 ? JSON.parse(text.slice(text.indexOf("\n") + 1)) as Json : body.error as Json).details;
+
+  it("[TC-PDMCP-484] one made as confirmed gets it by a tag, a target, sending again, a code and a token, whatever the default is now", async () => {
+    const key = await makeKey();
+    await give(key, "hosts:credentials");
+    const tag = `kept-${(made += 1)}`;
+    const { id } = await store([{ tag }]);
+    // Made from 9002 while that was the confirmed default; the default is 9001 now.
+    const host = await machine([], { confirmed: true, noted: true, template: 9002 });
+    const direct = await store();
+    const asks: [string, string, Json][] = [
+      ["PATCH", `/hosts/${host}`, { tags: [tag] }],
+      ["PUT", `/host-credentials/${direct.id}`, { targets: [{ hostId: host }] }],
+      ["POST", `/host-credentials/${id}/apply`, {}],
+      ["POST", `/hosts/${host}/enrollments`, {}],
+      ["POST", `/hosts/${host}/tokens`, { name: "by key" }],
+    ];
+    for (const [method, path, body] of asks) {
+      const said = await rest(key, method, path, body);
+      expect([method, path, said.code, said.status < 300]).toEqual([method, path, null, true]);
+    }
+    expect([await on(id), await on(direct.id)]).toEqual([[host], [host]]);
+  });
+
+  it("[TC-PDMCP-487] a refusal for a machine names its host, over REST and MCP, also among several", async () => {
+    const key = await makeKey();
+    await give(key, "hosts:credentials");
+    const tag = `named-${(made += 1)}`;
+    const { id } = await store([{ tag }]);
+    const names = (hostId: string): object => ({ provider: expect.stringMatching(/^lab-/), hostId });
+    // A provider that nobody confirmed, and a confirmed one with another default than the machine's template.
+    for (const setup of [{}, { confirmed: true, template: 9002 }]) {
+      const host = await machine([], setup);
+      expect(details(await rest(key, "PATCH", `/hosts/${host}`, { tags: [tag] }))).toEqual(names(host));
+      expect(details(await tool(key, "host_update", { hostId: host, tags: [tag] }))).toEqual(names(host));
+    }
+    // One credential sent again to two machines: the one in the way is named, and without it the other gets it.
+    await machine([tag], { confirmed: true, noted: true });
+    const odd = await machine([tag], { confirmed: true, noted: false });
+    const sent = await rest(key, "POST", `/host-credentials/${id}/apply`, {});
+    expect([sent.code, details(sent)]).toEqual(["VM_PROVIDER_UNCONFIRMED", names(odd)]);
+    expect(details(await tool(key, "credential_apply", { credentialId: id }))).toEqual(names(odd));
+    await ok(owner, "PATCH", `/hosts/${odd}`, { tags: [] });
+    expect((await rest(key, "POST", `/host-credentials/${id}/apply`, {})).status).toBeLessThan(300);
   });
 
   it("[TC-PDMCP-474] over MCP it is shown each host and credential first, and nothing is done until confirm", async () => {

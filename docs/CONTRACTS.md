@@ -1419,9 +1419,13 @@ with 403, and `details.permission` names what is missing:
   that receive no credential are made as before, by a key as well.
   No key confirms, also one with `hosts:credentials`. Such a key gets the same code when it names another template than
   the provider's default one for a machine with such a tag, and for every change after which a machine that pdmux made at
-  an unconfirmed provider or from another template would hold a credential, or could come to hold one, that it was not
-  sent before: `PATCH /hosts/:id` and `POST /desktop/sync` with a tag more or less, `PUT`, `DELETE` and `apply` of a
-  credential, and a code or a token for it. The settings such a machine was made with count, also when they were put back.
+  an unconfirmed provider or from another template than the default one of that time would hold a credential, or could
+  come to hold one, that it was not sent before: `PATCH /hosts/:id` and `POST /desktop/sync` with a tag more or less,
+  `PUT`, `DELETE` and `apply` of a credential, and a code or a token for it. The settings such a machine was made with
+  count, also when they were put back. So a machine made as confirmed keeps getting credentials after the default template
+  moved. One from before pdmux noted how a machine was made is judged by the default template of today. While the
+  provider is unconfirmed, each of its machines is refused. A refusal for an existing machine names its host in
+  `details.hostId`.
 
 Removing a tag, and everything about hosts and tags without a credential, needs what it needed before.
 A code or token made before the credential was assigned keeps working. The audit entries `host.update`
