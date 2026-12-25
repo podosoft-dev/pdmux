@@ -448,7 +448,7 @@ describe("PDMUX HTTP boundary", () => {
       headers: { "www-authenticate": "Bearer" },
     }));
     const response = await application({
-      mcp: { handle } as unknown as PdmuxServices["mcp"],
+      mcp: { handle, setShareTools: () => undefined } as unknown as PdmuxServices["mcp"],
     }).handle(new Request("http://localhost/mcp", { method: "DELETE" }));
 
     expect(response.status).toBe(401);
@@ -463,7 +463,7 @@ describe("PDMUX HTTP boundary", () => {
       expect(request.bodyUsed).toBe(false);
       return Response.json(await request.json());
     });
-    const response = await application({ mcp: { handle } as unknown as PdmuxServices["mcp"] })
+    const response = await application({ mcp: { handle, setShareTools: () => undefined } as unknown as PdmuxServices["mcp"] })
       .handle(new Request("http://localhost/mcp", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
       }));
@@ -481,7 +481,7 @@ describe("PDMUX HTTP boundary", () => {
       database: { assertReady: (): void => { throw databaseUnavailable(); } } as unknown as PdmuxServices["database"],
       hosts: { list } as unknown as PdmuxServices["hosts"],
       agentEnrollments: { redeem } as unknown as PdmuxServices["agentEnrollments"],
-      mcp: { handle } as unknown as PdmuxServices["mcp"],
+      mcp: { handle, setShareTools: () => undefined } as unknown as PdmuxServices["mcp"],
       agentKit: { manifest } as unknown as PdmuxServices["agentKit"],
     });
 

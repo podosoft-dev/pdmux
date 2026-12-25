@@ -1,4 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { SharesService } from "../shares/shares.service";
 import type { FleetConversationTools } from "./conversation-tools";
 import { createPdmuxMcpServer } from "@pdmux/mcp";
 import { AppException } from "@podosoft/podokit-contracts";
@@ -167,10 +168,16 @@ export class McpController {
   }
 
   private conversationTools: FleetConversationTools | null = null;
+  private shareTools: SharesService | null = null;
 
   /** The conversations and what types into them, for the conversation_* tools. Set once by their routes. */
   setConversationTools(tools: FleetConversationTools): void {
     this.conversationTools = tools;
+  }
+
+  /** The team shares, for the share_* tools. Set once by their routes. */
+  setShareTools(shares: SharesService): void {
+    this.shareTools = shares;
   }
 
   private noteTools: FleetNoteTools | null = null;
@@ -333,6 +340,7 @@ export class McpController {
             claims: this.claimTools,
             notes: this.noteTools,
             conversations: this.conversationTools,
+            shares: this.shareTools,
             aiHosts: this.aiHostTools,
             ...(permissions ? { allowed: (permission, refusal) => permissions.require(permissionKeyOf(identity), permission, refusal) } : {}),
             account: this.accountTools,

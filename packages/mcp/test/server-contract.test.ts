@@ -633,6 +633,12 @@ const FLEET_OPERATE_ADDS = [
   "conversation_send",
   "conversation_answer",
   "conversation_start",
+  "shares_team_list",
+  "shares_mine",
+  "share_resources_list",
+  "share_create",
+  "share_update",
+  "share_revoke",
 ];
 /** A drain with two runs under way, as the server answers it. */
 const DRAIN = { state: "draining" as const, since: "2026-12-19T00:00:00.000Z", by: "Dana", running: 2, cleanups: 0, waitingForPerson: 1, queued: 3, standing: 0, workflowsOff: false };

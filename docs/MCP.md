@@ -160,7 +160,7 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 | `hosts:ai-cli` (**open**) | admin | change or remove the AI CLIs of every host at once, to an old version too; the files are still verified |
 | `runs:override` (**open**) | write | let a run go on typing into a session a person is using, start runs out of turn, ask an AI anything on a host of the person's, at their cost, and have that AI read files on that host |
 | `conversations:use` (**open**) | write | read the chats of the hosts in the key's scope, colleagues' included, and tell their AI what to do in the person's name |
-| `teams:share` | write | open the person's hosts and sessions to their teams |
+| `teams:share` (**open**) | write | open the person's hosts, sessions and workflows to their teams, a shell on a host included |
 
 ⚠ **Only the ones marked open are.** The others are neither shown nor accepted (400) until the change
 that opens their routes, so nothing given today starts to do more with an upgrade.
@@ -263,6 +263,32 @@ What `conversations:use` opens, for a key of the write tier or above ([CONVERSAT
 - What was connected or sent stays after the permission ends: a chat goes on being stored until somebody disconnects it.
 
 Without the permission a key is refused with `API_KEY_FORBIDDEN` (403, `details.permission`).
+
+What `teams:share` opens, for a key of the write tier or above:
+
+| REST | Tool | |
+|---|---|---|
+| `GET /shares/mine` | `shares_mine` | what the person has shared |
+| `GET /shares?teamId=` | `shares_team_list` | what the person has shared with one team |
+| `GET /shares/resources` | `share_resources_list` | the hosts and workflows that may be shared, and for a key the teams |
+| `POST /shares` | `share_create` | opens a host, a native terminal session or a workflow to a team |
+| `PATCH /shares/:shareId` | `share_update` | changes the level |
+| `DELETE /shares/:shareId` | `share_revoke` | ends a share |
+
+- **Only what the person shares.** A key reaches the shares of its person's own machines and workflows and nothing
+  else. What others shared with the person is never a key's: not in a list, not by id, and it cannot be shared on.
+  `GET /shares/sessions` lists exactly that, so no key reads it. A key does not revoke another person's share, also
+  where the person manages the team.
+- ⚠ **Only a key made without an organization can share.** What can be shared belongs to the person's own scope, and
+  a key made in an organization does not reach it: it lists nothing and is told `HOST_NOT_FOUND`.
+- `operate` gives everybody in the team a shell on the machine. Over REST it needs `confirmOperate: true`, as for the
+  web app. The three tools that change something need `confirm: true`; without it they name the team, its people and
+  what they would gain or lose. That guards against a mistake, not against a program that was misled.
+- **A share stays after the permission ends**, until somebody revokes it. Team sharing switched off closes it all.
+- The share log in the audit (`share.create`, `share.level`, `share.revoke`) has the person, and for a key the key
+  and the permission.
+
+Without the permission a key is answered as before, `TEAM_SHARING_DISABLED` (404), with `details.permission`.
 
 - **It always ends**: after 1, 7, 30 or 90 days. Giving it again starts the time anew and ends
   the earlier giving. A record that ended is deleted 90 days later.

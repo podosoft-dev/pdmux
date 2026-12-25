@@ -8,6 +8,7 @@
   import ZapIcon from "@lucide/svelte/icons/zap";
   import { onMount } from "svelte";
   import { auditActionLabel } from "#lib/admin/audit-actions.js";
+  import { auditKeyName } from "#lib/audit-key.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
   import TableToolbar, { type ToolbarFilter, type ToolbarSearchField } from "#lib/components/table-toolbar.svelte";
@@ -170,6 +171,9 @@
         {:else}
           <span class="text-muted-foreground">—</span>
         {/if}
+        {#if auditKeyName(e)}
+          <div data-testid="audit-key" class="text-muted-foreground max-w-56 text-xs wrap-anywhere whitespace-normal">{fmt(i18n.t.auditKey.by, { name: auditKeyName(e) ?? "" })}</div>
+        {/if}
       </Table.Cell>
       <Table.Cell>
         <!-- The translated name first; the code stays as quiet text so it can
@@ -188,6 +192,7 @@
       <!-- The columns a phone hides, repeated below the row. A name is free text. -->
       <RowDetails items={[
         { label: i18n.t.audit.actor, value: e.actorName ?? e.actorEmail ?? "—", text: true, class: "sm:hidden" },
+        ...(auditKeyName(e) ? [{ label: i18n.t.auditKey.label, value: auditKeyName(e) ?? "", text: true, class: "sm:hidden" }] : []),
         { label: i18n.t.audit.target, value: e.targetLabel ?? "—", text: true },
         { label: i18n.t.audit.ip, value: e.ip ?? "—" },
       ]} />

@@ -52,6 +52,7 @@ import type {
   AiCliInstallInput,
   AiSignInInput,
   PdmuxConversationGateway,
+  PdmuxShareGateway,
   WorkflowNodeRunInput,
   WorkflowTraceInput,
   AiProgramInput,
@@ -134,6 +135,8 @@ import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "
 import { AI_CLI_NEEDS_PERSON, SIGN_IN_NEEDS_PERSON, type SignInCaller } from "../fleet/credential-grant";
 import type { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
 import type { DeviceSignIns, SignInView } from "../host-credentials/device-sign-ins";
+import type { SharesService } from "../shares/shares.service";
+import { ApiShareTools } from "./share-tools";
 import { ApiConversationTools, type FleetConversationTools } from "./conversation-tools";
 import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
 import type { McpAuthorityService } from "./mcp-authority.service";
@@ -408,6 +411,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       allowed?: WorkflowActor["allowed"];
       /** `null` until the composition root provides it; the conversation tools then answer CONVERSATION_UNSUPPORTED. */
       conversations?: FleetConversationTools | null;
+      shares?: SharesService | null;
       /** `null` until the composition root provides it; the note tools then answer NOTES_UNAVAILABLE. */
       notes?: FleetNoteTools | null;
       /** `null` until the composition root provides it; the screen and notice tools then answer ACCOUNT_TOOLS_UNAVAILABLE. */
@@ -1958,6 +1962,15 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return withPublicToolErrors(new ApiConversationTools(this.identity, {
       tools: this.deps.conversations ?? null,
       permitted: (permission, refusal) => this.permitted(permission, refusal),
+      nameOf: async (userId) => (await this.deps.notes?.nameOf(userId)) ?? null,
+      audit: this.deps.audit,
+    }));
+  }
+
+  /** The `share_*` tools, wrapped the same way. */
+  get shares(): PdmuxShareGateway {
+    return withPublicToolErrors(new ApiShareTools(this.identity, {
+      shares: this.deps.shares ?? null,
       nameOf: async (userId) => (await this.deps.notes?.nameOf(userId)) ?? null,
       audit: this.deps.audit,
     }));

@@ -4,6 +4,7 @@ import {
   levelFitsResource,
   SHARE_LEVEL_RANK,
   updateShareInputSchema,
+  type CreateShareInput,
   type ListShare,
   type ListSharing,
   type ShareLevel,
@@ -14,6 +15,8 @@ import {
 import { In, type DataSource } from "typeorm";
 import type { AuditService } from "../audit/audit.service";
 import type { MembershipChange, Memberships, TeamMembership } from "../auth/memberships";
+import { cutText } from "../common/text-cut";
+import { permissionAudit, type HeldPermission, type KeyPermissionsService, type PermissionRefusal } from "../key-permissions/key-permissions.service";
 import { resolveScopeId, type ScopedSession } from "../fleet/session-scope";
 import { reportedSession } from "../fleet/access";
 import { reachesTeamShares } from "../auth/session-client";
@@ -39,7 +42,9 @@ import { ResourceShare } from "../fleet/resource-share.entity";
  * - Operate gives a person the machine's shell. Saving it needs `confirmOperate: true`, which the
  *   web app sends after the person confirmed.
  *
- * ⚠ PEOPLE ONLY. A request with an API key behind it answers as if the feature were off.
+ * ⚠ PEOPLE, AND A KEY WITH `teams:share` (`manage`). Such a key creates, lists, changes and revokes what its person
+ * shared from the scope the key was made in, and nothing else. What others shared with the person is never a key's:
+ * every other method answers a key as if the feature were off.
  */
 
 export type ShareEndReason = "left-team" | "left-organization" | "host-moved" | "resource-deleted" | "team-deleted";
@@ -51,6 +56,8 @@ export interface ShareActor {
   userId: string;
   name: string | null;
   email: string | null;
+  /** Set when a key of theirs did it: what its audit row adds. */
+  key?: Record<string, unknown>;
 }
 
 /** What the service writes to the audit log; the HTTP layer adds the request's address. */
@@ -63,11 +70,48 @@ export interface ShareDependencies {
   audit: ShareAudit;
   /** A person's current team memberships, team id to `teamMember.id`; read from the database when not given. */
   teamMemberIds?(userId: string): Promise<ReadonlyMap<string, string>>;
+  /** The one check for a key; without it every key is refused. */
+  permissions?: () => Pick<KeyPermissionsService, "require">;
 }
+
+/** Who may manage shares now: a person, or a key of theirs with the permission. */
+interface Manager {
+  userId: string;
+  memberships: Pick<Memberships, "teams" | "canManageTeam">;
+  /** Set for a key: the permission, and the one scope the key was made in. */
+  key: { id: string; name: string | null; used: HeldPermission; scope: string } | null;
+}
+
+/** A share as it would be made, judged and not yet written. */
+export interface PreparedShare {
+  input: CreateShareInput;
+  userId: string;
+  membership: string;
+  team: TeamMembership;
+  key: Manager["key"];
+  target: Pick<ResourceShare, "resourceType" | "hostId" | "sessionKey" | "workflowId">;
+  /** The same resource's share with this team, if there is one; `stale` when it ended with an earlier membership. */
+  existing: ResourceShare | null;
+  stale: boolean;
+}
+
+/** A share there is, and what its caller may do with it. */
+export interface PreparedChange {
+  row: ResourceShare;
+  teams: TeamMembership[];
+  userId: string;
+  key: Manager["key"];
+}
+
+/** How many of a team's people a plan names; it counts the rest. */
+const NAMED_MEMBERS = 20;
 
 export function sharingDisabled(): AppException {
   return new AppException("TEAM_SHARING_DISABLED", "This feature is disabled.", 404);
 }
+
+/** A key without the permission is answered as before: the feature is not there for it. */
+const NOT_FOR_THIS_KEY: PermissionRefusal = { code: "TEAM_SHARING_DISABLED", message: "This feature is disabled.", status: 404 };
 
 export function shareNotFound(): AppException {
   return new AppException("SHARE_NOT_FOUND", "Share not found", 404);
@@ -152,8 +196,46 @@ export class SharesService {
     return { userId, memberships };
   }
 
-  async create(session: ScopedSession, actor: ShareActor, body: unknown): Promise<ShareView> {
-    const { userId, memberships } = await this.person(session);
+  /**
+   * `person`, or a key of theirs with `teams:share`, asked at every call. ⚠ ONLY THE MANAGING METHODS USE THIS: what
+   * reads shares made TO somebody goes through `person`, which no key passes.
+   */
+  private async manage(session: ScopedSession): Promise<Manager> {
+    const { apiKey } = session;
+    if (!apiKey) return { ...(await this.person(session)), key: null };
+    const userId = session.user?.id;
+    const permissions = this.deps.permissions?.();
+    if (typeof userId !== "string" || !userId || !permissions) throw sharingDisabled();
+    const { keyId, tier } = apiKey;
+    const name = apiKey.name ?? null;
+    const used = await permissions.require({ keyId, name, userId, tier }, "teams:share", NOT_FOR_THIS_KEY);
+    const memberships = this.deps.memberships();
+    if (!memberships || !(await this.deps.enabled().catch(() => false))) throw sharingDisabled();
+    return { userId, memberships, key: { id: keyId, name, used, scope: resolveScopeId(session) } };
+  }
+
+  /** What a key reaches of the person's shares: those of the person's own resources, from the scope it was made in. */
+  private reaches(key: Manager["key"], userId: string, row: Pick<ResourceShare, "grantedBy" | "homeScope">): boolean {
+    return !key || (row.grantedBy === userId && row.homeScope === key.scope);
+  }
+
+  /** The giving of `teams:share` under which a key acts, for a record of its own; refuses as every managing method does. */
+  async permissionUsed(session: ScopedSession): Promise<HeldPermission> {
+    const { key } = await this.manage(session);
+    if (!key) throw sharingDisabled();
+    return key.used;
+  }
+
+  /** The name of a native session its host reports now; undefined for any other id. Ask only about a host the caller may share. */
+  async sessionName(hostId: string, sessionKey: string): Promise<string | undefined> {
+    const host = await this.deps.dataSource.getRepository(Host).findOne({ where: { id: hostId }, select: { id: true, lastHeartbeat: true } });
+    const session = reportedSession(host, sessionKey);
+    return session && cutText(session.name, 80).text;
+  }
+
+  /** Judges a share as `create` would, and writes nothing. */
+  async prepareCreate(session: ScopedSession, body: unknown): Promise<PreparedShare> {
+    const { userId, memberships, key } = await this.manage(session);
     const parsed = createShareInputSchema.safeParse(body);
     if (!parsed.success) throw invalid("Invalid share", { issues: parsed.error.issues.map((issue) => issue.message) });
     const input = parsed.data;
@@ -164,7 +246,8 @@ export class SharesService {
       : { resourceType: input.resourceType, hostId: input.hostId, sessionKey: input.resourceType === "session" ? input.sessionKey : null, workflowId: null };
     const scope = await this.scopeOf(target);
     const mine = `personal:${userId}`;
-    if (scope !== mine) {
+    // A key made in an organization reaches nothing of the personal scope, the only one that can be shared.
+    if (scope !== mine || (key && key.scope !== mine)) {
       // The caller's organization's resource is not theirs to share. Anyone else's, one shared to them
       // included, answers as a resource that does not exist.
       throw scope !== null && scope === safeScope(session) ? ownerOnly() : resourceNotFound(input.resourceType);
@@ -183,7 +266,14 @@ export class SharesService {
           ? { resourceType: "session", hostId: input.hostId, sessionKey: input.sessionKey, teamId: team.teamId }
           : { resourceType: "host", hostId: input.hostId, teamId: team.teamId },
     });
-    if (existing && !boundToMembership(existing, new Map([[team.teamId, membership]]))) {
+    const stale = existing !== null && !boundToMembership(existing, new Map([[team.teamId, membership]]));
+    return { input, userId, membership, team, key, target, existing, stale };
+  }
+
+  async create(session: ScopedSession, actor: ShareActor, body: unknown): Promise<ShareView> {
+    const { input, userId, membership, team, key, target, existing, stale } = await this.prepareCreate(session, body);
+    const by = signed(actor, key);
+    if (existing && stale) {
       // Shared from a membership the owner has left since: that share ended, and this one is new.
       await this.end([existing], "left-team", null);
     } else if (existing) {
@@ -191,69 +281,106 @@ export class SharesService {
         const before = existing.level;
         await this.rows.update({ id: existing.id }, { level: input.level });
         existing.level = input.level;
-        await this.record("share.level", actor, existing, { from: before, to: input.level });
+        await this.record("share.level", by, existing, { from: before, to: input.level });
       }
       return this.view(existing, [team]);
     }
-    const created = await this.rows.save(this.rows.create({ ...target, homeScope: mine, teamId: team.teamId, level: input.level, grantedBy: userId, ownerTeamMemberId: membership }));
-    await this.record("share.create", actor, created);
+    const created = await this.rows.save(this.rows.create({ ...target, homeScope: `personal:${userId}`, teamId: team.teamId, level: input.level, grantedBy: userId, ownerTeamMemberId: membership }));
+    await this.record("share.create", by, created);
     return this.view(created, [team]);
   }
 
-  async update(session: ScopedSession, actor: ShareActor, shareId: string, body: unknown): Promise<ShareView> {
-    const { userId, memberships } = await this.person(session);
+  /** Judges a change of level as `update` would, and writes nothing. */
+  async prepareUpdate(session: ScopedSession, shareId: string, body: unknown): Promise<PreparedChange & { level: ShareLevel }> {
+    const { userId, memberships, key } = await this.manage(session);
     const parsed = updateShareInputSchema.safeParse(body);
     if (!parsed.success) throw invalid("Invalid share level");
-    const { row, teams } = await this.visible(userId, memberships, shareId);
+    const { row, teams } = await this.visible(userId, memberships, shareId, key);
     // A team manager revokes; changing what someone else opened stays with them.
     if (row.grantedBy !== userId) throw ownerOnly();
     const level = parsed.data.level;
     if (!levelFitsResource(row.resourceType, level)) throw invalid("This level does not fit the resource", { resourceType: row.resourceType, level });
     if (needsConfirmation(row.resourceType, level) && row.level !== level && parsed.data.confirmOperate !== true) throw confirmationRequired();
+    return { row, teams, userId, key, level };
+  }
+
+  async update(session: ScopedSession, actor: ShareActor, shareId: string, body: unknown): Promise<ShareView> {
+    const { row, teams, key, level } = await this.prepareUpdate(session, shareId, body);
     if (row.level !== level) {
       const before = row.level;
       await this.rows.update({ id: row.id }, { level });
       row.level = level;
-      await this.record("share.level", actor, row, { from: before, to: level });
+      await this.record("share.level", signed(actor, key), row, { from: before, to: level });
     }
     return this.view(row, teams);
   }
 
-  async revoke(session: ScopedSession, actor: ShareActor, shareId: string): Promise<{ id: string }> {
-    const { userId, memberships } = await this.person(session);
-    const { row } = await this.visible(userId, memberships, shareId);
+  /** Judges a revocation as `revoke` would, and writes nothing. */
+  async prepareRevoke(session: ScopedSession, shareId: string): Promise<PreparedChange> {
+    const { userId, memberships, key } = await this.manage(session);
+    const { row, teams } = await this.visible(userId, memberships, shareId, key);
     const manager = row.grantedBy !== userId && await memberships.canManageTeam(userId, row.teamId).catch(() => false);
     if (row.grantedBy !== userId && !manager) throw ownerOnly();
+    return { row, teams, userId, key };
+  }
+
+  async revoke(session: ScopedSession, actor: ShareActor, shareId: string): Promise<{ id: string }> {
+    const { row, userId, key } = await this.prepareRevoke(session, shareId);
     await this.rows.delete({ id: row.id });
-    await this.record("share.revoke", actor, row, { by: row.grantedBy === userId ? "owner" : "team-manager" });
+    await this.record("share.revoke", signed(actor, key), row, { by: row.grantedBy === userId ? "owner" : "team-manager" });
     return { id: row.id };
   }
 
-  /** The shares of one team the caller is in. Owners who have left are swept first. */
+  /** The shares of one team the caller is in. Owners who have left are swept first. A key sees its person's own alone. */
   async ofTeam(session: ScopedSession, teamId: string): Promise<{ shares: ShareView[]; canManage: boolean }> {
-    const { userId, memberships } = await this.person(session);
+    const { userId, memberships, key } = await this.manage(session);
     const teams = await memberships.teams(userId);
     if (!teams.some((team) => team.teamId === teamId)) throw teamNotFound();
-    const rows = await this.sweep(await this.rows.find({ where: { teamId }, order: { createdAt: "ASC" } }));
-    return { shares: await this.views(rows, teams), canManage: await memberships.canManageTeam(userId, teamId).catch(() => false) };
+    const rows = await this.sweep(await this.rows.find({ where: key ? { teamId, grantedBy: userId, homeScope: key.scope } : { teamId }, order: { createdAt: "ASC" } }));
+    // A key revokes its person's own shares and nobody else's, so it manages no team.
+    return { shares: await this.views(rows, teams), canManage: !key && await memberships.canManageTeam(userId, teamId).catch(() => false) };
   }
 
   /** What the caller has shared, every team. */
   async mine(session: ScopedSession): Promise<{ shares: ShareView[] }> {
-    const { userId, memberships } = await this.person(session);
-    const rows = await this.sweep(await this.rows.find({ where: { grantedBy: userId }, order: { createdAt: "ASC" } }));
+    const { userId, memberships, key } = await this.manage(session);
+    const rows = await this.sweep(await this.rows.find({ where: { grantedBy: userId, ...(key ? { homeScope: key.scope } : {}) }, order: { createdAt: "ASC" } }));
     return { shares: await this.views(rows, await memberships.teams(userId)) };
   }
 
-  /** The caller's personal hosts and workflows, the resources they may share, whatever organization is active. */
-  async resources(session: ScopedSession): Promise<{ hosts: { id: string; label: string }[]; workflows: { id: string; name: string }[] }> {
-    const { userId } = await this.person(session);
+  /**
+   * The caller's personal hosts and workflows, the resources they may share, whatever organization is active. A key
+   * made in an organization has none. A key also gets the teams, which no other address it reaches names.
+   */
+  async resources(session: ScopedSession): Promise<{ hosts: { id: string; label: string }[]; workflows: { id: string; name: string }[]; teams?: { id: string; name: string }[] }> {
+    const { userId, memberships, key } = await this.manage(session);
     const scope = `personal:${userId}`;
+    if (key && key.scope !== scope) return { hosts: [], workflows: [], teams: [] };
     const [hosts, workflows] = await Promise.all([
       this.deps.dataSource.getRepository(Host).find({ where: { organizationId: scope }, select: { id: true, label: true, sortOrder: true }, order: { sortOrder: "ASC" } }),
       this.deps.dataSource.getRepository(Workflow).find({ where: { organizationId: scope }, select: { id: true, name: true } }),
     ]);
-    return { hosts: hosts.map(({ id, label }) => ({ id, label })), workflows: workflows.map(({ id, name }) => ({ id, name })) };
+    return {
+      hosts: hosts.map(({ id, label }) => ({ id, label })),
+      workflows: workflows.map(({ id, name }) => ({ id, name })),
+      ...(key ? { teams: (await memberships.teams(userId)).map((team) => ({ id: team.teamId, name: team.name })) } : {}),
+    };
+  }
+
+  /** A share as a plan names it, and who is in its team besides its owner. */
+  async described(row: Pick<ResourceShare, "resourceType" | "hostId" | "sessionKey" | "workflowId" | "teamId">, ownerId: string): Promise<{ label: string; members: string[]; count: number }> {
+    const place = row.resourceType === "workflow"
+      ? (await this.deps.dataSource.getRepository(Workflow).findOne({ where: { id: row.workflowId! }, select: { id: true, name: true } }))?.name
+      : (await this.deps.dataSource.getRepository(Host).findOne({ where: { id: row.hostId! }, select: { id: true, label: true } }))?.label;
+    const session = row.resourceType === "session" ? await this.sessionName(row.hostId!, row.sessionKey!) ?? "an ended session" : null;
+    // As `teamMemberIds`: a team counts only with a membership in its organization.
+    const people = await this.deps.dataSource.createQueryBuilder()
+      .select("u.name", "name").from("teamMember", "tm").innerJoin("user", "u", 'u.id = tm."userId"')
+      .innerJoin("team", "t", 't."id" = tm."teamId"')
+      .innerJoin("member", "m", 'm."organizationId" = t."organizationId" AND m."userId" = tm."userId"')
+      .where('tm."teamId" = :teamId', { teamId: row.teamId }).andWhere('tm."userId" != :ownerId', { ownerId })
+      .orderBy("u.name").getRawMany<{ name: string | null }>();
+    return { label: session === null ? place ?? "" : `${session} on ${place ?? ""}`, members: people.slice(0, NAMED_MEMBERS).map(({ name }) => cutText(name ?? "", 80).text), count: people.length };
   }
 
   /**
@@ -442,11 +569,11 @@ export class SharesService {
   }
 
   /** A share the caller can see: one of a team they are in. Anything else is the same 404. */
-  private async visible(userId: string, memberships: Pick<Memberships, "teams">, shareId: string): Promise<{ row: ResourceShare; teams: TeamMembership[] }> {
+  private async visible(userId: string, memberships: Pick<Memberships, "teams">, shareId: string, key: Manager["key"]): Promise<{ row: ResourceShare; teams: TeamMembership[] }> {
     if (!UUID.test(shareId)) throw shareNotFound();
     const row = await this.rows.findOne({ where: { id: shareId } });
     const teams = await memberships.teams(userId);
-    if (!row || !teams.some((team) => team.teamId === row.teamId)) throw shareNotFound();
+    if (!row || !this.reaches(key, userId, row) || !teams.some((team) => team.teamId === row.teamId)) throw shareNotFound();
     // A share whose owner has left the membership it came from has ended; nothing changes it any more.
     if ((await this.sweep([row])).length === 0) throw shareNotFound();
     return { row, teams };
@@ -493,9 +620,14 @@ export class SharesService {
       actorEmail: actor?.email ?? null,
       ...auditTarget(row),
       targetLabel: null,
-      metadata: { ...shareMetadata(row), ...more },
+      metadata: { ...shareMetadata(row), ...actor?.key, ...more },
     });
   }
+}
+
+/** The actor of what `key` does: its row names the key and the permission beside the person. */
+function signed(actor: ShareActor, key: Manager["key"]): ShareActor {
+  return key ? { ...actor, key: { apiKey: { id: key.id, name: key.name }, ...permissionAudit(key.used) } } : actor;
 }
 
 function teamNameOf(teams: TeamMembership[], teamId: string): string {

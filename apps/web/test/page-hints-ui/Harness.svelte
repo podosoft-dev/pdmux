@@ -20,6 +20,7 @@
   import { agentRowsFor, usageByHost } from "../../src/lib/dashboard/map";
   import { provideHostEditor } from "../../src/lib/hosts/host-editor.svelte";
   import TeamShares from "../../src/lib/team-shares/team-shares.svelte";
+  import AuditPage from "../../src/routes/(admin)/admin/audit/+page.svelte";
   import HomeSeen from "../../src/lib/claims/components/home-seen.svelte";
   import SessionRenameDialog from "../../src/lib/dashboard/components/session-rename-dialog.svelte";
   import PresentationDialog from "../../src/lib/dashboard/components/terminal-presentation-dialog.svelte";
@@ -107,6 +108,8 @@
       <HostsPage data={shellData as never} />
     {:else if part === "edit" || part === "add"}
       <HostEditPanel {editor} />
+    {:else if part === "audit"}
+      <div class="p-4"><AuditPage /></div>
     {:else if part === "shares"}
       <div class="p-4"><TeamShares team={{ id: "t1", name: "Platform" }} userId="u1" /></div>
     {:else if part === "seen"}

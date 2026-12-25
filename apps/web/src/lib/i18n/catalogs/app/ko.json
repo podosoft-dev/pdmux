@@ -6430,7 +6430,15 @@
       "other": "자격증명을 처리하지 못했습니다. 다시 시도하세요."
     }
   },
+  "auditKey": {"label": "API 키", "by": "API 키 {name}"},
   "auditActions": {
+    "share_create": "팀에 공유함",
+    "share_level": "팀이 할 수 있는 일을 바꿈",
+    "share_revoke": "공유를 끝냄",
+    "share_end": "공유가 끝남",
+    "mcp_tool_share_create": "MCP가 팀에 공유함",
+    "mcp_tool_share_update": "MCP가 공유를 바꿈",
+    "mcp_tool_share_revoke": "MCP가 공유를 끝냄",
     "workflow_issue_forgotten": "워크플로가 기억한 이슈 값 삭제",
     "agent_collect": "호스트 진단 정보 수집",
     "agent_enrollment_create": "설치 코드 발급",
@@ -7293,7 +7301,7 @@
       "hosts:ai-cli": "키를 가진 사람이 모든 호스트의 AI 프로그램을 한 번에 다른 버전(옛 버전 포함)으로 바꾸거나 지울 수 있습니다. 태그로 고르면 나중에 그 태그를 붙인 호스트에도 설치됩니다.",
       "runs:override": "키를 가진 사람은 다른 사람이 지금 쓰고 있는 세션에도 실행이 계속 입력하게 하고, 실행을 순서보다 먼저 시작하고, 내 비용으로 AI에게 무엇이든 묻고, 그 AI가 내 호스트의 파일을 읽게 할 수 있습니다.",
       "conversations:use": "키를 가진 사람이 조직 호스트의 대화를 동료의 것까지(조직 없이 만든 키는 내 기기의 대화를) 모두 읽고, 내 이름으로 AI에게 일을 시킬 수 있습니다.",
-      "teams:share": "키를 가진 사람이 내 호스트와 세션을 팀에 공유할 수 있습니다."
+      "teams:share": "키를 가진 사람이 내 호스트와 세션을 팀에 열어 팀원 모두가 내 기기에 명령을 입력하게 할 수 있고, 워크플로도 공유합니다. 조직에서 만든 키는 공유할 것이 없습니다."
     },
     "confirm": {
       "title": "「{permission}」 권한을 거둘까요?",

@@ -729,6 +729,9 @@ other when it connects; what became of it is shown for each host (`docs/CONTRACT
 - **An API key with `conversations:use`** (`docs/MCP.md` §1) reads the chats of its scope and prompts their CLIs
   in the person's name. In an organization that includes what colleagues wrote. Take the permission back on the
   settings screen; the audit log names the key at every change and once a day for reading.
+- **An API key with `teams:share`** (`docs/MCP.md` §1) opens its person's hosts, sessions and workflows to their
+  teams, a shell on a host included. What it shared stays after the permission ends: look at the shares themselves.
+  The audit log names the key.
 - **Signing in with a device code** is one person's own account on one host. Everybody who can open a
   session there then works as that person, so it needs an administrator, or a key of theirs with the extra
   permission `hosts:ai-sign-in` (`docs/MCP.md` §1), and is in the audit log. To

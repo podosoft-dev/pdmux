@@ -8,7 +8,9 @@ import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { SharesService, type ShareActor } from "./shares.service";
 
 /**
- * The share management API (people only; with the switch off or with an API key every route is 404):
+ * The share management API, for a signed-in person, and for an API key of theirs with the extra permission
+ * `teams:share` (`SharesService.manage`). With the switch off, and for any other key, every route is 404. A key is
+ * never given `/shares/sessions`, which is what others shared with its person.
  *
  * - `GET /shares?teamId=` the shares of a team the caller is in, and whether the caller may revoke them all
  * - `GET /shares/mine` what the caller has shared
@@ -38,6 +40,7 @@ export function sharesFor(context: AppContext, services: PdmuxServices): SharesS
     memberships: () => memberships,
     enabled: teamSharingEnabled,
     audit: (entry) => services.audit.record({ ...entry, ip: null }),
+    permissions: () => services.keyPermissions,
   } as ConstructorParameters<typeof SharesService>[0]);
   memberships?.onChange((change) => shares.membershipChanged(change));
   built.set(context.services, shares);
@@ -55,6 +58,8 @@ export function actorOf(session: AuthSession): ShareActor {
 export const sharesHttpPlugin: AppPlugin = (context) => {
   const services = context.services.resolve(PDMUX);
   const shares = sharesFor(context, services);
+  // Absent only in a test that builds these routes without the rest of the server.
+  services.mcp?.setShareTools(shares);
   const session = (request: Request): Promise<AuthSession> => services.auth.requireSession(request);
   return new Elysia({ name: "pdmux.shares" })
     // The same guards as the routes of the plugin that mounts this one, which do not reach a mounted plugin's routes.

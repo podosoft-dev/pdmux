@@ -6,6 +6,8 @@ export type * from "./host-setup.js";
 export { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS } from "./host-setup.js";
 export type * from "./conversation-tools.js";
 export { CONVERSATION_ADMIN_TOOLS, CONVERSATION_OPERATE_TOOLS } from "./conversation-tools.js";
+export type * from "./share-tools.js";
+export { SHARE_OPERATE_TOOLS } from "./share-tools.js";
 export { APPROVAL_GATE_NOTE, CLAIM_STAGE_NAMES, SESSION_KEYS, SESSION_KEYS_MAX, VM_POWER_ACTIONS } from "./gateway.js";
 export type { PdmuxMcpServerOptions } from "./server.js";
 export type * from "./server-admin.js";

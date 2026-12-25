@@ -28,6 +28,7 @@
  */
 
 import type { PdmuxConversationGateway } from "./conversation-tools.js";
+import type { PdmuxShareGateway } from "./share-tools.js";
 import type { PdmuxHostSetupGateway } from "./host-setup.js";
 import type { PdmuxRepoFileGateway } from "./repo-files.js";
 import type { PdmuxServerAdminGateway } from "./server-admin.js";
@@ -737,6 +738,8 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   readonly hostSetup: PdmuxHostSetupGateway;
   /** The AI chats, behind the extra permission conversations:use (`conversation-tools.ts`). */
   readonly conversations: PdmuxConversationGateway;
+  /** Sharing with teams, behind the extra permission teams:share (`share-tools.ts`). */
+  readonly shares: PdmuxShareGateway;
   /** The repositories and the files of a host (`repo-files.ts`). */
   readonly repoFiles: PdmuxRepoFileGateway;
 

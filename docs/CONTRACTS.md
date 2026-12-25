@@ -1736,3 +1736,13 @@ own API keys for a time ([MCP.md](MCP.md) §1). The permission lifts only the re
 - The key's scope is the organization it was made in, or `personal:<its person>`. A conversation of any other
   scope is `CONVERSATION_NOT_FOUND` (404), also one whose host the key does not reach.
 - `requestedByName` of a dispatch a key asked for is `Name (API key <name>)`.
+
+### C11-2. Team shares (`teams:share`)
+
+- `GET /shares`, `GET /shares/mine`, `GET /shares/resources`, `POST /shares`, `PATCH` and `DELETE /shares/:shareId`
+  take a key of the write tier or above. Without the permission: `TEAM_SHARING_DISABLED` (404) with
+  `details.permission`, as for any key before. `GET /shares/sessions` takes no key.
+- A key reaches the shares its person made from the scope the key was made in. Any other share is `SHARE_NOT_FOUND`,
+  and a resource outside that scope `HOST_NOT_FOUND` or `WORKFLOW_NOT_FOUND`.
+- For a key, `GET /shares/resources` also has `teams: [{ id, name }]`, and `canManage` of `GET /shares` is false.
+- Audit rows of what a key did have `apiKey: { id, name }` and `permission: { id, name }` in their metadata.

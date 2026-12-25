@@ -6430,7 +6430,15 @@
       "other": "Something went wrong with the credential. Try again."
     }
   },
+  "auditKey": {"label": "API key", "by": "API key {name}"},
   "auditActions": {
+    "share_create": "Shared with a team",
+    "share_level": "Changed what a team may do with a share",
+    "share_revoke": "Revoked a share",
+    "share_end": "A share ended",
+    "mcp_tool_share_create": "MCP shared with a team",
+    "mcp_tool_share_update": "MCP changed a share",
+    "mcp_tool_share_revoke": "MCP revoked a share",
     "workflow_issue_forgotten": "A workflow forgot issue values",
     "agent_collect": "Collected host diagnostics",
     "agent_enrollment_create": "Created an install code",
@@ -7293,7 +7301,7 @@
       "hosts:ai-cli": "Whoever has the key can change or remove the AI programs of all your hosts at once, an old version included. If they choose a tag, hosts that get the tag later get the program too.",
       "runs:override": "Whoever has the key can let a run go on typing into a session a person is using right now, start runs out of turn, ask an AI anything at your cost, and have that AI read files on your hosts.",
       "conversations:use": "Whoever has the key can read the chats of the organization's hosts, colleagues' included (of your own machines, if the key was made without an organization), and tell their AI what to do in your name.",
-      "teams:share": "Whoever has the key can open your hosts and sessions to your teams."
+      "teams:share": "Whoever has the key can open your hosts and sessions to a team, giving everybody in it a shell on your machines, and share your workflows. A key made in an organization has nothing to share."
     },
     "confirm": {
       "title": "Take back \"{permission}\"?",

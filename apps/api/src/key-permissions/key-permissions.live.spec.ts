@@ -138,7 +138,11 @@ describe("giving an API key an extra permission", () => {
     const next = (line: string): string => (line.includes("/sign-ins") ? line.replace(PERSON, "404 HOST_NOT_FOUND") : line).replace(RUN, "404 RUN_NOT_FOUND")
       .replace(CLI, /DELETE|apply/.test(line) ? "404 AI_CLI_NOT_SET" : "400 VALIDATION_ERROR")
       .replace(TALK, /^GET \/conversations:|retention/.test(line) ? "200" : /\/conversations\/0/.test(line) && !/send|answer/.test(line) ? "404 CONVERSATION_NOT_FOUND" : "400 VALIDATION_ERROR");
-    expect(await answers()).toEqual(before.map(next));
+    // With teams:share, every share address but the one that lists what others shared with the person.
+    const shared = (line: string): string => line.startsWith("GET /shares/sessions:") ? line : line
+      .replace(/(\/shares\?teamId=x: ).*/, "$1404 TEAM_NOT_FOUND").replace(/(\/shares\/(mine|resources): ).*/, "$1200")
+      .replace(/^((POST|PATCH) \/shares\b.*?: ).*/, "$1400 VALIDATION_ERROR").replace(/^(DELETE \/shares\/.*?: ).*/, "$1404 SHARE_NOT_FOUND");
+    expect(await answers()).toEqual(before.map(next).map(shared));
     // Let past it too, this one is told that a delay cannot be run by itself.
     expect(await nodeRun()).toBe("400 VALIDATION_ERROR");
   });
@@ -183,9 +187,9 @@ describe("giving an API key an extra permission", () => {
 
   it("[TC-PDMCP-205] what is not open yet is not listed, and giving it is refused, alone or with one that is", async () => {
     const key = await makeKey(owner, "admin");
-    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }, { name: "conversations:use", tier: "write" }]);
-    const closed = ["hosts:credentials", "teams:share"];
-    for (const permissions of [...closed.map((name) => [name]), ["runs:override", "teams:share"]]) {
+    expect((await ok(owner, "GET", AT)).permissions).toEqual([{ name: "hosts:ai-sign-in", tier: "admin" }, { name: "hosts:ai-cli", tier: "admin" }, { name: "runs:override", tier: "write" }, { name: "conversations:use", tier: "write" }, { name: "teams:share", tier: "write" }]);
+    const closed = ["hosts:credentials"];
+    for (const permissions of [...closed.map((name) => [name]), ["runs:override", "hosts:credentials"]]) {
       expect([permissions, said(await api.ask(owner, "POST", AT, { keyId: key.id, permissions, days: 7 }))]).toEqual([permissions, "400 VALIDATION_ERROR"]);
     }
     expect(rows("SELECT * FROM api_key_permissions WHERE keyId = ?", key.id)).toEqual([]);
