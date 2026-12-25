@@ -83,6 +83,10 @@ describe("[TC-PDMCP-558] a stored header value is hidden in whatever form the se
     for (const encoding of ["latin1", "utf8"] as const) expect(await hide(latin, Buffer.from(`<${latin["X-Key"]}>`, encoding))).toBe("<[hidden]>");
   });
 
+  it("in a header that the server wrote as UTF-8, which is read as one letter a byte", () => {
+    for (const text of [PAIR, PASSWORD]) expect(hiderOf(BASIC).text(`<${Buffer.from(text, "utf8").toString("latin1")}> <${text}>`)).toBe("<[hidden]> <[hidden]>");
+  });
+
   it("several values, one inside another, one right after another, and at both ends", async () => {
     const headers = { "X-One": "first-value-1", "X-Two": "second-first-value-1-more" };
     expect(await hide(headers, "first-value-1 second-first-value-1-more first-value-1")).toBe("[hidden] [hidden] [hidden]");
@@ -357,6 +361,109 @@ describe("[TC-PDMCP-563] each part of a value that a server may repeat alone is 
       let read: unknown[] | null = null;
       try { read = JSON.parse(shown) as unknown[]; } catch { /* told below */ }
       expect([body, shown, read?.at(-1)]).toEqual([body, shown, "[hidden]"]);
+    }
+  });
+});
+
+describe("[TC-PDMCP-564] a value that an API key entered changes nothing about how a person's is hidden", () => {
+  const VALUE = "ghp_0MadeUp0Token0For0Tests";
+  const LEFT = "left.side.of.it.";
+  const RIGHT = ".right.side.of.it";
+  const KEY = "key-1";
+  const PERSONS = { Authorization: `Bearer ${VALUE}` };
+  /** The connection of a person, and the same with one more value, which a key entered. */
+  const beside = (persons: Record<string, string>, value?: string): ResolvedConnection =>
+    connection({ ...persons, ...(value === undefined ? {} : { "X-Own": value }) }, value === undefined ? {} : { enteredBy: new Map([["x-own", KEY]]) });
+  const shown = async (over: ResolvedConnection, body: string | Buffer, maxBytes = 65_536, type = "text/plain"): Promise<Record<string, unknown>> => {
+    const whole = Buffer.from(body);
+    const send: EgressSender = async (request) => answer(whole.subarray(0, request.maxBytes), { truncated: whole.length > request.maxBytes, headers: { "content-type": type, "x-request-id": whole.length > 1_000 ? "" : whole.toString("latin1") } });
+    return responseOutput(await sendOver(over, send, { ...REQUEST, maxBytes }));
+  };
+  /** What overlaps `value` between `left` and `right`: into its start, into its end, around it and within it. Never one that stands whole beside it. */
+  const overlapping = (left: string, value: string, right: string): string[] => {
+    const lengths = [1, 2, 3, 5, 8, 13, value.length - 1].filter((length) => length < value.length);
+    return [
+      ...lengths.flatMap((length) => [left.slice(-9) + value.slice(0, length), value.slice(-length) + right.slice(0, 9), left.slice(-2) + value + right.slice(0, length), value.slice(length), value.slice(0, -length)]),
+      left.slice(-9) + value, value + right.slice(0, 9), left + value + right, value,
+      ...[1, 4, 9].map((length) => value.slice(length, -length)),
+    ];
+  };
+
+  const written: Record<string, [Record<string, string>, string, string]> = {
+    "as sent": [PERSONS, VALUE, VALUE],
+    "with its scheme": [PERSONS, `Bearer ${VALUE}`, `Bearer ${VALUE}`],
+    "in base64": [PERSONS, Buffer.from(VALUE).toString("base64"), VALUE],
+    "percent-encoded": [PERSONS, percent(VALUE), VALUE],
+    "escaped for JSON": [PERSONS, unicode(VALUE), VALUE],
+    "a Basic value": [BASIC, BASIC.Authorization.slice(6), PAIR],
+    "the password of one": [BASIC, PASSWORD, PASSWORD],
+  };
+  for (const [what, [persons, inAnswer, means]] of Object.entries(written)) {
+    it(`whatever the key's value overlaps, whole and at every cut: ${what}`, async () => {
+      const text = `${LEFT}${inAnswer}${RIGHT}`;
+      const plain = await shown(beside(persons), text);
+      // The person's value is gone, and nothing of what stands beside it.
+      expect(String(plain.text).startsWith(LEFT) && String(plain.text).endsWith(RIGHT)).toBe(true);
+      expect(String(plain.text)).toContain("[hidden]");
+      // What the person's value alone gives at each cut, read once: every value of a key is held against it.
+      const cuts: Array<{ cut: number; body: string; alone: Record<string, unknown> }> = [];
+      for (let cut = LEFT.length - 3; cut <= text.length; cut += 3) for (const body of [text, text + ".".repeat(20_000)]) {
+        cuts.push({ cut, body, alone: await shown(beside(persons), body, cut) });
+      }
+      for (const own of new Set([...overlapping(LEFT, inAnswer, RIGHT), ...overlapping(LEFT, means, RIGHT)])) {
+        // A value as a key can store it, sent as it is and as a token.
+        if (own.trim() !== own || own.length < HIDDEN_VALUE_MIN) continue;
+        for (const value of [own, `Token ${own}`]) {
+          const over = beside(persons, value);
+          expect([value, await shown(over, text)]).toEqual([value, plain]);
+          expect([value, await shown(over, JSON.stringify({ a: `${LEFT}${means}${RIGHT}`, b: 1 }), 65_536, "application/json")]).toEqual([value, await shown(beside(persons), JSON.stringify({ a: `${LEFT}${means}${RIGHT}`, b: 1 }), 65_536, "application/json")]);
+        }
+        for (const { cut, body, alone } of cuts) expect([own, cut, await shown(beside(persons, own), body, cut)]).toEqual([own, cut, alone]);
+      }
+    });
+  }
+
+  it("an error's words, and a number that a person's value stands in", async () => {
+    const failing: EgressSender = async () => { throw new EgressError("HTTP_FAILED", `${LEFT}${VALUE}${RIGHT}`, true); };
+    for (const own of [undefined, ...overlapping(LEFT, VALUE, RIGHT)]) {
+      if (own !== undefined && own.length < HIDDEN_VALUE_MIN) continue;
+      await expect(sendOver(beside(PERSONS, own), failing, REQUEST)).rejects.toMatchObject({ message: `${LEFT}[hidden]${RIGHT}` });
+    }
+    const number = { "X-Account": "12345678" };
+    for (const own of [undefined, "99912345", "45678555", "99912345678555", "999123456", "12345678"]) {
+      expect((await shown(beside(number, own), '{"a":99912345678555,"b":"x12345678y"}', 65_536, "application/json")).json).toEqual({ a: "[hidden]", b: "x[hidden]y" });
+    }
+  });
+
+  it("where only the first letters of a person's value would be read, all of it is", async () => {
+    // Much longer than the key's, whose own need would end the reading within it.
+    const long = { "X-Key": `k7${"Qz3x".repeat(1_000)}` };
+    const LIMIT = 512;
+    const body = `${".".repeat(LIMIT - 4)}abcdefgh${long["X-Key"]}${".".repeat(300_000)}`;
+    const plain = await shown(beside(long), body, LIMIT);
+    for (const letter of ["k", "z"]) expect([letter, await shown(beside(long, `abcdefgh${letter}`), body, LIMIT)]).toEqual([letter, plain]);
+  });
+
+  it("the key's own value is hidden where it stands whole beside a person's, and says nothing of what was in that", async () => {
+    const own = "own-value-of-the-key";
+    expect((await shown(beside(PERSONS, own), `${own}${VALUE}${own} ${own} ${VALUE}`)).text).toBe("[hidden][hidden][hidden] [hidden] [hidden]");
+    expect((await shown(beside(PERSONS, own), `<${Buffer.from(own).toString("base64")}|${VALUE}>`)).text).toBe("<[hidden]|[hidden]>");
+    // A quote in the person's value would else be seen in how the number after it is written.
+    for (const secret of ['ab"cdefgh1', "ab-cdefgh1"]) {
+      const body = JSON.stringify({ a: `[1,${secret},87654321,2]` });
+      expect(await (hiderOf({ "X-Key": secret, "X-Own": "87654321" }, new Map([["x-own", KEY]])).bytes(Buffer.from(body), body.length)).then(String)).toBe(String.raw`{"a":"[1,[hidden],\"[hidden]\",2]"}`);
+    }
+  });
+
+  it("the time grows with the answer, also with a hit of a person's at every few letters", async () => {
+    const over = hiderOf({ "X-Key": "12345678", "X-Own": "abcdefgh" }, new Map([["x-own", KEY]]));
+    for (const body of ["12345678abcdefgh,".repeat(60_000), "12345678abcdefg,".repeat(65_000), `["${"12345678,".repeat(110_000)}abcdefgh"]`]) {
+      const started = performance.now();
+      const got = (await over.bytes(Buffer.from(body), body.length)).toString();
+      const ms = performance.now() - started;
+      if (process.env.PDMUX_TIMES) console.log(`two origins: ${ms.toFixed(0)} ms`);
+      expect(ms).toBeLessThan(5_000);
+      expect(got).not.toMatch(/12345678|abcdefgh/);
     }
   });
 });

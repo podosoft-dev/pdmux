@@ -37,6 +37,8 @@ export interface ResolvedConnection {
   target: ConnectionTarget;
   methods: string[];
   headers: Record<string, string>;
+  /** Which API key entered a header's value (`enteredByOf`). ⚠ FOR `sendOver` ALONE: no answer, log or step has it. */
+  enteredBy?: ReadonlyMap<string, string>;
   internal: boolean;
   kind: HttpConnectionKind;
   deployment: JiraDeployment | null;
@@ -97,10 +99,39 @@ function headersOf(secret: string | null): Record<string, string> {
   return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
+/** Beside the headers in the encrypted text. No header has a colon in its name, and an older server reads only the texts. */
+const ENTERED_BY = ":entered-by-key";
+
+/**
+ * Whose the stored values are: the id of the API key that entered one, by the header's name in small letters. ⚠ WITHOUT AN ENTRY A
+ * PERSON'S: they did not choose it to find out another one, which a key's owner may (`hiderOf`).
+ */
+function enteredByOf(secret: string | null): Map<string, string> {
+  if (!secret) return new Map();
+  const parsed: unknown = JSON.parse(decryptSecret(secret));
+  const marks: unknown = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>)[ENTERED_BY] : null;
+  if (typeof marks !== "object" || marks === null || Array.isArray(marks)) return new Map();
+  return new Map(Object.entries(marks).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
+/** The text that is stored: the values by header, and which key entered them where one did. */
+function headerSecretOf(headers: Readonly<Record<string, string>>, enteredBy: ReadonlyMap<string, string>): string | null {
+  const names = Object.keys(headers);
+  if (names.length === 0) return null;
+  const marks = names.map((name) => name.toLowerCase()).flatMap((name) => { const by = enteredBy.get(name); return by === undefined ? [] : [[name, by]]; });
+  return encryptSecret(JSON.stringify({ ...headers, ...(marks.length > 0 ? { [ENTERED_BY]: Object.fromEntries(marks) as unknown } : {}) }));
+}
+
 const UUID = /^[0-9a-f-]{36}$/i;
 
 /** Who asks for a change: the session of a request, or null where only a key can ask (an MCP tool). */
-export type ConnectionCaller = ScopedSession | null;
+export type ConnectionCaller = Pick<ScopedSession, "user" | "session" | "apiKey"> | null;
+
+/** The API key that asks, or null for a person. One that is not known by its id is a key all the same. */
+function keyOf(caller: ConnectionCaller): string | null {
+  if (caller === null) return "";
+  return caller.apiKey?.keyId ?? apiKeyOfSession(caller)?.id ?? null;
+}
 
 /**
  * Whether the caller may say what an internal connection reaches. A request over one starts from the
@@ -141,13 +172,15 @@ export class HttpConnectionsService {
       throw new AppException("CONNECTION_LIMIT", `A scope defines at most ${HTTP_CONNECTION_LIMITS.connections} connections`, 409);
     }
     const headers = Object.fromEntries(input.headers.map((header) => [header.name, header.value ?? ""]));
+    const key = keyOf(caller);
+    const enteredBy = new Map(key === null ? [] : input.headers.map(({ name }) => [name.toLowerCase(), key]));
     const saved = await this.connections.save(this.connections.create({
       organizationId,
       name: input.name,
       baseUrl: `${target.origin}${target.basePath}`,
       methods: [...input.methods],
       headerNames: input.headers.map((header) => header.name),
-      headerSecret: input.headers.length > 0 ? encryptSecret(JSON.stringify(headers)) : null,
+      headerSecret: headerSecretOf(headers, enteredBy),
       internal: input.internal,
       kind: input.kind ?? "http",
       deployment: input.deployment ?? null,
@@ -162,6 +195,9 @@ export class HttpConnectionsService {
    *
    * ⚠ ONLY AT THE SAME ADDRESS (`sameAddress`), for a person as for a key. At another one every
    * header needs its value again: the values were entered for the address that was there then.
+   *
+   * ⚠ A KEY ENTERS NO VALUE BESIDE ANOTHER KEY'S. Those of two keys are not told apart in an answer as a key's and a person's are
+   * (`hiderOf`). Its own it may change, and it may leave the other out or send all of them.
    *
    * What makes a connection reach another internal address is a server administrator's (`mayUseInternal`): the
    * base URL, and the site address, whose origin a Jira attachment may be fetched from (`issue-save.ts`). Any other
@@ -183,6 +219,17 @@ export class HttpConnectionsService {
     const saved = headersOf(read.headerSecret);
     const savedByLower = new Map(Object.entries(saved).map(([name, value]) => [name.toLowerCase(), value]));
     const headers = Object.fromEntries(input.headers.map((header) => [header.name, header.value ?? savedByLower.get(header.name.toLowerCase()) ?? ""]));
+    const key = keyOf(caller);
+    const enteredBefore = enteredByOf(read.headerSecret);
+    const isEntered = new Set(input.headers.filter(({ value }) => value !== undefined).map(({ name }) => name.toLowerCase()));
+    const enteredBy = new Map<string, string>();
+    for (const name of input.headers.map((header) => header.name.toLowerCase())) {
+      const by = isEntered.has(name) ? key : enteredBefore.get(name);
+      if (typeof by === "string") enteredBy.set(name, by);
+    }
+    if (key !== null && isEntered.size > 0 && [...enteredBy.values()].some((by) => by !== key)) {
+      throw new AppException("CONNECTION_HEADER_OTHER_KEY", "This connection keeps a header value that another API key entered, so this key cannot enter one beside it. Send the values of all headers again, leave the other key's header out, or have a person change it in Settings", 409);
+    }
     // ⚠ WRITTEN ONLY OVER WHAT WAS READ. `save` writes the columns that differ, so two edits at the
     // same time could leave the address of one with the header values of the other, with its site address or its internal switch.
     const { affected } = await this.connections.update(
@@ -191,7 +238,7 @@ export class HttpConnectionsService {
         baseUrl: `${target.origin}${target.basePath}`,
         methods: [...input.methods],
         headerNames: input.headers.map((header) => header.name),
-        headerSecret: input.headers.length > 0 ? encryptSecret(JSON.stringify(headers)) : null,
+        headerSecret: headerSecretOf(headers, enteredBy),
         internal: input.internal,
         // A kind can change (a plain connection to the tracker it always pointed at): the
         // checks above held it to what the new kind asks.
@@ -233,9 +280,12 @@ export class HttpConnectionsService {
     this.assertTakesHeader(this.view(row), header);
     const saved = headersOf(row.headerSecret);
     const kept = Object.entries(saved).filter(([name]) => name.toLowerCase() !== header.toLowerCase());
+    // The other values stay whose they are. This one is a person's from now on.
+    const enteredBy = enteredByOf(row.headerSecret);
+    enteredBy.delete(header.toLowerCase());
     await rows.update({ id: row.id }, {
       headerNames: [...kept.map(([name]) => name), header],
-      headerSecret: encryptSecret(JSON.stringify(Object.fromEntries([...kept, [header, value]]))),
+      headerSecret: headerSecretOf(Object.fromEntries([...kept, [header, value]]), enteredBy),
     });
     return { state: "stored", replaced: kept.length < Object.keys(saved).length };
   }
@@ -268,6 +318,7 @@ export class HttpConnectionsService {
       target,
       methods: row.methods,
       headers: headersOf(row.headerSecret),
+      enteredBy: enteredByOf(row.headerSecret),
       internal: row.internal,
       kind: kindOf(row),
       deployment: deploymentOf(row),

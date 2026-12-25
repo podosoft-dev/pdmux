@@ -31,7 +31,7 @@ export class HttpConnection {
   @Column({ type: "jsonb" })
   headerNames!: string[];
 
-  /** `encryptSecret` of a JSON object of header name to value; null with no headers. */
+  /** `encryptSecret` of a JSON object of header name to value, with who entered them (`http-connections.service.ts`); null with no headers. */
   @Column({ type: "text", nullable: true })
   headerSecret!: string | null;
 

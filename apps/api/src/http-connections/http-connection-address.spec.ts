@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import type { DataSource, EntitySubscriberInterface } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { createAppDataSource } from "../database/app-data-source";
@@ -234,5 +235,99 @@ describe("who says what an internal connection reaches", () => {
     db.subscribers.push(between);
     expect(await refused(connections.update(ORG, id, inner(HOME), null))).toEqual([409, "CONNECTION_CHANGED"]);
     expect((await row()).internal).toBe(false);
+  });
+});
+
+describe("[TC-PDMCP-564] who entered a header's value is kept with it", () => {
+  const key = (keyId: string): ConnectionCaller => ({ user: { id: "u-1", role: "admin" }, apiKey: { keyId, tier: "admin" } });
+  const [ONE, TWO] = [key("key-one-id"), key("key-two-id")];
+  const withHeaders = (headers: Record<string, string | null>): HttpConnectionDto =>
+    ({ name: "tracker", baseUrl: HOME, methods: ["GET"], headers: Object.entries(headers).map(([name, value]) => ({ name, ...(value === null ? {} : { value }) })) }) as HttpConnectionDto;
+  const edit = (headers: Record<string, string | null>, caller: ConnectionCaller) => connections.update(ORG, id, withHeaders(headers), caller);
+  /** The values, and which key entered them. */
+  const now = async (): Promise<[Record<string, string>, Record<string, string>]> => {
+    const found = await connections.resolveById(ORG, id);
+    return [found.headers, Object.fromEntries(found.enteredBy ?? [])];
+  };
+
+  it("by every writer: a key and a person who define or change it, one that keeps a value, and a person's answer to a request", async () => {
+    expect(await now()).toEqual([{ Authorization: "for-home" }, {}]);
+    await edit({ Authorization: null, "X-Own": "own-value" }, ONE);
+    expect(await now()).toEqual([{ Authorization: "for-home", "X-Own": "own-value" }, { "x-own": "key-one-id" }]);
+    // Kept by a person's edit, by another key's without a value, by a tool's, and under another spelling of the name.
+    await edit({ Authorization: null, "x-OWN": null }, PERSON);
+    await edit({ Authorization: null, "X-Own": null }, TWO);
+    await edit({ "X-Own": null, Authorization: null }, null);
+    expect(await now()).toEqual([{ Authorization: "for-home", "X-Own": "own-value" }, { "x-own": "key-one-id" }]);
+    // A person's answer to a request takes over the one header alone.
+    const store = (header: string) => db.transaction((manager) => connections.storeHeader(manager, { organizationId: ORG, id, baseUrl: HOME }, header, "from-a-person"));
+    await store("Authorization");
+    expect((await now())[1]).toEqual({ "x-own": "key-one-id" });
+    await store("x-own");
+    expect(await now()).toEqual([{ Authorization: "from-a-person", "x-own": "from-a-person" }, {}]);
+    // Whoever enters it last.
+    await edit({ Authorization: "of-a-key" }, ONE);
+    expect((await now())[1]).toEqual({ authorization: "key-one-id" });
+    await edit({ Authorization: "of-a-person" }, PERSON);
+    expect((await now())[1]).toEqual({});
+    const made = await connections.create(ORG, { ...withHeaders({ A: "1", B: "2" }), name: "made" } as HttpConnectionDto, TWO);
+    expect(Object.fromEntries((await connections.resolveById(ORG, made.id)).enteredBy ?? [])).toEqual({ a: "key-two-id", b: "key-two-id" });
+    // The session of a request that a key authenticates, as Better Auth has it.
+    await edit({ Authorization: "again" }, { user: { id: "u-1", role: "admin" }, session: { apiKey: { id: "key-one-id", name: null } } } as ConnectionCaller);
+    expect((await now())[1]).toEqual({ authorization: "key-one-id" });
+  });
+
+  it("under any name a header can have", async () => {
+    await edit({ constructor: "of-a-person", hasOwnProperty: "of-another" }, PERSON);
+    expect((await now())[1]).toEqual({});
+    await connections.update(ORG, id, { ...withHeaders({}), headers: [{ name: "__proto__", value: "of-a-key-1" }, { name: "constructor", value: "of-a-key-2" }] } as HttpConnectionDto, ONE);
+    const found = await connections.resolveById(ORG, id);
+    expect([...(found.enteredBy ?? [])]).toEqual([["__proto__", "key-one-id"], ["constructor", "key-one-id"]]);
+    expect(Object.entries(found.headers)).toEqual([["__proto__", "of-a-key-1"], ["constructor", "of-a-key-2"]]);
+  });
+
+  it("and no answer has it", async () => {
+    const answers = [await edit({ Authorization: null, "X-Own": "own-value" }, ONE), await connections.list(ORG), await connections.find(ORG, { id }), await refusal(edit({ "X-Own": null, "X-Two": "other-value" }, TWO)).then((error) => [error.message, error.details])];
+    expect(JSON.stringify(answers)).not.toMatch(/key-one-id|entered-by|enteredBy/);
+    // Not in what a step or an issue tool is given either, once it is written out, and not beside the encrypted text.
+    expect(JSON.stringify([await connections.resolveById(ORG, id), await row()])).not.toMatch(/key-one-id|entered-by/);
+  });
+
+  it("a key enters no value while another key's stays, and anything else goes on as before", async () => {
+    await edit({ Authorization: null, "X-Own": "own-value" }, ONE);
+    const before = await row();
+    for (const headers of [{ Authorization: null, "X-Own": null, "X-Two": "other-value" }, { Authorization: "changed", "X-Own": null }] as Record<string, string | null>[]) {
+      for (const caller of [TWO, null]) {
+        const error = await refusal(edit(headers, caller));
+        expect([error.statusCode, error.code]).toEqual([409, "CONNECTION_HEADER_OTHER_KEY"]);
+      }
+    }
+    expect(await row()).toEqual(before);
+    // The key's own values, beside a person's too.
+    await edit({ Authorization: null, "X-Own": "own-value-2", "X-More": "more" }, ONE);
+    expect(await now()).toEqual([{ Authorization: "for-home", "X-Own": "own-value-2", "X-More": "more" }, { "x-own": "key-one-id", "x-more": "key-one-id" }]);
+    // A person, whatever is there.
+    await edit({ Authorization: "changed", "X-Own": null, "X-More": null }, PERSON);
+    // The other key sends all of them, or leaves the first key's out.
+    await edit({ Authorization: null, "X-Two": "other-value" }, TWO);
+    expect(await now()).toEqual([{ Authorization: "changed", "X-Two": "other-value" }, { "x-two": "key-two-id" }]);
+    await edit({ Authorization: "all", "X-Two": "anew" }, ONE);
+    expect((await now())[1]).toEqual({ authorization: "key-one-id", "x-two": "key-one-id" });
+  });
+
+  it("what was stored before counts as a person's, and a server of that time reads what is stored now", async () => {
+    const stored = async (what: object): Promise<void> => void (await db.getRepository(HttpConnection).update({ id }, { headerNames: Object.keys(what).filter((name) => !name.startsWith(":")), headerSecret: encryptSecret(JSON.stringify(what)) }));
+    await stored({ Authorization: "for-home", "X-Own": "own-value" });
+    expect(await now()).toEqual([{ Authorization: "for-home", "X-Own": "own-value" }, {}]);
+    await edit({ Authorization: null, "X-Own": null, "X-Two": "other-value" }, TWO);
+    // As the released versions read it: the entries that are texts, and nothing else.
+    const older = Object.fromEntries(Object.entries(JSON.parse(decryptSecret((await row()).headerSecret!)) as object).filter((entry) => typeof entry[1] === "string"));
+    expect(older).toEqual({ Authorization: "for-home", "X-Own": "own-value", "X-Two": "other-value" });
+    // An edit there writes the values alone. Back here they are a person's again.
+    await stored(older);
+    expect(await now()).toEqual([older, {}]);
+    // A text that is not as either writes it.
+    await stored({ Authorization: "for-home", ":entered-by-key": ["x"] });
+    expect(await now()).toEqual([{ Authorization: "for-home" }, {}]);
   });
 });

@@ -2,16 +2,16 @@ import type { ResolvedConnection } from "./http-connections.service";
 import { EgressError, type EgressRequest, type EgressResponse, type EgressSender } from "./http-egress";
 import { hiderOf, type Hider } from "./hidden-values";
 
-type Headers = ResolvedConnection["headers"];
+type Stored = Pick<ResolvedConnection, "headers" | "enteredBy">;
 
 /** Of a connection as it was read once: a tracker's step sends many requests over it. */
-const hiders = new WeakMap<Headers, Hider>();
+const hiders = new WeakMap<Stored["headers"], { enteredBy: Stored["enteredBy"]; hider: Hider }>();
 
-function hiderFor(headers: Headers): Hider {
+function hiderFor({ headers, enteredBy }: Stored): Hider {
   const known = hiders.get(headers);
-  if (known) return known;
-  const hider = hiderOf(headers);
-  hiders.set(headers, hider);
+  if (known && known.enteredBy === enteredBy) return known.hider;
+  const hider = hiderOf(headers, enteredBy);
+  hiders.set(headers, { enteredBy, hider });
   return hider;
 }
 
@@ -43,9 +43,10 @@ export interface ConnectionResponse extends EgressResponse {
  * `credentials: false` sends without them, to an address that is not the connection's own; its answer is searched the same.
  */
 export async function sendOver(
-  { headers: stored }: Pick<ResolvedConnection, "headers">, send: EgressSender, request: EgressRequest, { credentials = true }: { credentials?: boolean } = {},
+  over: Stored, send: EgressSender, request: EgressRequest, { credentials = true }: { credentials?: boolean } = {},
 ): Promise<ConnectionResponse> {
-  const hide = hiderFor(stored);
+  const stored = over.headers;
+  const hide = hiderFor(over);
   let answer: EgressResponse;
   try {
     const headers = credentials ? { ...request.headers, ...stored } : request.headers;

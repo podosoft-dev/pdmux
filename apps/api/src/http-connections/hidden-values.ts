@@ -102,7 +102,8 @@ function secretsOf(name: string, value: string): Buffer[] {
     const colon = pair.indexOf(":");
     secrets.push(pair, ...(colon < 0 ? [] : [pair.subarray(colon + 1)]));
   }
-  return secrets.filter(({ length }) => length > 0);
+  // Of an answer's header each byte is read as a letter: a value that the server wrote there as UTF-8 has two for one.
+  return secrets.flatMap((secret) => [secret, Buffer.from(secret.toString("latin1"), "utf8")]).filter(({ length }) => length > 0);
 }
 
 /** A secret as it may be written. The escaped forms are read back instead (`readings`), since a server may escape any letter. */
@@ -353,13 +354,20 @@ class Quotes {
     }
     return Math.min(this.at > place ? this.before : this.open, DEPTH_MAX);
   }
+
+  /** Leaves out what stands from `start` to `end`: a value that is taken out opens and ends no text of JSON. */
+  skip(start: number, end: number): void {
+    this.depth(start);
+    if (this.at > start) this.open = this.before;
+    this.at = end;
+  }
 }
 
-/** The number that these bytes are in, and whether JSON has it as a value there, also JSON in a text of JSON. */
-function numberAround(answer: Buffer, kept: number, start: number, end: number): { start: number; end: number; isValue: boolean } {
+/** The number that these bytes are in, within `stretch`, and whether JSON has it as a value there, also JSON in a text of JSON. */
+function numberAround(answer: Buffer, { from: kept, to }: Stretch, start: number, end: number): { start: number; end: number; isValue: boolean } {
   let [first, last] = [start, end];
   while (first > kept && NUMBER.has(answer[first - 1])) first -= 1;
-  while (NUMBER.has(answer[last])) last += 1;
+  while (last < to && NUMBER.has(answer[last])) last += 1;
   let before = first - 1;
   for (;;) {
     if (before >= kept && SPACE.has(answer[before])) before -= 1;
@@ -371,16 +379,16 @@ function numberAround(answer: Buffer, kept: number, start: number, end: number):
   let after = last;
   for (;;) {
     let letter = after;
-    while (answer[letter] === BACKSLASH) letter += 1;
-    if (!(letter === after ? SPACE : ESCAPED_SPACE).has(answer[letter])) break;
+    while (letter < to && answer[letter] === BACKSLASH) letter += 1;
+    if (letter >= to || !(letter === after ? SPACE : ESCAPED_SPACE).has(answer[letter])) break;
     after = letter + 1;
   }
   const alone = before < 0 && after >= answer.length;
-  return { start: first, end: last, isValue: alone || (before >= kept && BEFORE_VALUE.has(answer[before]) && AFTER_VALUE.has(answer[after])) };
+  return { start: first, end: last, isValue: alone || (before >= kept && BEFORE_VALUE.has(answer[before]) && after < to && AFTER_VALUE.has(answer[after])) };
 }
 
-/** These bytes with all of an escape that they begin or end within, `depth` texts of JSON deep: half of one is not JSON. */
-function wholeEscapes(answer: Buffer, kept: number, start: number, end: number, depth: number): { start: number; end: number } {
+/** These bytes with all of an escape that they begin or end within, `depth` texts of JSON deep and within `stretch`: half of one is not JSON. */
+function wholeEscapes(answer: Buffer, { from: kept, to }: Stretch, start: number, end: number, depth: number): { start: number; end: number } {
   const slashesBefore = (place: number): number => {
     let slashes = 0;
     while (place - slashes > kept && answer[place - slashes - 1] === BACKSLASH) slashes += 1;
@@ -389,7 +397,7 @@ function wholeEscapes(answer: Buffer, kept: number, start: number, end: number, 
   /** The `u` of an escape that is not over at `place`, or -1. */
   const codeOver = (place: number): number => {
     for (let at = place - 1; at >= Math.max(kept, place - 4); at -= 1) {
-      if (answer[at] === LETTER_U && slashesBefore(at) > 0 && hex(answer, at + 1, 4) >= 0) return at;
+      if (at + 5 <= to && answer[at] === LETTER_U && slashesBefore(at) > 0 && hex(answer, at + 1, 4) >= 0) return at;
     }
     return -1;
   };
@@ -400,36 +408,85 @@ function wholeEscapes(answer: Buffer, kept: number, start: number, end: number, 
   let last = closed < 0 ? end : closed + 5;
   // ⚠ After an even row of backslashes a quote ends the outermost text, and one more backslash belongs to what follows it.
   if (slashes === 1 || (slashes > 1 && answer[end] !== QUOTE && answer[end] !== BACKSLASH)) last = end + (answer[end] === LETTER_U ? 5 : 1);
-  return { start: first - slashesBefore(first), end: Math.min(last, answer.length) };
+  return { start: first - slashesBefore(first), end: Math.min(last, to) };
+}
+
+/** A part of an answer that is written as something else. */
+interface Piece {
+  start: number;
+  end: number;
+  written: string;
+}
+
+/** A part of an answer, `to` not included. */
+interface Stretch {
+  from: number;
+  to: number;
+}
+
+/** What is left of an answer between the pieces. */
+function between(pieces: readonly Piece[], length: number): Stretch[] {
+  const stretches: Stretch[] = [];
+  let from = 0;
+  for (const { start, end } of pieces) {
+    if (start > from) stretches.push({ from, to: start });
+    from = end;
+  }
+  if (from < length) stretches.push({ from, to: length });
+  return stretches;
 }
 
 /**
- * The first `limit` bytes of the answer, with `HIDDEN_VALUE` for each run of marked bytes that begins in them, wherever it ends.
+ * A piece for each run of marked bytes. The runs are in the stretches, and no piece leaves the stretch of its run.
  * ⚠ `json`: JSON STAYS JSON. A step or a tracker's client reads it afterwards.
  */
-function without(answer: Buffer, hidden: Uint8Array, limit: number, json: boolean): Buffer {
-  const out: Uint8Array[] = [];
+function piecesOf(answer: Buffer, hidden: Uint8Array, stretches: readonly Stretch[], json: boolean): Piece[] {
+  const pieces: Piece[] = [];
   const quotes = new Quotes(answer);
-  let kept = 0;
-  /** Where the last row of digits ends that is no value: another match in it is not looked at again. */
-  let judged = 0;
-  for (let start = hidden.indexOf(1); start >= 0 && start < limit; start = hidden.indexOf(1, kept)) {
-    let end = hidden.indexOf(0, start);
-    if (end < 0) end = hidden.length;
-    let written = HIDDEN_VALUE;
-    if (json) {
-      let digits = true;
-      for (let at = start; digits && at < end; at += 1) digits = NUMBERS.has(answer[at]);
-      const number = digits && start >= judged ? numberAround(answer, kept, start, end) : null;
-      judged = Math.max(judged, number?.end ?? 0);
-      const depth = quotes.depth(start);
-      if (number?.isValue) {
-        // All of the number goes, and a text takes its place, with the quotes that a text has there.
-        ({ start, end } = number);
-        const quote = `${"\\".repeat(2 ** depth - 1)}"`;
-        written = `${quote}${HIDDEN_VALUE}${quote}`;
-      } else if (depth > 0) ({ start, end } = wholeEscapes(answer, kept, start, end, depth));
+  let next = hidden.indexOf(1);
+  let done = 0;
+  for (const { from, to } of stretches) {
+    if (next < 0) break;
+    // What was taken out before says nothing about the rest, not even whether a quote was in it.
+    if (json && from > done) quotes.skip(done, from);
+    done = to;
+    let kept = from;
+    /** Where the last row of digits ends that is no value: another match in it is not looked at again. */
+    let judged = 0;
+    while (next >= 0 && next < to) {
+      let start = next;
+      let end = hidden.indexOf(0, start);
+      if (end < 0) end = hidden.length;
+      let written = HIDDEN_VALUE;
+      if (json) {
+        const marked = start;
+        let digits = true;
+        for (let at = start; digits && at < end; at += 1) digits = NUMBERS.has(answer[at]);
+        const number = digits && start >= judged ? numberAround(answer, { from: kept, to }, start, end) : null;
+        judged = Math.max(judged, number?.end ?? 0);
+        const depth = quotes.depth(start);
+        if (number?.isValue) {
+          // All of the number goes, and a text takes its place, with the quotes that a text has there.
+          ({ start, end } = number);
+          const quote = `${"\\".repeat(2 ** depth - 1)}"`;
+          written = `${quote}${HIDDEN_VALUE}${quote}`;
+        } else if (depth > 0) ({ start, end } = wholeEscapes(answer, { from: kept, to }, start, end, depth));
+        quotes.skip(marked, end);
+      }
+      pieces.push({ start, end, written });
+      kept = end;
+      next = hidden.indexOf(1, kept);
     }
+  }
+  return pieces;
+}
+
+/** The first `limit` bytes of the answer with its pieces written. One that begins before the limit is written as any other. */
+function withPieces(answer: Buffer, pieces: readonly Piece[], limit: number): Buffer {
+  const out: Uint8Array[] = [];
+  let kept = 0;
+  for (const { start, end, written } of pieces) {
+    if (start >= limit) break;
     out.push(answer.subarray(kept, start), Buffer.from(written));
     kept = end;
   }
@@ -447,40 +504,75 @@ export interface Hider {
 
 const firstOf = (answer: Buffer, limit: number): Buffer => (answer.length > limit ? answer.subarray(0, limit) : answer);
 
-/** Hides the values of these headers. What has none of them comes back as it is. */
-export function hiderOf(headers: Readonly<Record<string, string>>): Hider {
-  const distinct = new Map<string, Buffer>();
+/** The forms of the values that each one entered: the persons' together, then each key's. */
+function formsByOrigin(headers: Readonly<Record<string, string>>, enteredBy: ReadonlyMap<string, string>): Forms[] {
+  const origins = new Map<string | undefined, Map<string, Buffer>>([[undefined, new Map()]]);
   for (const [name, value] of Object.entries(headers)) {
+    const origin = enteredBy.get(name.toLowerCase());
+    const distinct = origins.get(origin) ?? new Map<string, Buffer>();
+    origins.set(origin, distinct);
     for (const form of secretsOf(name, value).flatMap(formsOf)) if (form.length >= HIDDEN_VALUE_MIN) distinct.set(form.toString("latin1"), form);
   }
-  if (distinct.size === 0) return { beyond: 0, bytes: async (answer, limit) => firstOf(answer, limit), text: (text) => text };
-  const forms = new Forms([...distinct.values()]);
-  /** Marks the part of `answer` from `start` to `end`, what reaches into it and what reaches beyond. */
-  const search = (answer: Buffer, hidden: Uint8Array, start: number): boolean => {
-    const from = Math.max(0, start - LEAD);
-    const to = Math.min(answer.length, start + PART + forms.maxLength * LONGEST_ESCAPE);
-    let any = false;
-    for (const text of readings(answer.subarray(from, to))) any = mark(forms, text, hidden.subarray(from, to)) || any;
-    return any;
-  };
-  return {
-    beyond: forms.maxLength * LONGEST_ESCAPE,
-    bytes: async (answer, limit) => {
+  return [...origins.values()].filter(({ size }) => size > 0).map((distinct) => new Forms([...distinct.values()]));
+}
+
+/**
+ * Hides the values of these headers. What has none of them comes back as it is. `enteredBy`: the API key that entered a header's
+ * value, by the header's name in small letters; without one a person did.
+ *
+ * ⚠ THE PERSONS' VALUES FIRST, AND A KEY'S ONLY IN WHAT IS LEFT BETWEEN THEM. Whoever has a key chooses its value and reads the answers:
+ * looked for together, a value that overlaps a person's would show by how much is gone what the person's begins or ends with. So
+ * the search for a person's value does not know of the others, and a key's value is found only where it stands whole beside it.
+ */
+export function hiderOf(headers: Readonly<Record<string, string>>, enteredBy: ReadonlyMap<string, string> = new Map()): Hider {
+  const origins = formsByOrigin(headers, enteredBy);
+  /** The pieces of an answer, in order. It stops after each part, so that other work gets its turn. */
+  function* search(answer: Buffer, json: boolean): Generator<undefined, Piece[]> {
+    let pieces: Piece[] = [];
+    let since = 0;
+    for (const forms of origins) {
+      const stretches = between(pieces, answer.length);
       const hidden = new Uint8Array(answer.length);
       let any = false;
-      for (let start = 0; start < answer.length; start += PART) {
-        if (start > 0) await new Promise((resolve) => setImmediate(resolve));
-        any = search(answer, hidden, start) || any;
+      for (const { from, to } of stretches) {
+        if (to - from < HIDDEN_VALUE_MIN) continue;
+        // ⚠ BY ITSELF: what stands beyond the stretch is not read.
+        const text = answer.subarray(from, to);
+        const marks = hidden.subarray(from, to);
+        for (let start = 0; start < text.length; start += PART) {
+          if (since >= PART) {
+            yield;
+            since = 0;
+          }
+          const first = Math.max(0, start - LEAD);
+          const last = Math.min(text.length, start + PART + forms.maxLength * LONGEST_ESCAPE);
+          for (const reading of readings(text.subarray(first, last))) any = mark(forms, reading, marks.subarray(first, last)) || any;
+          since += Math.min(PART, text.length - start);
+        }
       }
-      return any ? without(answer, hidden, limit, true) : firstOf(answer, limit);
+      if (any) pieces = [...pieces, ...piecesOf(answer, hidden, stretches, json)].sort((a, b) => a.start - b.start);
+    }
+    return pieces;
+  }
+  return {
+    // Of each origin: a value at the end of what one of them needs is then there whole as well.
+    beyond: origins.reduce((sum, { maxLength }) => sum + maxLength * LONGEST_ESCAPE, 0),
+    bytes: async (answer, limit) => {
+      const searching = search(answer, true);
+      let step = searching.next();
+      while (!step.done) {
+        await new Promise((resolve) => setImmediate(resolve));
+        step = searching.next();
+      }
+      return step.value.length > 0 ? withPieces(answer, step.value, limit) : firstOf(answer, limit);
     },
     // An error's message or a header, which is short.
     text: (text) => {
       const answer = Buffer.from(text, "utf8");
-      const hidden = new Uint8Array(answer.length);
-      let any = false;
-      for (let start = 0; start < answer.length; start += PART) any = search(answer, hidden, start) || any;
-      return any ? without(answer, hidden, answer.length, false).toString("utf8") : text;
+      const searching = search(answer, false);
+      let step = searching.next();
+      while (!step.done) step = searching.next();
+      return step.value.length > 0 ? withPieces(answer, step.value, answer.length).toString("utf8") : text;
     },
   };
 }

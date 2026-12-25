@@ -588,7 +588,9 @@ the method, a path and a body.
   edit lists them by name, and a header listed without a value keeps the saved one. Not at another
   base URL: once the scheme, host, port or path changes, every header needs its value again
   (`CONNECTION_HEADER_VALUE_REQUIRED`), so a saved value never goes to an address it was not
-  entered for. An edit that another one overtook is refused (`CONNECTION_CHANGED`). An AI that sets a connection up
+  entered for. An edit that another one overtook is refused (`CONNECTION_CHANGED`). While a value that one API key entered stays on the
+  connection, another key enters none beside it (`CONNECTION_HEADER_OTHER_KEY`, 409): it sends the values of all headers again, leaves that header out, or a
+  person makes the change. An AI that sets a connection up
   over MCP never holds a value: `secret_request` gives it a link, on which the person of its key enters one
   ([MCP.md](MCP.md) §12). `Host`,
   `Content-Length` and the other framing headers are refused.
@@ -600,6 +602,9 @@ the method, a path and a body.
   - ⚠ **Only a whole value is hidden, and an answer is cut after the search.** Hiding the beginning of one at the cut would tell whoever wrote the text there
     whether a beginning they guessed is right, one letter at a time. pdmux reads a little past the limit instead, so a value that begins before
     it is seen whole. An answer that the server itself ends within a value keeps that part.
+  - **A person's values come first.** pdmux keeps with each value whether a person or an API key entered it, and looks for a key's value only in what is left
+    between the persons'. So a key's value that overlaps a person's stays readable there, and what is written for the person's is the same with and without it.
+    A value stored before pdmux kept this counts as a person's.
   - **Fewer than 8 characters are not looked for**, because they turn up in ordinary answers. A shorter token is hidden only together with its scheme,
     and a shorter password only with its user name. A date (`2022-11-28`) and a list of media types (`application/json`) are no secrets and stay.
   - **A part that is ordinary words stays readable alone**: a name, a path or an address made of words (`acme/app` of a cookie `repo`, "Platform" of

@@ -1866,6 +1866,15 @@ What a server answers over an HTTP connection has the stored header values taken
 - **A value that looks like a date (`2022-11-28`) or a media type (`text/plain`) stays visible**, whichever header it is in, and so does one of fewer than 8 characters.
 - **The user name of a `Basic` value stays visible where it stands alone**, an email address too: answers name people. So does a part made of
   ordinary words that nothing calls a secret, for example a passphrase in a cookie `remember`.
+- **A secret in a cookie that has the name of an attribute** (`Path`, `Domain`, `Expires` and the like) **stays visible where it stands alone.**
+- **A part of a `User-Agent` stays visible where it stands alone.**
+
+⚠ **Who entered a header's value decides how it is looked for.** The server keeps with it, inside the encrypted text, the id of the API key that did;
+no answer has it. Without one it is a person's, as is everything stored before this. A key's owner chooses its value and reads the answers, so
+a value of theirs that overlaps a person's must not show where that begins or ends: the persons' values are hidden first, as if there were no others, and a key's
+only where it stands whole between them. A key enters no value beside another key's (`CONNECTION_HEADER_OTHER_KEY`, 409). Persons' values are
+hidden together, one person's with another's. An older server reads the values and leaves out who entered them; a connection
+that is edited there has only persons' values afterwards.
 
 ⚠ **The link gives no right.** It holds the request's number and nothing else; the right comes from who is signed in.
 ⚠ **No answer has the value**, its length or a part of it, and no error, log line or audit row does. The one thing an answer ever shows is

@@ -124,7 +124,7 @@ import { dto } from "../common/dto";
 import type { FleetSettings } from "../fleet/fleet-settings";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
-import type { HttpConnectionsService, HttpConnectionView } from "../http-connections/http-connections.service";
+import type { ConnectionCaller, HttpConnectionsService, HttpConnectionView } from "../http-connections/http-connections.service";
 import type { NotifyService, TargetView } from "../notify/notify-service";
 import { APP_FLAG_DEFAULTS } from "../settings/app-flags";
 import { KEY_FLAGS, LOCKED_FLAGS, settableFlags } from "../settings/person-only-settings";
@@ -2336,6 +2336,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return { ...drain, changed };
   }
 
+  /** A tool sends no header value. The key is named all the same, so that whatever it wrote would be its own. */
+  private get connectionCaller(): ConnectionCaller {
+    return { apiKey: { keyId: this.identity.keyId, tier: "admin" } };
+  }
+
   async httpConnectionCreate(input: HttpConnectionCreateInput): Promise<HttpConnectionBrief> {
     this.assertTier("admin", "define an HTTP connection");
     // No headers: their values are secrets, and a person adds them on the settings screen.
@@ -2349,7 +2354,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       deployment: input.deployment ?? null,
       siteUrl: input.siteUrl ?? null,
     };
-    const view = await this.admin.connections.create(this.scope, dto(HttpConnectionDto, body), null);
+    const view = await this.admin.connections.create(this.scope, dto(HttpConnectionDto, body), this.connectionCaller);
     this.deps.audit({ tool: "http_connection_create", target: { type: "http-connection", id: view.id, label: view.name }, metadata: connectionAudit(view) });
     return connectionBrief(view);
   }
@@ -2376,7 +2381,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       deployment: input.deployment !== undefined ? input.deployment : (input.kind ?? current.kind) === "jira" ? current.deployment : null,
       siteUrl: input.siteUrl !== undefined ? input.siteUrl : (input.kind ?? current.kind) === "jira" ? current.siteUrl : null,
     };
-    const view = await this.admin.connections.update(this.scope, current.id, dto(HttpConnectionDto, body), null);
+    const view = await this.admin.connections.update(this.scope, current.id, dto(HttpConnectionDto, body), this.connectionCaller);
     this.deps.audit({ tool: "http_connection_update", target: { type: "http-connection", id: view.id, label: view.name }, metadata: connectionAudit(view) });
     return connectionBrief(view);
   }
