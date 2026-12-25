@@ -266,6 +266,25 @@ naming itself. The command asks the host's running agent, as `pdmux-agent claim`
 ([CLAIMS.md](CLAIMS.md) §8): the agent finds the session from the calling process and asks the
 server over its own connection.
 
+**Codex with a shared app server.** A shared server starts commands outside the
+terminal. When pdmux submits its unread-note prompt to Codex, the host agent adds
+`--reminder <id>` to the two commands in that prompt. Use those commands as
+printed, with the note id and answer after the options for `note reply`. No shell
+alias or environment change is needed. The label is visible in the conversation.
+Do not copy it between conversations. It identifies a terminal, not a Codex thread.
+
+The local socket still checks the caller's user. A detached caller must descend
+from a Codex app server. The agent resolves the original Codex process again,
+checking its start time and target session. Within one OS account this prevents
+mix-ups, not deliberate impersonation. The route allows listing unread notes,
+acknowledging them and replying by note id. It does not cover claims, unrelated
+sends or note history. A plain shell command still uses its own process ancestry.
+
+The agent keeps up to 128 routes in memory. A route expires in ten minutes, when
+another reminder replaces it for that process, when the terminal process ends,
+or when the agent disconnects. Request another reminder from the dashboard if
+needed. Older prompts without an id cannot identify a shared server's terminal.
+
 ```bash
 pdmux-agent note list                       # unread notes; marks the printed ones read
 pdmux-agent note list --all --peek          # read ones too; marks nothing

@@ -79,6 +79,7 @@ func ValidOp(op string) bool { return opPattern.MatchString(op) }
 // Request is what a caller sends: an operation and its payload, under the key of
 // the same name, as the server's `local` frame carries them.
 type Request struct {
+	Reminder     string                      `json:"reminder,omitempty"`
 	Conversation *protocol.LocalConversation `json:"conversation,omitempty"`
 	Op           string                      `json:"op"`
 	// Session, when given, is the session the caller believes it runs in: a tmux

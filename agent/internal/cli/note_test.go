@@ -222,3 +222,25 @@ func TestNoteSendAndAck(t *testing.T) {
 		}
 	})
 }
+
+func TestNoteReminder(t *testing.T) {
+	t.Run("[TC-PDCOORD-244] forward only the reminder on list and ack", func(t *testing.T) {
+		const id = "b585fabe-472a-490d-8c36-96bdef66f4c2"
+		answer := notesAnswer(note(id, "peer", "hello"))
+		r := runNote(t, "", answer, "list", "--reminder", id)
+		if r.code != 0 || len(r.asked) != 2 {
+			t.Fatalf("list and ack: %+v", r)
+		}
+		for _, req := range r.asked {
+			b, _ := json.Marshal(req)
+			if !strings.Contains(string(b), `"reminder":"`+id+`"`) {
+				t.Fatal(string(b))
+			}
+		}
+		for _, args := range [][]string{{"list", "--reminder", "bad"}, {"list", "--reminder", id, "--all"}, {"who", "--reminder", id}, {"list", "--reminder", id, "--session", "$3"}} {
+			if got := runNote(t, "", answer, args...); got.code == 0 || len(got.asked) > 0 {
+				t.Fatal(args)
+			}
+		}
+	})
+}

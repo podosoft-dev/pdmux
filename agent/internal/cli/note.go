@@ -35,6 +35,9 @@ const noteHelp = `Usage:
   pdmux-agent note sent [--json] [--session <id>] [<note id>...]
   pdmux-agent note wait [--timeout <seconds>] [--read <note id>] [--session <id>]
 
+For a shared Codex server, use the reminder's --reminder <id> on list or
+reply before any positional arguments. It selects that live terminal for 10 minutes.
+
 list prints this session's unread notes (--all: the read ones too) and marks the
 ones it printed read, unless --peek. who prints the sessions this one can leave a
 note for, with the name, the host and the address of each. send leaves a note for
@@ -81,6 +84,7 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 	peek := flags.Bool("peek", false, "")
 	asJSON := flags.Bool("json", false, "")
 	session := flags.String("session", "", "")
+	reminder := flags.String("reminder", "", "")
 	to := flags.String("to", "", "")
 	host := flags.String("host", "", "")
 	claim := flags.String("claim", "", "")
@@ -92,6 +96,17 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 	}
 	if err := flags.Parse(argv[1:]); err != nil {
 		return usage(err.Error())
+	}
+	if *reminder != "" {
+		if !uuidShape.MatchString(*reminder) || *all || *session != "" || (action != "list" && action != "reply") {
+			return usage("--reminder requires a reminder id and only works with unread list or reply, without --session")
+		}
+		// Keep the same route on the acknowledgement of the notes just printed.
+		next := ask
+		ask = func(ctx context.Context, path string, r local.Request) (local.Response, error) {
+			r.Reminder = *reminder
+			return next(ctx, path, r)
+		}
 	}
 	rest := flags.Args()
 	if action != "wait" {

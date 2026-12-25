@@ -40,9 +40,10 @@ var sessionUnknown = map[string]bool{"CLAIM_SESSION_NOT_FOUND": true, "NOTE_SESS
 // next one may reach an upgraded server. A server that answered once on this
 // connection is never taken for an old one, however slow a later answer is.
 type localWaits struct {
-	mu      sync.Mutex
-	waiting map[string]chan protocol.AgentLocalResult
-	grants  map[conversationGrant]time.Time
+	reminders map[string]noteReminder
+	mu        sync.Mutex
+	waiting   map[string]chan protocol.AgentLocalResult
+	grants    map[conversationGrant]time.Time
 	// conn counts connections; answered and silent describe the current one.
 	conn     uint64
 	answered bool
@@ -107,6 +108,7 @@ func (w *localWaits) dropAll() {
 	defer w.mu.Unlock()
 	w.conn++
 	w.grants = nil
+	w.reminders = nil
 	w.answered, w.silent = false, false
 	for id, answer := range w.waiting {
 		answer <- protocol.AgentLocalResult{RequestID: id, Code: local.CodeNotConnected, Message: "The connection to the server closed before it answered; ask again."}
@@ -133,6 +135,12 @@ func (a *Agent) serveLocal(ctx context.Context) {
 // answerLocal answers one caller the endpoint has checked is this agent's user.
 func (a *Agent) answerLocal(ctx context.Context, peer local.Peer, request local.Request) local.Response {
 	session, ok := a.localSessions(ctx, peer.PID)
+	if request.Reminder != "" {
+		session, ok = a.reminderSession(ctx, peer.PID, request, session, ok, activity.Snapshot)
+		if !ok {
+			return local.Refuse(local.CodeNotInSession, "This note reminder is no longer available to this process. Ask pdmux for a fresh reminder.")
+		}
+	}
 	if !ok {
 		return local.Refuse(local.CodeNotInSession, "This process does not run in a session of this agent: run it in a tmux session of the agent's tmux server, or in a native session.")
 	}

@@ -125,6 +125,9 @@ func (l dispatchLook) profile() string {
 // dispatcher runs one dispatch against a target. The waits are fields so a spec
 // can run the whole sequence in milliseconds.
 type dispatcher struct {
+	reminders      *localWaits
+	reminderTarget string
+	reminderBirth  int64
 	// A chat launch needs the CLI's own hooks to run in this terminal.
 	chatLaunch bool
 	profiles   []activity.Profile
@@ -408,6 +411,7 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	if err := d.noted(ctx, ""); err != nil {
 		return seen, err
 	}
+	text, delivered := d.prepareReminder(seen, text, submit)
 	d.marked(seen, seen.profile())
 	if d.observer != nil && seen.key != "" {
 		d.observer.NoteSent(seen.key, text)
@@ -421,7 +425,11 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	if err := d.offBackslash(ctx, target, seen, text); err != nil {
 		return seen, err
 	}
-	return d.submit(ctx, target, seen, text, launch)
+	now, err := d.submit(ctx, target, seen, text, launch)
+	if err == nil && delivered != nil {
+		delivered()
+	}
+	return now, err
 }
 
 // tookPrompt says the CLI shows that no text waits in its input box: it works, it asks, or
@@ -1942,13 +1950,13 @@ func (a *Agent) runDispatch(ctx context.Context, command protocol.AgentDispatch)
 		return dispatchLook{}, refuse("SESSION_BUSY", "Another dispatch is working in this session")
 	}
 	defer a.dispatchLocks.release(key)
-	return dispatchWith(ctx, a.activity, a.nativeClient, a.notes, a.PinnedCLI, command)
+	return dispatchWith(ctx, a.activity, a.nativeClient, a.notes, a.PinnedCLI, command, &a.localWaits)
 }
 
 // Dispatch runs one dispatch for a caller on this host itself (`pdmux-agent
 // session send`), through the same judging and guards as one from the server.
 func Dispatch(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, command protocol.AgentDispatch) protocol.DispatchResult {
-	seen, err := dispatchWith(ctx, observer, native, check.NoteStore{}, nil, command)
+	seen, err := dispatchWith(ctx, observer, native, check.NoteStore{}, nil, command, nil)
 	return dispatchResult(command, seen, err)
 }
 
@@ -1992,7 +2000,7 @@ func runNoter(notes check.NoteStore, command protocol.AgentDispatch, folder func
 	}
 }
 
-func dispatchWith(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, notes check.NoteStore, pinned func(string) string, command protocol.AgentDispatch) (dispatchLook, error) {
+func dispatchWith(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, notes check.NoteStore, pinned func(string) string, command protocol.AgentDispatch, reminders *localWaits) (dispatchLook, error) {
 	if observer == nil {
 		return dispatchLook{}, refuse("DISPATCH_UNSUPPORTED", "This agent does not judge sessions")
 	}
@@ -2027,7 +2035,11 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	d := newDispatcher(observer.Profiles())
-	d.observer, d.pinned = observer, pinned
+	d.observer, d.pinned, d.reminders = observer, pinned, reminders
+	d.reminderTarget = dispatchKey(command)
+	if command.SessionCreatedAt != nil {
+		d.reminderBirth = *command.SessionCreatedAt
+	}
 	if dir := observer.HookDir(); dir != "" {
 		records := activity.ToolRecord{Dir: dir}
 		d.mark = func(key, profile string) { _ = records.Mark(key, command.CommandID, profile, time.Now()) }
