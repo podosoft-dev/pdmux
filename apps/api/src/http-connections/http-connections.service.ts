@@ -1,7 +1,10 @@
 import { connectionTarget, HTTP_CONNECTION_LIMITS, httpConnectionProblems, sameAddress, type ConnectionTarget, type HttpConnectionInput, type HttpConnectionKind, type JiraDeployment } from "@pdmux/core";
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { IsNull, type Repository } from "typeorm";
+import { apiKeyOfSession } from "../auth/api-key-policy";
 import { AppException } from "../common/app-exception";
+import { isDesktopRuntime } from "../desktop/local-auth";
+import { isAdmin, type ScopedSession } from "../fleet/session-scope";
 import type { HttpConnectionDto } from "./dto/http-connection.dto";
 import { HttpConnection } from "./http-connection.entity";
 
@@ -93,6 +96,24 @@ function headersOf(secret: string | null): Record<string, string> {
   return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
+/** Who asks for a change: the session of a request, or null where only a key can ask (an MCP tool). */
+export type ConnectionCaller = ScopedSession | null;
+
+/**
+ * Whether the caller may say what an internal connection reaches. A request over one starts from the
+ * server, inside its network, so it is for whoever runs the server: a server administrator, signed in as
+ * a person. In the desktop app the one person owns the server.
+ */
+export function mayUseInternal(caller: ConnectionCaller): boolean {
+  if (isDesktopRuntime()) return true;
+  return caller !== null && !caller.apiKey && apiKeyOfSession(caller) === null && isAdmin(caller);
+}
+
+function assertMayUseInternal(caller: ConnectionCaller): void {
+  if (mayUseInternal(caller)) return;
+  throw new AppException("CONNECTION_INTERNAL_ADMIN_ONLY", "Only a signed-in server administrator, not an API key, can make a connection internal or change the base URL or the site address of an internal one", 403);
+}
+
 /**
  * The named HTTP connections of a scope. Defining one is a fleet administrator's; any
  * member may list them (the workflow editor offers them) and a run whose owner may
@@ -106,9 +127,10 @@ export class HttpConnectionsService {
     return rows.map((row) => this.view(row));
   }
 
-  async create(organizationId: string, dto: HttpConnectionDto): Promise<HttpConnectionView> {
+  async create(organizationId: string, dto: HttpConnectionDto, caller: ConnectionCaller): Promise<HttpConnectionView> {
     const input = inputOf(dto);
     const target = this.checked(input, []);
+    if (input.internal) assertMayUseInternal(caller);
     if (await this.connections.findOne({ where: { organizationId, name: input.name } })) {
       throw new AppException("CONNECTION_NAME_TAKEN", `A connection ${input.name} is already defined`, 409);
     }
@@ -137,23 +159,31 @@ export class HttpConnectionsService {
    *
    * ⚠ ONLY AT THE SAME ADDRESS (`sameAddress`), for a person as for a key. At another one every
    * header needs its value again: the values were entered for the address that was there then.
+   *
+   * What makes a connection reach another internal address is a server administrator's (`mayUseInternal`): the
+   * base URL, and the site address, whose origin a Jira attachment may be fetched from (`issue-save.ts`). Any other
+   * edit of an internal connection, taking its site address away and switching it off are not.
    */
-  async update(organizationId: string, id: string, dto: HttpConnectionDto): Promise<HttpConnectionView> {
+  async update(organizationId: string, id: string, dto: HttpConnectionDto, caller: ConnectionCaller): Promise<HttpConnectionView> {
     const row = await this.get(organizationId, id);
     const input = updateInputOf(dto, row);
-    const read = { baseUrl: row.baseUrl, headerSecret: row.headerSecret };
-    const target = this.checked(input, sameAddress(read.baseUrl, input.baseUrl) ? row.headerNames : []);
+    const read = { baseUrl: row.baseUrl, headerSecret: row.headerSecret, internal: row.internal, siteUrl: row.siteUrl };
+    const stays = sameAddress(read.baseUrl, input.baseUrl);
+    const target = this.checked(input, stays ? row.headerNames : []);
     if (input.name !== row.name) {
       // The name is what workflows call it by; renaming one would strand them.
       throw new AppException("CONNECTION_NAME_IMMUTABLE", "A connection's name does not change; define a new one instead", 400);
     }
+    const siteUrl = siteUrlOf(input.siteUrl);
+    const siteStays = siteUrl === null || siteUrl === siteUrlOf(read.siteUrl);
+    if (input.internal && !(read.internal && stays && siteStays)) assertMayUseInternal(caller);
     const saved = headersOf(read.headerSecret);
     const savedByLower = new Map(Object.entries(saved).map(([name, value]) => [name.toLowerCase(), value]));
     const headers = Object.fromEntries(input.headers.map((header) => [header.name, header.value ?? savedByLower.get(header.name.toLowerCase()) ?? ""]));
     // ⚠ WRITTEN ONLY OVER WHAT WAS READ. `save` writes the columns that differ, so two edits at the
-    // same time could leave the address of one with the header values of the other.
+    // same time could leave the address of one with the header values of the other, with its site address or its internal switch.
     const { affected } = await this.connections.update(
-      { id: row.id, organizationId, baseUrl: read.baseUrl, headerSecret: read.headerSecret ?? IsNull() },
+      { id: row.id, organizationId, baseUrl: read.baseUrl, internal: read.internal, siteUrl: read.siteUrl ?? IsNull(), headerSecret: read.headerSecret ?? IsNull() },
       {
         baseUrl: `${target.origin}${target.basePath}`,
         methods: [...input.methods],
@@ -164,7 +194,7 @@ export class HttpConnectionsService {
         // checks above held it to what the new kind asks.
         kind: input.kind ?? "http",
         deployment: input.deployment ?? null,
-        siteUrl: siteUrlOf(input.siteUrl),
+        siteUrl,
       },
     );
     if (!affected) throw new AppException("CONNECTION_CHANGED", "The connection was changed meanwhile; open it again", 409);

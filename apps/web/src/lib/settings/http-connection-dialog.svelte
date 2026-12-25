@@ -43,6 +43,7 @@
     open = $bindable(false),
     inline = false,
     row,
+    mayUseInternal = true,
     onSaved,
     onStale,
   }: {
@@ -55,6 +56,8 @@
     inline?: boolean;
     /** The connection being edited; null adds a new one. */
     row: HttpConnectionRow | null;
+    /** Whether the reader may make a connection internal, or change the address of an internal one. */
+    mayUseInternal?: boolean;
     onSaved?: (row: HttpConnectionRow) => void;
     /** Somebody else changed the connection meanwhile: `row` is not what is stored any more. */
     onStale?: () => void;
@@ -317,10 +320,14 @@
       </fieldset>
       <div class="grid gap-1.5 border-t pt-4">
         <Label class="flex items-center gap-2 font-normal">
-          <Switch checked={draft.internal} onCheckedChange={(checked) => { draft.internal = checked; }} data-testid="http-connection-internal" />
+          <!-- One that is internal can be switched off by anyone who may edit it, and back on before it is saved. -->
+          <Switch checked={draft.internal} disabled={!mayUseInternal && !row?.internal} aria-describedby="http-connection-internal-help" onCheckedChange={(checked) => { draft.internal = checked; }} data-testid="http-connection-internal" />
           {copy.dialog.internal}
         </Label>
-        <p class="text-muted-foreground text-xs">{copy.dialog.internalHint}</p>
+        <div id="http-connection-internal-help" class="text-muted-foreground grid gap-1 text-xs">
+          {#if mayUseInternal || row?.internal}<p>{copy.dialog.internalHint}</p>{/if}
+          {#if !mayUseInternal}<p data-testid="http-connection-internal-closed">{copy.dialog.internalClosed}</p>{/if}
+        </div>
       </div>
     </form>
 {/snippet}

@@ -924,16 +924,16 @@ describe("[TC-PDFLOW-460] an HTTP connection and a fleet setting with a NUL or a
     const http = new HttpConnectionsService(db.getRepository(HttpConnection));
     const mk = (over: Record<string, unknown>) => ({ name: `c${randomUUID().slice(0, 8)}`, baseUrl: "https://svc.example/api", methods: ["GET"], headers: [], ...over }) as never;
     await eachRefused(["name", "methods", "headerName", "siteUrl"], (field, bad) => http.create(org, mk(
-      field === "name" ? { name: bad } : field === "methods" ? { methods: [bad] } : field === "headerName" ? { headers: [{ name: bad, value: "v" }] } : { siteUrl: `https://s.example/${bad}` })));
+      field === "name" ? { name: bad } : field === "methods" ? { methods: [bad] } : field === "headerName" ? { headers: [{ name: bad, value: "v" }] } : { siteUrl: `https://s.example/${bad}` }), null));
     // A URL's NUL becomes %00 and a lone surrogate U+FFFD in the URL parser, before the value is stored: nothing reaches the column raw.
     for (const bad of [BAD("p"), SURROGATE("p")]) {
-      const made = await http.create(org, mk({ baseUrl: `https://svc.example/${bad}` }));
+      const made = await http.create(org, mk({ baseUrl: `https://svc.example/${bad}` }), null);
       expect(made.baseUrl).not.toMatch(/\u0000|[\ud800-\udfff]/);
     }
     // A header value is encrypted JSON: a lone surrogate comes back as typed, and a NUL is already refused as a control character.
-    expect((await refused(http.create(org, mk({ headers: [{ name: "X-Key", value: BAD("v") }] })))).code).toBe("CONNECTION_INVALID");
+    expect((await refused(http.create(org, mk({ headers: [{ name: "X-Key", value: BAD("v") }] }), null))).code).toBe("CONNECTION_INVALID");
     const name = `c${randomUUID().slice(0, 8)}`;
-    await http.create(org, mk({ name, headers: [{ name: "X-Key", value: SURROGATE("v") }] }));
+    await http.create(org, mk({ name, headers: [{ name: "X-Key", value: SURROGATE("v") }] }), null);
     expect((await http.resolve(org, name))?.headers["X-Key"]).toBe(SURROGATE("v"));
     const fleet = new FleetSettingsService(db.getRepository(FleetSetting));
     fleet.setChangeListener(async () => undefined);

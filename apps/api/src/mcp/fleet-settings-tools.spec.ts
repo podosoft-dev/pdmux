@@ -238,7 +238,7 @@ describe("[TC-PDMCP-075] HTTP connections, by header name", () => {
   it("[TC-PDMCP-075] keeps a header's saved value when the edit names it, drops the ones it leaves out, and refuses a name with no value", async () => {
     const { gateway, connections } = setup();
     // A person set two header values on the settings screen.
-    const made = await connections.create(SCOPE, { name: "tracker", baseUrl: "https://tracker.example/api", methods: ["GET"], headers: [{ name: "Authorization", value: "Bearer s3cret" }, { name: "X-Team", value: "ops" }] } as never);
+    const made = await connections.create(SCOPE, { name: "tracker", baseUrl: "https://tracker.example/api", methods: ["GET"], headers: [{ name: "Authorization", value: "Bearer s3cret" }, { name: "X-Team", value: "ops" }] } as never, null);
 
     const moved = await gateway.httpConnectionUpdate("tracker", { baseUrl: "https://tracker.example/api/", methods: ["GET", "POST"] });
     expect(moved).toMatchObject({ baseUrl: "https://tracker.example/api", headerNames: ["Authorization", "X-Team"], methods: ["GET", "POST"] });
@@ -259,7 +259,7 @@ describe("[TC-PDMCP-075] HTTP connections, by header name", () => {
 
   it("[TC-PDMCP-075] plans a delete without deleting, then deletes it", async () => {
     const { gateway, connections } = setup();
-    await connections.create(SCOPE, { name: "tracker", baseUrl: "https://tracker.example/api", methods: ["GET"], headers: [{ name: "Authorization", value: "Bearer s3cret" }] } as never);
+    await connections.create(SCOPE, { name: "tracker", baseUrl: "https://tracker.example/api", methods: ["GET"], headers: [{ name: "Authorization", value: "Bearer s3cret" }] } as never, null);
     const plan = await gateway.httpConnectionDeletePlan("tracker");
     expect(plan.retryWith).toEqual({ name: "tracker", confirm: true });
     expect(plan.willDestroy).toContainEqual(expect.objectContaining({ type: "saved-header-value", count: 1 }));

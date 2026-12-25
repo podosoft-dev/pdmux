@@ -1160,6 +1160,10 @@ reaches. So:
   the settings screen, for a person as for a key: whoever changes the address enters the secret
   again or removes it. The whole address counts (scheme, host, port and path), not how it is
   written;
+- **a connection that reaches private addresses is a server administrator's to point.** No tool makes one
+  internal, or changes the base URL or the `siteUrl` of an internal one (`CONNECTION_INTERNAL_ADMIN_ONLY`): that takes a
+  server administrator signed in on the settings screen. Everything else about it, switching `internal`
+  off included, is open as before. The desktop app is not held to this;
 - a target's secret settings are **refused, not dropped** (`NOTIFY_SECRET_NOT_ACCEPTED`): a
   model that sent one learns it did not land. Removing one is touching one, so `null` is
   refused too. A key that is a secret in any channel is refused in all of them;

@@ -7,6 +7,8 @@ import { checkedAddresses, createEgressSender, EgressError, isNonPublicAddress }
 import { HttpConnectionsService } from "./http-connections.service";
 
 const ORG = "org-a";
+/** A server administrator signed in as a person. */
+const PERSON = { user: { id: "u-1", role: "admin" } };
 
 function input(overrides: Partial<HttpConnectionDto> = {}): HttpConnectionDto {
   return {
@@ -32,7 +34,7 @@ describe("[TC-PDFLOW-030] HTTP connections are defined once and their secrets ne
   it("creates, lists, edits and removes a connection; values are encrypted and never listed", async () => {
     const repository = new FakeRepository<HttpConnection>();
     const connections = new HttpConnectionsService(repository.asRepository());
-    const created = await connections.create(ORG, input());
+    const created = await connections.create(ORG, input(), PERSON);
     expect(created).toMatchObject({ name: "tracker", baseUrl: "https://tracker.example/api", origin: "https://tracker.example", methods: ["GET", "POST"], headerNames: ["Authorization"], internal: false });
     expect(JSON.stringify(created)).not.toContain("s3cret");
     expect(JSON.stringify(await connections.list(ORG))).not.toContain("s3cret");
@@ -45,14 +47,14 @@ describe("[TC-PDFLOW-030] HTTP connections are defined once and their secrets ne
     expect(await codeOf(connections.resolveById("org-b", created.id))).toBe("CONNECTION_NOT_FOUND");
 
     // An edit that names the header without a value keeps it, at the same address; a new header needs one.
-    const edited = await connections.update(ORG, created.id, input({ methods: ["GET"], headers: [{ name: "Authorization" }, { name: "X-Team", value: "ops" }] }));
+    const edited = await connections.update(ORG, created.id, input({ methods: ["GET"], headers: [{ name: "Authorization" }, { name: "X-Team", value: "ops" }] }), PERSON);
     expect(edited).toMatchObject({ baseUrl: "https://tracker.example/api", methods: ["GET"], headerNames: ["Authorization", "X-Team"] });
     expect((await connections.resolve(ORG, "tracker"))?.headers).toEqual({ Authorization: "Bearer s3cret", "X-Team": "ops" });
-    expect(await codeOf(connections.update(ORG, created.id, input({ headers: [{ name: "X-New" }] })))).toBe("CONNECTION_INVALID");
+    expect(await codeOf(connections.update(ORG, created.id, input({ headers: [{ name: "X-New" }] }), PERSON))).toBe("CONNECTION_INVALID");
     // The name is what workflows call it by.
-    expect(await codeOf(connections.update(ORG, created.id, input({ name: "tracker2" })))).toBe("CONNECTION_NAME_IMMUTABLE");
-    expect(await codeOf(connections.create(ORG, input()))).toBe("CONNECTION_NAME_TAKEN");
-    expect(await codeOf(connections.update("org-b", created.id, input()))).toBe("CONNECTION_NOT_FOUND");
+    expect(await codeOf(connections.update(ORG, created.id, input({ name: "tracker2" }), PERSON))).toBe("CONNECTION_NAME_IMMUTABLE");
+    expect(await codeOf(connections.create(ORG, input(), PERSON))).toBe("CONNECTION_NAME_TAKEN");
+    expect(await codeOf(connections.update("org-b", created.id, input(), PERSON))).toBe("CONNECTION_NOT_FOUND");
     expect(await connections.resolve("org-b", "tracker")).toBeNull();
 
     expect(await connections.remove(ORG, created.id)).toEqual({ id: created.id, name: "tracker" });
@@ -63,7 +65,7 @@ describe("[TC-PDFLOW-030] HTTP connections are defined once and their secrets ne
     const connections = new HttpConnectionsService(new FakeRepository<HttpConnection>().asRepository());
     const problems = async (overrides: Partial<HttpConnectionDto>): Promise<unknown> => {
       try {
-        await connections.create(ORG, input(overrides));
+        await connections.create(ORG, input(overrides), PERSON);
       } catch (error: unknown) {
         if (error instanceof AppException) return (error.details as { problems: unknown }).problems;
         throw error;
@@ -80,16 +82,16 @@ describe("[TC-PDFLOW-032] a connection says which tracker it reaches", () => {
   it("keeps the kind, the Jira deployment and site, and gives them to the engine with the secrets", async () => {
     const repository = new FakeRepository<HttpConnection>();
     const connections = new HttpConnectionsService(repository.asRepository());
-    const plain = await connections.create(ORG, input({ baseUrl: "https://api.github.com" }));
+    const plain = await connections.create(ORG, input({ baseUrl: "https://api.github.com" }), PERSON);
     expect(plain).toMatchObject({ kind: "http", deployment: null, siteUrl: null });
-    const jira = await connections.create(ORG, input({ name: "jira", baseUrl: "https://api.atlassian.com/ex/jira/c-1", methods: ["GET", "POST", "PUT"], kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net/" }));
+    const jira = await connections.create(ORG, input({ name: "jira", baseUrl: "https://api.atlassian.com/ex/jira/c-1", methods: ["GET", "POST", "PUT"], kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net/" }), PERSON);
     expect(jira).toMatchObject({ kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" });
     expect(await connections.resolve(ORG, "jira")).toMatchObject({ kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net", headers: { Authorization: "Bearer s3cret" } });
     // A tracker needs every method its nodes use; settings of another kind are refused, not kept.
-    expect(await codeOf(connections.create(ORG, input({ name: "gh", baseUrl: "https://api.github.com", kind: "github" })))).toBe("CONNECTION_INVALID");
-    expect(await codeOf(connections.create(ORG, input({ name: "gh", deployment: "cloud" })))).toBe("CONNECTION_INVALID");
+    expect(await codeOf(connections.create(ORG, input({ name: "gh", baseUrl: "https://api.github.com", kind: "github" }), PERSON))).toBe("CONNECTION_INVALID");
+    expect(await codeOf(connections.create(ORG, input({ name: "gh", deployment: "cloud" }), PERSON))).toBe("CONNECTION_INVALID");
     // A plain connection becomes the tracker it always pointed at, keeping its saved header.
-    const github = await connections.update(ORG, plain.id, input({ baseUrl: "https://api.github.com", methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", headers: [{ name: "Authorization" }] }));
+    const github = await connections.update(ORG, plain.id, input({ baseUrl: "https://api.github.com", methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", headers: [{ name: "Authorization" }] }), PERSON);
     expect(github).toMatchObject({ kind: "github", deployment: null, siteUrl: null });
     expect((await connections.resolve(ORG, "tracker"))?.headers).toEqual({ Authorization: "Bearer s3cret" });
   });
@@ -100,14 +102,14 @@ describe("[TC-PDFLOW-032] a connection says which tracker it reaches", () => {
     const repository = new FakeRepository<HttpConnection>();
     const connections = new HttpConnectionsService(repository.asRepository());
     const fields = { baseUrl: "https://api.atlassian.com/ex/jira/c-1", methods: ["GET", "POST", "PUT"] };
-    const jira = await connections.create(ORG, input({ name: "jira", ...fields, kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" }));
-    const kept = await connections.update(ORG, jira.id, input({ name: "jira", ...fields, headers: [{ name: "Authorization", value: "Basic bmV3" }] }));
+    const jira = await connections.create(ORG, input({ name: "jira", ...fields, kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" }), PERSON);
+    const kept = await connections.update(ORG, jira.id, input({ name: "jira", ...fields, headers: [{ name: "Authorization", value: "Basic bmV3" }] }), PERSON);
     expect(kept).toMatchObject({ kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" });
     expect(await connections.resolve(ORG, "jira")).toMatchObject({ kind: "jira", headers: { Authorization: "Basic bmV3" } });
     // A tracker's rules still hold for what is kept: Jira without PUT is refused, not saved as it.
-    expect(await codeOf(connections.update(ORG, jira.id, input({ name: "jira", ...fields, methods: ["GET", "POST"] })))).toBe("CONNECTION_INVALID");
+    expect(await codeOf(connections.update(ORG, jira.id, input({ name: "jira", ...fields, methods: ["GET", "POST"] }), PERSON))).toBe("CONNECTION_INVALID");
     // Saying the kind still changes it, and drops the other kind's settings.
-    const plain = await connections.update(ORG, jira.id, input({ name: "jira", ...fields, kind: "http" }));
+    const plain = await connections.update(ORG, jira.id, input({ name: "jira", ...fields, kind: "http" }), PERSON);
     expect(plain).toMatchObject({ kind: "http", deployment: null, siteUrl: null });
   });
 });

@@ -33,6 +33,7 @@
   const copy = $derived(i18n.t.httpConnections);
 
   let rows = $state<HttpConnectionRow[]>([]);
+  let mayUseInternal = $state(true);
   let loading = $state(true);
   let failed = $state(false);
   let sort = $state<SortState | null>(null);
@@ -50,7 +51,9 @@
 
   async function load(): Promise<void> {
     try {
-      rows = (await connectionsApi.list()).connections;
+      const listed = await connectionsApi.list();
+      rows = listed.connections;
+      mayUseInternal = listed.mayUseInternal ?? true;
       failed = false;
     } catch {
       failed = true;
@@ -91,7 +94,7 @@
 </script>
 
 {#if editing && dialogOpen}
-  <HttpConnectionDialog inline bind:open={dialogOpen} row={editing.row} onSaved={() => void load()} onStale={() => void load()} />
+  <HttpConnectionDialog inline bind:open={dialogOpen} row={editing.row} {mayUseInternal} onSaved={() => void load()} onStale={() => void load()} />
 {:else}
 <div class="flex min-h-0 flex-col gap-4 p-4 sm:p-6" data-testid="http-connections">
   <PageHeading icon={GlobeIcon} title={copy.title}>

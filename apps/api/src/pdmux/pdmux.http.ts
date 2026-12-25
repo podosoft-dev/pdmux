@@ -73,6 +73,7 @@ import { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
 import type { DeviceSignIns } from "../host-credentials/device-sign-ins";
 import { ApplyHostCredentialDto, CreateHostCredentialDto, PreviewHostCredentialDto, StartSignInDto, UpdateHostCredentialDto } from "../host-credentials/dto/host-credential.dto";
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
+import { mayUseInternal } from "../http-connections/http-connections.service";
 import { stageValues } from "../issue-trackers/stage-values";
 import { fleetEventResponse, fleetTeamReach, sharedHostCandidates } from "./fleet-events";
 import { chatReach } from "../chat/chat-reach";
@@ -562,7 +563,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     // changing them is the fleet's administrators'. Header values go in and never come out.
     .get("/http-connections", async ({ request }) => {
       const session = await sessionFor(services, request);
-      return { connections: await services.httpConnections.list(resolveScopeId(session)) };
+      return { connections: await services.httpConnections.list(resolveScopeId(session)), mayUseInternal: mayUseInternal(session) };
     })
     .get("/http-connections/:id/stage-values", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);
@@ -579,14 +580,14 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       assertCanManageFleet(session);
       set.status = 201;
       return audit(services, request, session, "http-connection.create", () =>
-        services.httpConnections.create(resolveScopeId(session), dto(HttpConnectionDto, body)),
+        services.httpConnections.create(resolveScopeId(session), dto(HttpConnectionDto, body), session),
       (result) => ({ type: "http-connection", id: result.id, label: result.name, metadata: { origin: result.origin, internal: result.internal, headerCount: result.headerNames.length } }));
     })
     .put("/http-connections/:id", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
       assertCanManageFleet(session);
       return audit(services, request, session, "http-connection.update", () =>
-        services.httpConnections.update(resolveScopeId(session), params.id, dto(HttpConnectionDto, body)),
+        services.httpConnections.update(resolveScopeId(session), params.id, dto(HttpConnectionDto, body), session),
       (result) => ({ type: "http-connection", id: result.id, label: result.name, metadata: { origin: result.origin, internal: result.internal, headerCount: result.headerNames.length } }));
     })
     .delete("/http-connections/:id", async ({ request, params }) => {

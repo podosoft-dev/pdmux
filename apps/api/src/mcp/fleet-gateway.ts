@@ -2339,7 +2339,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       deployment: input.deployment ?? null,
       siteUrl: input.siteUrl ?? null,
     };
-    const view = await this.admin.connections.create(this.scope, dto(HttpConnectionDto, body));
+    const view = await this.admin.connections.create(this.scope, dto(HttpConnectionDto, body), null);
     this.deps.audit({ tool: "http_connection_create", target: { type: "http-connection", id: view.id, label: view.name }, metadata: connectionAudit(view) });
     return connectionBrief(view);
   }
@@ -2366,7 +2366,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       deployment: input.deployment !== undefined ? input.deployment : (input.kind ?? current.kind) === "jira" ? current.deployment : null,
       siteUrl: input.siteUrl !== undefined ? input.siteUrl : (input.kind ?? current.kind) === "jira" ? current.siteUrl : null,
     };
-    const view = await this.admin.connections.update(this.scope, current.id, dto(HttpConnectionDto, body));
+    const view = await this.admin.connections.update(this.scope, current.id, dto(HttpConnectionDto, body), null);
     this.deps.audit({ tool: "http_connection_update", target: { type: "http-connection", id: view.id, label: view.name }, metadata: connectionAudit(view) });
     return connectionBrief(view);
   }

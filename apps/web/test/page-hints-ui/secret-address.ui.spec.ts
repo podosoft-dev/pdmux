@@ -112,6 +112,50 @@ for (const [size, viewport] of Object.entries({ wide: { width: 1440, height: 900
       expect(sent[1]).toMatchObject({ baseUrl: AWAY, headers: [] });
     });
 
+    test(`[TC-PDMCP-532] the internal switch says why it is closed to a person who is no server administrator, at ${viewport.width}px in ${lang}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      const { dialog, edit: edits } = words(lang).httpConnections;
+      let answer: Record<string, unknown> = { connections: [connection(HOME), { ...connection("http://10.0.0.5:8080/api"), id: "c2", name: "inner", internal: true }], mayUseInternal: false };
+      await serve(page);
+      await page.route("**/api/http-connections", (route) => route.fulfill({ json: answer }));
+      const open = async (name: string): Promise<void> => {
+        await page.goto(`/?part=settings&tab=httpConnections&lang=${lang}`);
+        await page.getByRole("button", { name: edits.replace("{name}", name), exact: true }).click();
+        await page.getByTestId("http-connection-internal").scrollIntoViewIfNeeded();
+      };
+      const toggle = page.getByTestId("http-connection-internal");
+      const why = page.getByTestId("http-connection-internal-closed");
+      const hint = page.locator("#http-connection-internal-help");
+
+      await open("issue-tracker");
+      await expect(toggle).toBeDisabled();
+      await expect(hint).toHaveText(dialog.internalClosed!);
+      await why.scrollIntoViewIfNeeded();
+      await expect(why).toBeInViewport({ ratio: 1 });
+      expect(await page.locator("#http-connection-form").evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+      if (process.env.SHOTS) {
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: join(process.env.SHOTS, `internal-closed-${size}-${lang}.png`) });
+      }
+
+      // One that is internal can be switched off, and its address is said to be closed too.
+      await open("inner");
+      await expect(toggle).toBeChecked();
+      await expect(why).toBeVisible();
+      await expect(hint).toContainText(dialog.internalHint!);
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+      await expect(toggle).toBeEnabled();
+
+      // A server administrator reads no reason, and neither does the reader of a server that does not say.
+      for (const said of [{ mayUseInternal: true }, {}]) {
+        answer = { connections: [connection(HOME)], ...said };
+        await open("issue-tracker");
+        await expect(toggle).toBeEnabled();
+        await expect(hint).toHaveText(dialog.internalHint!);
+      }
+    });
+
     test(`[TC-PDMCP-202] a provider's changed address asks for the token secret before it is saved, at ${viewport.width}px in ${lang}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       const sent: unknown[] = [];

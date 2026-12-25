@@ -311,7 +311,7 @@ describe("[TC-PDFLOW-030] the HTTP request in the editor", () => {
   });
 
   it("every connection problem has words in both languages", () => {
-    const codes = ["CONNECTION_NAME_INVALID", "CONNECTION_URL_INVALID", "CONNECTION_URL_INSECURE", "CONNECTION_METHODS_INVALID", "CONNECTION_HEADERS_INVALID", "CONNECTION_HEADER_RESERVED", "CONNECTION_HEADER_VALUE_REQUIRED", "CONNECTION_CHANGED", "CONNECTION_NAME_TAKEN", "CONNECTION_NAME_IMMUTABLE", "CONNECTION_LIMIT"];
+    const codes = ["CONNECTION_NAME_INVALID", "CONNECTION_URL_INVALID", "CONNECTION_URL_INSECURE", "CONNECTION_METHODS_INVALID", "CONNECTION_HEADERS_INVALID", "CONNECTION_HEADER_RESERVED", "CONNECTION_HEADER_VALUE_REQUIRED", "CONNECTION_CHANGED", "CONNECTION_INTERNAL_ADMIN_ONLY", "CONNECTION_NAME_TAKEN", "CONNECTION_NAME_IMMUTABLE", "CONNECTION_LIMIT"];
     for (const catalog of [english, korean]) {
       for (const code of codes) expect((catalog.httpConnections.errors as Record<string, string>)[code], code).toBeTruthy();
       expect(catalog.workflows.issues.HTTP_BODY_NOT_ALLOWED).toBeTruthy();

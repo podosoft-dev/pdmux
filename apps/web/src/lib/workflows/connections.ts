@@ -37,7 +37,8 @@ export const connectionsApi = {
     }
     return api.get<StageValues>(`/http-connections/${encodeURIComponent(id)}/stage-values?${query}`);
   },
-  list: (): Promise<{ connections: HttpConnectionRow[] }> => api.get<{ connections: HttpConnectionRow[] }>("/http-connections"),
+  /** `mayUseInternal`: whether the reader may make a connection internal, or move an internal one. An older server does not say. */
+  list: (): Promise<{ connections: HttpConnectionRow[]; mayUseInternal?: boolean }> => api.get<{ connections: HttpConnectionRow[]; mayUseInternal?: boolean }>("/http-connections"),
   create: (body: HttpConnectionBody): Promise<HttpConnectionRow> => api.post<HttpConnectionRow>("/http-connections", body),
   update: (id: string, body: HttpConnectionBody): Promise<HttpConnectionRow> => api.put<HttpConnectionRow>(`/http-connections/${encodeURIComponent(id)}`, body),
   remove: (id: string): Promise<{ id: string; name: string }> => api.del<{ id: string; name: string }>(`/http-connections/${encodeURIComponent(id)}`),

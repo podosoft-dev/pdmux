@@ -576,6 +576,13 @@ the method, a path and a body.
   is made on the addresses the request actually connects to, so a name that resolves differently a
   second time (DNS rebinding) is caught. A connection that is not internal must use https, since
   its headers would otherwise cross the network in the clear.
+- **An internal connection is a server administrator's to point.** Its requests start from the server,
+  inside its network, so only a server administrator signed in as a person makes a connection internal
+  or changes the base URL or the site address of an internal one (attachments of a Jira issue may be
+  fetched from the site address too). Anybody else, an API key of any tier and an MCP tool are
+  refused (`CONNECTION_INTERNAL_ADMIN_ONLY`, 403), in a personal fleet too. Internal connections that
+  exist keep working, and whoever manages connections still edits their headers and methods, takes the
+  site address away or switches internal off. In the desktop app the one person owns the server, and the rule does not apply.
 - **Redirects are not followed.** A 3xx is the step's failure (`HTTP_REDIRECT_NOT_FOLLOWED`).
 - **Headers are secrets.** Their values are stored encrypted and never sent back by any route; an
   edit lists them by name, and a header listed without a value keeps the saved one. Not at another
@@ -5189,7 +5196,7 @@ audit row with `refused`. A person signed in is not asked.
 | `POST /workflows/runs/:runId/continue` `{ nodeId, confirm?, typed? }` | a new run that continues an ended one from `nodeId` (202, `{ run }`); the old run is not changed (§5.2). `typed` as for a retry. Its detail lists the runs that continue it (`continuedBy`), and a continued run's view says where it came from (`continuedFrom`) |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what. A personal API key decides only when a server administrator gave it the `workflow:approve` scope and is still one, as over MCP (`APPROVAL_KEY_NOT_ALLOWED`, 403), and never on a run it started ([MCP.md](MCP.md) §11) |
 | `POST /workflows/hooks/:token` | the webhook (§7) |
-| `GET /http-connections` · `POST` · `PUT /http-connections/:id` · `DELETE …/:id` | connections (§3.3): any member lists them (names, address, header names); a fleet administrator changes them |
+| `GET /http-connections` · `POST` · `PUT /http-connections/:id` · `DELETE …/:id` | connections (§3.3): any member lists them (names, address, header names, and whether the reader may make one internal: `mayUseInternal`); a fleet administrator changes them |
 | `GET /ais` · `POST /ais` `{ key, kind, label, spec, enabled? }` · `PUT /ais/:key` `{ label?, spec?, enabled?, confirm? }` · `DELETE /ais/:key?confirm=true` · `GET /ais/:key/uses` · `POST /ais/:key/rested` | the AIs workflows choose from (§4.3): any member and any key reads them; a fleet administrator and an admin key change them |
 
 `/fleet/events` sends `workflows.changed` to the organization whose workflows or runs changed;

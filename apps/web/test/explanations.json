@@ -285,6 +285,7 @@
     "httpConnections.dialog.authJiraCloud": "format",
     "httpConnections.dialog.authJiraDatacenter": "format",
     "httpConnections.dialog.headersStored": "format",
+    "httpConnections.dialog.internalClosed": "state",
     "httpConnections.dialog.internalHint": "danger",
     "httpConnections.dialog.nameFixed": "danger",
     "httpConnections.dialog.siteUrlWhen": "format",
