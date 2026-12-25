@@ -408,7 +408,7 @@ permission back and **change the credentials themselves**, at whoever issued the
 
 - **No key hands over a value**, with this permission or any other, over REST or MCP. There is no credential without
   one, so `POST /host-credentials` answers every key `CREDENTIAL_VALUE_PERSON_REQUIRED` (403) and there is no tool for
-  it; so does a `PUT` that has a `value`. No value is in an answer, a plan, an error, the audit or the log.
+  it; so does a `PUT` that has a `value`. `secret_request` asks the key's person for one (§12). No value is in an answer, a plan, an error, the audit or the log.
 - **Only the scope the key was made in.** A key made in an organization handles that organization's credentials, one made
   without an organization its person's own, and neither the other's. So a key cannot move a host to an account where a
   tag of it carries a credential: `TAG_GRANTS_CREDENTIALS` (403), without saying which tag.
@@ -570,7 +570,7 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `workflow_run_continue` | when the step types into a session | the new run's first step types into a session or starts a program in it, and a person may be using that session now; a step that types nothing continues at once |
 | `workflow_issue_forget` | always | forget the selected values for one issue. Omit `names` to forget them all and reset tries. |
 | `workflow_delete` | always | the workflow goes with every version and every run's history; one with open runs is refused (`WORKFLOW_RUNNING`), and the plan counts them |
-| `http_connection_delete` | always | its saved header values go with it and only a person can set them again; a workflow step that names it then fails |
+| `http_connection_delete` | always | its saved header values go with it and only a person can enter them again (`secret_request` asks them, §12); a workflow step that names it then fails |
 | `notify_targets_delete` | always | its rules go with it, and so do its stored secrets (a bot token, a webhook URL), which only a person can set again. The plan counts both |
 | `notify_rules_delete` | no | a rule holds no secret, and `notify_rules_create` puts it back |
 | `automation_defaults_set` | no | reversible by calling again; nothing is typed by it (§13) |
@@ -798,7 +798,7 @@ and stored the way the editor stores it (`storeSchedule`: a cron in UTC when tha
 exact). The answer says what was stored. An unknown zone is refused, not read as UTC: the
 editor's zone is the browser's and always valid, while one a model typed is neither, and
 falling back would move every run by the zone's offset. A connection is its name and
-origin; its headers are its secrets and no tool reads or sets them.
+origin; its headers are its secrets: no tool reads or takes one, and `secret_request` asks a person for one (§12).
 
 ### Only a key allowed to approve decides, and never on its own run
 
@@ -1146,7 +1146,8 @@ switches are not this tool's: they are not reported, and setting one is refused
 (`APP_FLAG_UNKNOWN`), the whole call with it.
 
 **No tool takes or returns a secret.** A connection's header values, a bot token, a webhook URL
-are set by a person, or over REST by something that reads them from a vault. A model holding
+are set by a person, or over REST by something that reads them from a vault. For a header value a
+model can ask the person (**Asking a person for a secret**, below). A model holding
 one would put it in its transcript, and from there it reaches whatever the transcript
 reaches. So:
 
@@ -1169,6 +1170,74 @@ reaches. So:
   refused too. A key that is a secret in any channel is refused in all of them;
 - `notify_targets_list` reports which secrets a target has stored as `true`, never what they
   are, and lists each channel's settings with the secret ones marked.
+
+### Asking a person for a secret
+
+| Tool | Tier | Does |
+|---|---|---|
+| `secret_request` | admin | asks the key's person to enter one value; answers a link to give them |
+| `secret_request_status` | read | how that request stands, for any key of the same person in the same organization |
+
+`secret_request` takes `kind`, `target` and `settings`. Of the kind `http-connection-header`, `target` is
+the connection's name and `settings` is `{ header, format }`. With `format: "bearer"` the person pastes a token and the server
+writes `Bearer ` in front; with `raw` they paste the whole value, as Jira Cloud's `Basic …` needs. Only for the `Authorization` of
+a `github` connection may `format` be left out. At `api.github.com` and Jira Cloud's addresses `Authorization` is the only header
+that can be asked for (`SECRET_HEADER_REFUSED`), whatever the connection's kind. Anything else in `settings` is refused, a value above all.
+
+Two kinds also make what cannot be made without a secret. The settings that are not secret wait in the request, and the item is made
+when the person enters the value: before that it is in no list, and a request nobody answers leaves nothing.
+
+| Kind | To make a new one, `settings` has | To replace the secret of one that is there |
+|---|---|---|
+| `notification-target` | `channel`, and `settings`, `enabled` and `secrets` as needed | no `channel`; `secrets` as needed |
+| `vm-provider` | `baseUrl`, `tokenId` and the provider's other settings | nothing |
+
+`target` is the item's name. `secrets` names the secret settings to ask for, by default the ones the channel requires; for a webhook
+with a stored signing secret a new `url` asks for both. A secret among the arguments is refused (`NOTIFY_SECRET_NOT_ACCEPTED`,
+`VALIDATION_ERROR`) without being repeated, and so are a user name or a query in an address, a private key beside a certificate and a `caCertificate` with more than one (`VM_PROVIDER_CA_SINGLE`).
+A notification target needs a key whose person is a server administrator (`ADMIN_REQUIRED`), as `notify_targets_*` do. Where its
+address is a secret itself (Slack, Discord, Teams, a webhook), `address` is null and the page names the channel instead. The secret
+of a VM provider is tried at its address when the person stores it, not before. New machines of a provider made this way receive host
+credentials only after an administrator opened and saved it in the settings.
+
+The other kinds:
+
+- `cloudflare-token`: neither `target` nor `settings`. The person enters the token and picks the domain and the Access policy.
+- `host-credential`: `target` is the credential's name. Without `settings` only the value of the one that is there is replaced; for a
+  new one `settings` is `{ credential: { kind, target, targets, replaceExisting? } }`, as `POST /host-credentials` has them, and it is made
+  when the value comes. The key needs `hosts:credentials` (§1) when it asks and until the value is stored. A host that was not among
+  those that would have received it then ends the request.
+- `workflow-webhook`: `target` is the workflow's id. The other way round: the person enters nothing and presses a button, which makes
+  a new address and signing secret and shows them to that person, once. Until then the old address works. The model hears `stored` and
+  never the address, so it has to tell the person where to put it.
+
+The person opens the link, signs in and sees where the value goes, in full. They enter it there, and the model hears `stored`.
+The routes of that page, who may use them and every refusal are in [CONTRACTS.md](CONTRACTS.md) C12. What a model has to know:
+
+- **Fifteen minutes and one value.** Then the request is `expired`, or `stored`. Asking again for the same header of the same
+  connection ends the request that waits (`replaced`), also one that another administrator's key made.
+- **Only the person of the key.** Another administrator of the organization cannot open the link. The person needs the right to
+  change the fleet when they enter the value, and the key has to work with the admin tier until then (`key-unusable`).
+- **Only the address that was asked for.** When the connection's base URL changes first, the request ends (`address-changed`).
+- **Limits.** 5 requests of a key wait at a time, and a key makes 100 in 7 days (`SECRET_REQUEST_LIMIT`, 429; `details.again` says
+  when it may ask again). They hold back requests only: a person can always enter the value on the settings screen.
+- **What the person saw is what is stored.** When anything the page showed is different by the time the value arrives, nothing is stored and the
+  person looks again. The request goes on waiting, so a model has nothing to do.
+- **What a model can still read.** No tool answers a value, and a connection's stored header values are taken out of what a server answers
+  ([WORKFLOWS.md](WORKFLOWS.md) §3.3). ⚠ A host credential lies on its hosts: a model that can run commands on one can read it there.
+- **What stays.** A request is removed 7 days after it ended. It never has the value. `mcp.tool.secret_request`,
+  `secret-request.store` and `secret-request.refuse` in the audit log name the person, the key, the connection, the header and the
+  address, and nothing about the value.
+
+⚠ **A link can be imitated.** A model that follows somebody else's text could give the person a link to another site. The tool
+tells it to have the person check that the link starts with their own pdmux address; whoever is unsure enters the value on the
+settings screen.
+
+⚠ **The page asks for a signed-in person, and cannot tell who moves their browser.** A program that drives the browser in which they
+are signed in can open the page as they can, as it can open the settings.
+
+Sign-in providers (OAuth client secrets) and the mail server's password cannot be asked for: they decide who gets into every account,
+by signing in or by password reset mail. An administrator sets them on the admin screens, and the refusal says so. The desktop app has no such requests (`SECRET_REQUESTS_UNAVAILABLE`).
 
 ## 13. Sessions a person would open
 

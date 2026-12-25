@@ -8,6 +8,7 @@ import { createApp } from "../app";
 import { validateEnv } from "../config/env.validation";
 import { serveApi } from "../core/serve";
 import { createCoreServices } from "../core/services";
+import { answerForCloudflare } from "../integrations/cloudflare-answers.fixture";
 import { createAppDataSource } from "../database/app-data-source";
 import { InitNotifyTargets1792200000000 } from "../migrations/1792200000000-InitNotifyTargets";
 import { NotifyTelegramButtons1792300000000 } from "../migrations/1792300000000-NotifyTelegramButtons";
@@ -21,6 +22,8 @@ import { membershipChanges } from "../auth/memberships";
 async function main(): Promise<void> {
   // Nothing a test does reaches a vendor of an AI CLI: their real answers, kept with the tests, stand in.
   answerForVendors();
+  // Nor Cloudflare: a stand-in that knows this one token.
+  if (process.env.LIVE_CLOUDFLARE_TOKEN) answerForCloudflare(process.env.LIVE_CLOUDFLARE_TOKEN);
   const source = createAppDataSource();
   await source.initialize();
   const runner = source.createQueryRunner();

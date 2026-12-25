@@ -44,6 +44,27 @@ export interface HostStanding {
   listed: boolean;
 }
 
+/** A credential whose value a person is still to enter: one that is here, or one that the value will make. */
+export type AwaitedCredential = { id: string } | { id: null; input: Omit<HostCredentialInput, "value" | "targets"> & { targets: readonly { tag?: string; hostId?: string }[] } };
+
+/** What a value would do: `hosts` are those the credential is assigned to. */
+export interface AwaitedPlan {
+  credential: Pick<HostCredentialView, "id" | "name" | "kind" | "target" | "replaceExisting" | "targets">;
+  hosts: HostCredentialPreview["hosts"];
+}
+
+/** One change of a scope, worked out and not written. */
+interface Change {
+  after: Scope;
+  id: string | null;
+  now?: unknown;
+  retry?: boolean;
+  write: (manager: EntityManager) => Promise<void>;
+}
+
+/** The key that asked chose where the value goes, so it is held to what a key may do, whoever enters the value. */
+const CHOSEN_BY_KEY: CredentialGranter = { mayGrant: () => false };
+
 /** Everything of one scope that decides who gets what. */
 interface Scope {
   credentials: HostCredential[];
@@ -206,26 +227,94 @@ export class HostCredentialsService implements HostCredentialGate {
     const input: HostCredentialInput = { ...dto, targets: targetsOf(dto.targets) };
     const problems = hostCredentialProblems(input);
     if (problems.length > 0) throw new AppException("CREDENTIAL_INVALID", "The credential has problems; see details", 400, { problems });
-    return this.change(organizationId, async (before) => {
-      if (before.credentials.some(({ name }) => name === input.name)) throw new AppException("CREDENTIAL_NAME_TAKEN", "A credential with this name is already defined", 409);
-      if (before.credentials.length >= HOST_CREDENTIAL_LIMITS.credentials) {
-        throw new AppException("CREDENTIAL_LIMIT", `A scope defines at most ${HOST_CREDENTIAL_LIMITS.credentials} credentials`, 409);
-      }
-      const id = randomUUID();
-      const now = new Date();
-      const row = this.dataSource.manager.create(HostCredential, {
-        id, organizationId, name: input.name, kind: input.kind,
-        target: input.kind === "file" ? hostCredentialPath(input.target) : input.target,
-        replaceExisting: input.replaceExisting === true,
-        secret: sealCredential({ id, organizationId }, input.value ?? ""),
-        revision: randomUUID(), createdBy, createdAt: now, updatedAt: now,
-      });
-      const after = this.assigned({ ...before, credentials: [...before.credentials, row] }, before, id, input.targets);
-      return { after, id, write: async (manager) => {
-        await manager.insert(HostCredential, row);
-        await this.writeTargets(manager, id, input.targets);
-      } };
+    return this.change(organizationId, async (before) => this.making(before, organizationId, input, createdBy));
+  }
+
+  private making(before: Scope, organizationId: string, input: HostCredentialInput, createdBy: string | null): Change {
+    if (before.credentials.some(({ name }) => name === input.name)) throw new AppException("CREDENTIAL_NAME_TAKEN", "A credential with this name is already defined", 409);
+    if (before.credentials.length >= HOST_CREDENTIAL_LIMITS.credentials) {
+      throw new AppException("CREDENTIAL_LIMIT", `A scope defines at most ${HOST_CREDENTIAL_LIMITS.credentials} credentials`, 409);
+    }
+    const id = randomUUID();
+    const now = new Date();
+    const row = this.dataSource.manager.create(HostCredential, {
+      id, organizationId, name: input.name, kind: input.kind,
+      target: input.kind === "file" ? hostCredentialPath(input.target) : input.target,
+      replaceExisting: input.replaceExisting === true,
+      secret: sealCredential({ id, organizationId }, input.value ?? ""),
+      revision: randomUUID(), createdBy, createdAt: now, updatedAt: now,
     });
+    const after = this.assigned({ ...before, credentials: [...before.credentials, row] }, before, id, input.targets);
+    return { after, id, write: async (manager) => {
+      await manager.insert(HostCredential, row);
+      await this.writeTargets(manager, id, input.targets);
+    } };
+  }
+
+  // ---------------------------------------------------------------- a value that a person enters later (docs/CONTRACTS.md C12)
+
+  /**
+   * What the value would do as things are now. Refuses what could not be stored: a taken name, a host that is gone. With
+   * `judge` also what may pass by itself, a host that is full or a machine nobody confirmed. Writes nothing.
+   */
+  async awaited(organizationId: string, asked: AwaitedCredential, judge = false): Promise<AwaitedPlan> {
+    const before = await this.load(organizationId);
+    const change = this.entering(before, organizationId, asked, undefined, null);
+    if (judge) await this.judgeAwaited(organizationId, before, change);
+    const { after, id } = change;
+    const row = this.find(after, id!);
+    const plan = planHostCredentials(planned(after), after.hosts);
+    const full = overfull(before, after);
+    return {
+      credential: { id: row.id, name: row.name, kind: row.kind as HostCredentialKind, target: row.target, replaceExisting: row.replaceExisting, targets: after.targets.get(row.id) ?? [] },
+      hosts: after.hosts.flatMap(({ id: hostId, label }) => {
+        const outcome = plan.get(hostId)?.find(({ credentialId }) => credentialId === row.id)?.outcome;
+        return outcome ? [{ hostId, label, outcome, full: full.has(hostId) }] : [];
+      }),
+    };
+  }
+
+  /**
+   * Judges the value and answers what stores it in the caller's transaction. ⚠ ONLY INSIDE `writing`, which the caller holds from
+   * before this until it has committed; then `delivered`. ⚠ Everything is read here: SQLite has one connection, and a read
+   * beside the transaction would wait for it for ever.
+   */
+  async entry(organizationId: string, asked: AwaitedCredential, value: string, enteredBy: string): Promise<(manager: EntityManager) => Promise<{ id: string; changed: string[] }>> {
+    const before = await this.load(organizationId);
+    const change = this.entering(before, organizationId, asked, value, enteredBy);
+    await this.judgeAwaited(organizationId, before, change);
+    return async (manager) => {
+      await change.write(manager);
+      return { id: change.id!, changed: await this.settle(manager, change.after) };
+    };
+  }
+
+  /** What an `entry` changed is committed: tells the delivery. */
+  delivered(hostIds: readonly string[]): void {
+    this.announce(hostIds);
+  }
+
+  private entering(before: Scope, organizationId: string, asked: AwaitedCredential, value: string | undefined, enteredBy: string | null): Change {
+    if (asked.id === null) {
+      const input: HostCredentialInput = { ...asked.input, targets: targetsOf(asked.input.targets), ...(value === undefined ? {} : { value }) };
+      const problems = hostCredentialProblems(input, value === undefined);
+      if (problems.length > 0) throw new AppException("CREDENTIAL_INVALID", "The credential has problems; see details", 400, { problems });
+      return this.making(before, organizationId, input, enteredBy);
+    }
+    const row = this.find(before, asked.id);
+    // Where it goes stays as it is, as an edit that gives only a value leaves it.
+    const next = value === undefined ? {} : { secret: sealCredential(row, value), revision: randomUUID(), updatedAt: new Date() };
+    return {
+      after: { ...before, credentials: before.credentials.map((entry) => (entry.id === row.id ? { ...entry, ...next } : entry)) },
+      id: row.id,
+      write: async (manager) => { await manager.update(HostCredential, { id: row.id }, next); },
+    };
+  }
+
+  private async judgeAwaited(organizationId: string, before: Scope, { after }: Change): Promise<void> {
+    const full = overfull(before, after);
+    if (full.size > 0) throw this.hostsFull(after, full);
+    await this.judged(organizationId, CHOSEN_BY_KEY, effectsOf(before, after), gaining(before, after), null);
   }
 
   /** Changes where a credential goes and, only when one is given, its value. */
@@ -502,7 +591,7 @@ export class HostCredentialsService implements HostCredentialGate {
 
   private async change(
     organizationId: string,
-    judge: (before: Scope) => Promise<{ after: Scope; id: string | null; now?: unknown; retry?: boolean; write: (manager: EntityManager) => Promise<void> }>,
+    judge: (before: Scope) => Promise<Change>,
     granter?: CredentialGranter,
   ): Promise<HostCredentialView> {
     const { view, changed } = await this.lock.run([organizationId], async () => {

@@ -1847,3 +1847,171 @@ the refusal of a key.
   a second such row with `mail: "failed"`, and the invitation is cancelled.
   Each invitation of a key that is cancelled because its address is invited again leaves `organization.invite_cancel`, with who
   invited and the address.
+
+## C12. Secret requests
+
+An AI asks for a secret value with the MCP tool `secret_request` ([MCP.md](MCP.md) §12) and gets no answer with it. The person whose key
+asked opens `<pdmux>/secret-requests/<id>`, signed in, and enters it. The shapes, the limits and what the page and the server
+judge alike are in `@pdmux/core`, `secret-requests.ts`.
+
+⚠ **Where a value is used, it may be read.** A host credential lies on its hosts: whoever can run commands on one, an AI too, can read it there.
+What a server answers over an HTTP connection has the stored header values taken out ([WORKFLOWS.md](WORKFLOWS.md) §3.3). What that does not cover is accepted:
+
+- **A whole value can be guessed.** Who can write text that a server returns, and reads the answer, sees whether a complete guess was hidden, and
+  many guesses fit in one answer. A random token cannot be found that way; a weak password can. A part of a value is never confirmed. A password, a
+  cookie and a named value are looked for alone, so each has to be hard to guess by itself.
+  Which parts are left: [WORKFLOWS.md](WORKFLOWS.md) §3.3. How long a value is can show as well.
+- **A value that the server changes is not found**: other letter case, HTML entities, compression, encryption, a hash, another
+  encoding than base64, percent and JSON escapes, letters put in between, or only a part of it, also where the server ends its answer within it.
+- **A value that looks like a date (`2022-11-28`) or a media type (`text/plain`) stays visible**, whichever header it is in, and so does one of fewer than 8 characters.
+- **The user name of a `Basic` value stays visible where it stands alone**, an email address too: answers name people. So does a part made of
+  ordinary words that nothing calls a secret, for example a passphrase in a cookie `remember`.
+
+⚠ **The link gives no right.** It holds the request's number and nothing else; the right comes from who is signed in.
+⚠ **No answer has the value**, its length or a part of it, and no error, log line or audit row does. The one thing an answer ever shows is
+what the server itself made for the person, once (`workflow-webhook`, C12-1).
+
+| Route | Body | Answers |
+|---|---|---|
+| `GET /secret-requests/:id` | | `SecretRequestView`: `id`, `kind`, `state`, `address`, `addressCheck`, `target`, `replaces`, `fields`, `detail`, `digest`, `requestedBy`, `organization`, `createdAt`, `expiresAt`, `endedAt` |
+| `POST /secret-requests/:id/value` | JSON `{ values, digest, addressConfirmed? }` | 200 `SecretRequestStored`: `id`, `state: "stored"`, `replaced`, `storedAt`, and once `webhook` (C12-1) |
+| `POST /secret-requests/:id/choices` | JSON `{ values }` | 200 `SecretRequestChoices`, for a kind whose other values are picked with the first (C12-1); the refusals of `value` |
+
+All answer with `Cache-Control: no-store`, their refusals included.
+
+- **Who.** Only the person whose key asked, signed in on the web as themselves. Not signed in is `AUTH_REQUIRED` (401). An API key,
+  the phone app's session and an administrator who opened somebody else's account are `SECRET_REQUEST_PERSON_REQUIRED` (403),
+  whichever request they name. Anybody else gets `SECRET_REQUEST_NOT_FOUND` (404), as for a request that does not exist. The
+  person must be able to change the fleet of the request's organization at that moment (`FLEET_ADMIN_REQUIRED`, 403), for reading
+  too. The organization they have open does not matter.
+- **`state`** is `waiting`, `stored`, `expired`, `replaced`, `address-changed`, `target-gone` or `key-unusable`. Only `waiting`
+  takes a value. The view of an ended request still says what it was for.
+- **`address`** is where the value goes, in full, as it was when the AI asked. It is null for a kind whose address is a secret too, and for one that goes to no
+  address (C12-1).
+  Names are text that others wrote: show them as plain text, and the address as the largest thing on the page.
+- **`addressCheck`** is `official`, `not-official` (it says GitHub or Jira Cloud and the address is another one) or `unknown`. With
+  `not-official` the value is taken only with `addressConfirmed: true`. The AI chooses a connection's kind, so the service's own address is `official`
+  for every kind. With `unknown` and an `address` the page says that it cannot tell whose server it is.
+- **The header.** At GitHub's API and at Jira Cloud, judged by the address, only `Authorization` can be asked for (`SECRET_HEADER_REFUSED`, 400,
+  to the AI): there a token has no other place, and a server may repeat another header in its answers. At any other address the page
+  names a header that is not `Authorization` beside the address, not only in the details.
+- **`digest`** stands for what the page shows of where the value goes and what becomes of it: `address`, `addressCheck`, `target`, `replaces`, `fields`
+  and `detail`. The page sends back the one it showed. When any of that is different by then, nothing is stored and nothing is sent anywhere:
+  `SECRET_REQUEST_CHANGED` (409). It is judged when the value arrives and again where it is written, under the same lock. The request still
+  waits: the page reads it again, says that it changed, empties the field and takes back the confirmation. Nothing secret goes into the digest.
+- **`values`** has one text for each entry of `fields`, by its `name`, and nothing else. `http-connection-header` has the one field
+  `value`. White space around it is dropped, and with `detail.format: "bearer"` the server writes `Bearer ` in front unless it is there.
+- **One value, once.** Of two at the same time one is stored. A refused value ends nothing: the person corrects it and sends it again.
+
+| Refusal of `POST` | Status | |
+|---|---|---|
+| `SECRET_REQUEST_CLOSED` | 409 | the request takes no value any more; `details.state` says why, in the words of `state` |
+| `SECRET_REQUEST_CHANGED` | 409 | the request is not as `digest` had it |
+| `SECRET_REQUEST_ADDRESS_UNCONFIRMED` | 409 | `addressCheck` is `not-official` and `addressConfirmed` was not `true` |
+| `SECRET_VALUE_INVALID` | 400 | `details` `{ field, problem }`; `problem` is `empty`, `line-break`, `characters` (a header cannot carry them), `too-long` or `too-short` |
+| `VALIDATION_ERROR` | 400 | not JSON, or not this body |
+| `CONNECTION_INVALID` | 400 | the connection cannot take the header, for example because it has 16 others |
+
+A kind may add refusals of its own, listed with it below. After each of them the request still waits.
+
+The desktop app has none of this: all answer `SECRET_REQUESTS_UNAVAILABLE` (404).
+
+### C12-1. Cloudflare, host credentials and a workflow's webhook
+
+| `kind` | `address` | `fields` | `detail` |
+|---|---|---|---|
+| `cloudflare-token` | Cloudflare's API, `official` | `apiToken`, `zoneId`, `baseDomain`, `accessPolicyId` | `connection`: the zone, base domain and policy connected now, or null |
+| `host-credential` | null | `value` | `credential`: `kind`, `target`, `targets`, `replaceExisting`; `hosts`: `hostId`, `label`, `outcome`, `full` |
+| `workflow-webhook` | null | none | `workflow`: `enabled` and `signature`, or null |
+
+**`cloudflare-token`: the person chooses.** Of its fields only `apiToken` is a secret. The page asks for it first and sends it to
+`POST /secret-requests/:id/choices` as `{ values: { apiToken } }`. That stores nothing, may be sent again, and answers
+`SecretRequestChoices`: `zones` and `policies`, by `id`, `name` and `accountId`. The page then offers the zones, the policies of the
+chosen zone's `accountId`, and a base domain that is the zone's name or ends with `.` and that name. `POST …/value` takes all four.
+The page keeps the token in the open form alone: not in its address, not in the browser's storage.
+
+- Both routes ask Cloudflare. `CLOUDFLARE_REQUEST_FAILED` (502: it refused the token), `CLOUDFLARE_UNAVAILABLE` (502),
+  `CLOUDFLARE_ZONE_INVALID`, `CLOUDFLARE_DOMAIN_INVALID` and `CLOUDFLARE_POLICY_INVALID` (400) end nothing.
+- `CLOUDFLARE_IN_USE` (409) while a service is exposed over the present connection, as in the settings; also when the AI asks.
+- `target-gone` once a connection was made or removed since the AI asked.
+
+**`host-credential`: the hosts are the address.** The page shows every host of `detail.hosts` by `label` as large as it would an
+address, and what becomes of the value there: `deliver`, `overridden` (another one assigned to that very host wins) or `conflict`
+(another one is for the same place, so neither is sent). With a tag among `targets` it says that a host given the tag later receives
+the value too; with `replaceExisting` that a file already there is overwritten. The value may have several lines and is stored
+as it is, white space and last line break included, so the field is no one-line input.
+
+- The key needs the extra permission `hosts:credentials` ([MCP.md](MCP.md) §1) when it asks and until the value is stored. Taken back
+  or run out, the request is `key-unusable`.
+- `address-changed` once a host that was not among them when the AI asked would receive the value, or files may be overwritten that
+  were not to be. Fewer hosts end nothing, but the page has to show them (`SECRET_REQUEST_CHANGED`). `target-gone` once the credential was deleted, or a new one's name was taken, a host
+  it names is gone or the scope has no room for it.
+- The key chose the hosts, so what a key may not do is refused although a person enters the value: `VM_PROVIDER_UNCONFIRMED` (409).
+  `CREDENTIAL_LIMIT` (409) when a host is full.
+- The hosts are held between the last look at them and the writing by a lock of the API process, as for every change of host credentials: one API
+  process per database.
+- `SECRET_VALUE_INVALID` has the `problem` `too-short` here: fewer than 8 characters without the white space around them.
+
+**`workflow-webhook`: nothing is entered, and the person is shown something.** The page has a button instead of a field. It says that
+the old address (`replaces`) stops at once and that the new one is shown a single time. With `workflow.signature` false it says that whoever has the address can start the workflow. The press is `POST …/value` with
+`{ values: {} }`; only then the address is made. The answer has `webhook`: `url`, a path that the page puts behind its own origin,
+and `secret`, the signing key, or null when the trigger asks for no signature.
+
+- ⚠ **That answer is the only one with them.** They are not in the view, the status, an error, a log line of the request or the audit log, and the
+  server keeps the address as a hash and the secret encrypted. (A delivery later has the address in its path: [WORKFLOWS.md](WORKFLOWS.md) §7.) The page keeps them on the screen until the person leaves, never in
+  its address or the browser's storage, and warns before they leave. It turns the button off with the first press; a refusal of a second
+  one must not take the place of what is shown.
+- **Pressed twice**, one address is made. The other press is `SECRET_REQUEST_CLOSED` with `state: "stored"`, and the address
+  that was shown goes on working.
+- **An answer that was lost** cannot be had again: the old address has stopped and nobody knows the new one. For a request
+  that is `stored`, the page therefore says that an address was made and shown once, and links to the workflow (`target.id`), where a
+  new one is made; or the AI asks again. Either ends the one that nobody saw.
+- `target-gone` once the workflow was deleted or starts from something else; `address-changed` once somebody made another address,
+  so a press never ends one that is newer than the request.
+- What is sent to the new address does not count as started by the key (`webhookKeyId`): the key never had it.
+
+### C12-2. Items that the value makes, or whose secret it replaces
+
+`notification-target` and `vm-provider` have `detail.action`. With `create` the settings wait in the request, and the item is made
+when the value is stored: until then `target.id` is null and the item is in no list. With `replace` the item is there, and only its
+secret is written. The page says which of the two it is. After `stored`, `target.id` is the item's in both cases.
+
+**`notification-target`.** `detail` is `{ kind, action, channel, addressHidden, target }`; `target` is `{ enabled, settings }`, the
+settings that are not secret, or null once it is gone. `fields` are the secret settings of the channel by their names, such as
+`botToken`, `token` and `userKey`, or `url` and `signingSecret`: there may be two, and each is needed.
+
+- **`address` is null when it is a secret itself.** The page then shows the channel's name as the largest thing, in place of the
+  address, and says why: `addressHidden: "entered"`, the address is what the person is about to enter, so only they can say
+  whether it is right (Slack, Discord, Teams, a webhook's `url`); `"stored"`, the address is stored as a secret and stays as it is,
+  and the value is used for what is sent there (a webhook's `signingSecret` alone).
+- For Telegram and Pushover `address` is the service's API as this server reaches it, for ntfy the target's server.
+- **The targets are the whole server's**, whatever `organization` says, and the person must be a server administrator at every
+  step: `ADMIN_REQUIRED` (403), for reading too. The state of a request whose person is none any more is `key-unusable`.
+- `SECRET_VALUE_INVALID` also has `problem` `not-url` and `private-address` (an address inside the network, written as a number,
+  whose host is not in `NOTIFY_PRIVATE_HOSTS`).
+- `address-changed` also stands for a webhook's stored `url` that was written again while its `signingSecret` was asked for.
+
+| Refusal of its own | Status | |
+|---|---|---|
+| `TARGET_NAME_TAKEN` | 409 | with `create`: a target of that name was made meanwhile |
+| `TARGET_SECRET_REQUIRED` | 400 | another secret was stored beside a webhook's `url` after the AI asked for the `url` alone; the AI has to ask again |
+
+**`vm-provider`.** `detail` is `{ kind, action, confirmed, provider }`; `provider` has the platform, the token's id, the
+fingerprint of the trusted CA, the address new machines report to and the defaults, or is null once it is gone. The one field is
+`tokenSecret`, without the token's id.
+
+- ⚠ **Storing tries the secret at `address` first**, as saving it in the settings does, and nothing is sent there before. This may
+  take 15 seconds, so the page shows that it is working. The page says beforehand that the secret will be sent there to try it.
+- When the provider refuses, nothing is stored and the request still waits: the page says what was wrong and lets the person
+  enter the secret again.
+- **`confirmed: false`**: once stored, new machines of the provider do not receive host credentials until an administrator opens
+  it in the settings and saves it (`VM_PROVIDER_UNCONFIRMED`). This is so for every new one, because an AI wrote its settings. A
+  provider that was confirmed stays so when its secret is replaced. The page says this after storing.
+- `address-changed` also stands for another CA and another token id.
+- A request takes a CA text with one certificate (`VM_PROVIDER_CA_SINGLE`, 400, to the AI): each one in it would be trusted, and the page shows one fingerprint.
+
+| Refusal of its own | Status | |
+|---|---|---|
+| `VM_PROVIDER_AUTH_FAILED`, `VM_PROVIDER_FORBIDDEN`, `VM_PROVIDER_REQUEST_FAILED` | 502 | the provider answered and refused |
+| `VM_PROVIDER_UNAVAILABLE`, `VM_PROVIDER_TIMEOUT`, `VM_PROVIDER_TLS_FAILED` | 502 | the provider was not reached, or its certificate is not the trusted one |
+| `VM_PROVIDER_NAME_TAKEN` | 409 | with `create`: a provider of that name was made meanwhile |

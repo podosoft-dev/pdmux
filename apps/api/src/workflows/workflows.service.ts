@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-named";
-import { And, In, IsNull, Like, MoreThan, Not, type Repository } from "typeorm";
+import { And, type EntityManager, In, IsNull, Like, MoreThan, Not, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { agentStartIssues, aiNamings, aiWarnings, type AiWarning, applyRunEdit, execRouteWarnings, type ExecRouteWarning, approvalApprovers, approvalGrants, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, REPEAT_TYPE, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
@@ -9,6 +9,7 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import type { HeldPermission, KeyPermission, PermissionRefusal } from "../key-permissions/key-permissions.service";
 import { AppException } from "../common/app-exception";
+import { rowLock } from "../database/row-lock";
 import type { AiDirectory } from "./pick-ai";
 import { savedGraph } from "./saved-graph";
 import { assertTraceCaller, checkedSubjectState, nodeRunMeter, type TraceMeter } from "./trace-input";
@@ -33,7 +34,7 @@ import { RunGroupViews, rowGroup, type LockGroupView, type RunGroupView } from "
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type QueueReason, type WorkflowEngine } from "./workflow-engine";
 import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
 import { heldBack, heldRuns, pausedOf, switchOff, switchOn, type PausedView } from "./workflow-pause";
-import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { Workflow, WorkflowVersion, type WorkflowCleanupStatus, type WorkflowRun, type WorkflowRunChange, type WorkflowRunStatus, type WorkflowStep } from "./workflow.entity";
 import { grantRefused, mayAnswerApproval, runNotFinished, startedThroughShare } from "./approval-access";
 import { assertNodeRunKeepsGate } from "../mcp/approval-doors";
 import { approvalWeakening, assertGrantsKept, NO_WORKFLOW, settledAnswer, skipsAround, startNotGiven, type Asked } from "../mcp/approval-gate";
@@ -164,6 +165,17 @@ export interface WebhookCredentials {
   token: string;
   /** The HMAC-SHA256 key, when the trigger asks for signatures; shown once. */
   secret: string | null;
+}
+
+/** The webhook of a workflow as it is now. ⚠ `mark` TELLS ONE ADDRESS FROM THE NEXT and is not for an answer or an audit row. */
+export interface WebhookNow {
+  id: string;
+  name: string;
+  enabled: boolean;
+  signature: boolean;
+  /** Whether it has an address yet. */
+  configured: boolean;
+  mark: string;
 }
 
 export interface RunView {
@@ -689,10 +701,45 @@ export class WorkflowsService {
     const { definition } = await this.current(workflow);
     const trigger = triggerOf(definition);
     if (trigger?.type !== "trigger.webhook") throw new AppException("WORKFLOW_NOT_WEBHOOK", "This workflow does not start from a webhook", 409);
+    return this.newWebhook(this.repos.workflows, id, trigger.config.signature === true, actor.viaKey?.id ?? null);
+  }
+
+  private async newWebhook(workflows: Repository<Workflow>, id: string, signed: boolean, keyId: string | null): Promise<WebhookCredentials> {
     const token = randomBytes(32).toString("base64url");
-    const secret = trigger.config.signature === true ? randomBytes(32).toString("base64url") : null;
-    await this.repos.workflows.update({ id }, { webhookTokenHash: tokenHash(token), webhookSecret: secret ? encryptSecret(secret) : null, webhookKeyId: actor.viaKey?.id ?? null, updatedAt: new Date(this.now()) });
+    const secret = signed ? randomBytes(32).toString("base64url") : null;
+    await workflows.update({ id }, { webhookTokenHash: tokenHash(token), webhookSecret: secret ? encryptSecret(secret) : null, webhookKeyId: keyId, updatedAt: new Date(this.now()) });
     return { url: `/api/workflows/hooks/${token}`, token, secret };
+  }
+
+  /**
+   * The webhook a request is to replace; null when the workflow is gone or starts from something else. `within`: read in that
+   * transaction, which holds the workflow's row to its end.
+   */
+  async webhookNow(organizationId: string, id: string, within?: EntityManager): Promise<WebhookNow | null> {
+    const repos = within ? { workflows: within.getRepository(Workflow), versions: within.getRepository(WorkflowVersion) } : this.repos;
+    return this.webhookOf(repos, await repos.workflows.findOne({ where: { id, organizationId }, ...rowLock(within) }));
+  }
+
+  private async webhookOf({ versions }: Pick<WorkflowRepositories, "versions">, workflow: Workflow | null): Promise<WebhookNow | null> {
+    if (!workflow) return null;
+    const { definition } = await versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
+    const trigger = triggerOf(JSON.parse(definition) as WorkflowDefinition);
+    if (trigger?.type !== "trigger.webhook") return null;
+    const { id, name, enabled, webhookTokenHash } = workflow;
+    return {
+      id, name, enabled, signature: trigger.config.signature === true, configured: webhookTokenHash !== null,
+      mark: webhookTokenHash === null ? "none" : createHash("sha256").update(`webhook-mark ${id} ${webhookTokenHash}`).digest("hex").slice(0, 16),
+    };
+  }
+
+  /**
+   * As `rotateWebhook`, for a signed-in person who may manage the fleet, in the caller's transaction, and only in the place
+   * of the address that `mark` stands for. ⚠ THE ROW IS HELD, so of two of these the second one finds another address.
+   */
+  async replaceWebhook(manager: EntityManager, organizationId: string, id: string, mark: string): Promise<WebhookCredentials | "gone" | "another"> {
+    const now = await this.webhookNow(organizationId, id, manager);
+    if (!now) return "gone";
+    return now.mark === mark ? this.newWebhook(manager.getRepository(Workflow), id, now.signature, null) : "another";
   }
 
   // ---------------------------------------------------------------- runs

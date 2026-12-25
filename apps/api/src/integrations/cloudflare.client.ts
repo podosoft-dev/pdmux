@@ -1,6 +1,7 @@
 import { AppException } from "../common/app-exception";
 
-const API_ORIGIN = "https://api.cloudflare.com/client/v4";
+/** The one address a token is ever sent to. */
+export const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
 
 interface Envelope {
   success?: boolean;
@@ -174,7 +175,7 @@ export class CloudflareClient {
   private async requestEnvelope(path: string, init: RequestInit): Promise<Envelope> {
     let response: Response;
     try {
-      response = await this.requestFetch(`${API_ORIGIN}${path}`, {
+      response = await this.requestFetch(`${CLOUDFLARE_API}${path}`, {
         ...init,
         headers: {
           authorization: `Bearer ${this.token}`,

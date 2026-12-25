@@ -20,6 +20,8 @@ export const serverAdminTools = (): null => null;
 export const keyTeams = (): null => null;
 // `notifications/target-address.ts`: no notification target keeps a secret here.
 export const registerTargetAddressRule = (): void => undefined;
+// `secret-requests/secret-requests-server.ts`: no key asks for a value here, so its routes and tools answer SECRET_REQUESTS_UNAVAILABLE.
+export const secretRequests = (): null => null;
 // `auth/key-limits.ts`: no API key reaches the desktop, and it has none of those admin routes.
 export const registerKeyLimits = (): void => undefined;
 // `settings/site-links.ts`: it has no settings an administrator writes for a public footer.

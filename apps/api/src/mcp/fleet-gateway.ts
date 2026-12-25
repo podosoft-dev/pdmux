@@ -55,6 +55,7 @@ import type {
   PdmuxCredentialGateway,
   PdmuxShareGateway,
   PdmuxPeopleGateway,
+  PdmuxSecretRequestGateway,
   PdmuxTeamGateway,
   WorkflowNodeRunInput,
   WorkflowTraceInput,
@@ -141,12 +142,14 @@ import type { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
 import type { DeviceSignIns, SignInView } from "../host-credentials/device-sign-ins";
 import type { KeyInvitationsService } from "../people/key-invitations.service";
 import type { KeyTeamsService } from "../people/key-teams.service";
+import type { SecretRequestsService } from "../secret-requests/secret-requests.service";
 import type { SharesService } from "../shares/shares.service";
 import type { PeopleService } from "../people/people.service";
 import { ApiCredentialTools, credentialItems, effectsAudit, expecting, type FleetCredentialTools, listening } from "./credential-tools";
 import { keySession } from "./key-session";
 import { ProductLogger } from "../logging/product-logger";
 import { ApiShareTools } from "./share-tools";
+import { ApiSecretRequestTools } from "./secret-request-tools";
 import { ApiTeamTools } from "./team-tools";
 import { ApiConversationTools, type FleetConversationTools } from "./conversation-tools";
 import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
@@ -436,6 +439,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       people?: PeopleService | null;
       /** `null` in the desktop app, which has no organizations; the team tools then answer TEAMS_DISABLED. */
       teams?: KeyTeamsService | null;
+      /** `null` in the desktop app; the secret_request tools then answer SECRET_REQUESTS_UNAVAILABLE. */
+      secretRequests?: SecretRequestsService | null;
       invitations?: KeyInvitationsService | null;
       /** `null` in the desktop app, which keeps no credentials. */
       credentials?: FleetCredentialTools | null;
@@ -2090,6 +2095,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       membersPlan: (input) => tools.membersPlan(input).catch(plainFailure("team_members_change")),
       membersChange: (input) => tools.membersChange(input).catch(plainFailure("team_members_change")),
     };
+  }
+
+  /** `secret_request` and `secret_request_status`, wrapped the same way. */
+  get secretRequests(): PdmuxSecretRequestGateway {
+    return withPublicToolErrors(new ApiSecretRequestTools(this.identity, { requests: this.deps.secretRequests ?? null, origin: this.deps.origin, audit: this.deps.audit }));
   }
 
   /** The `share_*` tools, wrapped the same way. */

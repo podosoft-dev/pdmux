@@ -72,6 +72,7 @@ export * from './workflow-layout-kept.js';
 export * from './workflow-language.js';
 export * from './host-credentials.js';
 export * from './http-connections.js';
+export * from './secret-requests.js';
 export * from './issue-tracker.js';
 export { findOnlyLooks } from './issue-find.js';
 export { scheduleFills } from './schedule-fill.js';

@@ -588,7 +588,9 @@ the method, a path and a body.
   edit lists them by name, and a header listed without a value keeps the saved one. Not at another
   base URL: once the scheme, host, port or path changes, every header needs its value again
   (`CONNECTION_HEADER_VALUE_REQUIRED`), so a saved value never goes to an address it was not
-  entered for. An edit that another one overtook is refused (`CONNECTION_CHANGED`). `Host`,
+  entered for. An edit that another one overtook is refused (`CONNECTION_CHANGED`). An AI that sets a connection up
+  over MCP never holds a value: `secret_request` gives it a link, on which the person of its key enters one
+  ([MCP.md](MCP.md) §12). `Host`,
   `Content-Length` and the other framing headers are refused.
 - **A stored value is taken out of what comes back.** A server may repeat a request header in its answer. Before a step, an issue
   step, an attachment, the lists of the editor, a run's trace or a log gets the body, a header or an error's words, each stored header value of the connection
@@ -750,13 +752,13 @@ against either tracker by changing only the connection.
 
 - **GitHub.** Base URL `https://api.github.com` (or a GitHub Enterprise `/api/v3` address);
   methods `GET`, `POST`, `PATCH`, `DELETE`; header `Authorization: Bearer <token>` with a token
-  that may read and write issues. `project` is `owner/repo` and an issue key is `owner/repo#12`.
+  that may read and write issues (asked for with `secret_request`, the person pastes the token alone). `project` is `owner/repo` and an issue key is `owner/repo#12`.
   Pull requests, which GitHub lists as issues, are skipped. `status` is `open`, `closed` or
   `closed:not_planned`. Removing a label the issue does not have is not an error.
 - **Jira.** Choose **Cloud** (REST API v3, comments in Atlassian Document Format) or
   **Data Center** (REST API v2, comments in wiki markup); methods `GET`, `POST`, `PUT`.
-  Jira Cloud takes `Authorization: Basic <base64 of email:api-token>`; Data Center takes
-  `Authorization: Bearer <personal access token>`. A scoped Cloud API token must go through
+  Jira Cloud takes `Authorization: Basic <base64 of email:api-token>` (with `secret_request`, `format: "raw"`); Data
+  Center takes `Authorization: Bearer <personal access token>` (`format: "bearer"`). A scoped Cloud API token must go through
   Atlassian's gateway, `https://api.atlassian.com/ex/jira/<cloudId>`: give the site address
   (`https://<site>.atlassian.net`) as well, so issue links point where people open them.
   `project` is a project key and an issue key is `PROJ-12`. The search adds the labels, the
@@ -5140,7 +5142,8 @@ are not workflow runs ([AUTOMATION.md](AUTOMATION.md)).
 
 `POST /api/workflows/:workflowId/webhook` makes the URL (`/api/workflows/hooks/<token>`) and, when
 the trigger has `signature: true`, a signing secret. Both are shown **once**; the server keeps the
-token's hash and the secret encrypted. Calling it again replaces both.
+token's hash and the secret encrypted. Calling it again replaces both. An AI has them replaced with `secret_request`
+([MCP.md](MCP.md) §12): the person of its key presses a button, and only that person sees them. That address is a person's.
 
 The server also keeps which API key asked for the URL; a person's is nobody's key's. A run the webhook starts then counts as started by
 that key, as one it starts itself does: it does not answer the run's approvals, nor get past them by a skip, an edit or a continue
@@ -5235,7 +5238,8 @@ attention and ended
 (`workflow.run.<status>`); each decision; each webhook delivery (its length); each command
 (`workflow.exec`: the command name, the number of arguments, the exit code and output lengths; a detached one also as it starts);
 each HTTP request (`workflow.http`: the run, step, method and status — never the path, body or
-answer); each change to a connection (its origin, whether internal and how many headers); each
+answer); each change to a connection (its origin, whether internal and how many headers); a header value an AI asked for,
+stored or refused (`secret-request.store`, `secret-request.refuse`: what it is for and the address, [MCP.md](MCP.md) §12); each
 change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
 revision); a run started without waiting for its lock group (`workflow.run.group-skip`: the group and the

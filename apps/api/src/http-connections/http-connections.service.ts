@@ -1,10 +1,11 @@
 import { connectionTarget, HTTP_CONNECTION_LIMITS, httpConnectionProblems, sameAddress, type ConnectionTarget, type HttpConnectionInput, type HttpConnectionKind, type JiraDeployment } from "@pdmux/core";
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { IsNull, type Repository } from "typeorm";
+import { IsNull, type EntityManager, type Repository } from "typeorm";
 import { apiKeyOfSession } from "../auth/api-key-policy";
 import { AppException } from "../common/app-exception";
 import { isDesktopRuntime } from "../desktop/local-auth";
 import { isAdmin, type ScopedSession } from "../fleet/session-scope";
+import { rowLock } from "../database/row-lock";
 import type { HttpConnectionDto } from "./dto/http-connection.dto";
 import { HttpConnection } from "./http-connection.entity";
 
@@ -95,6 +96,8 @@ function headersOf(secret: string | null): Record<string, string> {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
   return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
+
+const UUID = /^[0-9a-f-]{36}$/i;
 
 /** Who asks for a change: the session of a request, or null where only a key can ask (an MCP tool). */
 export type ConnectionCaller = ScopedSession | null;
@@ -201,6 +204,42 @@ export class HttpConnectionsService {
     return this.view(await this.get(organizationId, row.id));
   }
 
+  /** One connection by its id or its name, or null. `within`: read in that transaction, which holds the row to its end. */
+  async find(organizationId: string, by: { id: string } | { name: string }, within?: EntityManager): Promise<HttpConnectionView | null> {
+    if ("id" in by && !UUID.test(by.id)) return null;
+    const rows = within?.getRepository(HttpConnection) ?? this.connections;
+    const row = await rows.findOne({ where: { ...by, organizationId }, ...rowLock(within) });
+    return row ? this.view(row) : null;
+  }
+
+  /** Refuses a header the connection cannot have: a reserved or malformed name, or one more than it takes. */
+  assertTakesHeader(connection: Pick<HttpConnectionView, "name" | "baseUrl" | "methods" | "headerNames" | "internal" | "kind" | "deployment" | "siteUrl">, header: string): void {
+    const names = [...connection.headerNames.filter((name) => name.toLowerCase() !== header.toLowerCase()), header];
+    this.checked({ ...connection, headers: names.map((name) => ({ name })) }, names);
+  }
+
+  /**
+   * Writes one header a person entered for `asked.baseUrl`, and changes nothing else (`secret-requests/connection-header.ts`).
+   * ⚠ WITHIN THE CALLER'S TRANSACTION, WITH THE ROW HELD AND ITS ADDRESS READ AGAIN: an `update` at the same time either comes
+   * first, and the value is not written, or finds the headers changed and is refused.
+   */
+  async storeHeader(
+    manager: EntityManager, asked: { organizationId: string; id: string; baseUrl: string }, header: string, value: string,
+  ): Promise<{ state: "stored"; replaced: boolean } | { state: "target-gone" | "address-changed" }> {
+    const rows = manager.getRepository(HttpConnection);
+    const row = await rows.findOne({ where: { id: asked.id, organizationId: asked.organizationId }, ...rowLock(manager) });
+    if (!row) return { state: "target-gone" };
+    if (!sameAddress(row.baseUrl, asked.baseUrl)) return { state: "address-changed" };
+    this.assertTakesHeader(this.view(row), header);
+    const saved = headersOf(row.headerSecret);
+    const kept = Object.entries(saved).filter(([name]) => name.toLowerCase() !== header.toLowerCase());
+    await rows.update({ id: row.id }, {
+      headerNames: [...kept.map(([name]) => name), header],
+      headerSecret: encryptSecret(JSON.stringify(Object.fromEntries([...kept, [header, value]]))),
+    });
+    return { state: "stored", replaced: kept.length < Object.keys(saved).length };
+  }
+
   async remove(organizationId: string, id: string): Promise<{ id: string; name: string }> {
     const row = await this.get(organizationId, id);
     await this.connections.delete({ id: row.id });
@@ -237,7 +276,7 @@ export class HttpConnectionsService {
   }
 
   private async get(organizationId: string, id: string): Promise<HttpConnection> {
-    const row = /^[0-9a-f-]{36}$/i.test(id) ? await this.connections.findOne({ where: { id, organizationId } }) : null;
+    const row = UUID.test(id) ? await this.connections.findOne({ where: { id, organizationId } }) : null;
     if (!row) throw new AppException("CONNECTION_NOT_FOUND", "Connection not found", 404);
     return row;
   }

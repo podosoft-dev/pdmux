@@ -1,6 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { KeyInvitationsService } from "../people/key-invitations.service";
 import type { KeyTeamsService } from "../people/key-teams.service";
+import type { SecretRequestsService } from "../secret-requests/secret-requests.service";
 import type { SharesService } from "../shares/shares.service";
 import type { PeopleService } from "../people/people.service";
 import type { FleetCredentialTools } from "./credential-tools";
@@ -199,6 +200,13 @@ export class McpController {
     this.invitationTools = invitations;
   }
 
+  private secretRequestTools: SecretRequestsService | null = null;
+
+  /** Asking a person for a secret value, for the secret_request tools. Set once by its routes; none in the desktop app. */
+  setSecretRequestTools(requests: SecretRequestsService): void {
+    this.secretRequestTools = requests;
+  }
+
   private noteTools: FleetNoteTools | null = null;
 
   /** The session notes service, for the note tools. Set once by the composition root. */
@@ -369,6 +377,7 @@ export class McpController {
             shares: this.shareTools,
             people: this.people,
             teams: this.teamTools,
+            secretRequests: this.secretRequestTools,
             invitations: this.invitationTools,
             aiHosts: this.aiHostTools,
             credentials: this.credentialTools,

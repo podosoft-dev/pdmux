@@ -9,7 +9,7 @@ import {
   MaxLength,
 } from "class-validator";
 
-const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+export const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 const trim = ({ value }: { value: unknown }): unknown => typeof value === "string" ? value.trim() : value;
 const lower = ({ value }: { value: unknown }): unknown => typeof value === "string" ? value.trim().toLowerCase() : value;

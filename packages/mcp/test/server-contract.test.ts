@@ -530,6 +530,7 @@ describe("[TC-PDMCP-072] a failure is returned to the model, not thrown at the t
  * reviewer reads here, under the tier that gets it.
  */
 const FLEET_READ_TOOLS = [
+  "secret_request_status",
   "pdmux_whoami",
   "hosts_list",
   "host_detail",
@@ -663,6 +664,7 @@ const FLEET_ADMIN_ADDS = [
   "team_create",
   "team_members_change",
   "organization_invite",
+  "secret_request",
   "ai_cli_install_preview",
   "ai_cli_install_set",
   "ai_cli_install_remove",
@@ -776,7 +778,8 @@ describe("[TC-PDMCP-070] the fleet surface grows with the tier and nothing else"
     ];
     for (const client of surfaces) {
       // Six assign a stored credential to hosts, or withdraw it; none makes one or takes a value.
-      const names = (await client.listTools()).tools.map((tool) => tool.name).filter((name) => !CREDENTIALS_ASSIGNED.includes(name));
+      // Two ask a person for a value, and neither takes nor answers one (`secret-requests-contract.test.ts`).
+      const names = (await client.listTools()).tools.map((tool) => tool.name).filter((name) => ![...CREDENTIALS_ASSIGNED, "secret_request", "secret_request_status"].includes(name));
       expect(names.join(" ")).not.toMatch(/mcp[_-]?key|token|credential|secret/i);
     }
   });

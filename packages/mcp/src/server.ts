@@ -17,6 +17,7 @@ import { CONVERSATION_ADMIN_TOOLS, CONVERSATION_OPERATE_TOOLS, registerConversat
 import { CREDENTIAL_ADMIN_TOOLS, registerCredentialTools, SHOWN } from "./credential-tools.js";
 import { PEOPLE_TOOL_NAMES, registerPeopleTools } from "./people-tools.js";
 import { registerShareTools, SHARE_OPERATE_TOOLS } from "./share-tools.js";
+import { registerSecretRequestTools, SECRET_REQUEST_ADMIN_TOOLS, SECRET_REQUEST_READ_TOOLS } from "./secret-requests.js";
 import { registerTeamTools, TEAM_ADMIN_TOOLS } from "./team-tools.js";
 import { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS, registerHostSetupTools } from "./host-setup.js";
 import { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS, registerRepoFileTools } from "./repo-files.js";
@@ -502,6 +503,7 @@ function registerFleetTools(
   registerHostSetupTools(server, () => gateway.hostSetup, allows(tier, "admin"), { call, guard });
   registerRepoFileTools(server, () => gateway.repoFiles, allows(tier, "operate"), { call, guard });
   registerAccountTools(server, gateway, tier);
+  registerSecretRequestTools(server, () => gateway.secretRequests, allows(tier, "admin"), { call, guard });
   if (allows(tier, "operate")) registerConversationTools(server, () => gateway.conversations, allows(tier, "admin"), { call, guard });
   if (allows(tier, "operate")) registerShareTools(server, () => gateway.shares, { call, guard });
   if (allows(tier, "admin")) registerCredentialTools(server, () => gateway.credentials, { call, guard });
@@ -1346,7 +1348,7 @@ function registerAdminTools(server: McpServer, gateway: PdmuxFleetGateway): void
     "http_connection_create",
     {
       description:
-        "Define a named HTTP connection an http.request step can call: its base URL, the methods it allows, and whether it may reach private addresses (internal). With kind github or jira it is also an issue tracker connection, which issue.find and issue.update steps name. It starts with no headers: header values are secrets a person adds on the settings screen (GitHub: Authorization: Bearer <token>; Jira Cloud: Authorization: Basic base64(email:api-token); Jira Data Center: Authorization: Bearer <personal access token>), so this tool takes none. The name cannot change later.",
+        "Define a named HTTP connection an http.request step can call: its base URL, the methods it allows, and whether it may reach private addresses (internal). With kind github or jira it is also an issue tracker connection, which issue.find and issue.update steps name. It starts with no headers: header values are secrets, which secret_request asks the person for or they add on the settings screen (GitHub: Authorization: Bearer <token>; Jira Cloud: Authorization: Basic base64(email:api-token); Jira Data Center: Authorization: Bearer <personal access token>), so this tool takes none. The name cannot change later.",
       inputSchema: {
         name: z.string().min(1).max(48).describe("How workflows name it; lowercase letters, digits and -"),
         baseUrl: z.string().min(1).max(2048).describe("https:// (http:// only when internal), no query or credentials. GitHub: https://api.github.com; Jira Cloud: https://<site>.atlassian.net"),
@@ -1363,7 +1365,7 @@ function registerAdminTools(server: McpServer, gateway: PdmuxFleetGateway): void
     "http_connection_update",
     {
       description:
-        "Change a connection's base URL, methods, internal switch or tracker kind, or drop headers it sends. Omitted fields stay as they are. headerNames lists the headers to keep, each with the value already saved; a name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED), because only a person sets a header's value. Another baseUrl is refused the same way while the connection keeps a header: saved values go only to the address they were entered for. A person moves it on the settings screen, or pass headerNames: [] to drop the headers and have a person set them afterwards.",
+        "Change a connection's base URL, methods, internal switch or tracker kind, or drop headers it sends. Omitted fields stay as they are. headerNames lists the headers to keep, each with the value already saved; a name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED), because only a person sets a header's value (secret_request asks them for one). Another baseUrl is refused the same way while the connection keeps a header: saved values go only to the address they were entered for. A person moves it on the settings screen, or pass headerNames: [] to drop the headers and ask for them again with secret_request.",
       inputSchema: {
         name: z.string().min(1).max(48).describe("The connection's name, from http_connections_list"),
         baseUrl: z.string().min(1).max(2048).optional(),
@@ -2003,7 +2005,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "http_connections_list",
     {
-      description: "The HTTP connections a workflow step can name: each one's name, origin and kind. Any can serve http.request; the github and jira ones also serve issue.find, issue.get and issue.update. Read-only. Their header values stay on the server: no tool reads or sets one.",
+      description: "The HTTP connections a workflow step can name: each one's name, origin and kind. Any can serve http.request; the github and jira ones also serve issue.find, issue.get and issue.update. Read-only. Their header values stay on the server: no tool reads or takes one, and secret_request asks a person for one.",
       inputSchema: {},
     },
     () => call(() => gateway.httpConnections()),
@@ -2489,6 +2491,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...WORKFLOW_READ_TOOLS,
     ...CLAIM_READ_TOOLS,
     ...HOST_SETUP_READ_TOOLS,
+    ...SECRET_REQUEST_READ_TOOLS,
     ...REPO_FILE_READ_TOOLS,
   ],
   operate: [
@@ -2524,6 +2527,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...WORKFLOW_OPERATE_TOOLS,
     ...CLAIM_READ_TOOLS,
     ...HOST_SETUP_READ_TOOLS,
+    ...SECRET_REQUEST_READ_TOOLS,
     ...CLAIM_OPERATE_TOOLS,
     ...NOTE_OPERATE_TOOLS,
     ...REPO_FILE_READ_TOOLS,
@@ -2566,6 +2570,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...WORKFLOW_OPERATE_TOOLS,
     ...CLAIM_READ_TOOLS,
     ...HOST_SETUP_READ_TOOLS,
+    ...SECRET_REQUEST_READ_TOOLS,
     ...CLAIM_OPERATE_TOOLS,
     ...NOTE_OPERATE_TOOLS,
     ...ACCOUNT_READ_TOOLS,
@@ -2578,6 +2583,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...SHARE_OPERATE_TOOLS,
     ...CREDENTIAL_ADMIN_TOOLS,
     ...TEAM_ADMIN_TOOLS,
+    ...SECRET_REQUEST_ADMIN_TOOLS,
     ...CONVERSATION_ADMIN_TOOLS,
     ...PEOPLE_TOOL_NAMES,
   ],

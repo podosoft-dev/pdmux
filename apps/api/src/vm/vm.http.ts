@@ -14,7 +14,7 @@ import { providerKinds, type VmProviderInput } from "./vm-providers.service";
 import { VM } from "./vm.module-key";
 
 /** A new connection: what the form left out takes the platform's default. */
-function providerInput(input: VmProviderDto): VmProviderInput {
+export function providerInput(input: VmProviderDto): VmProviderInput {
   const defaults = PROVIDER_DEFAULTS[input.kind];
   return {
     kind: input.kind,

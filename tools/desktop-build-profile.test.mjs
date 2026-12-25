@@ -39,7 +39,7 @@ it("[TC-PDDESKTOP-022] builds local auth without administration, organizations o
   expect(postgresImports).toBe(0);
   expect(tables).toContain("user");
   expect(tables).toContain("hosts");
-  for (const pattern of [/src\/admin\.module/,/src\/auth\/auth\.ts$/, /better-auth\/dist\/plugins\/(admin|organization|two-factor)/, /node_modules\/(bullmq|ioredis|pg|nodemailer)\//, /src\/(redis|storage)\/.*module/]) {
+  for (const pattern of [/src\/admin\.module/,/src\/auth\/auth\.ts$/, /better-auth\/dist\/plugins\/(admin|organization|two-factor)/, /node_modules\/(bullmq|ioredis|pg|nodemailer)\//, /src\/(redis|storage)\/.*module/, /src\/secret-requests\/(secret-requests-server|secret-requests\.service|connection-header|notification-target|vm-provider-secret|cloudflare-token|host-credential|workflow-webhook)\.ts$/]) {
     expect(inputs.filter(path => pattern.test(path))).toEqual([]);
   }
   expect(inputs.some(path => path.endsWith("desktop/profile/auth.ts"))).toBe(true);

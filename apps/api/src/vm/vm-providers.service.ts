@@ -1,8 +1,9 @@
 import { createHash, X509Certificate } from "node:crypto";
 import { sameAddress } from "@pdmux/core";
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { IsNull, LessThan, type Repository } from "typeorm";
+import { IsNull, LessThan, type EntityManager, type Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
+import { rowLock } from "../database/row-lock";
 import { assertStorable } from "../common/text-cut";
 import { HostVm } from "./host-vm.entity";
 import { ProxmoxDriver } from "./proxmox/proxmox.driver";
@@ -108,7 +109,12 @@ function samePem(one: string | null, other: string | null): boolean {
   return text(one) === text(other);
 }
 
-function configOf(input: VmProviderInput): VmProviderConfig {
+/** One word for the CA that is trusted, by the whole text (`samePem`); null for the system's. */
+export function trustKey(pem: string | null): string | null {
+  return pem ? createHash("sha256").update(pem.replace(/\s+/g, "")).digest("hex") : null;
+}
+
+function configOf(input: Omit<VmProviderInput, "tokenSecret">): VmProviderConfig {
   if (input.vmidMin > input.vmidMax) {
     throw new AppException("VM_PROVIDER_VMID_RANGE_INVALID", "The id range is empty", 400);
   }
@@ -213,24 +219,80 @@ export class VmProvidersService {
 
   /** `confirmed`: whoever may hand out credentials typed these settings. */
   async create(organizationId: string, input: VmProviderInput, confirmed = false): Promise<VmProviderView> {
+    return this.view(await (await this.tried(organizationId, input, confirmed))(this.providers));
+  }
+
+  /** Refuses settings that `create` refuses. Sends nothing. */
+  assertSettings(input: Omit<VmProviderInput, "tokenSecret">): void {
+    assertStorable({ ...input });
+    configOf(input);
+  }
+
+  /** Reaches the provider with what a new connection would have, and answers what makes it, through a repository of the caller's. */
+  async tried(organizationId: string, input: VmProviderInput, confirmed = false): Promise<(rows: Repository<VmProvider>) => Promise<VmProvider>> {
     assertStorable({ ...input });
     const name = input.name || (await this.freeName(organizationId, nameFromAddress(input.baseUrl)));
-    if (await this.providers.findOne({ where: { organizationId, name } })) {
-      throw new AppException("VM_PROVIDER_NAME_TAKEN", "A provider with this name already exists", 409);
-    }
+    const assertFree = async (rows: Repository<VmProvider>): Promise<void> => {
+      if (await rows.findOne({ where: { organizationId, name } })) {
+        throw new AppException("VM_PROVIDER_NAME_TAKEN", "A provider with this name already exists", 409);
+      }
+    };
+    await assertFree(this.providers);
     const config = configOf(input);
     await this.driverFactory(input.kind, config, input.tokenSecret).test();
     const written = { kind: input.kind, config, secret: encryptSecret(input.tokenSecret) };
-    const row = await this.providers.save(this.providers.create({
-      organizationId,
-      name,
-      ...written,
-      confirmedSettings: confirmed ? settingsKey(written) : null,
-      lastTestedAt: new Date(),
-      lastErrorCode: null,
-      reconcileLeaseUntil: null,
-    }));
-    return this.view(row);
+    return async (rows) => {
+      // Asking the provider took a while.
+      await assertFree(rows);
+      return rows.save(rows.create({
+        organizationId,
+        name,
+        ...written,
+        confirmedSettings: confirmed ? settingsKey(written) : null,
+        lastTestedAt: new Date(),
+        lastErrorCode: null,
+        reconcileLeaseUntil: null,
+      }));
+    };
+  }
+
+  /**
+   * Reaches the provider with another secret, and answers what stores that one and nothing else, within a transaction of
+   * the caller's.
+   *
+   * ⚠ `judge` SAYS WHETHER THE SECRET WAS MEANT FOR THIS ROW, before it is sent and again over the row that is held: the
+   * address may have changed. Its answer other than null ends it. Settings that a person had confirmed stay confirmed:
+   * they are the same ones, and it is a signed-in person who entered the secret. Any others stay unconfirmed.
+   */
+  async triedSecret<Refusal>(
+    organizationId: string, id: string, tokenSecret: string, judge: (row: VmProvider | null) => Refusal | null,
+  ): Promise<(rows: Repository<VmProvider>) => Promise<Refusal | null>> {
+    const read = await this.find(organizationId, id);
+    const refused = judge(read);
+    if (refused !== null || !read) return async () => refused;
+    await this.driverFactory(read.kind, read.config, tokenSecret).test();
+    const secret = encryptSecret(tokenSecret);
+    return async (rows) => {
+      const row = await rows.findOne({ where: { id, organizationId }, ...rowLock(rows.manager) });
+      const moved = judge(row);
+      if (moved !== null || !row) return moved;
+      await rows.update({ id: row.id }, {
+        secret,
+        ...(isConfirmed(row) ? { confirmedSettings: settingsKey({ ...row, secret }) } : {}),
+        lastTestedAt: new Date(),
+        lastErrorCode: null,
+      });
+      return null;
+    };
+  }
+
+  /** `within`: read in that transaction, which holds the row to its end. */
+  find(organizationId: string, id: string, within?: EntityManager): Promise<VmProvider | null> {
+    return (within?.getRepository(VmProvider) ?? this.providers).findOne({ where: { id, organizationId }, ...rowLock(within) });
+  }
+
+  named(organizationId: string, name: string): Promise<VmProvider | null> {
+    return this.providers.findOne({ where: { organizationId, name } });
   }
 
   /**

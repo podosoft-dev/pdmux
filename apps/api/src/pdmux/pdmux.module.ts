@@ -10,6 +10,7 @@ import { automationHttpPlugin } from "../automation/automation.http";
 import { claimsHttpPlugin } from "../claims/claims.http";
 import { keyPermissionsPlugin } from "../key-permissions/key-permissions.http";
 import { notesHttpPlugin } from "../notes/notes.http";
+import { configureSecretRequests, secretRequestsPlugin } from "../secret-requests/secret-requests.http";
 import { pdmuxHttpPlugin } from "./pdmux.http";
 import { createPdmuxServices } from "./pdmux.services";
 import { PdmuxGateway } from "./pdmux.gateway";
@@ -19,6 +20,7 @@ export const pdmuxModule: PodokitModule = {
   name: "pdmux",
   configure: (env, services): void => {
     const pdmux = createPdmuxServices(services, env);
+    configureSecretRequests(services, pdmux);
     const memberships = services.tryResolve(MEMBERSHIPS);
     const gateway = new PdmuxGateway(pdmux, memberships);
     const unsubscribe = memberships?.onChange((change) => gateway.membershipChanged(change));
@@ -46,6 +48,7 @@ export const pdmuxModule: PodokitModule = {
     .use(claimsHttpPlugin(context))
     .use(notesHttpPlugin(context))
     .use(keyPermissionsPlugin(context))
+    .use(secretRequestsPlugin(context))
     .use(conversationsPlugin(context))
     .use(chatPlugin(context))
     .use(conversationActionsPlugin(context))

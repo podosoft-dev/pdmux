@@ -1,7 +1,9 @@
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { assertStorable, wellFormed } from "../common/text-cut";
-import { Repository } from "typeorm";
+import type { EntityManager, Repository } from "typeorm";
+import { isUniqueViolation } from "../automation/automation-slots";
 import { AppException } from "../common/app-exception";
+import { rowLock } from "../database/row-lock";
 import type { HostService } from "../hosts/host-service.entity";
 import { HostServicesService } from "../hosts/host-services.service";
 import { HostsService } from "../hosts/hosts.service";
@@ -46,6 +48,9 @@ export interface ServiceExposureView {
 }
 
 export type CloudflareConfigChangeListener = (hostId: string, organizationId: string) => Promise<void> | void;
+
+/** What was entered, once Cloudflare confirmed it: ready to store, the token sealed. */
+export type JudgedCloudflare = Pick<IntegrationConnection, "config" | "secret">;
 
 type ClientFactory = (token: string) => CloudflareClient;
 
@@ -105,6 +110,46 @@ export class CloudflareService {
   }
 
   async put(organizationId: string, input: PutCloudflareIntegrationDto): Promise<CloudflareIntegrationView> {
+    const judged = await this.judge(input);
+    const current = await this.connection(organizationId);
+    if (current) await this.assertUnused(current);
+    return this.connectionView(await this.connections.save(this.connected(organizationId, current, judged)));
+  }
+
+  /** The connection there is now, for a request that asks a person for a token. Refuses one that is in use, as `put` does. */
+  async replaceable(organizationId: string): Promise<{ id: string } | null> {
+    const current = await this.connection(organizationId);
+    if (current) await this.assertUnused(current);
+    return current && { id: current.id };
+  }
+
+  /** `within`: read in that transaction, which holds the row to its end. */
+  async find(organizationId: string, within?: EntityManager): Promise<{ id: string; config: CloudflareConnectionConfig } | null> {
+    if (!within) return this.connection(organizationId);
+    return within.getRepository(IntegrationConnection).findOne({ where: { organizationId, provider: "cloudflare" }, ...rowLock(within) });
+  }
+
+  /**
+   * As `put`, in the caller's transaction and only in the place of `expected`: null when another connection, or none, is
+   * there by now.
+   */
+  async putInPlaceOf(manager: EntityManager, organizationId: string, expected: string | null, judged: JudgedCloudflare): Promise<{ id: string } | null> {
+    const rows = manager.getRepository(IntegrationConnection);
+    const current = await rows.findOne({ where: { organizationId, provider: "cloudflare" }, ...rowLock(manager) });
+    if ((current?.id ?? null) !== expected) return null;
+    if (current) await this.assertUnused(current, manager);
+    try {
+      const { id } = await rows.save(this.connected(organizationId, current, judged));
+      return { id };
+    } catch (error) {
+      // Two first connections at the same time: one row for each organization, so the later one finds it taken.
+      if (!current && isUniqueViolation(error)) return null;
+      throw error;
+    }
+  }
+
+  /** What was entered, held against what the token can reach. Stores nothing. */
+  async judge(input: PutCloudflareIntegrationDto): Promise<JudgedCloudflare> {
     assertStorable({ baseDomain: input.baseDomain, zoneId: input.zoneId, accessPolicyId: input.accessPolicyId });
     const discovery = await this.discover(input.apiToken);
     const zone = discovery.zones.find((candidate) => candidate.id === input.zoneId);
@@ -117,17 +162,6 @@ export class CloudflareService {
     );
     if (!policy) throw new AppException("CLOUDFLARE_POLICY_INVALID", "The selected Access policy is unavailable", 400);
 
-    const current = await this.connection(organizationId);
-    if (current && (
-      await this.exposures.count({ where: { integrationId: current.id } }) > 0
-      || await this.connectors.count({ where: { integrationId: current.id } }) > 0
-    )) {
-      throw new AppException(
-        "CLOUDFLARE_IN_USE",
-        "Remove active service exposures before changing the Cloudflare connection",
-        409,
-      );
-    }
     const config: CloudflareConnectionConfig = {
       // What Cloudflare calls things is not ours to refuse: a name with a NUL in it is stored cleaned.
       accountId: wellFormed(zone.accountId),
@@ -138,15 +172,18 @@ export class CloudflareService {
       accessPolicyId: policy.id,
       accessPolicyName: wellFormed(policy.name),
     };
-    const saved = await this.connections.save(this.connections.create({
-      ...(current ?? {}),
-      organizationId,
-      provider: "cloudflare",
-      config,
-      secret: encryptSecret(input.apiToken),
-      enabled: true,
-    }));
-    return this.connectionView(saved);
+    return { config, secret: encryptSecret(input.apiToken) };
+  }
+
+  private connected(organizationId: string, current: IntegrationConnection | null, judged: JudgedCloudflare): IntegrationConnection {
+    return this.connections.create({ ...(current ?? {}), organizationId, provider: "cloudflare", ...judged, enabled: true });
+  }
+
+  private async assertUnused({ id }: IntegrationConnection, manager?: EntityManager): Promise<void> {
+    const [exposures, connectors] = manager ? [manager.getRepository(ServiceExposure), manager.getRepository(HostConnector)] : [this.exposures, this.connectors];
+    if (await exposures.count({ where: { integrationId: id } }) > 0 || await connectors.count({ where: { integrationId: id } }) > 0) {
+      throw new AppException("CLOUDFLARE_IN_USE", "Remove active service exposures before changing the Cloudflare connection", 409);
+    }
   }
 
   async removeConnection(organizationId: string): Promise<{ disconnected: true }> {
