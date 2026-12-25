@@ -86,7 +86,12 @@ export function engineFlow(nodes: Json[], edges: Array<[string, string, string?]
 
 export async function engineHarness(options: { agentVersion?: string; tags?: string[]; jobs?: EngineDependencies["jobs"]; view?: () => Partial<HostView>; fleetPaused?: () => boolean; nodeRunKeyRefusal?: EngineDependencies["nodeRunKeyRefusal"]; onChange?: () => void; moving?: boolean; db?: DataSource } = {}): Promise<EngineHarness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-engine-"));
-  const db = options.db ?? await createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true }).initialize();
+  const db = options.db ?? await createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: false }).initialize();
+  if (!options.db) {
+    // The file goes with the test. Waiting for the disk at each commit was most of a long test's time: 5.3 s against 1.1 s without.
+    await db.query("PRAGMA synchronous = OFF");
+    await db.synchronize();
+  }
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
   /** `moving`: time passes between two looks at the clock, as it does. A write held to the time of a row it read long ago then misses. */
   const time = (): number => (options.moving ? ++clock.now : clock.now);

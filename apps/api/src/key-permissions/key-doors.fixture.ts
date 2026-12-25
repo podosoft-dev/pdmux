@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { LiveApi, Who } from "../testing/live-api";
+import { until, type LiveApi, type Who } from "../testing/live-api";
 
 /** One API key at both doors of the running API, REST and MCP, for the tests of what an extra permission opens. */
 
@@ -25,6 +25,8 @@ export function keyDoors(api: LiveApi, owner: Who) {
       return work(db);
     } finally { db.close(); }
   };
+  const audits = (action: string): Json[] =>
+    database((db) => (db.query("SELECT metadata FROM audit_logs WHERE action = ? ORDER BY \"createdAt\"").all(action) as { metadata: string }[]).map(({ metadata }) => JSON.parse(metadata) as Json));
   return {
     ok,
     makeKey: async (tier: "read" | "write" | "admin" = "admin"): Promise<Key> => {
@@ -41,8 +43,15 @@ export function keyDoors(api: LiveApi, owner: Who) {
     runOut: (id: string): void => {
       database((db) => db.query("UPDATE api_key_permissions SET \"expiresAt\" = ? WHERE id = ?").run(new Date(Date.now() - DAY).toISOString().replace("T", " ").replace("Z", ""), id));
     },
-    audits: (action: string): Json[] =>
-      database((db) => (db.query("SELECT metadata FROM audit_logs WHERE action = ? ORDER BY \"createdAt\"").all(action) as { metadata: string }[]).map(({ metadata }) => JSON.parse(metadata) as Json)),
+    audits,
+    /**
+     * The rows of `action`, waited for until `written` holds of them: a tool's row is written after its answer has gone.
+     * After the wait they are given as they are, for the test to judge.
+     */
+    auditsOnce: async (action: string, written: (rows: Json[]) => boolean): Promise<Json[]> => {
+      await until(() => written(audits(action)));
+      return audits(action);
+    },
     /** A tool as a coding CLI calls it: what it answered, or its refusal. */
     tool: async (key: Key, name: string, args: Json): Promise<Said> => {
       const client = new Client({ name: "live", version: "1" });

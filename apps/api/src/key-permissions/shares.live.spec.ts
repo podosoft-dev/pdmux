@@ -228,8 +228,10 @@ describe("a key with teams:share", () => {
     const again = (await confirmed(key, "share_create", { resourceType: "host", hostId: mine.host, teamId: team })).result.body.result as { share: Json };
     await confirmed(key, "share_update", { shareId: again.share.id, level: "operate" });
     await confirmed(key, "share_revoke", { shareId: again.share.id });
-    for (const name of ["share_create", "share_update", "share_revoke"]) {
-      const rows = audits(`mcp.tool.${name}`).filter(({ keyName }) => keyName === key.name).slice(-2);
+    // A plan and a confirmed call each; `share_revoke` was asked for twice.
+    for (const [name, calls] of [["share_create", 2], ["share_update", 2], ["share_revoke", 4]] as const) {
+      const ours = (all: Json[]): Json[] => all.filter(({ keyName }) => keyName === key.name);
+      const rows = ours(await doors.auditsOnce(`mcp.tool.${name}`, (all) => ours(all).length >= calls)).slice(-2);
       expect([name, rows]).toMatchObject([name, [{ dryRun: true, permission: signed.permission }, { confirmed: true, permission: signed.permission }]]);
     }
     // What the web page's log reads.

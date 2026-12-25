@@ -24,6 +24,9 @@ const ok: KeyDoors["ok"] = (...asked) => doors.ok(...asked);
 const makeKey: KeyDoors["makeKey"] = (...asked) => doors.makeKey(...asked);
 const give: KeyDoors["give"] = (...asked) => doors.give(...asked);
 const audits: KeyDoors["audits"] = (action) => doors.audits(action);
+/** The last row of a tool, once it is the one `wanted`. */
+const lastOnce = async (action: string, wanted: (row: Json) => boolean): Promise<Json | undefined> =>
+  (await doors.auditsOnce(action, (rows) => rows.length > 0 && wanted(rows[rows.length - 1]!))).at(-1);
 async function tool(key: Key, name: string, args: Json): Promise<Said> {
   const said = await doors.tool(key, name, args);
   told.push(said.text);
@@ -539,9 +542,11 @@ describe("the host actions that credentials hang on", () => {
       expect((await tool(key, "credential_update", { credentialId: id, targets: [{ hostId: NOWHERE }], confirm })).code).toBe("HOST_NOT_FOUND");
     }
     await tool(key, "host_update", { hostId: host, tags: ["taken"] });
-    expect(audits("mcp.tool.host_update").at(-1)).toMatchObject({ dryRun: true, credentials: [{ change: "receives", hostId: host, name }], permission: { name: "hosts:credentials" } });
+    const planned = await lastOnce("mcp.tool.host_update", (row) => row.dryRun === true && JSON.stringify(row).includes(host));
+    expect(planned).toMatchObject({ dryRun: true, credentials: [{ change: "receives", hostId: host, name }], permission: { name: "hosts:credentials" } });
     await tool(key, "credential_delete", { credentialId: id });
-    expect(audits("mcp.tool.credential_delete").at(-1)).toMatchObject({ dryRun: true, permission: { name: "hosts:credentials" } });
+    const deletion = await lastOnce("mcp.tool.credential_delete", (row) => row.keyName === key.name && row.dryRun === true);
+    expect(deletion).toMatchObject({ dryRun: true, permission: { name: "hosts:credentials" } });
   });
 
   it("[TC-PDMCP-474] a key without it still takes such a tag off, told that the host loses something but not what", async () => {
@@ -559,11 +564,11 @@ describe("the host actions that credentials hang on", () => {
     const { name } = await store([{ tag: "unnamed" }]);
     const host = await addHost(["unnamed"]);
     await tool(no, "host_update", { hostId: host, tags: [] });
-    const row = audits("mcp.tool.host_update").at(-1);
+    const row = await lastOnce("mcp.tool.host_update", (last) => last.keyName === no.name);
     expect(row).toMatchObject({ dryRun: true, keyName: no.name, tags: { before: ["unnamed"], after: [] }, credentials: [{ hostId: host }] });
     expect(JSON.stringify(row)).not.toContain(name);
     await tool(yes, "host_update", { hostId: host, tags: [] });
-    expect(audits("mcp.tool.host_update").at(-1)).toMatchObject({ keyName: yes.name, credentials: [{ change: "loses", hostId: host, name }] });
+    expect(await lastOnce("mcp.tool.host_update", (last) => last.keyName === yes.name)).toMatchObject({ keyName: yes.name, credentials: [{ change: "loses", hostId: host, name }] });
   });
 
   it("[TC-PDMCP-475] every change is recorded with the key's name and the permission, over REST and MCP", async () => {
@@ -591,7 +596,8 @@ describe("the host actions that credentials hang on", () => {
       const { body } = await tool(key, name, args);
       const result = body.pdmux === "dry-run" ? await tool(key, name, body.retryWith as Json) : null;
       expect([name, result?.body.pdmux]).not.toEqual([name, "dry-run"]);
-      expect([name, audits(`mcp.tool.${name}`).at(-1)]).toMatchObject([name, { keyName: key.name, confirmed: true, ...used }]);
+      const row = await lastOnce(`mcp.tool.${name}`, (last) => last.keyName === key.name && last.confirmed === true);
+      expect([name, row]).toMatchObject([name, { keyName: key.name, confirmed: true, ...used }]);
     }
     // Something that carries no credential used no permission, and says none.
     await rest(key, "PATCH", `/hosts/${third}`, { tags: ["free"] });

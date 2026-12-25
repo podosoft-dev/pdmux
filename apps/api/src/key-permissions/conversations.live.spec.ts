@@ -99,7 +99,8 @@ describe("a key with conversations:use", () => {
     const mine = { apiKey: { id: key.id, name: key.name }, ...used };
     for (const action of ["conversation.connect", "conversation.disconnect", "session.dispatch.send"]) expect([action, audits(action)[0]]).toMatchObject([action, mine]);
     for (const name of ["conversation_send", "conversation_connect", "conversation_disconnect"]) {
-      expect([name, audits(`mcp.tool.${name}`).filter(({ confirmed: yes }) => yes)]).toMatchObject([name, [{ keyName: key.name, ...used }]]);
+      const rows = await doors.auditsOnce(`mcp.tool.${name}`, (all) => all.some(({ confirmed: yes }) => yes));
+      expect([name, rows.filter(({ confirmed: yes }) => yes)]).toMatchObject([name, [{ keyName: key.name, ...used }]]);
     }
     // Read four times, recorded once.
     expect(audits("conversation.read")).toEqual([mine]);

@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WORKFLOW_SCHEMA } from "@pdmux/core";
 import { LocalJobQueue } from "../jobs-local/local-job.queue";
-import { LIVE_ADMIN, LIVE_PAGE, startLiveApi, type Answer, type LiveApi, type Who } from "../testing/live-api";
+import { LIVE_ADMIN, LIVE_PAGE, startLiveApi, until as eventually, type Answer, type LiveApi, type Who } from "../testing/live-api";
 import { KEY_PERMISSIONS_SWEEP_JOB, OPEN_KEY_PERMISSIONS } from "./key-permissions.service";
 
 /** Extra permissions of API keys, asked of the running API: who gives one, and what a key with all of them still cannot do. */
@@ -435,7 +435,10 @@ describe("a key with runs:override", () => {
     expect(shape(byTool.result)).toEqual(shape(byRest.body));
 
     for (const [run, action, named] of [[one, "workflow.run.group-skip", { apiKey: { id: key.id, name: key.name } }], [two, "mcp.tool.workflow_run_start_now", { keyName: key.name, confirmed: true }]] as const) {
-      const written = rows<{ metadata: string }>("SELECT metadata FROM audit_logs WHERE action = ? AND \"targetId\" = ?", action, run).map(({ metadata }) => JSON.parse(metadata) as Record<string, unknown>);
+      const read = () => rows<{ metadata: string }>("SELECT metadata FROM audit_logs WHERE action = ? AND \"targetId\" = ?", action, run).map(({ metadata }) => JSON.parse(metadata) as Record<string, unknown>);
+      // A tool's row is written after its answer has gone.
+      await eventually(() => read().some(({ permission, confirmed }) => permission !== undefined && confirmed !== false));
+      const written = read();
       expect(written.find(({ permission }) => permission !== undefined)).toMatchObject({ ...named, permission: { id: held?.id, name: "runs:override" } });
     }
     await ok(owner, "DELETE", `${AT}/${held?.id ?? ""}`);
