@@ -32,6 +32,11 @@ it("[TC-PDMCP-503] names what a key did with teams on the audit page, in both la
   }
 });
 
+it("[TC-PDMCP-513] names an invitation by a key on the audit page, in both languages", () => {
+  const [en, ko] = [english, korean].map((catalog) => auditActionLabel("mcp.tool.organization_invite", catalog.auditActions as Readonly<Record<string, string>>));
+  expect([en === "mcp.tool.organization_invite", ko === "mcp.tool.organization_invite", ko === en]).toEqual([false, false, false]);
+});
+
 it("[TC-PDMCP-469] names each action of the share log on the audit page, in both languages", () => {
   for (const code of SHARE_CODES) {
     const [en, ko] = [english, korean].map((catalog) => auditActionLabel(code, catalog.auditActions as Readonly<Record<string, string>>));

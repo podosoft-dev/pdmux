@@ -662,6 +662,7 @@ const FLEET_ADMIN_ADDS = [
   "organizations_list",
   "team_create",
   "team_members_change",
+  "organization_invite",
   "ai_cli_install_preview",
   "ai_cli_install_set",
   "ai_cli_install_remove",

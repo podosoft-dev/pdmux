@@ -108,6 +108,7 @@ export const PDMUX_HTTP_ROUTES = [
   "GET /account/mcp-tokens/policy",
   "GET /people/organizations",
   "POST /people/teams",
+  "POST /people/invitations",
   "PATCH /people/teams/:teamId/members",
   "GET /shares",
   "GET /shares/mine",

@@ -1,8 +1,28 @@
 import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { bearer, parseRoles } from "better-auth/plugins";
 import { API_KEY_FORBIDDEN } from "@podosoft/podokit-contracts";
 import { presentedApiKey } from "./api-key-policy";
-import { actsForPerson, takeActingSession } from "./key-acting";
+import { actsForPerson, madeInvitation, steerInvitation, takeActingSession } from "./key-acting";
+import { beforePersonInvites, mayAcceptInvitation } from "./key-invitations";
+import { clientAddressOf } from "../core/client-address";
+
+type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
+
+const [cookieOfBearer] = bearer({ requireSignature: true }).hooks.before;
+
+/**
+ * Who sends this request, in a before-hook.
+ *
+ * ⚠ `getSessionFromCtx` ALONE SEES ONLY A COOKIE HERE. Better Auth's bearer plugin makes a cookie of a session token, but the
+ * endpoint gets it, not the hooks before it. So its hook is run here too, with the options `auth.ts` gives it. The endpoint
+ * then takes the very session found here, which stays in the context.
+ */
+async function sessionInHook(ctx: HookContext): ReturnType<typeof getSessionFromCtx> {
+  const made: unknown = cookieOfBearer.matcher(ctx) ? await cookieOfBearer.handler({ ...ctx, returnHeaders: false }) : undefined;
+  const { headers } = (made as { context?: { headers?: Headers } } | undefined)?.context ?? {};
+  return getSessionFromCtx(headers ? { ...ctx, headers } : ctx);
+}
 
 /**
  * The auth router's paths an API key may still call. Everything else under it is
@@ -25,7 +45,9 @@ const OPEN_TO_KEYS = new Set(["/get-session"]);
  * and answers 401 for a bad one) so the gate's own, more specific refusals keep
  * their reasons. One place, so a route added later is closed by default.
  *
- * Its second hook is for this server's own calls and never for a request: `key-acting.ts`.
+ * Its second hook, and the one after, are for this server's own calls and never for a request: `key-acting.ts`.
+ * Its third refuses an invitation that a key made once the permission it was made with is over, and its fourth takes such
+ * a one out of the way of a person who invites: `key-invitations.ts`.
  */
 export function keyBoundaryPlugin(): BetterAuthPlugin {
   return {
@@ -47,7 +69,46 @@ export function keyBoundaryPlugin(): BetterAuthPlugin {
           handler: createAuthMiddleware(async (ctx) => {
             // The one object Better Auth shares between a call's hooks and its endpoint, which reads the session from it.
             const session = takeActingSession(ctx);
-            if (session) ctx.context.session = session as typeof ctx.context.session;
+            if (!session) return;
+            steerInvitation(ctx);
+            ctx.context.session = session as typeof ctx.context.session;
+          }),
+        },
+        {
+          matcher: (ctx) => ctx.path === "/organization/accept-invitation",
+          handler: createAuthMiddleware(async (ctx) => {
+            const { invitationId } = (ctx.body ?? {}) as { invitationId?: unknown };
+            // Better Auth itself refuses it.
+            if (typeof invitationId !== "string") return;
+            // ⚠ ASKED WITHOUT A SESSION TOO, for nobody: should Better Auth then find one that was not found here, a key's
+            // invitation is still refused.
+            if (await mayAcceptInvitation(invitationId, (await sessionInHook(ctx))?.user.id ?? "")) return;
+            // As for an invitation that ended.
+            throw new APIError("BAD_REQUEST", { code: "INVITATION_NOT_FOUND", message: "Invitation not found" });
+          }),
+        },
+        {
+          matcher: (ctx) => ctx.path === "/organization/invite-member" && madeInvitation(ctx) === null,
+          handler: createAuthMiddleware(async (ctx) => {
+            const { email, role, resend, organizationId: named } = (ctx.body ?? {}) as Record<string, unknown>;
+            const session = await sessionInHook(ctx);
+            const organizationId = named || (session?.session as { activeOrganizationId?: unknown } | undefined)?.activeOrganizationId;
+            // Better Auth itself refuses all of these.
+            if (!session || typeof email !== "string" || typeof organizationId !== "string" || (typeof role !== "string" && !Array.isArray(role))) return;
+            await beforePersonInvites({ inviterId: session.user.id, organizationId, email, role: parseRoles(role), resend: resend === true, clientAddress: clientAddressOf(ctx.headers) ?? null });
+          }),
+        },
+      ],
+      after: [
+        {
+          matcher: (ctx) => madeInvitation(ctx) !== null,
+          handler: createAuthMiddleware(async (ctx) => {
+            const invitation = madeInvitation(ctx);
+            const { returned } = ctx.context;
+            if (!invitation || typeof returned !== "object" || returned === null || !("id" in returned)) return;
+            const { id, ...rest } = returned;
+            invitation.stored = String(id);
+            return rest;
           }),
         },
       ],

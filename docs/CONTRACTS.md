@@ -1744,7 +1744,7 @@ sign-in or sign-out by pdmux, and at most once a minute while a pick wants to kn
 
 ## C11. What an extra permission of an API key opens to people's data
 
-Conversations, team shares, sign-up approvals and the teams of an organization are a signed-in person's. A server
+Conversations, team shares, sign-up approvals, the teams of an organization and invitations to it are a signed-in person's. A server
 administrator can open each to one of their own API keys for a time ([MCP.md](MCP.md) §1). The permission lifts only
 the refusal of a key.
 
@@ -1800,3 +1800,34 @@ the refusal of a key.
 - A field that is not listed here is refused (`VALIDATION_ERROR`, 400).
 - Audit rows: `team.member_add`, `team.member_remove` and `team.member_leave` as for a person, with the key and the
   permission; `team.create`, and beside it `key.permission.used`, which names the permission.
+
+### C11-5. Invitations to an organization (`organizations:invite`)
+
+- `POST /people/invitations` `{ email, confirm }` takes a personal API key of the admin tier, made in the organization. Who is
+  refused and how is as in C11-4; with organizations switched off, and in the desktop app, it answers `ORGANIZATIONS_DISABLED` (404).
+  `GET /people/organizations` takes a key with either permission; its refusal names both, in `details.permissions`.
+- The key is read again before the invitation is made: one deleted, switched off or expired meanwhile makes none
+  (`UNAUTHORIZED`).
+- It answers 201 `{ invitation: { email, role: "member", organization: { id, name }, expiresAt, permissionEndsAt }, mail }`. `mail` is
+  `accepted` when the mail server took the message and `not-confirmed` when it has not answered within 15 seconds. ⚠ No answer has the
+  invitation's id or link: whoever has it can accept.
+- Any other field, `role`, `teamId` and `resend` included, is refused (`VALIDATION_ERROR`, 400). The role is always `member`.
+- Without `confirm: true` it answers `INVITE_CONFIRMATION_REQUIRED` (400) and makes nothing. `details.plan` is
+  `{ email, name, emailVerified, organization, role, hosts, hours, permissionEndsAt, says }`.
+- Refusals: `INVITE_NO_ACCOUNT` (404), `INVITE_NOT_APPROVED`, `INVITE_BANNED`, `USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION`,
+  `USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION`, `INVITE_MAIL_NOT_SET`, `INVITE_LIMIT` (all 409), `INVITE_HOURLY_LIMIT` (429, with the
+  time of the next one in `details.again`), `ORGANIZATION_FORBIDDEN` (403). `INVITE_MAIL_FAILED` (502): the mail server refused the
+  message and the invitation was cancelled.
+- An invitation of a key is accepted only by the account it was made for, and only while the permission it was made with lasts.
+  After that, accepting answers `INVITATION_NOT_FOUND` as for one that ended. A permission given again is another one.
+  This holds however the account signs in, with a cookie or with a session token.
+- `USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION` is about an invitation that a person made or that can still be accepted. One of a
+  key that can no longer be accepted is cancelled when a person or a key invites the address again. When a person who may invite
+  sends `resend: true` to `/api/auth/organization/invite-member`, whatever a key made for that address is cancelled and a new one is made.
+  ⚠ The cancelling comes before Better Auth judges the rest of that request: a request it then refuses can leave the person
+  without a link that works. Inviting again repairs it.
+- Audit rows: `organization.invite` as for a person, with the key, and `key.permission.used` with the
+  permission, the address, the account and what became of the mail. A mail that fails after the answer said `not-confirmed` leaves
+  a second such row with `mail: "failed"`, and the invitation is cancelled.
+  Each invitation of a key that is cancelled because its address is invited again leaves `organization.invite_cancel`, with who
+  invited and the address.

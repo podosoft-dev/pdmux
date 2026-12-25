@@ -164,8 +164,9 @@ Some routes ask for a signed-in person whatever a key's tier. A server administr
 | `teams:share` (**open**) | write | open the person's hosts, sessions and workflows to their teams, a shell on a host included |
 | `users:approve` (**open**) | admin | approve any waiting sign-up, so somebody the person does not know can sign in to the server |
 | `teams:manage` (**open**) | admin | put anybody of the organization the key was made in into any of its teams, and so open to them what colleagues shared with it, a shell on a host included |
+| `organizations:invite` (**open**) | admin | bring anybody with an approved account on this server into the organization the key was made in, as an ordinary member, who can type on every host of it |
 
-All seven are open. One that a later version adds is neither shown nor accepted (400) until the change
+All eight are open. One that a later version adds is neither shown nor accepted (400) until the change
 that opens its routes, so nothing given today starts to do more with an upgrade.
 `OPEN_KEY_PERMISSIONS` in `apps/api/src/key-permissions/key-permissions.service.ts` is the one list.
 
@@ -335,8 +336,36 @@ only; a signed-in person has the web app:
 - What somebody shared with a team ends when they leave it, and does not come back when they are put in again.
 - A name the organization has already is `TEAM_NAME_TAKEN`, and a key makes no team beyond 50 (`TEAM_LIMIT`).
 - The invitations have no id and no link: whoever has one can accept it.
-- **Teams and people stay after the permission ends.** Renaming and deleting a team, its managers, and inviting or removing
-  people of the organization are a person's.
+- **Teams and people stay after the permission ends.** Renaming and deleting a team, its managers, and removing people of the
+  organization are a person's. Inviting is another permission, `organizations:invite`.
+
+Without the permission a key is refused with `API_KEY_FORBIDDEN` (403, `details.permission`). `GET /people/organizations`
+and `organizations_list` open with `organizations:invite` too, and their refusal names both (`details.permissions`).
+
+What `organizations:invite` opens, for a key of the admin tier ([CONTRACTS.md](CONTRACTS.md) C11-5), beside
+`GET /people/organizations` and `organizations_list`:
+
+| REST | Tool | |
+|---|---|---|
+| `POST /people/invitations` | `organization_invite` | invites one person into the key's organization |
+
+- ⚠ **A member can type on every host of the organization.** Without `confirm: true` the answer says so, with the address, the
+  organization, how many hosts it has now and how long the invitation lasts. That guards against a mistake, not against a
+  program that was misled.
+- **Only somebody who has an approved account on this server.** For anybody else a person invites in the web app.
+- **Always as an ordinary member.** A role, a team or a request to send again is refused. An invitation that waits already is
+  left as it is, whoever made it, unless a key made it and it can no longer be accepted.
+- **The link goes to the invited person by mail and to nobody else.** No answer has it or the invitation's id. A server without a
+  mail server refuses (`INVITE_MAIL_NOT_SET`), and an invitation whose mail was refused is cancelled (`INVITE_MAIL_FAILED`).
+- **An invitation ends after 48 hours, and with the permission it was made with**: when that runs out, is taken back or is given
+  again, when the key is deleted, turned off or expires, or when its person is no server administrator any more. Taking back also
+  cancels what waits. In the other cases it can no longer be accepted but is still listed until its 48 hours are over.
+  It is in nobody's way: whoever invites the same address again, a person or a key, cancels it and a new one goes out.
+- **A person who sends a key's invitation again makes a new one of their own**, which does not end with the key's permission.
+  The old link stops working.
+- **20 an hour for one key**, those that were cancelled or whose mail failed included, and none while 50 wait in the
+  organization. People can go on inviting then.
+- **Whoever joined stays after the permission ends.** Cancelling an invitation and removing a member are a person's.
 
 Without the permission a key is refused with `API_KEY_FORBIDDEN` (403, `details.permission`).
 

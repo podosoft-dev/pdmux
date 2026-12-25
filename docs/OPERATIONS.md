@@ -760,6 +760,9 @@ other when it connects; what became of it is shown for each host (`docs/CONTRACT
 - **An API key with `teams:manage`** (`docs/MCP.md` §1) makes teams in the organization it was made in and changes who is in
   them, and so who reaches what is shared with a team. After a leak take the permission back, then look through the teams:
   what was changed stays. In the audit log look for `team.member_add` and `key.permission.used` with that key.
+- **An API key with `organizations:invite`** (`docs/MCP.md` §1) brings people with an approved account into the organization it was
+  made in, and a member can type on every host there. After a leak take the permission back, which ends the invitations that
+  wait, then look through the members: whoever joined stays. In the audit log look for `key.permission.used` with that key.
 - **Signing in with a device code** is one person's own account on one host. Everybody who can open a
   session there then works as that person, so it needs an administrator, or a key of theirs with the extra
   permission `hosts:ai-sign-in` (`docs/MCP.md` §1), and is in the audit log. To

@@ -8,7 +8,8 @@ import { AT, keyDoors, type Json, type Key, type KeyDoors } from "./key-doors.fi
  * a permission added later is asked too. A change that opens one of these routes to keys has to take its row out.
  *
  * `teams:manage` opens none of them: a key with it makes a team and puts people in one at `/people/teams`
- * (`people/key-teams.live.spec.ts`), and the routes a person does the same at stay closed to it.
+ * (`people/key-teams.live.spec.ts`), and the routes a person does the same at stay closed to it. So with
+ * `organizations:invite`, which invites at `/people/invitations` (`people/key-invitations.live.spec.ts`).
  */
 
 interface Ids { userId: string; organizationId: string; teamId: string; invitationId: string; memberId: string }

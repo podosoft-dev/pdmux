@@ -84,7 +84,7 @@ export async function until(predicate: () => boolean, timeoutMs = 3_000): Promis
 export const LIVE_ADMIN = "admin@example.com";
 /** The one address the server lists as its own page. */
 export const LIVE_PAGE = "http://127.0.0.1:5001";
-const PASSWORD = "Live-api-test-passw0rd!";
+export const LIVE_PASSWORD = "Live-api-test-passw0rd!";
 /** A request that streams or waits for a host counts as let through. */
 const WAIT_MS = 1_500;
 /** The sign-in library's routes do neither; hashing passwords only takes its time on a busy machine. */
@@ -115,7 +115,7 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
   };
   try {
     await step(["src/desktop-migrate.ts"]);
-    await step(["scripts/bootstrap-admin.mjs"], { ADMIN_BOOTSTRAP_EMAIL: LIVE_ADMIN, ADMIN_BOOTSTRAP_PASSWORD: PASSWORD });
+    await step(["scripts/bootstrap-admin.mjs"], { ADMIN_BOOTSTRAP_EMAIL: LIVE_ADMIN, ADMIN_BOOTSTRAP_PASSWORD: LIVE_PASSWORD });
     server = Bun.spawn([process.execPath, "src/testing/live-api.main.ts"], { cwd: API, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const errors = errorOutput(server.stderr);
     const ready = await readyLine(server.stdout);
@@ -147,7 +147,7 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
     const signIn: LiveApi["signIn"] = async (email) => {
       if (!known.has(email)) {
         const said = errors.text().length;
-        const made = await ask({}, "POST", "/api/auth/sign-up/email", { email, password: PASSWORD, name: email.split("@")[0] });
+        const made = await ask({}, "POST", "/api/auth/sign-up/email", { email, password: LIVE_PASSWORD, name: email.split("@")[0] });
         if (made.status !== 200) {
           // The answer is a general one; why is only in what the server writes, and that comes over a pipe of its own.
           await until(() => errors.text().includes("[Better Auth]", said), 1_000);
@@ -155,7 +155,7 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
         }
         known.add(email);
       }
-      const response = await request({}, "POST", "/api/auth/sign-in/email", { email, password: PASSWORD });
+      const response = await request({}, "POST", "/api/auth/sign-in/email", { email, password: LIVE_PASSWORD });
       const body = asRecord(await response.text());
       if (response.status !== 200) throw new Error(`sign-in ${email}: ${response.status} ${JSON.stringify(body)}`);
       return { id: String(asRecord(body.user).id), who: { cookie: response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ") } };

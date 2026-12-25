@@ -55,7 +55,7 @@ describe.skipIf(!SERVER)("the teams of a key's organization on PostgreSQL", () =
     configureAuthQueryDatabase(database.sql);
     const services = new ServiceRegistry();
     services.register(DATABASE, database);
-    const pdmux = { dataSource: db, keyPermissions: { require: async () => HELD } as unknown as KeyPermissionsService } as Pick<PdmuxServices, "dataSource" | "keyPermissions">;
+    const pdmux = { dataSource: db, keyPermissions: { require: async () => HELD, requireOne: async () => HELD, onTakenBack: () => undefined } as unknown as KeyPermissionsService } as Pick<PdmuxServices, "dataSource" | "keyPermissions">;
     replicas = [keyTeams(services, pdmux)!, keyTeams(services, pdmux)!];
     close = closeAuthDatabase;
 

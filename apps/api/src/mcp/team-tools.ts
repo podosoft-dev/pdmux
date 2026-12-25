@@ -2,12 +2,14 @@ import type { DestroyItem, DestroyPlan, PdmuxTeamGateway, TeamMembersInput } fro
 
 import { AppException } from "../common/app-exception";
 import { permissionAudit, type HeldPermission } from "../key-permissions/key-permissions.service";
+import type { KeyInvitationsService } from "../people/key-invitations.service";
 import type { KeyCaller, KeyTeamsService, ShareCount, TeamMembersPlan } from "../people/key-teams.service";
 import type { KeySessionIdentity } from "./key-session";
 
 export interface TeamToolDeps {
   /** Null in the desktop app, which has no teams. */
   teams: KeyTeamsService | null;
+  invitations: KeyInvitationsService | null;
   clientAddress: string | null;
   audit: (entry: { tool: string; target?: { type: string; id?: string; label?: string }; metadata?: Record<string, unknown> }) => void;
 }
@@ -99,6 +101,35 @@ export class ApiTeamTools implements PdmuxTeamGateway {
     const { team, used } = await teams.create(caller, { name });
     this.note("team_create", { id: team.id, label: team.name }, used, true);
     return { team };
+  }
+
+  private inviting(): { invitations: KeyInvitationsService; caller: KeyCaller } {
+    const { caller } = this.asking();
+    const { invitations } = this.deps;
+    if (!invitations) throw new AppException("ORGANIZATIONS_DISABLED", "This feature is disabled.", 404);
+    return { invitations, caller };
+  }
+
+  private noteInvitation(email: string, used: HeldPermission, confirmed: boolean): void {
+    this.deps.audit({ tool: "organization_invite", target: { type: "email", label: email }, metadata: { confirmed, ...(confirmed ? {} : { dryRun: true }), ...permissionAudit(used) } });
+  }
+
+  async invitePlan(email: string): Promise<DestroyPlan> {
+    const { invitations, caller } = this.inviting();
+    const { plan, used } = await invitations.plan(caller, { email });
+    this.noteInvitation(plan.email, used, false);
+    return {
+      willDestroy: [{ type: "invitation", label: plan.email, note: plan.says }],
+      reversible: true,
+      retryWith: { email: plan.email, confirm: true },
+    };
+  }
+
+  async invite(email: string): Promise<unknown> {
+    const { invitations, caller } = this.inviting();
+    const { invitation, mail, used } = await invitations.invite(caller, { email });
+    this.noteInvitation(invitation.email, used, true);
+    return { invitation, mail };
   }
 
   async membersPlan({ teamId, add, remove }: TeamMembersInput): Promise<DestroyPlan> {

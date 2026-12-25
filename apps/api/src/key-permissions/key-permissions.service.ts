@@ -22,6 +22,7 @@ export const KEY_PERMISSIONS = {
   "teams:share": "write",
   "users:approve": "admin",
   "teams:manage": "admin",
+  "organizations:invite": "admin",
 } as const satisfies Record<string, "write" | "admin">;
 
 export type KeyPermission = keyof typeof KEY_PERMISSIONS;
@@ -31,7 +32,7 @@ export const KEY_PERMISSION_NAMES = Object.keys(KEY_PERMISSIONS) as KeyPermissio
  * ⚠ THE ONE LIST OF THE PERMISSIONS THAT OPEN SOMETHING. Only these are shown, given and counted. A name joins it in the
  * change that opens its routes, never before: one given while it did nothing would start to work with an upgrade.
  */
-export const OPEN_KEY_PERMISSIONS: readonly KeyPermission[] = ["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share", "users:approve", "teams:manage"];
+export const OPEN_KEY_PERMISSIONS: readonly KeyPermission[] = ["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share", "users:approve", "teams:manage", "organizations:invite"];
 
 /** For how many days one is given. ⚠ A CLOSED LIST: there is no permission without an end, and none beyond 90 days. */
 export const KEY_PERMISSION_DAYS = [1, 7, 30, 90] as const;
@@ -121,27 +122,36 @@ export class KeyPermissionsService {
    * A refusal leaves an audit row here; what is done with the answer is recorded by the door, with `permissionAudit`.
    */
   async require(key: PermissionKey, permission: KeyPermission, refusal: PermissionRefusal): Promise<HeldPermission> {
+    return this.requireOne(key, [permission], refusal);
+  }
+
+  /** As `require`, for what any one of several permissions opens. A refusal names them all, and in `details.permission` the first. */
+  async requireOne(key: PermissionKey, permissions: readonly [KeyPermission, ...KeyPermission[]], refusal: PermissionRefusal): Promise<HeldPermission> {
+    const [permission] = permissions;
+    const names = permissions.join(" or ");
+    const several = permissions.length > 1 ? { permissions } : {};
     let unread = false;
     const held = await this.held(key).catch((error: unknown): HeldPermission[] => {
       unread = true;
       logger.error(`The extra permissions of API key ${key.keyId} could not be read: ${error instanceof Error ? error.message : String(error)}`);
       return [];
     });
-    const found = held.find(({ name }) => name === permission);
+    const found = held.find(({ name }) => permissions.includes(name));
     if (found) return found;
-    if (this.recordsNow(refusalKey(key.keyId, permission, unread))) {
+    // Each is noted, so that giving or taking back any of them starts the hour anew.
+    if (permissions.map((name) => this.recordsNow(refusalKey(key.keyId, name, unread))).includes(true)) {
       // Written now, as other security records are: one that a crash lost would stay unrecorded for the hour.
       await recordAudit({
         action: "key.permission.refused", actorId: key.userId,
         targetType: "api-key", targetId: key.keyId, targetLabel: key.name,
         metadata: {
-          apiKey: { id: key.keyId, name: key.name }, permission: { name: permission }, code: refusal.code,
+          apiKey: { id: key.keyId, name: key.name }, permission: { name: permission }, ...several, code: refusal.code,
           ...(refusal.about ? { about: refusal.about } : {}), ...(unread ? { unread } : {}),
         },
       });
     }
-    const why = unread ? `the server could not read whether this key has the permission ${permission}` : `missing permission: ${permission}`;
-    throw new AppException(refusal.code, `${refusal.message} (${why})`, refusal.status, { ...refusal.details, permission, ...(unread ? { unread } : {}) });
+    const why = unread ? `the server could not read whether this key has the permission ${names}` : `missing permission: ${names}`;
+    throw new AppException(refusal.code, `${refusal.message} (${why})`, refusal.status, { ...refusal.details, permission, ...several, ...(unread ? { unread } : {}) });
   }
 
   private recordsNow(refusal: string): boolean {

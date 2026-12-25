@@ -35,7 +35,7 @@ function service(more: Partial<KeyTeamsDependencies> = {}): KeyTeamsService {
     sql: app.sql, teams,
     flags: async () => ({ organization: true, teams: true }),
     sharingOn: async () => true,
-    permissions: () => ({ require: async () => { checks += 1; await asked(checks); return HELD; } }) as unknown as Pick<KeyPermissionsService, "require">,
+    permissions: () => ({ require: async () => { checks += 1; await asked(checks); return HELD; } }) as unknown as Pick<KeyPermissionsService, "require" | "requireOne">,
     userOf: async (userId) => ({ id: userId, name: "Owner", email: owner.email }) as User,
     keys: { keysOn: async () => true, find: async () => record },
     createTeam: (person, body) => actAsPerson("/organization/create-team", person, (headers) => app.auth.api.createTeam({ body, headers })),

@@ -114,11 +114,11 @@ describe("the check of an extra permission", () => {
     await expect(service.takeBack("boss", id)).rejects.toMatchObject({ code: "KEY_PERMISSION_NOT_FOUND" });
   });
 
-  it("[TC-PDMCP-205] only a permission whose group is open counts, and today those are all seven", async () => {
-    expect(OPEN_KEY_PERMISSIONS).toEqual(["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share", "users:approve", "teams:manage"]);
+  it("[TC-PDMCP-205] only a permission whose group is open counts, and today those are all nine", async () => {
+    expect(OPEN_KEY_PERMISSIONS).toEqual(["hosts:credentials", "hosts:ai-sign-in", "hosts:ai-cli", "runs:override", "conversations:use", "teams:share", "users:approve", "teams:manage", "organizations:invite"]);
     await service.give("boss", "key-1", KEY_PERMISSION_NAMES, 7);
     const real = new KeyPermissionsService(db, async () => true, () => clock);
-    expect((await real.held(key())).map(({ name }) => name).sort()).toEqual(["conversations:use", "hosts:ai-cli", "hosts:ai-sign-in", "hosts:credentials", "runs:override", "teams:manage", "teams:share", "users:approve"]);
+    expect((await real.held(key())).map(({ name }) => name).sort()).toEqual(["conversations:use", "hosts:ai-cli", "hosts:ai-sign-in", "hosts:credentials", "organizations:invite", "runs:override", "teams:manage", "teams:share", "users:approve"]);
   });
 
   it("[TC-PDMCP-206] taking back says so only when it ended something: not when it was given anew or taken back in between", async () => {
@@ -224,6 +224,22 @@ describe("the check of an extra permission", () => {
     expect(await asks(key())).toBe(NO);
     // Whoever only asks what there is hears that it could not be read.
     await expect(service.held(key())).rejects.toThrow();
+  });
+
+  it("[TC-PDMCP-192] what either of two permissions opens is refused with both names, and recorded once an hour", async () => {
+    const either = (): Promise<unknown> => service.requireOne(key(), ["teams:manage", "organizations:invite"], REFUSAL).then(({ name }) => name, (error: unknown) => error);
+    const both = { permission: "teams:manage", permissions: ["teams:manage", "organizations:invite"] };
+    expect(await either()).toMatchObject({ details: both, message: expect.stringContaining("missing permission: teams:manage or organizations:invite") });
+    await either();
+    expect(audits.map(({ metadata }) => metadata)).toMatchObject([{ permission: { name: "teams:manage" }, permissions: both.permissions }]);
+    for (const name of both.permissions as ("teams:manage" | "organizations:invite")[]) {
+      const [given] = await service.give("boss", "key-1", [name], 7);
+      expect(await either()).toBe(name);
+      await service.takeBack("boss", given!.id);
+      const before = audits.length;
+      await either();
+      expect([name, audits.length - before]).toEqual([name, 1]);
+    }
   });
 
   it("[TC-PDMCP-192] a refusal is recorded with the key's name and the permission; what is done with one names which giving let it", async () => {

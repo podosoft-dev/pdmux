@@ -745,7 +745,7 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   readonly shares: PdmuxShareGateway;
   /** What a key does about people, behind an extra permission (`people-tools.ts`). */
   readonly people: PdmuxPeopleGateway;
-  /** The teams of the key's organization, behind the extra permission teams:manage (`team-tools.ts`). */
+  /** The key's organization: its teams and invitations, behind teams:manage and organizations:invite (`team-tools.ts`). */
   readonly teams: PdmuxTeamGateway;
   /** Which hosts receive which stored credential; behind `hosts:credentials`. */
   readonly credentials: PdmuxCredentialGateway;

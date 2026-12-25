@@ -138,6 +138,7 @@ import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "
 import { AI_CLI_NEEDS_PERSON, type CredentialGranter, granterOf, SIGN_IN_NEEDS_PERSON, type SignInCaller } from "../fleet/credential-grant";
 import type { AiCliReadiness } from "../ai-cli-installs/ai-cli-readiness";
 import type { DeviceSignIns, SignInView } from "../host-credentials/device-sign-ins";
+import type { KeyInvitationsService } from "../people/key-invitations.service";
 import type { KeyTeamsService } from "../people/key-teams.service";
 import type { SharesService } from "../shares/shares.service";
 import type { PeopleService } from "../people/people.service";
@@ -445,6 +446,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       people?: PeopleService | null;
       /** `null` in the desktop app, which has no organizations; the team tools then answer TEAMS_DISABLED. */
       teams?: KeyTeamsService | null;
+      invitations?: KeyInvitationsService | null;
       /** `null` in the desktop app, which keeps no credentials. */
       credentials?: FleetCredentialTools | null;
       /** Whether this credential has an extra permission now, asked without leaving a trace of a refusal. */
@@ -2081,10 +2083,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     });
   }
 
-  /** `organizations_list` and the `team_*` tools, wrapped the same way. */
+  /** `organizations_list`, `organization_invite` and the `team_*` tools, wrapped the same way. */
   get teams(): PdmuxTeamGateway {
     const tools = new ApiTeamTools(this.identity, {
       teams: this.deps.teams ?? null,
+      invitations: this.deps.invitations ?? null,
       clientAddress: this.deps.clientAddress ?? null,
       audit: this.deps.audit,
     });
@@ -2092,6 +2095,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       organizations: () => tools.organizations().catch(plainFailure("organizations_list")),
       createPlan: (name) => tools.createPlan(name).catch(plainFailure("team_create")),
       create: (name) => tools.create(name).catch(plainFailure("team_create")),
+      invitePlan: (email) => tools.invitePlan(email).catch(plainFailure("organization_invite")),
+      invite: (email) => tools.invite(email).catch(plainFailure("organization_invite")),
       membersPlan: (input) => tools.membersPlan(input).catch(plainFailure("team_members_change")),
       membersChange: (input) => tools.membersChange(input).catch(plainFailure("team_members_change")),
     };

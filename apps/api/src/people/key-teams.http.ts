@@ -5,7 +5,8 @@ import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { clientAddressOf } from "../core/client-address";
 import type { AppContext, AppPlugin, ServiceKey } from "../core/services";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
-import { keyTeams } from "./key-teams-server";
+import { keyInvitations, keyTeams } from "./key-teams-server";
+import { invitationRoute } from "./key-invitations.http";
 import type { KeyCaller, KeyTeamsService } from "./key-teams.service";
 
 /**
@@ -45,7 +46,8 @@ function confirmationRequired(plan: object): AppException {
 export const keyTeamsHttpPlugin: AppPlugin = (context: AppContext) => {
   const services: PdmuxServices = context.services.resolve(PDMUX);
   const teams = context.services.tryResolve(KEY_TEAMS) ?? keyTeams(context.services, services);
-  if (teams) services.mcp?.setTeamTools(teams);
+  const invitations = keyInvitations(context.services, services);
+  if (teams) services.mcp?.setTeamTools(teams, invitations);
   const asking = async (request: Request): Promise<{ teams: KeyTeamsService; caller: KeyCaller }> => {
     const caller = callerOf(await services.auth.requireSession(request), request);
     if (!teams) throw teamsUnavailable();
@@ -54,6 +56,7 @@ export const keyTeamsHttpPlugin: AppPlugin = (context: AppContext) => {
   return new Elysia({ name: "pdmux.key-teams" })
     .onBeforeHandle(() => services.database.assertReady())
     .onBeforeHandle(refuseUnstorableInput)
+    .use(invitationRoute(invitations, async (request) => callerOf(await services.auth.requireSession(request), request)))
     .get("/people/organizations", async ({ request }) => {
       const { teams, caller } = await asking(request);
       return teams.organizations(caller);

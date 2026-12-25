@@ -7,6 +7,9 @@ import { Column, Entity, Index, PrimaryGeneratedColumn } from "typeorm";
  * makes a new one, so the audit log can name which of them let something through. Neither the key nor the person has a
  * foreign key: both tables are the sign-in library's, made by its own migrator. A row whose key is gone does nothing,
  * because the key no longer signs anybody in, and `KeyPermissionsService.sweep` removes it.
+ *
+ * ⚠ ONE KIND OF ROW GIVES NOTHING: `invitation-sent` is an invitation a key made (`sent-invitations.ts`). It is ended
+ * from the start, so nothing that asks for permissions sees it, and no version takes its name for one.
  */
 @Entity("api_key_permissions")
 @Index("IDX_api_key_permissions_open", ["keyId", "permission"], { unique: true, where: `"endedAt" IS NULL` })
@@ -18,7 +21,7 @@ export class ApiKeyPermission {
   @Column({ type: "varchar", length: 128 })
   keyId!: string;
 
-  /** A name of `KEY_PERMISSIONS`. One this version does not know opens nothing. */
+  /** A name of `KEY_PERMISSIONS`, or `invitation-sent`. One this version does not know opens nothing. */
   @Column({ type: "varchar", length: 32 })
   permission!: string;
 

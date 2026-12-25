@@ -1,4 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { KeyInvitationsService } from "../people/key-invitations.service";
 import type { KeyTeamsService } from "../people/key-teams.service";
 import type { SharesService } from "../shares/shares.service";
 import type { PeopleService } from "../people/people.service";
@@ -173,6 +174,7 @@ export class McpController {
   private conversationTools: FleetConversationTools | null = null;
   private shareTools: SharesService | null = null;
   private teamTools: KeyTeamsService | null = null;
+  private invitationTools: KeyInvitationsService | null = null;
 
   /** The conversations and what types into them, for the conversation_* tools. Set once by their routes. */
   setConversationTools(tools: FleetConversationTools): void {
@@ -191,9 +193,10 @@ export class McpController {
     this.people = people;
   }
 
-  /** The teams of a key's organization, for organizations_list and the team_* tools. Set once by their routes. */
-  setTeamTools(teams: KeyTeamsService): void {
+  /** The teams of a key's organization and the invitations to it, for organizations_list, organization_invite and the team_* tools. Set once by their routes. */
+  setTeamTools(teams: KeyTeamsService, invitations: KeyInvitationsService | null): void {
     this.teamTools = teams;
+    this.invitationTools = invitations;
   }
 
   private noteTools: FleetNoteTools | null = null;
@@ -366,6 +369,7 @@ export class McpController {
             shares: this.shareTools,
             people: this.people,
             teams: this.teamTools,
+            invitations: this.invitationTools,
             aiHosts: this.aiHostTools,
             credentials: this.credentialTools,
             holds: async (permission) => (await this.extraPermissions(identity).catch(() => [])).some(({ name }) => name === permission),

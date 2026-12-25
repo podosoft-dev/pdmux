@@ -18,3 +18,4 @@ export const notifyAdminTools = (): null => null;
 export const serverAdminTools = (): null => null;
 // `people/key-teams-server.ts`: no organizations, so the team routes and tools answer TEAMS_DISABLED.
 export const keyTeams = (): null => null;
+export const keyInvitations = (): null => null;

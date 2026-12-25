@@ -37,6 +37,7 @@ export const KEY_TEAM_CHANGES_MAX = 20;
 export const KEY_LIST_MAX = 500;
 
 const NEEDS: PermissionRefusal = { code: API_KEY_FORBIDDEN, message: "This API key may not manage teams", status: 403 };
+const NEEDS_ONE: PermissionRefusal = { ...NEEDS, message: "This API key may not read who is in the organization" };
 
 /** The key asking, whichever door it came through. */
 export interface KeyCaller {
@@ -52,7 +53,7 @@ export interface KeyTeamsDependencies {
   flags: () => Promise<{ organization: boolean; teams: boolean }>;
   /** Whether team shares count at all now. */
   sharingOn: () => Promise<boolean>;
-  permissions: () => Pick<KeyPermissionsService, "require">;
+  permissions: () => Pick<KeyPermissionsService, "require" | "requireOne">;
   /** How the key itself is read again: it may be deleted, turned off or run out while a call goes on. */
   keys: KeysNow;
   userOf: (userId: string) => Promise<User | null>;
@@ -168,7 +169,8 @@ export class KeyTeamsService {
 
   /** The organizations of the key's person. Only the one the key was made in is described, and with its people. */
   async organizations(caller: KeyCaller): Promise<{ organizations: unknown[] }> {
-    await this.deps.permissions().require(caller.key, "teams:manage", NEEDS);
+    // Whom to invite is judged by the same list as whom to put into a team.
+    await this.deps.permissions().requireOne(caller.key, ["teams:manage", "organizations:invite"], NEEDS_ONE);
     const flags = await this.deps.flags();
     assertOrganizationsEnabled(flags);
     const mine = await this.deps.sql<Array<{ id: string; name: string; role: string | null }>>`

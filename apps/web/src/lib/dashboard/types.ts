@@ -543,7 +543,7 @@ export interface McpTokenView {
 }
 
 export type KeyTier = "read" | "write" | "admin";
-export type KeyPermissionName = "hosts:credentials" | "hosts:ai-sign-in" | "hosts:ai-cli" | "runs:override" | "conversations:use" | "teams:share" | "users:approve" | "teams:manage";
+export type KeyPermissionName = "hosts:credentials" | "hosts:ai-sign-in" | "hosts:ai-cli" | "runs:override" | "conversations:use" | "teams:share" | "users:approve" | "teams:manage" | "organizations:invite";
 
 export interface HeldKeyPermission {
   id: string;

@@ -16,6 +16,8 @@ import { teamSharingEnabled } from "../fleet/team-sharing-enabled";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { KeyTeamsService } from "./key-teams.service";
 
+export { keyInvitations } from "./key-invitations-server";
+
 /**
  * `KeyTeamsService` with Better Auth and the database of this server.
  *
