@@ -234,6 +234,8 @@ describe("the attempts before", () => {
 });
 
 describe("who and what does not get it", () => {
+  // Searched for as text in whole answers: a time has three digits after its point, so none can hold four.
+  const COST = 0.0517;
   it("[TC-PDAUTO-185] a read-tier key gets neither the unused answer nor the CLI's own words for the failure", async () => {
     const f = await fixture();
     const workflow = await f.service.create(ORG, OWNER, judging());
@@ -245,18 +247,19 @@ describe("who and what does not get it", () => {
       inputs: {}, triggerData: null, code: "JUDGE_FAILED", message: "judge: CLI-WORDS", startedById: null, startedByName: null, startedAt: at, finishedAt: at, dryRun: false,
     });
     const step = { runId: id, organizationId: ORG, attempt: 1, wakes: 0, wakeKey: null, wakeAt: null, dispatchId: null, hostId: null, wakeKind: null, deadlineAt: null, decision: null, carriedFromRunId: null, cleanup: false, pass: 0, startedAt: at, finishedAt: at, branch: null };
-    const output = { costUsd: 0.05, failure: { exitCode: 1, terminalReason: "api_error", answer: { choice: "hold", reason: UNUSED } }, previousAttempts: [{ code: "JUDGE_FAILED", message: "CLI-WORDS", failure: { answer: { choice: "hold", reason: UNUSED } } }] };
+    const output = { costUsd: COST, failure: { exitCode: 1, terminalReason: "api_error", answer: { choice: "hold", reason: UNUSED } }, previousAttempts: [{ code: "JUDGE_FAILED", message: "CLI-WORDS", failure: { answer: { choice: "hold", reason: UNUSED } } }] };
     await f.db.getRepository(WorkflowStep).insert({ ...step, id: crypto.randomUUID(), nodeId: "judge", nodeType: "agent.judge", status: "failed", output, code: "JUDGE_FAILED", message: "CLI-WORDS" });
     await f.db.getRepository(WorkflowStep).insert({ ...step, id: crypto.randomUUID(), nodeId: "other", nodeType: "host.exec", status: "failed", output: {}, code: "EXIT_NONZERO", message: "The command exited with 1" });
     const answers = async (): Promise<string[]> => [await (await f.get(`/workflows/runs/${id}`)).text(), await (await f.get("/workflows/runs")).text()];
     for (const text of await answers()) expect(text).toContain("CLI-WORDS");
     expect((await answers())[0]).toContain(UNUSED);
+    expect((await answers())[0]).toContain(String(COST));
 
     f.state.session = { ...f.state.session, apiKey: { keyId: "key-1", name: "ci", userId: "owner", tier: "read", scopes: [], organizationId: ORG } };
     const mcp = mcpOf(f, "read");
     const read = [...(await answers()), JSON.stringify(await mcp.workflowRunGet(id)), JSON.stringify(await mcp.workflowRunsList({}))];
     for (const text of read) {
-      for (const word of ["CLI-WORDS", UNUSED, "api_error", "0.05"]) expect(text).not.toContain(word);
+      for (const word of ["CLI-WORDS", UNUSED, "api_error", String(COST)]) expect(text).not.toContain(word);
       expect(text).toContain("JUDGE_FAILED");
     }
     // Another step's sentence is the server's own, and stays.
