@@ -48,6 +48,8 @@
   let confirmed = $state(false);
   let failure = $state.raw<StoreOutcome | null>(null);
   let replaced = $state(false);
+  /** What was just typed or pressed came after another had ended the request. */
+  let late = $state(false);
   let detailsOpen = $state(false);
   let now = $state(Date.now());
   let tried = $state(0);
@@ -118,9 +120,18 @@
         replaced = answer.stored.replaced;
         outcome = { kind: "request", view: { ...view, state: "stored", replaces: false, endedAt: answer.stored.storedAt } };
         break;
-      case "closed":
-        outcome = { kind: "request", view: { ...view, state: answer.state, replaces: false, endedAt: null } };
+      case "closed": {
+        const closed: ReadOutcome = { kind: "request", view: { ...view, state: answer.state, replaces: false, endedAt: null } };
+        if (answer.state !== "stored") {
+          outcome = closed;
+          break;
+        }
+        late = true;
+        // The refusal has no time: the request has it.
+        const after = await readSecretRequest(fetch, requestId);
+        outcome = after.kind === "request" && after.view.state === "stored" ? after : closed;
         break;
+      }
       case "not-found":
       case "person-required":
       case "not-admin":
@@ -225,6 +236,10 @@
   const endText = $derived.by((): string => {
     if (!view || view.state === "waiting") return "";
     const at = view.endedAt ? time(view.endedAt) : "";
+    if (late && view.state === "stored") {
+      if (view.kind === "workflow-webhook") return at ? fmt(words.webhook.madeBefore, { time: at }) : words.webhook.madeBeforeNoTime;
+      return at ? fmt(words.state.notSaved, { time: at }) : words.state.notSavedNoTime;
+    }
     if (view.kind === "workflow-webhook") {
       if (view.state === "stored") return webhook ? fmt(words.webhook.made, { time: at }) : words.webhook.lost;
       if (view.state === "address-changed") return words.stateBy.webhookChanged;
@@ -272,6 +287,8 @@
   const facts = $derived(view ? requestFacts(view, i18n.t, time) : { main: [], more: [] });
   const title = $derived(view?.kind === "workflow-webhook" ? words.webhookTitle : words.title);
 
+  /** Stored is not gone out: a connection sends its value with later requests, and a host may be offline. */
+  const saved = $derived(view?.state === "stored");
   const address = $derived(view?.address == null ? null : shownAddress(view.address));
   const waitingText = $derived.by((): string => {
     if (!view) return "";
@@ -387,26 +404,26 @@
         {#if !webhook}
           <section class="bg-surface flex min-w-0 flex-col gap-1 rounded-lg border px-3 py-2" data-testid="secret-destination">
             {#if view.detail.kind === "host-credential"}
-              <p class="text-muted-foreground text-xs">{words.destinationHosts}</p>
+              <p class="text-muted-foreground text-xs">{saved ? words.destinationHostsSaved : words.destinationHosts}</p>
               <HostList hosts={view.detail.hosts} />
             {:else if view.detail.kind === "workflow-webhook"}
-              <p class="text-muted-foreground text-xs">{words.destinationWorkflow}</p>
+              <p class="text-muted-foreground text-xs">{saved ? words.destinationWorkflowMade : words.destinationWorkflow}</p>
               <p class="text-xl font-semibold wrap-anywhere" data-testid="secret-host"><bdi>{view.target.name}</bdi></p>
             {:else}
-              <p class="text-muted-foreground text-xs">{words.destination}</p>
+              <p class="text-muted-foreground text-xs">{saved ? words.destinationSaved : words.destination}</p>
               <!-- The host is the largest text of the page, in full: what it ends with tells whose it is. -->
               {#if address}
                 <p class="font-mono text-xl font-semibold wrap-anywhere" data-testid="secret-host">{@render pieces(address.host)}</p>
                 <p class="text-ui font-mono wrap-anywhere" data-testid="secret-address">{@render pieces(address.full)}</p>
-                {#if view.addressCheck === "unknown"}<p class="text-sm" data-testid="secret-whose">{words.addressUnknown}</p>{/if}
+                {#if !saved && view.addressCheck === "unknown"}<p class="text-sm" data-testid="secret-whose">{words.addressUnknown}</p>{/if}
               {:else if view.detail.kind === "notification-target"}
                 <p class="text-xl font-semibold wrap-anywhere" data-testid="secret-host">{channelName(words, view.detail.channel)}</p>
-                {#if view.detail.addressHidden}
+                {#if !saved && view.detail.addressHidden}
                   <p class="text-sm" data-testid="secret-address-hidden">{view.detail.addressHidden === "entered" ? words.addressEntered : words.addressStored}</p>
                 {/if}
               {:else}
                 <p class="text-xl font-semibold wrap-anywhere" data-testid="secret-host"><bdi>{view.target.name}</bdi></p>
-                <p class="text-sm" data-testid="secret-address-hidden">{words.addressHidden}</p>
+                {#if !saved}<p class="text-sm" data-testid="secret-address-hidden">{words.addressHidden}</p>{/if}
               {/if}
             {/if}
           </section>

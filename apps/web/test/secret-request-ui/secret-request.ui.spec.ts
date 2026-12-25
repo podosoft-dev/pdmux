@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import type { SecretRequestView } from "@pdmux/core";
 import { CHOICES, cloudflare, DIGEST, ended, FULL_HOSTS, hostCredential, HOSTS, ID, LONG_ADDRESS, LONG_HOST, NEW_WEBHOOK, refusal, slack, stored, telegram, unofficial, view, vmProvider, webhook } from "./answers";
@@ -21,23 +22,24 @@ async function open(page: Page, given: Given, query = ""): Promise<{ posts: Requ
   page.on("console", (message) => said.push(message.text()));
   page.on("pageerror", (error) => said.push(error.message));
   const views = [...given.views];
+  const headers = { "Cache-Control": "no-store" };
   await page.route(`**/api/secret-requests/${ID}`, async (route) => {
     const next = views.length > 1 ? views.shift()! : views[0]!;
     if (next === "down") return route.abort();
-    if ("status" in next) return route.fulfill({ status: next.status, contentType: "application/json", body: next.body });
-    return route.fulfill({ json: next });
+    if ("status" in next) return route.fulfill({ status: next.status, headers, contentType: "application/json", body: next.body });
+    return route.fulfill({ json: next, headers });
   });
   await page.route(`**/api/secret-requests/${ID}/value`, async (route) => {
     posts.push(route.request());
     if (given.delay) await new Promise((resolve) => setTimeout(resolve, given.delay));
     const answer = given.post ?? { status: 200, body: JSON.stringify(stored()) };
     if (answer === "down") return route.abort();
-    return route.fulfill({ status: answer.status, contentType: "application/json", body: answer.body });
+    return route.fulfill({ status: answer.status, headers, contentType: "application/json", body: answer.body });
   });
   await page.route(`**/api/secret-requests/${ID}/choices`, async (route) => {
     posts.push(route.request());
     const answer = given.choices ?? { status: 200, body: JSON.stringify(CHOICES) };
-    return route.fulfill({ status: answer.status, contentType: "application/json", body: answer.body });
+    return route.fulfill({ status: answer.status, headers, contentType: "application/json", body: answer.body });
   });
   await page.goto(`/${query}`);
   await expect(page.getByTestId("secret-request")).toBeVisible();
@@ -78,7 +80,7 @@ test("[TC-PDMCP-543] the host is the largest text, with the item, the key, the e
   await expect(page.getByTestId("secret-fact-internal")).toHaveCount(0);
   await expect(page.getByTestId("secret-fact-header")).toBeHidden();
   await page.getByTestId("secret-details").click();
-  for (const [id, text] of [["header", "Authorization"], ["methods", "GET, POST"], ["asked", "10:00 AM"], ["organization", "Platform"]]) await expect(page.getByTestId(`secret-fact-${id}`)).toHaveText(text!);
+  for (const [id, text] of [["header", "Authorization"], ["methods", "GET, POST"], ["asked", "10:00 AM"], ["organization", "Your own hosts"]]) await expect(page.getByTestId(`secret-fact-${id}`)).toHaveText(text!);
   await expect(page.locator("button[data-slot=button].bg-primary")).toHaveCount(1);
 });
 
@@ -625,8 +627,10 @@ test("[TC-PDMCP-554] hosts added since the request are said to be why it ended",
 test("[TC-PDMCP-556] a webhook has a button, and what it makes is shown once with copy buttons", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, permissions: ["clipboard-read", "clipboard-write"] });
   const page = await context.newPage();
-  const { posts, said } = await open(page, { views: [webhook()], post: WEBHOOK_STORED });
+  const { posts, said } = await open(page, { views: [webhook({ replaces: true })], post: WEBHOOK_STORED });
   await expect(page.getByTestId("secret-webhook-before")).toContainText("stops working at once");
+  // Grey only until the page is ready.
+  await expect(save(page)).toBeEnabled();
   await expect(page.locator("input, textarea")).toHaveCount(0);
   await expect(page.getByTestId("secret-webhook")).toHaveCount(0);
   await expect(save(page)).toHaveText("Make a new address");
@@ -696,6 +700,72 @@ test("[TC-PDMCP-556] a press that did not arrive can be repeated", async ({ page
   await expect(save(page)).toBeEnabled();
 });
 
+const SAVED_AT = "2026-12-25T10:04:00.000Z";
+const CLOSED = refusal(409, "SECRET_REQUEST_CLOSED", { state: "stored" });
+const card = (page: Page) => page.getByTestId("secret-destination");
+type Words = { secretRequest: { state: Record<"notSaved" | "notSavedNoTime", string>; destinationSaved: string } };
+/** What the second tab says, from the language's catalog. */
+const AT = ["en", "ko"].map((lang) => {
+  const { secretRequest: words } = JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as Words;
+  const at = new Intl.DateTimeFormat(lang, { timeZone: "UTC", hour: "numeric", minute: "2-digit" }).format(new Date(SAVED_AT));
+  return [lang, words.state.notSaved.replace("{time}", at), words.state.notSavedNoTime, words.destinationSaved] as const;
+});
+
+for (const [lang, timed, untimed, label] of AT) {
+  test(`[TC-PDMCP-565] the second tab hears that its value was not saved, and when the first was (${lang})`, async ({ page }) => {
+    const { said } = await open(page, { views: [view(), ended("stored")], post: CLOSED }, `?lang=${lang}`);
+    await field(page).fill(VALUE);
+    await save(page).click();
+    await expect(state(page)).toHaveText(timed);
+    await expect(card(page)).toContainText(label);
+    await expect(page.getByTestId("secret-form")).toHaveCount(0);
+    await nowhere(page, said);
+  });
+
+  test(`[TC-PDMCP-565] without a time the second tab says it in a sentence that needs none (${lang})`, async ({ page }) => {
+    await open(page, { views: [view(), "down"], post: CLOSED }, `?lang=${lang}`);
+    await field(page).fill(VALUE);
+    await save(page).click();
+    await expect(state(page)).toHaveText(untimed);
+  });
+}
+
+test("[TC-PDMCP-565] a second webhook press shows no address and says where the first can be seen", async ({ page }) => {
+  await open(page, { views: [webhook(), webhook({ state: "stored", endedAt: SAVED_AT })], post: CLOSED });
+  await save(page).click();
+  await expect(state(page)).toHaveText("No address was made now. One was already made at 10:04 AM, and it can be seen only where it was made. If you do not have it, make another on the workflow’s page or ask the AI again.");
+  await expect(page.getByTestId("secret-webhook")).toHaveCount(0);
+  await expect(card(page)).toContainText("A new address was made for this workflow");
+  await page.unrouteAll();
+  await open(page, { views: [webhook(), "down"], post: CLOSED });
+  await save(page).click();
+  await expect(state(page)).toHaveText("No address was made now. One was already made, and it can be seen only where it was made. If you do not have it, make another on the workflow’s page or ask the AI again.");
+});
+
+const LABELS: [string, SecretRequestView, string, string][] = [
+  ["a header", view(), "The value you enter is sent to", "Where the saved value is sent"],
+  ["a notification target", slack(), "The value you enter is sent to", "Where the saved value is sent"],
+  ["a VM provider", vmProvider(), "The value you enter is sent to", "Where the saved value is sent"],
+  ["a Cloudflare token", cloudflare(), "The value you enter is sent to", "Where the saved value is sent"],
+  ["a host credential", hostCredential(), "The value you enter is delivered to these hosts", "Hosts that get the saved value"],
+  ["a webhook", webhook(), "A new address is made for this workflow", "A new address was made for this workflow"],
+];
+for (const [what, waiting, before, after] of LABELS) {
+  test(`[TC-PDMCP-565] the card of ${what} claims nothing has gone out once it is stored`, async ({ page }) => {
+    await open(page, { views: [waiting] });
+    await expect(card(page).locator("p").first()).toHaveText(before);
+    await page.unrouteAll();
+    await open(page, { views: [{ ...waiting, state: "stored", replaces: false, endedAt: SAVED_AT }] });
+    await expect(card(page).locator("p").first()).toHaveText(after);
+    await expect(card(page)).not.toContainText(/cannot be shown beforehand|The value goes to|know the address/);
+    await expect(page.getByTestId("secret-request")).not.toContainText(/was sent|Sent to|Went to/);
+    if (waiting.kind === "host-credential") {
+      await expect(host(page)).toHaveText(/^Goes to \d+ hosts$/);
+      await expect(page.getByTestId("secret-facts")).toContainText("Goes to");
+    }
+  });
+}
+
 const SHOTS = process.env.SHOTS;
 const SIZES = [[320, 568, true], [390, 844, true], [820, 1180, true], [1440, 900, false]] as const;
 type Act = (page: Page) => Promise<void>;
@@ -708,12 +778,26 @@ const press: Act = async (page) => {
   await save(page).click();
   await expect(page.getByTestId("secret-webhook")).toBeVisible();
 };
+const late: Act = async (page) => {
+  await field(page).fill(VALUE);
+  await save(page).click();
+  await expect(page.getByTestId("secret-form")).toHaveCount(0);
+};
+const pressLate: Act = async (page) => {
+  await save(page).click();
+  await expect(page.getByTestId("secret-form")).toHaveCount(0);
+};
 const PICTURES: [string, Answer, Act?, Partial<Given>?][] = [
   ["waiting-long", view({ address: LONG_ADDRESS, replaces: true, addressCheck: "unknown" })],
   ["unofficial", unofficial()],
   ["long-host", unofficial({ address: LONG_HOST })],
   ["internal", view({ address: "http://tracker.build.internal:8080/api", addressCheck: "unknown", target: { type: "http-connection", id: "c2", name: "build-tracker" }, detail: { kind: "http-connection-header", header: "X-Api-Key", format: "raw", connection: { kind: "custom" as never, deployment: null, methods: ["GET"], internal: true } } })],
   ["stored", ended("stored")],
+  ["second-tab", view(), late, { views: [view(), ended("stored")], post: CLOSED }],
+  ["second-tab-no-time", view(), late, { views: [view(), "down"], post: CLOSED }],
+  ["second-press", webhook(), pressLate, { views: [webhook(), webhook({ state: "stored", endedAt: "2026-12-25T10:04:00.000Z" })], post: CLOSED }],
+  ["stored-hosts", hostCredential({ state: "stored", endedAt: "2026-12-25T10:04:00.000Z" })],
+  ["stored-slack", slack({ state: "stored", endedAt: "2026-12-25T10:04:00.000Z" })],
   ["expired", ended("expired")],
   ["other-account", refusal(404, "SECRET_REQUEST_NOT_FOUND")],
   ["cloudflare-step-two", cloudflare(), stepTwo],

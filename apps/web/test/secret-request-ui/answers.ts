@@ -7,7 +7,7 @@ export const LONG_ADDRESS = "https://jira-gateway.build.internal.example.com:844
 export const LONG_HOST = "https://api.github.com.a-very-long-subdomain-that-goes-on-and-on-to-push-the-end-away.sign-in-accounts-verification.example.net/api/v3";
 
 /** Stands for what the page shows. */
-export const DIGEST = "0a1b2c3d";
+export const DIGEST = "0a1b2c3d".repeat(8);
 
 export function view(over: Partial<SecretRequestView> = {}): SecretRequestView {
   return {
@@ -22,7 +22,8 @@ export function view(over: Partial<SecretRequestView> = {}): SecretRequestView {
     detail: { kind: "http-connection-header", header: "Authorization", format: "bearer", connection: { kind: "github", deployment: null, methods: ["GET", "POST"], internal: false } },
     digest: DIGEST,
     requestedBy: { keyName: "release-bot" },
-    organization: { id: "o1", name: "Platform" },
+    // A personal scope, as on a server with one person.
+    organization: null,
     createdAt: "2026-12-25T10:00:00.000Z",
     expiresAt: "2026-12-25T10:15:00.000Z",
     endedAt: null,
@@ -40,8 +41,11 @@ export function ended(state: Exclude<SecretRequestState, "waiting">, over: Parti
 
 export const stored = (replaced = false): SecretRequestStored => ({ id: ID, state: "stored", replaced, storedAt: "2026-12-25T10:04:00.000Z" });
 
+const MESSAGES: Record<string, string> = { SECRET_REQUEST_CLOSED: "This request takes no value any more; the AI has to ask again" };
+
 export function refusal(status: number, code: string, details?: Record<string, unknown>): { status: number; body: string } {
-  return { status, body: JSON.stringify({ success: false, error: { code, message: "refused", statusCode: status, path: "/secret-requests", ...(details ? { details } : {}) } }) };
+  const error = { code, message: MESSAGES[code] ?? "Request failed", statusCode: status, path: `/secret-requests/${ID}/value`, timestamp: "2026-12-25T10:05:00.000Z", ...(details ? { details } : {}) };
+  return { status, body: JSON.stringify({ success: false, error }) };
 }
 
 const item = (over: Partial<SecretRequestView>): SecretRequestView => view({ address: null, addressCheck: "unknown", ...over });
@@ -133,7 +137,7 @@ export const webhook = (over: Partial<SecretRequestView> = {}): SecretRequestVie
   item({
     kind: "workflow-webhook",
     target: { type: "workflow", id: "w1", name: "Deploy on push" },
-    replaces: true,
+    replaces: false,
     fields: [],
     detail: { kind: "workflow-webhook", workflow: { enabled: true, signature: true } },
     ...over,
