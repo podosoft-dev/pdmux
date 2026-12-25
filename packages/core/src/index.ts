@@ -18,6 +18,7 @@ export * from './layout-rebase.js';
 export * from './layout-saves.js';
 export * from './run-tags.js';
 export * from './session-activity.js';
+export * from './log-path.js';
 export * from './background-work.js';
 export * from './terminal-history.js';
 export * from './viewport.js';

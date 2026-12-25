@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { desktopClientProfile } from "./desktop-client-profile.js";
 import adapter from "@sveltejs/adapter-bun";
+// The source and not the package: the dev container does not rebuild `packages/*/dist`, and this config is read first.
+import { pathForLog } from "../../packages/core/src/log-path.ts";
 import { fileURLToPath } from "node:url";
 import type { Config as SvelteKitConfig } from "@sveltejs/kit/vite";
 import { loadEnv, type Plugin, type UserConfig, type UserConfigFnObject } from "vite";
@@ -99,6 +101,22 @@ const revalidateInDev: Plugin = {
         );
       next();
     });
+  },
+};
+
+/**
+ * SvelteKit's dev server writes a line for each request, with its whole path and query, through Vite's logger. Some of
+ * those addresses are secrets. The built web server writes no request line.
+ */
+export const hideSecretAddresses: Plugin = {
+  name: "pdmux-hide-secret-addresses",
+  apply: "serve",
+  configureServer(server) {
+    const { logger } = server.config;
+    for (const level of ["info", "warn", "warnOnce", "error"] as const) {
+      const write = logger[level];
+      logger[level] = (message, options) => write.call(logger, pathForLog(message), options);
+    }
   },
 };
 
@@ -245,7 +263,7 @@ export const appViteConfig: UserConfig | UserConfigFnObject = {
    * both stuck on a pre-fix generation.
    */
   cacheDir: "node_modules/.vite-2",
-  plugins: [revalidateInDev, ...(desktopBuild ? [desktopModules, {
+  plugins: [revalidateInDev, hideSecretAddresses, ...(desktopBuild ? [desktopModules, {
     name: "pdmux-desktop-auth-client",
     enforce: "pre" as const,
     transform(code: string, id: string): string | undefined {

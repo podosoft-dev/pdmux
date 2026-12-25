@@ -5,6 +5,7 @@ import { postgresPool } from "./auth/db";
 import { registerInheritedRoutes } from "./auth/inherited-routes";
 import { registerKeyLimits } from "./auth/key-limits";
 import { registerPersonOnlyRoutes } from "./auth/person-only-routes";
+import { pathForLog } from "@pdmux/core";
 import { RATE_LIMIT_ROUTES } from "@podosoft/podokit-runtime";
 import { FILE_RESOLVE_BUDGET } from "./agents/file-resolve-budget";
 import { CLAIMS_BUDGET } from "./claims/claims.contract";
@@ -28,6 +29,9 @@ import { workflowModule } from "./workflows/workflow.module";
 // service resolution never occurs on the request hot path.
 
 export function configureServices(services: ServiceRegistry): void {
+  // The request log of app.ts writes the path of each request, and some paths are secrets.
+  const logger = services.tryResolve(LOGGER);
+  if (logger) services.override(LOGGER, logger.child({}, { serializers: { path: pathForLog } }));
   // Each connection of Better Auth's pool that PostgreSQL ends gets one line, the one the operations guide names.
   // The logger is resolved on use: the logging module replaces it after this runs.
   if (postgresPool) {
