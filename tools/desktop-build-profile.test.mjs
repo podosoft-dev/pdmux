@@ -46,7 +46,7 @@ it("[TC-PDDESKTOP-022] builds local auth without administration, organizations o
   expect(inputs.some(path => path.endsWith("desktop/profile/session-guard.ts"))).toBe(true);
 }, 30_000);
 it("[TC-PDDESKTOP-022] excludes server pages while retaining product screens and the original web routes", async () => {
-  for (const path of ["(admin)/admin/users", "(auth)/login", "(auth)/signup", "(app)/dashboard", "oauth2/consent", "setup-2fa", "(shell)/account", "teams", "teams/[id]", "desktop/connect"]) expect(desktopRouteExcluded(path)).toBe(true);
+  for (const path of ["(admin)/admin/users", "(auth)/login", "(auth)/signup", "(app)/dashboard", "(app)/secret-requests/[id]", "oauth2/consent", "setup-2fa", "(shell)/account", "teams", "teams/[id]", "desktop/connect"]) expect(desktopRouteExcluded(path)).toBe(true);
   for (const path of ["(shell)/settings", "(shell)/connection", "(shell)/hosts", "terminal", "install.sh", "agent"]) expect(desktopRouteExcluded(path)).toBe(false);
   const routes = await readdir(join(root,"apps/web/src/routes"));
   expect(routes).toContain("(admin)"); expect(routes).toContain("(auth)");

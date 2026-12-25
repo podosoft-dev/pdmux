@@ -7428,5 +7428,71 @@
       "KEY_PERMISSION_TIER_TOO_LOW": "The key's access level is too low for a chosen permission.",
       "KEY_PERMISSION_NOT_FOUND": "That permission has already ended."
     }
+  },
+  "secretRequest": {
+    "title": "Secret request",
+    "destination": "The value you enter is sent to",
+    "addressHidden": "The address is a secret itself, so it is not shown here. The value goes to the item named above.",
+    "unofficial": "Whoever runs this address gets what you enter.",
+    "retry": "Try again",
+    "home": "Open PDMux",
+    "signIn": "Sign in",
+    "state": {
+      "waiting": "Enter the value within {count, plural, =1 {# minute} other {# minutes}} (until {time}).",
+      "stored": "The value was saved at {time}. Go back to the AI and tell it to continue.",
+      "storedReplaced": "The new value was saved at {time} and the old one is gone. Go back to the AI and tell it to continue.",
+      "expired": "This request ran out before a value was entered. Ask the AI to make a new one.",
+      "replaced": "A newer request for the same place replaced this one. Open the newest link the AI gave you.",
+      "address-changed": "The address changed after the AI asked, so nothing can be saved here. Check the address in Settings, then ask the AI again.",
+      "target-gone": "What this value was for has been deleted. Ask the AI to set it up again.",
+      "key-unusable": "The key that asked can no longer be used. Check your API keys, then ask the AI again with a working key."
+    },
+    "facts": {
+      "target": "Connection",
+      "header": "Header",
+      "methods": "Allowed methods",
+      "internal": "Internal network",
+      "internalYes": "Yes, an address inside your network",
+      "key": "Asked by key",
+      "asked": "Asked at",
+      "organization": "Organization",
+      "ownHosts": "Your own hosts",
+      "stored": "Stored value",
+      "replaces": "This one replaces it",
+      "nothingStored": "None yet"
+    },
+    "form": {
+      "headerValue": "Value of the {header} header",
+      "bearer": "Paste only the token. “Bearer” is added in front.",
+      "confirmAddress": "I checked the address. Send the value there.",
+      "save": "Save",
+      "saving": "Saving…"
+    },
+    "value": {
+      "empty": "Enter a value.",
+      "line-break": "The value has a line break. Copy it again as one line.",
+      "characters": "The value has characters a header cannot carry. Copy it again.",
+      "too-long": "The value is too long. Check that you copied only the value."
+    },
+    "failure": {
+      "unconfirmed": "Check the box to confirm the address, then enter the value again.",
+      "changed": "This request has changed since you looked at it, and nothing was saved. Look at all of it again, then enter the value.",
+      "connection": "The connection cannot take this header. It may already have the most headers it can hold. Remove one in Settings, then enter the value again.",
+      "invalid": "The value could not be saved. Reload the page and try again.",
+      "notStored": "The value was not saved. Enter it again.",
+      "unsure": "PDMux did not answer, so it is not known whether the value was saved. Check your connection and reload this page."
+    },
+    "problem": {
+      "notFound": "There is no such request for your account. Sign in as the person whose key asked, or ask the AI for a new link.",
+      "personRequired": "Only the person whose key asked can enter this value. Sign in on the web as yourself and open the link again.",
+      "notAdmin": "You can no longer change the hosts of this request’s organization. Ask one of its administrators for that role.",
+      "signedOut": "You are signed out. Sign in to come back to this request.",
+      "limit": "Too many tries. Wait a minute and try again.",
+      "unavailable": "This copy of PDMux has no secret requests. Enter the value in Settings.",
+      "unreachable": "PDMux did not answer. Check your connection and try again."
+    },
+    "unofficialTitle": "Not the official {service} address",
+    "details": "Details",
+    "addressUnknown": "PDMux cannot tell whose server this is, so check that you know the address."
   }
 }

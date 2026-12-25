@@ -333,6 +333,7 @@
     "pdmux.pane.ephemeralDescription": "danger",
     "pdmux.pane.terminateWarning": "danger",
     "personalNotices.permission.unsupported": "error",
+    "secretRequest.form.bearer": "format",
     "sessionRename.description": "danger",
     "sessionRename.hint": "format",
     "settings.appliesNow": "state",
