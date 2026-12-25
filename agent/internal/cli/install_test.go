@@ -308,7 +308,7 @@ func TestPlanInstallLaunchd(t *testing.T) {
 			"<key>RunAtLoad</key>\n  <true/>",
 			"<key>KeepAlive</key>\n  <true/>",
 			"<key>ThrottleInterval</key>\n  <integer>5</integer>",
-			"<key>ProcessType</key>\n  <string>Background</string>",
+			"<key>ProcessType</key>\n  <string>Standard</string>",
 			"<key>StandardOutPath</key>\n  <string>/var/log/pdmux/agent.log</string>",
 			"<key>StandardErrorPath</key>\n  <string>/var/log/pdmux/agent.log</string>",
 			"<key>PDMUX_CONFIG</key>\n    <string>/etc/pdmux/agent.json</string>",
@@ -549,6 +549,32 @@ func TestInstallLeavesTheFileItRanFrom(t *testing.T) {
 		}
 		if text, _ := os.ReadFile(from); string(text) != "agent 0.1.52" {
 			t.Fatalf("%q", text)
+		}
+	})
+}
+
+func TestNativeAgentScheduling(t *testing.T) {
+	t.Run("[TC-PDAGENT-625] services leave the relay at normal priority", func(t *testing.T) {
+		in := systemInstall()
+		for _, user := range []bool{true, false} {
+			in.User = user
+			in.GOOS = "darwin"
+			for _, p := range []string{RenderPlist(in, "/bin/agent", "/tmp/log"), RenderLinkPlist("link", "/bin/agent", "/cfg", "/tmp/log", nil)} {
+				if !strings.Contains(p, "<key>ProcessType</key>\n  <string>Standard</string>") || strings.Contains(p, "<string>Background</string>") {
+					t.Errorf("unexpected scheduling: %s", p)
+				}
+			}
+			in.GOOS = "linux"
+			for _, unit := range []string{RenderUnit(in, "/bin/agent"), RenderLinkUnit("/bin/agent", "/cfg", nil)} {
+				if strings.Contains(unit, "Nice=") || strings.Contains(unit, "CPUSchedulingPolicy=") || !strings.Contains(unit, "KillMode=process") || !strings.Contains(unit, "OOMPolicy=continue") {
+					t.Errorf("unexpected service: %s", unit)
+				}
+			}
+		}
+		for _, at := range []string{StartAtBoot, StartAtLogon} {
+			if !strings.Contains(planWindows("C:\\home", "").taskXML("S-1-5-18", at), "<Priority>5</Priority>") {
+				t.Errorf("priority at %s", at)
+			}
 		}
 	})
 }

@@ -250,6 +250,27 @@ gone. The `pty` line in `doctor` says so directly:
 PASS  pty           native pty (github.com/creack/pty; resize works on Linux and macOS)
 ```
 
+### Scheduling under load
+
+The relay and session engine use ordinary service scheduling. The macOS installer
+and desktop link select `ProcessType=Standard` because a launchd background job
+can constrain the entire tree, including interactive work. Linux keeps systemd's
+inherited scheduling. The Windows scheduled task specifies priority 5 (normal).
+
+After starting a terminal, the engine asks the OS to let the new child yield CPU
+to the relay under contention. On Linux and macOS it adds 2 to the child's nice
+value, capped at 19. On Windows it moves a normal ConPTY child to below normal.
+A denied hint leaves the terminal usable. The hint applies to the direct child
+after creation. It does not guarantee a CPU reservation, affect an existing tmux
+server or change work already started by the child.
+
+A binary update leaves installed service definitions and running session engines
+in place. For an older macOS service, change only the `ProcessType` string from
+`Background` to `Standard` in its installed plist during maintenance. Validate
+the file with `plutil -lint` and load it at the next login (LaunchAgent) or boot
+(LaunchDaemon). Verify the loaded job with `launchctl print`. Save work first.
+Existing engines retain their old behavior until replaced after their sessions end.
+
 The properties that remain are unchanged: closing a terminal terminates the **whole process
 group** (an interactive shell ignores SIGTERM, so killing only the wrapper leaves the shell
 as a ghost), what dies for a `session` target is only the tmux **client**, and runaway

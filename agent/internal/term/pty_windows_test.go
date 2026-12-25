@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func windowsOutput(t *testing.T, process Process) (<-chan string, <-chan struct{}) {
@@ -130,6 +132,43 @@ func TestWindowsConPTY(t *testing.T) {
 			}
 		case <-timer.C:
 			t.Fatal("the shell outlived its console")
+		}
+	})
+}
+
+func TestNativeWindowsScheduling(t *testing.T) {
+	t.Run("[TC-PDAGENT-627] the console yields to the relay", func(t *testing.T) {
+		priority := func(h windows.Handle) uint32 {
+			t.Helper()
+			class, err := windows.GetPriorityClass(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return class
+		}
+		before := priority(windows.CurrentProcess())
+		p, err := Spawn(Spec{File: "cmd.exe", Args: []string{"/d", "/q"}, Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Kill()
+		windowsOutput(t, p)
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_SET_INFORMATION, false, uint32(*p.Pid()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer windows.CloseHandle(h)
+		if got := priority(h); got != windows.BELOW_NORMAL_PRIORITY_CLASS && got != windows.IDLE_PRIORITY_CLASS {
+			t.Fatalf("class %x", got)
+		}
+		if err := windows.SetPriorityClass(h, windows.IDLE_PRIORITY_CLASS); err != nil {
+			t.Fatal(err)
+		}
+		if err := lowerTerminalPriority(*p.Pid()); err != nil || priority(h) != windows.IDLE_PRIORITY_CLASS {
+			t.Fatalf("idle priority changed: %v", err)
+		}
+		if priority(windows.CurrentProcess()) != before {
+			t.Fatal("parent priority changed")
 		}
 	})
 }

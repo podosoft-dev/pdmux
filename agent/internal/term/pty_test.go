@@ -5,7 +5,9 @@ package term
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -340,6 +342,32 @@ func TestTerminalEnv(t *testing.T) {
 		env := terminalEnv([]string{"PATH=/usr/bin", "LC_ALL=", "LANG="})
 		if ctype := has(env, "LC_CTYPE="); !strings.Contains(ctype, "UTF-8") {
 			t.Fatalf("LC_CTYPE = %q, want a UTF-8 encoding", ctype)
+		}
+	})
+}
+
+func TestNativeChildScheduling(t *testing.T) {
+	t.Run("[TC-PDAGENT-626] the new terminal yields to the relay", func(t *testing.T) {
+		readNice := func(pid int) int {
+			t.Helper()
+			raw, err := exec.Command("/bin/ps", "-o", "nice=", "-p", strconv.Itoa(pid)).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		before := readNice(os.Getpid())
+		p := startShell(t, 80, 24)
+		record(p)
+		if got := readNice(*p.Pid()); got != min(19, before+2) {
+			t.Errorf("child nice %d, parent %d", got, before)
+		}
+		if readNice(os.Getpid()) != before {
+			t.Fatal("parent priority changed")
 		}
 	})
 }

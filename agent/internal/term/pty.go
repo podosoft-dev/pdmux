@@ -34,6 +34,28 @@ import (
 // helper process, and no part of the command line passes through `sh -c` — argv
 // is argv, so there is no shell left to quote for.
 func Spawn(spec Spec) (Process, error) {
+	return spawnWithPriority(spec, lowerTerminalPriority)
+}
+
+// Adjust only the new child, before Wait can release its pid. Existing tmux
+// servers and the relay retain their scheduling. An administrator may deny
+// the hint, in which case the terminal still runs with inherited priority.
+func lowerTerminalPriority(pid int) error {
+	n, err := unix.Getpriority(unix.PRIO_PROCESS, pid)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" {
+		// Linux returns the kernel value (20 - nice). Darwin uses libc.
+		n = 20 - n
+	}
+	if n >= 19 {
+		return nil
+	}
+	return unix.Setpriority(unix.PRIO_PROCESS, pid, min(n+2, 19))
+}
+
+func spawnWithPriority(spec Spec, lower func(int) error) (Process, error) {
 	cmd := exec.Command(spec.File, spec.Args...)
 	cmd.Dir = spec.Dir
 	if cmd.Dir == "" {
@@ -54,6 +76,7 @@ func Spawn(spec Spec) (Process, error) {
 	if err != nil {
 		return nil, err
 	}
+	_ = lower(cmd.Process.Pid)
 	// The child has it; this process, which can live for months, need not keep what may
 	// hold the host's credentials.
 	cmd.Env = nil
