@@ -14,7 +14,7 @@ import { recordAudit } from "../common/audit-text";
 import { DATABASE, type ServiceRegistry } from "../core/services";
 import { KeyedMutex } from "../desktop/keyed-mutex";
 import { SentInvitations } from "../key-permissions/sent-invitations";
-import { mailTransport } from "../mail/mailer";
+import { settingsTransport } from "../mail/plain-names";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { KeyInvitationsService, type NewInvitation } from "./key-invitations.service";
 
@@ -45,7 +45,7 @@ async function createInvitation(person: ActingPerson, { id, email, organizationI
 
 /** False when a mail would only be written down and never leave: nodemailer's transport for a server without SMTP. */
 async function mailSet(): Promise<boolean> {
-  const { transporter } = (await mailTransport()) as { transporter?: { name?: string } };
+  const { transporter } = (await settingsTransport()) as { transporter?: { name?: string } };
   return transporter?.name !== "JSONTransport";
 }
 

@@ -1,4 +1,23 @@
-import { sendMail, setMailTransport, type Mail } from "./mailer";
+import { mailTransport, sendMail, setMailTransport, type Mail } from "./mailer";
+
+type Override = Parameters<typeof setMailTransport>[0];
+
+/** What `registerPlainNames` put in the way of every mail; null before. */
+let installed: Override = null;
+
+/**
+ * The transport the mail settings give. `mailTransport` answers the override, which from `registerPlainNames` on
+ * says nothing about whether a mail server is set: ask here for that.
+ */
+export function settingsTransport(): ReturnType<typeof mailTransport> {
+  // As below: the override is read in the turn of the call.
+  setMailTransport(null);
+  try {
+    return mailTransport();
+  } finally {
+    setMailTransport(installed);
+  }
+}
 
 /**
  * A name in a mail is text. People choose the names of organizations and their own, and the mails that
@@ -23,7 +42,8 @@ export function registerPlainNames(): void {
       }
     },
   };
-  const override = transport as unknown as NonNullable<Parameters<typeof setMailTransport>[0]>;
+  const override = transport as unknown as NonNullable<Override>;
+  installed = override;
   setMailTransport(override);
 }
 

@@ -18,7 +18,6 @@ export const notifyAdminTools = (): null => null;
 export const serverAdminTools = (): null => null;
 // `people/key-teams-server.ts`: no organizations, so the team routes and tools answer TEAMS_DISABLED.
 export const keyTeams = (): null => null;
-export const keyInvitations = (): null => null;
 // `notifications/target-address.ts`: no notification target keeps a secret here.
 export const registerTargetAddressRule = (): void => undefined;
 // `auth/key-limits.ts`: no API key reaches the desktop, and it has none of those admin routes.
@@ -27,3 +26,5 @@ export const registerKeyLimits = (): void => undefined;
 export const registerSiteLinkRule = (): void => undefined;
 // `mail/plain-names.ts`: the desktop sends no mail.
 export const registerPlainNames = (): void => undefined;
+// The same file's other export: no organizations, so nobody is invited.
+export const keyInvitations = (): null => null;

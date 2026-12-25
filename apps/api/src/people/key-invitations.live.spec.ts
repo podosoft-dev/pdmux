@@ -152,6 +152,17 @@ describe("a key with organizations:invite", () => {
     expect(doors.audits("mcp.tool.organization_invite").slice(-2)).toMatchObject([{ confirmed: false, permission: signed.permission }, { confirmed: true, permission: signed.permission }]);
   }, 60_000);
 
+  it("[TC-PDMCP-513] [TC-PDMCP-529] writes a name as text once in the mail, and leaves its link whole", async () => {
+    write('UPDATE "organization" SET "name" = ? WHERE "id" = ?', "Fish & <Chips>", acme);
+    const { email } = await guest();
+    expect((await invite(email)).status).toBe(201);
+    const mail = smtp.mails.find(({ to }) => to === email)!.text;
+    expect(mail).toContain("join Fish &amp; &lt;Chips&gt;.");
+    expect(mail).not.toContain("&amp;amp;");
+    const link = /href="([^"]+accept-invitation\/[^"]+)"/.exec(mail)?.[1];
+    expect(link?.endsWith(`/accept-invitation/${invitations()[0]!.id}`)).toBe(true);
+  }, 60_000);
+
   it("[TC-PDMCP-513] is refused without the permission, outside its organization and with too low a role", async () => {
     const { email } = await guest();
     const both = async (asking: Key): Promise<[string | null, string | null]> => [(await invite(email, asking)).code, (await doors.tool(asking, "organization_invite", { email, confirm: true })).code];
@@ -219,6 +230,26 @@ describe("a key with organizations:invite", () => {
       expect([...said, read].some((text) => text.includes("accept-invitation"))).toBe(false);
       // Nor is it kept anywhere but where Better Auth looks it up.
       expect(JSON.stringify(rows("SELECT * FROM api_key_permissions"))).not.toContain(id);
+    }
+  }, 60_000);
+
+  it("[TC-PDMCP-514] keeps the id from a key in the audit rows written later, when somebody accepts or a person cancels", async () => {
+    const [ann, bob, cat] = [await guest(), await guest(), await guest()];
+    for (const { email } of [ann, bob]) expect((await invite(email)).status).toBe(201);
+    expect((await inviteAsPerson(boss, cat.email)).status).toBe(200);
+    const ids = [ann, bob, cat].map(({ email }) => linkOf(email));
+    expect(await accept(ann.who, ids[0]!)).toBe("ok");
+    for (const invitationId of [ids[1]!, ids[2]!]) await authOk(boss, "/organization/cancel-invitation", { invitationId });
+    // The rows that a person reads do name them, so there is something to leave out.
+    const stored = JSON.stringify(rows(`SELECT "targetId" FROM "audit_logs" WHERE "action" IN ('organization.invite_accept', 'organization.invite_cancel')`));
+    expect(ids.map((id) => stored.includes(id))).toEqual([true, true, true]);
+    const answer = await fetch(`http://127.0.0.1:${api.port}/audit-logs?limit=100`, { headers: { origin: LIVE_PAGE, ...key.who } });
+    const read = await answer.text();
+    const tool = await doors.tool(key, "audit_logs_list", { limit: 100 });
+    expect(answer.status).toBe(200);
+    for (const text of [read, tool.text]) {
+      for (const part of ["organization.invite_accept", "organization.invite_cancel", cat.email]) expect(text).toContain(part);
+      expect(ids.map((id) => id.length > 20 && !text.includes(id))).toEqual([true, true, true]);
     }
   }, 60_000);
 
