@@ -251,11 +251,12 @@ func (s *Store) running() int {
 	return count
 }
 
-// EndLost ends what is left of every job whose supervisor is gone, whichever host's it is.
-// For an agent that starts: a command without a time limit must not wait for a server.
-func (s *Store) EndLost() {
+// EndLost ends what is left of every job whose supervisor is gone, whichever host's it is,
+// and returns how many jobs still run. For an agent no server has welcomed yet: a command
+// whose supervisor is gone has no time limit, and must not wait for a server.
+func (s *Store) EndLost() int {
 	s.hold()
-	s.running()
+	return s.running()
 }
 
 // open opens the folder of one of this host's jobs; fs.ErrNotExist when there is none.
