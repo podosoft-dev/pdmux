@@ -118,7 +118,7 @@
     untrack(() => {
       const ended = became.from === key ? list.rows.find((one) => chatKey(one) === became.key) : undefined;
       if (!ended) return;
-      shell.chat.endedAs(became.from, became.key);
+      shell.chat.endedAs(became.from, became.key, opened);
       const step = pushed;
       open(sessionQuery(targetOf(ended)), true);
       pushed = step;
@@ -126,18 +126,24 @@
   });
   // tmux gives a number again: what is known under it is of the session before.
   let life: { key: string | null; now: number } = { key: null, now: 0 };
+  /** Which of the sessions with the address's id is open: the one before, until the list said what became of it. */
+  let opened = 0;
   $effect(() => {
     const [at, now] = [key, address ? shell.chat.life(address) : 0];
     untrack(() => {
       // Another address has another count: only one that grows while it is open says that the session is another.
       const another = life.key === at && life.now !== now;
       life = { key: at, now };
-      if (!another || !address || !at || known?.key !== at) return;
+      const unread = known?.key !== at;
+      if (!another || unread) opened = now;
+      if (!another || !address || !at || unread) return;
       const ref = address;
       known = null;
       // The list says what became of the session that was read here; without that, it is the one that has the id now.
       void list.refresh().then(() => {
-        if (key === at && !known && list.became?.from !== at) void readOne(ref, at);
+        if (key !== at || list.became?.from === at) return;
+        opened = life.now;
+        if (!known) void readOne(ref, at);
       });
     });
   });

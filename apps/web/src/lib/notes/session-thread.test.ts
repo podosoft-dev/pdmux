@@ -90,6 +90,40 @@ describe("the notes of the session a person opened", () => {
     expect(opened.thread.notes.map((one) => one.deliverable)).toEqual([false]);
   });
 
+  it("[TC-PDCOORD-324] runs on when the same session is reported again, also after the server closed its notes by the report without it", async () => {
+    const server = route([note("1", API, FIRST, { createdAt: at(1) })]);
+    const opened = new SessionThread(REF, server.read);
+    const born = (createdAt?: number) => [{ ...tmux("$5"), ...(createdAt ? { createdAt } : {}) }];
+    await opened.refresh();
+    opened.reported(born(100));
+    opened.reported([]);
+    server.end(20);
+    await opened.refresh();
+    expect([opened.ended, opened.endedMoment]).toEqual([true, at(20)]);
+    server.start([note("2", API, FIRST, { createdAt: at(21) })]);
+    // An answer that was asked for before it was back says nothing of it any more.
+    const late = opened.refresh();
+    opened.reported(born(100));
+    await late;
+    expect([opened.ended, opened.endedMoment]).toEqual([false, null]);
+    await opened.refresh();
+    expect([texts(opened), opened.ended]).toEqual([["2"], false]);
+    // Another session, or one that says nothing of when it was created, is none that is back.
+    for (const other of [born(200), born()]) {
+      const next = new SessionThread(REF, route([]).read);
+      for (const report of [born(100), [], other]) next.reported(report);
+      expect(next.ended).toBe(true);
+    }
+  });
+
+  it("[TC-PDCOORD-324] a native session is back by its id alone", () => {
+    const opened = new SessionThread({ hostId: HOST_A, backend: "native", sessionId: "n1" }, route([]).read);
+    for (const report of [[native("n1"), native("n2")], [native("n2")]]) opened.reported(report);
+    expect(opened.ended).toBe(true);
+    opened.reported([native("n1"), native("n2")]);
+    expect(opened.ended).toBe(false);
+  });
+
   it("[TC-PDCOORD-144] only a report that could name it says it ended, and only after one did", async () => {
     const opened = new SessionThread({ hostId: HOST_A, backend: "native", sessionId: "n1" }, route([]).read);
     const all = Array.from({ length: 256 }, (_, n) => native(`other-${n}`));

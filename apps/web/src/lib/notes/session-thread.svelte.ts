@@ -21,6 +21,8 @@ export class SessionThread {
   /** When it was created, by the first report that said so: another time under its id is another session. */
   private born: number | undefined;
   private gone = $state(false);
+  /** Another number once it turned out to run on: an answer asked for before that may still say that it ended. */
+  private turn = 0;
   readonly ended = $derived(this.gone || this.endedAt !== null);
   /** When it ended, once an answer said; null while it runs, and while no note says. */
   readonly endedMoment = $derived(this.endedAt);
@@ -46,6 +48,9 @@ export class SessionThread {
       return ref !== null && noteKey(ref) === noteKey(this.ref);
     });
     if (named) {
+      // A native id is given to no other session.
+      const same = this.ref.backend === "native" || (named.createdAt !== undefined && named.createdAt === this.born);
+      if (this.gone && same) this.back();
       this.listed = true;
       this.born ??= named.createdAt;
       if (named.createdAt !== undefined && named.createdAt !== this.born) this.gone = true;
@@ -53,13 +58,27 @@ export class SessionThread {
     else if (this.listed && (this.ref.backend === "tmux" || refs.some((ref) => ref.backend === "native"))) this.gone = true;
   }
 
-  /** The opener knows that it ended, which the reports heard here may not have said. */
-  over(): void {
+  /**
+   * It was only missing from a report. The server closes a session's notes by the same report, so what an answer said of
+   * the end is over too: the notes to read are those of the session that runs.
+   */
+  private back(): void {
+    this.turn += 1;
+    this.gone = false;
+    this.endedAt = null;
+    this.openedAt = undefined;
+  }
+
+  /** The opener knows that it ended, which the reports heard here may not have said, and may know when it was created. */
+  over(born?: number): void {
     this.gone = true;
+    this.born ??= born;
   }
 
   private async page(cursor?: string): Promise<NotePage> {
+    const { turn } = this;
     const page = await this.read({ ...this.ref, ...(this.endedAt ? { endedAt: this.endedAt } : this.openedAt ? { at: this.openedAt } : {}) }, cursor);
+    if (turn !== this.turn) throw new Error("Asked for before the session was back.");
     this.openedAt ??= page.asOf;
     this.endedAt ??= page.endedAt;
     // No note says when it ended, so these may be the next session's. The thread keeps what it shows.

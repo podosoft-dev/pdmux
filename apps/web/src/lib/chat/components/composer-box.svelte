@@ -16,8 +16,8 @@
   import type { ChatSource } from "../chat-source";
   import type { ChatThread } from "../chat-thread.svelte";
   import { aiHold, canConnect } from "../composer-model";
-  import { ComposerState, type Destination } from "../composer-state.svelte";
-  import { chatKey, noteRefOf } from "../model";
+  import type { Destination } from "../composer-state.svelte";
+  import { noteRefOf } from "../model";
 
   let { source, thread, onSent, onTerminal }: {
     source: ChatSource;
@@ -31,12 +31,7 @@
   const words = $derived(i18n.t.conversations);
 
   // ⚠ ONE SESSION FOR THE LIFE OF THIS COMPONENT (the key in `chat-composer.svelte`).
-  const box = untrack(() => {
-    const key = chatKey(thread.target);
-    const kept = source.chat.composers.get(key) ?? new ComposerState(source.chat.drafts, key);
-    source.chat.composers.set(key, kept);
-    return kept;
-  });
+  const box = untrack(() => source.chat.boxOf(thread.target));
 
   const target = $derived(thread.target);
   const ref = $derived(noteRefOf(target));

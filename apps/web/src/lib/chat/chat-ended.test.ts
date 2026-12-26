@@ -139,6 +139,269 @@ describe("a pin and the end of its session", () => {
   });
 });
 
+describe("a session whose id is another's in the first report that says so", () => {
+  const key = "h1/tmux/$2";
+  const TEXT = "for deploy 🚀";
+  /** Pinned, with a text in its box, and the focus elsewhere. */
+  function pinned(text = TEXT): ChatPanel {
+    const panel = new ChatPanel();
+    panel.place = saved();
+    panel.reported([host(DEPLOY, LOGS)]);
+    panel.show(deploy);
+    panel.togglePin();
+    panel.follow(other);
+    if (text) panel.boxOf(deploy).write(text, "ai");
+    return panel;
+  }
+  /** Another page is up as the id becomes another's. */
+  function away(panel: ChatPanel, ...reports: Parameters<typeof host>[]): void {
+    const { place } = panel;
+    panel.place = null;
+    panel.leave();
+    for (const report of reports) panel.reported([host(...report)]);
+    panel.place = place;
+    panel.leave();
+    panel.reported([host(...reports.at(-1)!)]);
+  }
+  const as = (panel: ChatPanel) => [panel.pin, panel.pinned, panel.target?.name, panel.target?.life, panel.target && panel.boxOf(panel.target).left];
+  const next = { ...deploy, name: "payroll" };
+  const nothing = (panel: ChatPanel) => {
+    const box = panel.boxOf(next);
+    return [box.text, box.left, panel.drafts.get(key)];
+  };
+
+  it("[TC-PDCOORD-323] leaves the text with the pinned chat, from a closed panel and from another page", () => {
+    const closed = pinned();
+    closed.close();
+    closed.drawn(false);
+    closed.reported([host(PAYROLL, LOGS)]);
+    closed.drawn(false);
+    closed.openHere();
+    closed.drawn(true);
+    const back = pinned();
+    away(back, [PAYROLL, LOGS]);
+    for (const panel of [closed, back]) {
+      expect(as(panel)).toEqual([null, true, "deploy", 0, TEXT]);
+      expect(nothing(panel)).toEqual(["", "", undefined]);
+      panel.togglePin();
+      expect(as(panel)).toEqual([null, false, "logs", undefined, ""]);
+    }
+  });
+
+  it("[TC-PDCOORD-323] leaves it there when this window first hears of the id with the other session", () => {
+    const panel = new ChatPanel();
+    panel.place = saved(pin({ createdAt: 100 }));
+    panel.reported([host(LOGS)]);
+    panel.boxOf(deploy).write(TEXT, "note");
+    panel.reported([host(PAYROLL, LOGS)]);
+    expect(as(panel)).toEqual([null, true, "deploy", 0, TEXT]);
+    expect(nothing(panel)).toEqual(["", "", undefined]);
+  });
+
+  it("[TC-PDCOORD-323] takes nothing from the box of the session that has the id now", () => {
+    const panel = pinned();
+    const { place } = panel;
+    panel.place = null;
+    panel.reported([host(PAYROLL, LOGS)]);
+    // A notice of a note, before that box was ever drawn.
+    panel.noteFirst(next);
+    panel.place = place;
+    panel.reported([host(PAYROLL, LOGS)]);
+    // The one that ended says so on screen, which empties its box once more.
+    panel.boxOf(panel.target!).forget();
+    expect([panel.target?.life, panel.drafts.get(key), panel.boxOf(next).to]).toEqual([0, { text: "", to: "note" }, "note"]);
+    panel.boxOf(next).write("for payroll", "note");
+    panel.reported([host(PAYROLL, LOGS)]);
+    expect([panel.boxOf(next).text, panel.boxOf(panel.target!).left]).toEqual(["for payroll", TEXT]);
+  });
+
+  it("[TC-PDCOORD-323] gives a chat its own text, not that of another session that had the id in between", () => {
+    const panel = pinned();
+    const { place } = panel;
+    panel.place = null;
+    panel.reported([host(PAYROLL, LOGS)]);
+    panel.boxOf(next).write("for payroll", "ai");
+    panel.reported([host({ ...PAYROLL, name: "release", createdAt: 300 }, LOGS)]);
+    panel.place = place;
+    panel.reported([host({ ...PAYROLL, name: "release", createdAt: 300 }, LOGS)]);
+    expect(as(panel)).toEqual([null, true, "deploy", 0, TEXT]);
+    expect(nothing(panel)).toEqual(["", "", undefined]);
+  });
+
+  it("[TC-PDCOORD-323] leaves it with a chat opened again after the end", () => {
+    const panel = pinned();
+    panel.togglePin();
+    panel.reported([host(LOGS)]);
+    panel.show(deploy);
+    panel.reported([host(PAYROLL, LOGS)]);
+    expect([panel.target?.name, panel.target?.life, panel.boxOf(panel.target!).left]).toEqual(["deploy", 0, TEXT]);
+    expect(nothing(panel)).toEqual(["", "", undefined]);
+  });
+
+  it("[TC-PDCOORD-323] keeps no chat for one with nothing written, and none where the panel only follows", () => {
+    const closed = pinned("");
+    closed.close();
+    closed.reported([host(PAYROLL, LOGS)]);
+    closed.openHere();
+    const back = pinned("");
+    away(back, [PAYROLL, LOGS]);
+    for (const panel of [closed, back]) expect(as(panel)).toEqual([null, false, "logs", undefined, ""]);
+    const following = new ChatPanel();
+    following.follow(deploy);
+    following.openHere();
+    following.reported([host(DEPLOY)]);
+    following.boxOf(deploy).write(TEXT, "ai");
+    following.reported([host(PAYROLL)]);
+    following.follow(next);
+    expect([...as(following), following.life(next)]).toEqual([null, false, "payroll", undefined, "", 1]);
+  });
+});
+
+describe("a chat opened again after its session ended", () => {
+  it("[TC-PDCOORD-322] is known to be over until its id is reported again", () => {
+    const panel = new ChatPanel();
+    panel.reported([host(DEPLOY, LOGS)]);
+    expect(panel.past(deploy)).toBeUndefined();
+    panel.reported([host(LOGS)]);
+    for (const focus of [other, deploy]) panel.follow(focus);
+    expect([panel.past(deploy)?.born, panel.past(other)]).toEqual([100, undefined]);
+    // The one that ended then is another chat, by its own name.
+    expect(panel.past({ ...deploy, endedAt: "2026-12-26T00:00:00.000Z" })).toBeUndefined();
+    panel.reported([host(PAYROLL, LOGS)]);
+    expect(panel.past(deploy)).toBeUndefined();
+  });
+});
+
+describe("a session missing from one report and back in the next", () => {
+  const key = "h1/tmux/$2";
+  const missed = (panel: ChatPanel): void => {
+    for (const report of [host(LOGS), host(DEPLOY, LOGS)]) panel.reported([report]);
+  };
+  function started(open = true): ChatPanel {
+    const panel = new ChatPanel();
+    panel.place = saved();
+    panel.place.setOpen(open);
+    panel.follow(other);
+    panel.reported([host(DEPLOY, LOGS)]);
+    return panel;
+  }
+  function boxOf(panel: ChatPanel): ComposerState {
+    const box = new ComposerState(panel.drafts, key);
+    panel.composers.set(key, box);
+    return box;
+  }
+
+  it("[TC-PDCOORD-324] has its draft again, for the one it was for", () => {
+    const panel = started();
+    const box = boxOf(panel);
+    box.write("for deploy", "note");
+    missed(panel);
+    expect([box.text, box.to, box.left, panel.drafts.get(key), panel.life(deploy)]).toEqual(["for deploy", "note", "", { text: "for deploy", to: "note" }, 0]);
+    // A box that was never drawn: a reply to a note must not turn into one for the terminal.
+    const undrawn = started();
+    undrawn.noteFirst(deploy);
+    missed(undrawn);
+    expect(new ComposerState(undrawn.drafts, key).to).toBe("note");
+    // The one with its id later finds nothing of it.
+    panel.reported([host(PAYROLL, LOGS)]);
+    expect([panel.drafts.get(key), new ComposerState(panel.drafts, key).text]).toEqual([undefined, ""]);
+  });
+
+  it("[TC-PDCOORD-324] has the words back by its native id, which no other session gets", () => {
+    const native = { id: "h1", online: true, sessions: ["n1", "n2"].map((sessionId) => ({ name: sessionId, backend: "native" as const, sessionId, attached: 0, windows: 1 })) };
+    const panel = new ChatPanel();
+    panel.reported([native]);
+    const box = new ComposerState(panel.drafts, "h1/native/n1");
+    panel.composers.set("h1/native/n1", box);
+    box.write("for n1", "ai");
+    panel.reported([{ ...native, sessions: native.sessions.slice(1) }]);
+    expect(box.text).toBe("");
+    panel.reported([native]);
+    expect([box.text, box.to]).toEqual(["for n1", "ai"]);
+  });
+
+  it("[TC-PDCOORD-324] a delivery nobody can vouch for still holds the next one, and what went meanwhile is not there again", async () => {
+    let arrive = (): void => undefined;
+    const box = new ComposerState(new Map(), key, {
+      send: () => Promise.reject(new Error("lost")),
+      note: () => new Promise<void>((done) => (arrive = done)),
+    } as never);
+    box.write("typed or not", "ai");
+    await box.sendAi("c1", undefined);
+    expect(box.uncertain).toBe(true);
+    box.forget();
+    box.back();
+    expect([box.uncertain, box.text]).toEqual([true, "typed or not"]);
+    box.write("a note on its way", "note");
+    const sent = box.sendNote({ hostId: "h1", backend: "tmux", tmuxId: "$2" }, () => "no");
+    box.forget();
+    arrive();
+    await sent;
+    box.back();
+    expect([box.text, box.left]).toEqual(["", ""]);
+  });
+
+  it("[TC-PDCOORD-324] keeps its pin, the saved one too, whether the panel is open, closed or another page is up", () => {
+    const pinned = (open: boolean): ChatPanel => {
+      const panel = started(open);
+      panel.place!.setPin(pin({ createdAt: 100 }));
+      return panel;
+    };
+    const as = (panel: ChatPanel) => [panel.pin, panel.pinned, panel.open, panel.target?.name];
+    for (const open of [true, false]) {
+      const panel = pinned(open);
+      missed(panel);
+      expect(as(panel)).toEqual([pin({ createdAt: 100 }), true, open, "deploy"]);
+      panel.togglePin();
+      expect(as(panel)).toEqual([null, false, open, "logs"]);
+    }
+    const left = pinned(true);
+    const { place } = left;
+    left.reported([host(LOGS)]);
+    left.leave();
+    left.place = null;
+    left.reported([host(DEPLOY, LOGS)]);
+    expect([left.pin, place!.pin]).toEqual([null, pin({ createdAt: 100 })]);
+    // The end that comes after it is one: the chat stays, as an ended one.
+    const over = pinned(true);
+    missed(over);
+    over.reported([host(PAYROLL, LOGS)]);
+    expect([...as(over), over.target?.life]).toEqual([null, true, true, "deploy", 0]);
+  });
+
+  it("[TC-PDCOORD-324] gives no pin back over what the person chose while it was missing", () => {
+    const panel = started();
+    panel.show(deploy);
+    panel.togglePin();
+    panel.reported([host(LOGS)]);
+    panel.togglePin();
+    panel.reported([host(DEPLOY, LOGS)]);
+    expect([panel.pin, panel.target?.name]).toEqual([null, "logs"]);
+    panel.show(deploy);
+    panel.togglePin();
+    panel.reported([host(LOGS)]);
+    panel.show(other);
+    panel.reported([host(DEPLOY, LOGS)]);
+    expect([panel.pin?.sessionKey, panel.target?.name]).toEqual(["$7", "logs"]);
+  });
+
+  it("[TC-PDCOORD-324] stays opened as it was: until the focus moves, and with its thread once its id is another's", () => {
+    const panel = started();
+    panel.show(deploy);
+    missed(panel);
+    expect([panel.target?.name, panel.target?.life, panel.showing(deploy)]).toEqual(["deploy", undefined, true]);
+    // Opened while it was missing, it is known now whose the id is.
+    panel.close();
+    panel.reported([host(LOGS)]);
+    panel.show(deploy);
+    panel.reported([host(DEPLOY, LOGS)]);
+    panel.reported([host(PAYROLL, LOGS)]);
+    expect([panel.target?.name, panel.target?.life]).toEqual(["deploy", 0]);
+    panel.follow({ ...other, sessionKey: "$9", name: "docs" });
+    expect(panel.target?.name).toBe("docs");
+  });
+});
+
 describe("a session opened by a press, and the pane in focus", () => {
   it("[TC-PDCOORD-256] [TC-PDCOORD-144] stays to be read when it ends, also once its id is another session's", () => {
     const panel = new ChatPanel();

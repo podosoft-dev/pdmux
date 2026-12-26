@@ -37,6 +37,48 @@ describe("a thread and the end of its session", () => {
     expect(thread.ended).toBe(true);
   });
 
+  it("[TC-PDCOORD-322] opened after the end it is over from the start, and reads by an id only where that id is never given again", async () => {
+    for (const [backend, listed] of [["tmux", []], ["native", ["mine"]]] as const) {
+      const api: ChatThreadApi = {
+        notes: async () => ({ notes: [], next: null, retentionDays: 30, asOf: at(2), endedAt: null }),
+        session: async () => ({ session: { conversations: [chat("mine")] } as never }),
+        history: async (id) => ({ conversation: chat(id), messages: [], next: null }),
+      };
+      const thread = new ChatThread({ ...target, backend }, api);
+      thread.over(100);
+      await thread.refresh();
+      expect([thread.ended, thread.status, thread.missing, thread.conversations.map((one) => one.id)]).toEqual([true, "ready", null, listed]);
+      // Only the session it was made for brings it back.
+      thread.reported([{ backend: "tmux", tmuxId: "$5", createdAt: 200 }]);
+      expect(thread.ended).toBe(true);
+      thread.reported([backend === "tmux" ? { backend, tmuxId: "$5", createdAt: 100 } : { backend, sessionId: "$5" }]);
+      expect(thread.ended).toBe(false);
+    }
+  });
+
+  it("[TC-PDCOORD-324] is read again as soon as the same session is reported again", async () => {
+    const asked: unknown[] = [];
+    const api: ChatThreadApi = {
+      notes: async () => ({ notes: [], next: null, retentionDays: 30, asOf: at(2), endedAt: null }),
+      session: async (ref) => {
+        asked.push(ref);
+        return { session: { conversations: [chat("mine")] } as never };
+      },
+      history: async (id) => ({ conversation: chat(id), messages: [], next: null }),
+    };
+    const thread = new ChatThread(target, api);
+    const runs = [{ backend: "tmux" as const, tmuxId: "$5", createdAt: 100 }];
+    await thread.refresh();
+    thread.reported(runs);
+    thread.reported([]);
+    await thread.refresh();
+    expect([thread.ended, asked.length]).toEqual([true, 1]);
+    thread.reported(runs);
+    expect(thread.ended).toBe(false);
+    await thread.refresh();
+    expect(asked.length).toBeGreaterThan(1);
+  });
+
   it("[TC-PDCOORD-247] [TC-PDCOORD-291] a host whose notes are not this person's has none, and its chat is whole", async () => {
     const refusal = { status: 404 };
     const api: ChatThreadApi = {

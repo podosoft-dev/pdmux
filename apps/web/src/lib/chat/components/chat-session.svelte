@@ -196,7 +196,12 @@
     untrack(() => void thread.refresh());
   });
   const host = $derived(source.feed.hosts.find((one) => one.id === target.hostId));
-  $effect(() => (asked.life === undefined ? thread.reported(host?.sessions) : thread.over()));
+  $effect(() => {
+    const sessions = host?.sessions;
+    // One opened again after its end was reported: no report from here on says that it was there.
+    const past = asked.life === undefined ? source.chat.past(asked) : { born: undefined };
+    untrack(() => (past ? thread.over(past.born) : thread.reported(sessions)));
+  });
   rereadInLanguage(() => void thread.refresh());
 
   // ── The request to read the notes ─────────────────────────────────────────
@@ -313,7 +318,8 @@
           <Button variant="outline" size="sm" class="tap-target mt-3" onclick={() => void thread.refresh()} data-testid="chat-retry"><RotateCwIcon class="size-3.5" aria-hidden="true" />{notes.retry}</Button>
         </div>
       {:else if showing === "empty"}
-        <p class="text-muted-foreground text-sm">{copy.empty}</p>
+        <!-- Of one that ended, what was said may only not be readable by its id any more. -->
+        {#if !thread.ended}<p class="text-muted-foreground text-sm">{copy.empty}</p>{/if}
         {@render keptLine(false)}
       {:else}
         {#if thread.more}

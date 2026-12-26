@@ -216,14 +216,19 @@ export class ChatThread {
     };
   }
 
-  /** What its host runs, by the last report: how a session without notes is known to have ended. */
+  /**
+   * What its host runs, by the last report: how a session without notes is known to have ended, and how one that was
+   * only missing is known to run on. That one is read again: nothing of it was while it seemed to be over.
+   */
   reported(sessions: readonly Pick<MuxSession, "backend" | "sessionId" | "tmuxId" | "createdAt">[] | undefined): void {
+    const { ended } = this.noted;
     this.noted.reported(sessions);
+    if (ended && !this.noted.ended) void this.refresh();
   }
 
-  /** Its id is another session's now. */
-  over(): void {
-    this.noted.over();
+  /** It ended before this was made, or its id is another session's now. `born`: when it was created, where that is known. */
+  over(born?: number): void {
+    this.noted.over(born);
   }
 
   refresh(): Promise<void> {
@@ -321,8 +326,8 @@ export class ChatThread {
   private async readList(): Promise<void> {
     await this.readNotes();
     const endedAt = this.target.endedAt ?? this.noted.endedMoment ?? undefined;
-    // Ended, and no note says when: the id may be another session's by now. The chats known are all there is to read.
-    if (!endedAt && !this.target.chat && this.noted.ended) {
+    // Ended, and no note says when: a tmux id may be another session's by now. The chats known are all there is to read.
+    if (!endedAt && !this.target.chat && this.noted.ended && this.target.backend === "tmux") {
       if (this.listed) this.listFailed = false;
       return;
     }

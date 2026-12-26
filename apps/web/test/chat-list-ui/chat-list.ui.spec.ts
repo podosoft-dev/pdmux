@@ -331,6 +331,25 @@ test("[TC-PDCOORD-321] what was being written as the session ended is still ther
   await expect(page.getByTestId("chat-composer-left")).toHaveCount(0);
 });
 
+test("[TC-PDCOORD-323] what was being written goes along to the ended address when the host names the next session first", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await page.clock.install();
+  const server = await open(page, ISSUES);
+  await ready(page);
+  await page.getByTestId("chat-composer").getByRole("textbox").fill("for the one that ran");
+  // The end, and another session with its id, before the list is read again.
+  server.end("$1");
+  server.start("$1", "payroll");
+  await report(page, "$1", "payroll", 2);
+  await expect.poll(() => ended(page)).not.toBeNull();
+  await expect(page.getByTestId("chat-composer-left").getByRole("textbox")).toHaveValue("for the one that ran");
+  await named(page, "payroll").click();
+  await settled(page);
+  await expect(page.getByTestId("chat-main")).toContainText("payroll");
+  await expect(page.getByTestId("chat-composer").getByRole("textbox")).toHaveValue("");
+  await expect(page.getByTestId("chat-composer-left")).toHaveCount(0);
+});
+
 test("[TC-PDCOORD-315] a press on that row wins while the address is on its way to the end", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 820 });
   await page.clock.install();

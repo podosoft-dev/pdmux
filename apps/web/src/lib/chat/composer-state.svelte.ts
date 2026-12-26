@@ -42,6 +42,8 @@ export class ComposerState {
   /** Counts the attempts that ended and, of those, the ones that went: a screen reads again on a change. */
   ended = $state(0);
   delivered = $state(0);
+  /** What `forget` took besides the text, for a session that runs on after all. */
+  private before: Pick<ComposerState, "to" | "outcome" | "answered"> | null = null;
 
   constructor(
     private readonly drafts: Map<string, ChatDraft>,
@@ -76,13 +78,33 @@ export class ComposerState {
 
   /** The session is over. Its tmux id is used again, and the next session must not find these words. */
   forget(): void {
+    // ⚠ ONLY ITS OWN: kept past the end, it is forgotten once more on screen, and the id's draft is the next session's then.
+    if (this.text || this.to) this.drafts.delete(this.key);
     if (this.text) this.left = this.text;
+    this.before = {
+      to: this.to ?? this.before?.to ?? null,
+      outcome: this.outcome ?? this.before?.outcome ?? null,
+      answered: this.answered || (this.before?.answered ?? ""),
+    };
     this.text = "";
     this.to = null;
     this.outcome = null;
     this.noteError = "";
     this.answered = "";
-    this.drafts.delete(this.key);
+  }
+
+  /** The session runs on: it was only missing from a report. What came meanwhile stays, the rest is there again. */
+  back(): void {
+    const { before } = this;
+    if (!before) return;
+    this.before = null;
+    if (this.text || !this.left) this.to ??= before.to;
+    else [this.text, this.to] = [this.left, before.to];
+    this.left = "";
+    // ⚠ A delivery nobody can vouch for holds the next one still.
+    this.outcome ??= before.outcome;
+    this.answered ||= before.answered;
+    this.keep();
   }
 
   get uncertain(): boolean {
