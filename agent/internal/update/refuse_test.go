@@ -218,6 +218,41 @@ func TestRefusals(t *testing.T) {
 	})
 }
 
+func TestRefusesAFileOfAnotherAccounts(t *testing.T) {
+	t.Run("[TC-PDAGENT-636] refuses before the download when the binary cannot be kept under a second name", func(t *testing.T) {
+		t.Cleanup(func() { linkFile = os.Link })
+		linkFile = func(from, to string) error {
+			return &os.LinkError{Op: "link", Old: from, New: to, Err: os.ErrPermission}
+		}
+		h := newHarness(t)
+		h.run()
+		if final := h.final(); final.Phase != protocol.PhaseFailed || final.Code == nil || *final.Code != CodeExeNotWritable {
+			t.Fatalf("final = %+v, want failed/%s", final, CodeExeNotWritable)
+		}
+		if len(h.requests()) != 0 {
+			t.Fatal("the check must come BEFORE the download, not at the swap")
+		}
+	})
+
+	t.Run("[TC-PDAGENT-636] the check leaves nothing behind, and one that was cut off does not stop the next", func(t *testing.T) {
+		h := newHarness(t)
+		left := filepath.Join(h.binDir, ".pdmux-update-link")
+		if err := os.WriteFile(left, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h.run()
+		if final := h.final(); final.Code != nil && *final.Code == CodeExeNotWritable {
+			t.Fatalf("final = %+v", final)
+		}
+		if len(h.requests()) == 0 {
+			t.Fatal("the update must go on to its download")
+		}
+		if _, err := os.Lstat(left); !os.IsNotExist(err) {
+			t.Fatalf("%s is still there (%v)", left, err)
+		}
+	})
+}
+
 func TestBusyAndIdempotency(t *testing.T) {
 	t.Run("[TC-PDAGENT-074] a different command is BUSY while one is in flight, the same one replays", func(t *testing.T) {
 		release := make(chan struct{})

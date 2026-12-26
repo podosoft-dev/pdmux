@@ -22,6 +22,7 @@ func systemInstall() InstallInput {
 		// The writability question has its own tests; everywhere else the answer is
 		// yes, so a plan is not quietly a relocation plan.
 		ExecDirWritable: func(string, string) bool { return true },
+		ExecOwnedBy:     func(string, string) bool { return true },
 	}
 }
 
@@ -423,6 +424,51 @@ func TestPlanInstallExecStartWritability(t *testing.T) {
 		}
 		if len(plan.Notes) != 1 || !strings.Contains(plan.Notes[0], "chown") {
 			t.Fatalf("notes = %v, want the exact command to run", plan.Notes)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-635] relocates a file that is not the service account's, though the folder is", func(t *testing.T) {
+		in := systemInstall()
+		in.BinaryPath = "/usr/local/bin/pdmux-agent"
+		in.ExecOwnedBy = func(path, serviceUser string) bool {
+			if path != "/usr/local/bin/pdmux-agent" || serviceUser != "dev" {
+				t.Fatalf("asked about %q for %q", path, serviceUser)
+			}
+			return false
+		}
+		plan := planOrFail(t, in)
+		copied := findAction(t, plan, "/opt/pdmux/bin/pdmux-agent")
+		if copied.Kind != ActionCopy || copied.Source != in.BinaryPath || copied.Owner != "dev" {
+			t.Fatalf("copy action = %+v", copied)
+		}
+		if len(plan.Notes) != 1 || !strings.Contains(plan.Notes[0], "/usr/local/bin/pdmux-agent does not belong to dev") {
+			t.Fatalf("notes = %v", plan.Notes)
+		}
+
+		in.BinaryPath = "/opt/pdmux/bin/pdmux-agent"
+		in.ExecOwnedBy = func(string, string) bool { return false }
+		plan = planOrFail(t, in)
+		if len(plan.Notes) != 1 || !strings.HasSuffix(plan.Notes[0], "chown dev /opt/pdmux/bin/pdmux-agent") {
+			t.Fatalf("notes = %v, want the exact command to run", plan.Notes)
+		}
+
+		// Only Linux refuses the link.
+		in.GOOS, in.BinaryPath = "darwin", "/usr/local/bin/pdmux-agent"
+		if plan = planOrFail(t, in); plan.ExecPath != in.BinaryPath {
+			t.Fatalf("exec path on macOS = %q", plan.ExecPath)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-635] reads the owner of a real file", func(t *testing.T) {
+		mine := filepath.Join(t.TempDir(), "pdmux-agent")
+		if err := os.WriteFile(mine, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !FileOwnedBy(mine, "") || !FileOwnedBy(mine+".missing", "") {
+			t.Fatal("a file of one's own, or none at all, needs no correcting")
+		}
+		if os.Geteuid() != 0 && FileOwnedBy("/", "") {
+			t.Fatal("root's own is not this account's")
 		}
 	})
 

@@ -3,6 +3,7 @@ package update
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
@@ -135,7 +136,7 @@ func checkArtifactPath(path string) error {
 
 // checkExeWritable answers "can this process replace its own binary".
 //
-// THE THING BEING CHECKED IS THE DIRECTORY, not the file, and the code name is
+// THE THING BEING CHECKED FIRST IS THE DIRECTORY, not the file, and the code name is
 // the contract's rather than the mechanism's. The swap creates `<exe>.bak` and
 // renames `<exe>.new` over `<exe>`; both are directory operations. The
 // executable's own mode is irrelevant — writing into a running binary returns
@@ -161,5 +162,20 @@ func (e *Engine) checkExeWritable() error {
 	if _, err := os.Stat(e.opt.ExePath); err != nil {
 		return refuse(CodeExeNotWritable, "cannot stat the running binary %s: %v", e.opt.ExePath, err)
 	}
+	if runtime.GOOS == "windows" {
+		// A second name of a running program cannot be removed there before the program ends.
+		return nil
+	}
+	// The swap keeps this binary under a second name, and Linux refuses that for a file of another
+	// account's even in a folder of one's own (fs.protected_hardlinks). Asked here, it costs no download.
+	second := filepath.Join(dir, ".pdmux-update-link")
+	os.Remove(second)
+	if err := linkFile(e.opt.ExePath, second); err != nil {
+		return refuse(CodeExeNotWritable, "cannot keep a copy of the running binary, so its file must belong to the account the agent runs as: %v", err)
+	}
+	os.Remove(second)
 	return nil
 }
+
+// linkFile is os.Link; a spec replaces it, because only root can make a file that is not the spec's own.
+var linkFile = os.Link
