@@ -128,9 +128,10 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
   the same for every session listed. **Seen says nothing about the session**: it does not mark a note
   read, and the session's own unread count stays.
 - **A new message is told once**, over the pane that shows its session, else as a notice. It is not
-  told while the end of that chat, or the session's row in the list of chats, is on screen. What came
-  while the window was hidden is told when it is seen again, once for each session, however long that
-  took. After a lost connection, a message older than a minute is counted and not told.
+  told while the end of that chat, or the session's row in the list of chats, is on screen. One that
+  came to the open chat and was not drawn there yet is told when the person leaves it or scrolls up.
+  What came while the window was hidden is told when it is seen again, once for each session, however
+  long that took. After a lost connection, a message older than a minute is counted and not told.
 - **What became of a note** is one line under it. *Read* with its time is the session's own reading,
   *Marked read by a person* is a person's mark, and a note read before that was kept says *Read* and
   no more. A note a session can no longer receive is not said to wait: it says that the session

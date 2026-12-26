@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import ko from "../../src/lib/i18n/catalogs/app/ko.json" with { type: "json" };
+import { HOST, Server } from "../chat-ui/fixtures";
 import { contrast } from "../contrast";
 
 /**
@@ -21,7 +22,7 @@ async function open(page: Page, query = "", size: { width: number; height: numbe
   await expect(page.locator("[data-pdmux-pane='p1']")).toBeVisible();
   await page.waitForFunction(() => "__say" in window);
 }
-const say = (page: Page, rows: Said[]): Promise<void> => page.evaluate((all) => (window as never as { __say: (rows: unknown) => Promise<void> }).__say(all), rows);
+const say = (page: Page, rows: Said[]): Promise<string> => page.evaluate((all) => (window as never as { __say: (rows: unknown) => Promise<string> }).__say(all), rows);
 const panel = (page: Page): Promise<{ open: boolean; key: string | null }> => page.evaluate(() => (window as never as { __panel: () => { open: boolean; key: string | null } }).__panel());
 const pane = (page: Page, id: string): Locator => page.locator(`[data-pdmux-pane='${id}']`);
 const button = (page: Page, id: string): Locator => pane(page, id).locator("[data-pdmux-chat]");
@@ -187,6 +188,67 @@ test("[TC-PDCOORD-276] a session no pane shows is a notice once, and its Open op
   await notice.getByRole("button", { name: "Open" }).click();
   expect(await panel(page)).toEqual({ open: true, key: "$8" });
   expect(page.url()).toBe(url);
+});
+
+test.describe("a message that came to the open chat", () => {
+  /** The real panel beside the panes, with the chat of `$at` open and its end on screen. */
+  async function reading(page: Page, at = 1): Promise<Server> {
+    const server = new Server();
+    Object.assign(server, { notes: server.notes.slice(-3), chats: [], unread: 0 });
+    await server.serve(page);
+    await open(page, "chat");
+    await page.evaluate((one) => (window as never as { __show(at: number): void }).__show(one), at);
+    await expect(page.getByTestId("chat-note")).toHaveCount(3);
+    await expect.poll(() => page.evaluate(() => (window as never as { __watching(): string | null }).__watching())).toBe(`${HOST}/tmux/$${at}`);
+    return server;
+  }
+  const notices = (page: Page): Locator => page.locator("[data-sonner-toast]");
+  /** The cards and notices there are now: both go by themselves, so waiting for none would find none. */
+  const told = async (page: Page): Promise<number> => (await notices(page).count()) + (await page.getByTestId("pane-preview").count());
+
+  test("[TC-PDCOORD-326] is told over its pane when the panel was closed before it was drawn", async ({ page }) => {
+    await reading(page);
+    await say(page, [{ at: 1, notes: 1, text: "not drawn yet" }]);
+    await page.waitForTimeout(1_000);
+    expect(await told(page)).toBe(0);
+    await page.getByTestId("chat-close").click();
+    await expect(preview(page, "p1")).toContainText("not drawn yet");
+    await expect(notices(page)).toHaveCount(0);
+    await shot(page, "1440-light-left-before-drawn");
+  });
+
+  test("[TC-PDCOORD-326] is told over its pane when another chat was opened before it was drawn", async ({ page }) => {
+    await reading(page);
+    await say(page, [{ at: 1, notes: 1, text: "not drawn yet" }]);
+    await button(page, "p3").click();
+    await expect(preview(page, "p1")).toContainText("not drawn yet");
+    await expect(preview(page, "p3")).toHaveCount(0);
+    await expect(notices(page)).toHaveCount(0);
+  });
+
+  test("[TC-PDCOORD-326] is not told because its session ended: the chat is still open to draw it, and is told of when it is closed first", async ({ page }) => {
+    await reading(page, 8);
+    await say(page, [{ at: 8, notes: 1, text: "the last words" }]);
+    await page.evaluate(() => (window as never as { __end(at: number): void }).__end(8));
+    await expect(page.getByTestId("chat-ended")).toBeVisible();
+    await page.waitForTimeout(1_500);
+    expect(await told(page)).toBe(0);
+    await page.getByTestId("chat-close").click();
+    await expect(notices(page)).toHaveCount(1);
+    await expect(notices(page)).toContainText("the last words");
+  });
+
+  test("[TC-PDCOORD-326] is not told once it was on screen", async ({ page }) => {
+    const server = await reading(page);
+    const createdAt = await say(page, [{ at: 1, notes: 1, text: "drawn in time" }]);
+    server.arrive({ createdAt, text: "drawn in time" });
+    await page.evaluate(() => (window as never as { __notesChanged(): void }).__notesChanged());
+    await expect(page.getByTestId("chat-panel")).toContainText("drawn in time");
+    await expect(button(page, "p1").locator("[data-pdmux-chat-count]")).toHaveCount(0);
+    await page.getByTestId("chat-close").click();
+    await page.waitForTimeout(2_000);
+    expect(await told(page)).toBe(0);
+  });
 });
 
 test("[TC-PDCOORD-279] what was unseen when the page opened is counted and not announced", async ({ page }) => {

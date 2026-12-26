@@ -4,6 +4,7 @@ import { ChatInbox } from "../../src/lib/chat/chat-inbox.svelte";
 import { ChatPanel } from "../../src/lib/chat/chat-panel.svelte";
 import type { UnseenAnswer, UnseenRow } from "../../src/lib/chat/types";
 import type { HostView } from "../../src/lib/dashboard/types";
+import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
 
 const query = new URLSearchParams(location.search);
 export const HOST = "11111111-1111-4111-8111-111111111111";
@@ -33,19 +34,27 @@ const sessions = slots.map((slot, at) => ({
   ...(at === 0 && query.has("run") ? { automation: { enabled: true, lease: { leaseId: "l1", run: { runId: "r1", label: "nightly fix", tags: ["ci"], dryRun: false } } } } : {}),
 }));
 
-export const hosts = [{ id: HOST, label: "build-01", enabled: true, online: true, connected: true, sessions, reportedAt: null }] as unknown as HostView[];
+/** `$8` runs in no pane. */
+const report = (listed: readonly unknown[]) => [{ id: HOST, label: "build-01", enabled: true, online: true, connected: true, sessions: listed, reportedAt: null }] as unknown as HostView[];
+const running = nine ? sessions : [...sessions, { name: names[7]!, backend: "tmux", tmuxId: "$8", attached: 0, activity: { state: "idle", profile: "claude" } }];
+export const hosts = report(running);
+/** What the host reported last. */
+let reported = $state.raw(hosts);
 
 // `seeded`: something was unseen before this page opened.
 let answer: UnseenAnswer = { asOf: new Date().toISOString(), sessions: query.has("seeded") ? [{ hostId: HOST, backend: "tmux", sessionKey: "$1", hostLabel: "build-01", name: "issues", ended: false, endedAt: null, chat: null, notes: 1, answers: 0, waiting: null, last: { id: "old", kind: "note", at: new Date().toISOString(), text: "from before" } }] : [] };
 const inbox = new ChatInbox({ unseen: async () => answer, seen: async () => undefined, seenAll: async () => undefined });
 const chat = new ChatPanel();
+/** The open chat reads its notes when the spec says that some came. */
+const noteListeners = new Set<() => void>();
 
 export const shell = {
+  notes: new NoteCounts(),
   inbox,
   chat,
   view: "terminal",
   layout,
-  feed: { hosts, now: Date.now(), onNotesChanged: () => () => {}, onConversationsChanged: () => () => {}, onChatSeen: () => () => {} },
+  feed: { get hosts() { return reported; }, now: Date.now(), onNotesChanged: (listener: () => void) => (noteListeners.add(listener), () => void noteListeners.delete(listener)), onConversationsChanged: () => () => {}, onChatSeen: () => () => {} },
 };
 export const useShellState = (): typeof shell => shell;
 
@@ -60,7 +69,8 @@ export interface Said {
   kind?: "note" | "answer";
 }
 let serial = 0;
-async function say(all: Said[]): Promise<void> {
+/** Returns when the messages came. */
+async function say(all: Said[]): Promise<string> {
   serial += 1;
   const now = new Date(Date.now() - 1000 + serial);
   answer = {
@@ -79,10 +89,17 @@ async function say(all: Said[]): Promise<void> {
     }),
   };
   await inbox.refresh();
+  return now.toISOString();
 }
 Object.assign(window, {
   __say: say,
+  /** The session whose newest message is on screen in the open chat. */
+  __watching: () => inbox.watching,
+  __notesChanged: () => { for (const listener of noteListeners) listener(); },
   __panel: () => ({ open: chat.open, key: chat.target?.sessionKey ?? null }),
+  __show: (at: number) => chat.show({ hostId: HOST, backend: "tmux", sessionKey: `$${at}`, name: names[at - 1]!, host: "build-01" }),
+  /** The host's next report is without this session. */
+  __end: (at: number) => void (reported = report(running.filter((one) => !("tmuxId" in one) || one.tmuxId !== `$${at}`))),
   /** Who the box of a session is for, once something chose it. */
   __box: (key: string) => chat.drafts.get(`${HOST}/tmux/${key}`)?.to ?? null,
   __write: (key: string, text: string) => chat.drafts.set(`${HOST}/tmux/${key}`, { text, to: "ai" }),

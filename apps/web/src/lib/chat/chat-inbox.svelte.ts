@@ -38,6 +38,8 @@ const RECHECK_MS = 60_000;
  * window was hidden is no part of the age: nobody could be told then (`away`).
  */
 const ANNOUNCE_WITHIN_MS = 60_000;
+/** Who left a chat is told what it had not shown once the place they went to is there: its panes, or the same chat again. */
+const LEFT_MS = 500;
 
 const KINDS = ["notesAt", "answersAt"] as const;
 const kindOf = (line: ChatLine): (typeof KINDS)[number] => (line.kind === "note" ? "notesAt" : "answersAt");
@@ -100,6 +102,12 @@ export class ChatInbox {
   /** The newest message and the last ask known of each session, kept when its row goes: seen is not new again. */
   private readonly newest = new Map<string, string>();
   private readonly asks = new Map<string, string>();
+  /**
+   * The sessions whose newest message came while the end of their thread was on screen and is not drawn there yet, with
+   * how many were unseen before it. ⚠ SUCH A ROW IS NOT IN `newest` AND `asks`: it is neither told nor seen, and will be one of the two.
+   */
+  private late = new Map<string, number>();
+  private leaving: ReturnType<typeof setTimeout> | undefined;
   /** Since when nobody sees this window, until a read that began after they are back; a new object each time it is hidden. */
   private away: { since: number } | null = null;
 
@@ -122,12 +130,16 @@ export class ChatInbox {
     return () => {
       page?.removeEventListener("visibilitychange", left);
       clearInterval(timer);
+      clearTimeout(this.leaving);
       pace.stop();
       for (const stop of stops) stop();
     };
   }
 
-  /** Hear what comes from now on. What the first read finds was there already and is not announced. */
+  /**
+   * Hear what comes from now on. What the first read finds was there already and is not announced, and a message to the
+   * thread whose end is on screen only if the person leaves it before that is drawn (`leave`).
+   */
   onArrivals(listener: (arrivals: readonly Arrival[]) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -160,7 +172,12 @@ export class ChatInbox {
   /** The person has this session's notes and answers on screen up to these; one time is about both. */
   see(ref: Named, upTo: string | SeenTimes): void {
     if (!this.show(chatKey(ref), ref, typeof upTo === "string" ? { notesAt: upTo, answersAt: upTo } : upTo)) return;
-    for (const row of this.read?.sessions ?? []) this.adopt(row);
+    for (const row of this.read?.sessions ?? []) {
+      this.adopt(row);
+      const key = chatKey(row);
+      // On screen in time, and what the AI asked with it.
+      if (!this.isNews(row) && this.late.delete(key) && row.waiting) this.asks.set(key, row.waiting.id);
+    }
     this.telling.now();
   }
 
@@ -218,23 +235,50 @@ export class ChatInbox {
     };
   }
 
+  /** The person looks at this thread no more: what came and was not drawn there is told like anything else that comes. */
+  leave(ref: Named): void {
+    if (!this.late.has(chatKey(ref))) return;
+    clearTimeout(this.leaving);
+    this.leaving = setTimeout(() => {
+      // Nobody can be told in a window that was hidden meanwhile: the read after it is back does.
+      if (this.read && !this.away) this.tell(this.read, this.read);
+    }, LEFT_MS);
+  }
+
+  /** Whether its newest message was neither told nor on screen here. */
+  private isNews(row: UnseenRow): boolean {
+    const { last } = row;
+    const key = chatKey(row);
+    return last !== null && last.at > (this.newest.get(key) ?? "") && last.at > (this.shown.get(key)?.[kindOf(last)] ?? "");
+  }
+
   private take(answer: UnseenAnswer): void {
-    const first = this.read === null;
     const before = this.read;
     this.read = answer;
-    const within = ANNOUNCE_WITHIN_MS + (this.away ? Date.now() - this.away.since : 0);
     if (answer.sessions.filter((row) => this.adopt(row)).length > 0) this.telling.now();
+    this.tell(answer, before);
+  }
+
+  /** Tells what is new since `before`; with the same answer twice, what waited for the open chat to draw it. */
+  private tell(answer: UnseenAnswer, before: UnseenAnswer | null): void {
+    const within = ANNOUNCE_WITHIN_MS + (this.away ? Date.now() - this.away.since : 0);
+    const waited = this.late;
+    this.late = new Map();
     const arrivals: Arrival[] = [];
     for (const row of answer.sessions) {
       const key = chatKey(row);
-      const known = this.newest.get(key) ?? "";
-      const seen = (row.last && this.shown.get(key)?.[kindOf(row.last)]) ?? "";
-      const fresh = row.last !== null && row.last.at > known && row.last.at > seen && Date.parse(answer.asOf) - Date.parse(row.last.at) < within;
+      const news = this.isNews(row);
+      const fresh = news && row.last !== null && Date.parse(answer.asOf) - Date.parse(row.last.at) < within;
+      const past = before?.sessions.find((one) => chatKey(one) === key) ?? before?.sessions.find((one) => runsAs(row, one));
+      const had = (past && waited.get(chatKey(past))) ?? unseenOf(past);
+      if (before && fresh && key === this.watching) {
+        this.late.set(key, had);
+        continue;
+      }
       const asks = row.waiting !== null && this.asks.get(key) !== row.waiting.id;
-      if (row.last && row.last.at > known) this.newest.set(key, row.last.at);
+      if (news && row.last) this.newest.set(key, row.last.at);
       if (row.waiting) this.asks.set(key, row.waiting.id);
-      if (first || (!fresh && !asks)) continue;
-      const had = unseenOf(before?.sessions.find((one) => chatKey(one) === key) ?? before?.sessions.find((one) => runsAs(row, one)));
+      if (!before || (!fresh && !asks)) continue;
       arrivals.push({
         key,
         row,

@@ -177,6 +177,8 @@
     if (!looking || thread.ended) return;
     return untrack(() => source.inbox.watch(target));
   });
+  // Scrolled up, covered, not in front or gone. That the session ended is none of these: its last words are drawn still.
+  $effect(() => (looking ? () => source.inbox.leave(target) : undefined));
   $effect(() => {
     const upTo = thread.drawn;
     if (looking) untrack(() => source.inbox.see(target, upTo));

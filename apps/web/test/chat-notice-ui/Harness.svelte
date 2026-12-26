@@ -6,6 +6,7 @@
   import { gridHosts } from "../../src/lib/dashboard/map";
   import TerminalPaneActions from "../../src/lib/dashboard/components/terminal-pane-actions.svelte";
   import ChatArrivals from "../../src/lib/chat/components/chat-arrivals.svelte";
+  import ChatPanelView from "../../src/lib/chat/components/chat-panel.svelte";
   import PanePreview from "../../src/lib/chat/components/pane-preview.svelte";
   import { Toaster } from "../../src/lib/components/ui/sonner/index.js";
   import * as Tooltip from "../../src/lib/components/ui/tooltip/index.js";
@@ -40,7 +41,8 @@
         <span class="flex shrink-0 items-center" id="pdmux-phone-pane-actions"></span>
       </header>
     {/if}
-    <div class="pdmux pdmux-panel min-h-0 flex-1" style={query.has("width") ? `max-width:${query.get("width")}px` : undefined}>
+    <div class="flex min-h-0 flex-1">
+    <div class="pdmux pdmux-panel min-w-0 flex-1" style={query.has("width") ? `max-width:${query.get("width")}px` : undefined}>
       <TerminalGrid
         layout={phone ? { ...shell.layout, mode: "tab", page: 0 } : shell.layout}
         hosts={grid}
@@ -58,6 +60,9 @@
         onDetach={none}
         onClose={none}
       />
+    </div>
+    <!-- `chat`: the real panel beside the panes, over the routes the spec answers. -->
+    {#if query.has("chat")}<ChatPanelView source={shell} />{/if}
     </div>
   </div>
 </Tooltip.Provider>

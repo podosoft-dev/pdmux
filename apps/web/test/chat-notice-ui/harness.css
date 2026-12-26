@@ -1,3 +1,4 @@
 @import "../../src/app.css";
 /* The fixture's Vite root is narrower than the application source tree. */
 @source "../../src";
+[data-pdmux-region="chat"] { width: 420px; flex-shrink: 0; }
