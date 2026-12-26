@@ -164,7 +164,7 @@ func (w *noteWaiter) run(ctx context.Context) int {
 		case waitLonger:
 			heard, pause, why = w.clock.Now(), noteWaitOver, response.Code
 		case waitAgain:
-			why = fmt.Sprintf("no agent answered at %s; run this inside a session of a running agent, as the agent's user", w.path)
+			why = fmt.Sprintf("no agent answered at %s; run this inside a session of a running agent, as the agent's user", unanswered(w.path, err))
 			if err == nil {
 				why = response.Code + ": " + strings.TrimSuffix(response.Message, ".")
 				if response.Code == local.CodeNotInSession {

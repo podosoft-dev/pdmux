@@ -106,7 +106,10 @@ func TestReminderSession(t *testing.T) {
 	other := sessions[os.Getppid()]
 	other.CreatedAt = 33
 	sessions[os.Getppid()] = other
-	a.localSessions = func(_ context.Context, pid int) (protocol.LocalSession, bool) { s, ok := sessions[pid]; return s, ok }
+	a.localSessions = func(_ context.Context, pid int) (protocol.LocalSession, bool, bool) {
+		s, ok := sessions[pid]
+		return s, ok, true
+	}
 	unread := true
 	list := local.Request{Op: "noteList", NoteList: &protocol.LocalNoteList{UnreadOnly: &unread}}
 	t.Run("[TC-PDCOORD-242] one daemon routes two terminals independently", func(t *testing.T) {
@@ -118,7 +121,7 @@ func TestReminderSession(t *testing.T) {
 		for key, id := range ids {
 			for _, r := range []local.Request{list, {Op: "noteAck", NoteAck: &protocol.LocalNoteAck{IDs: []string{sid}}}, {Op: "noteSend", NoteSend: &protocol.LocalNoteSend{To: protocol.LocalNoteTarget{NoteID: &sid}}}} {
 				r.Reminder = id
-				got, ok := a.reminderSession(ctx, 700, r, protocol.LocalSession{}, false, reminderSnapshot)
+				got, ok, _ := a.reminderSession(ctx, 700, r, protocol.LocalSession{}, false, reminderSnapshot)
 				if !ok || local.SessionKey(got) != key {
 					t.Fatalf("%s went to %v", r.Op, got)
 				}
@@ -130,7 +133,7 @@ func TestReminderSession(t *testing.T) {
 		reject := func(r local.Request, pid int, inside bool) {
 			t.Helper()
 			r.Reminder = id
-			if _, ok := a.reminderSession(ctx, pid, r, other, inside, reminderSnapshot); ok {
+			if _, ok, _ := a.reminderSession(ctx, pid, r, other, inside, reminderSnapshot); ok {
 				t.Fatalf("accepted %+v", r)
 			}
 		}
@@ -207,7 +210,7 @@ func TestReminderFirstProcess(t *testing.T) {
 		observer := activity.NewObserver(activity.Options{})
 		ctx := context.Background()
 		client, native := nativeOf(t, server.root, "exec '"+codex+"' '"+filepath.Join(server.root, "native")+"'")
-		a := &Agent{localSessions: func(ctx context.Context, pid int) (protocol.LocalSession, bool) {
+		a := &Agent{localSessions: func(ctx context.Context, pid int) (protocol.LocalSession, bool, bool) {
 			return lookupLocalSession(ctx, client, pid)
 		}}
 		// A launcher that stays while Codex runs below it, in the group in front.
@@ -266,7 +269,7 @@ func TestReminderFirstProcess(t *testing.T) {
 				continue
 			}
 			request := local.Request{Op: "noteList", Reminder: id, NoteList: &protocol.LocalNoteList{UnreadOnly: &unread}}
-			if got, ok := a.reminderSession(ctx, 700, request, protocol.LocalSession{}, false, reminderSnapshot); !ok || local.SessionKey(got) != c.key {
+			if got, ok, _ := a.reminderSession(ctx, 700, request, protocol.LocalSession{}, false, reminderSnapshot); !ok || local.SessionKey(got) != c.key {
 				t.Errorf("%s: the id leads to %+v, want %s", c.name, got, c.key)
 			}
 		}

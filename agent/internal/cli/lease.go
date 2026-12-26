@@ -84,10 +84,10 @@ func commandLease(ctx context.Context, argv []string, deps Deps, ask LocalAsk) i
 	}
 	request := local.Request{Op: "grantCheck", Session: *session, GrantCheck: &protocol.LocalGrantCheck{Grant: grant}}
 
-	path := local.SocketPath(deps.Env)
+	path := localSocketPath(deps.Env)
 	response, err := ask(ctx, path, request)
 	if err != nil {
-		fmt.Fprintf(deps.Stderr, "pdmux-agent lease: no agent answered at %s (%v). Run this inside a session of a running agent, as the agent's user.\n", path, err)
+		fmt.Fprintf(deps.Stderr, "pdmux-agent lease: no agent answered at %s (%v). Run this inside a session of a running agent, as the agent's user.\n", unanswered(path, err), err)
 		return leaseExitUnreachable
 	}
 	code := leaseExit(response)

@@ -77,9 +77,9 @@ func TestHookHandover(t *testing.T) {
 			LedgerStore: git.NewFileStore(t.TempDir()), LinkStore: state.NewLinkStore(t.TempDir()),
 			HeartbeatDeps: &collect.Deps{},
 			LocalSocket:   local.SocketPath(env),
-			LocalSessions: func(context.Context, int) (protocol.LocalSession, bool) {
+			LocalSessions: func(context.Context, int) (protocol.LocalSession, bool, bool) {
 				time.Sleep(1500 * time.Millisecond)
-				return protocol.LocalSession{Backend: "native", SessionID: new(id), CreatedAt: 124}, true
+				return protocol.LocalSession{Backend: "native", SessionID: new(id), CreatedAt: 124}, true, true
 			},
 		})
 		ctx, stop := context.WithCancel(context.Background())

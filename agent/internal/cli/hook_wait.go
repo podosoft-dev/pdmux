@@ -150,7 +150,7 @@ func commandHookWait(ctx context.Context, adapter string, again bool, deps Deps)
 		}()
 		quiet := deps
 		quiet.Stdout, quiet.Stderr = io.Discard, io.Discard
-		waiter := noteWaiter{deps: quiet, path: local.SocketPath(deps.Env), timeout: hookWaitSeconds * time.Second, clock: hookWaitClock}
+		waiter := noteWaiter{deps: quiet, path: localSocketPath(deps.Env), timeout: hookWaitSeconds * time.Second, clock: hookWaitClock}
 		waiter.ask = func(ctx context.Context, path string, request local.Request) (local.Response, error) {
 			asked = hookWaitClock.Now()
 			store.KeepWait(key, holder, session, asked)

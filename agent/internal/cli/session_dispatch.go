@@ -134,7 +134,7 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 		command.SessionID, target = &info.ID, "native:"+info.ID
 	}
 	observer := activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: activity.DefaultHookDir()}})
-	result := agent.Dispatch(ctx, observer, client, command, tellTyped(ctx, deps.LocalAsk, local.SocketPath(deps.Env), target))
+	result := agent.Dispatch(ctx, observer, client, command, tellTyped(ctx, deps.LocalAsk, localSocketPath(deps.Env), target))
 	return printDispatch(result, action, parsed.json, deps)
 }
 

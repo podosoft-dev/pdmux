@@ -21,12 +21,22 @@ type harness struct {
 	deps   Deps
 }
 
-// newHarness builds a command environment that owns nothing outside t.TempDir():
+// newHarness builds a command environment that owns nothing outside a temporary home:
 // its home, its config candidates and its unit paths all live there, and every
 // host lookup is answered by the spec rather than by this machine.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{home: t.TempDir()}
+	// Not t.TempDir(): with a long test name `doctor` rightly warns of the socket path in it.
+	home, err := os.MkdirTemp("", "cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	h := &harness{home: home}
+	// The agent installed on this machine is no part of it either.
+	roots := DefaultInstanceRoots(h.home)
+	roots.SystemConfig, roots.SystemSystemd = filepath.Join(h.home, "etc"), filepath.Join(h.home, "units")
+	roots.SystemLaunchd, roots.SystemState = filepath.Join(h.home, "daemons"), filepath.Join(h.home, "var")
 	binary := filepath.Join(h.home, "bin", "pdmux-agent")
 	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
 		t.Fatal(err)
@@ -35,13 +45,14 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	h.deps = Deps{
-		Stdout:     &h.stdout,
-		Stderr:     &h.stderr,
-		Env:        map[string]string{"HOME": h.home},
-		Home:       h.home,
-		Username:   "dev",
-		Executable: binary,
-		GOOS:       "linux",
+		Stdout:        &h.stdout,
+		Stderr:        &h.stderr,
+		Env:           map[string]string{"HOME": h.home},
+		Home:          h.home,
+		Username:      "dev",
+		InstanceRoots: &roots,
+		Executable:    binary,
+		GOOS:          "linux",
 		ReadConfigFile: func(path string) (string, bool) {
 			if !strings.HasPrefix(path, h.home+string(os.PathSeparator)) {
 				return "", false

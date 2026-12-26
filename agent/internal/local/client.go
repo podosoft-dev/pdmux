@@ -14,6 +14,10 @@ import (
 // environment, it runs as another user, or it is older than this endpoint.
 var ErrUnreachable = errors.New("the agent is not reachable")
 
+// ErrNoListener, beside ErrUnreachable, says the connection never opened: the request went
+// to nobody, and another agent can be asked without it being carried out twice.
+var ErrNoListener = errors.New("nothing listens")
+
 // Ask sends one request to the agent listening at path and returns its answer.
 // The error is ErrUnreachable (wrapped) when there is no answer to return.
 func Ask(ctx context.Context, path string, request Request) (Response, error) {
@@ -22,7 +26,7 @@ func Ask(ctx context.Context, path string, request Request) (Response, error) {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", path)
 	if err != nil {
-		return Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return Response{}, unopened{err}
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -50,6 +54,12 @@ func Ask(ctx context.Context, path string, request Request) (Response, error) {
 	}
 	return readResponse(conn)
 }
+
+// unopened is a dial that failed. It reads as ErrUnreachable with the dial's reason.
+type unopened struct{ err error }
+
+func (u unopened) Error() string   { return fmt.Sprintf("%v: %v", ErrUnreachable, u.err) }
+func (u unopened) Unwrap() []error { return []error{ErrUnreachable, ErrNoListener, u.err} }
 
 // readResponse reads the agent's one answer from conn.
 func readResponse(conn net.Conn) (Response, error) {

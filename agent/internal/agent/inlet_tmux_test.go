@@ -52,7 +52,11 @@ func TestInletTmux(t *testing.T) {
 
 	t.Run("[TC-PDCOORD-346] a helper's terminal is the pane of its session that it runs in", func(t *testing.T) {
 		in := func(tmuxID string, above ...int) string {
-			return inletTerminal(t.Context(), protocol.LocalSession{Backend: "tmux", TmuxID: &tmuxID}, above)
+			found, sure := inletTerminal(t.Context(), protocol.LocalSession{Backend: "tmux", TmuxID: &tmuxID}, above)
+			if !sure {
+				t.Error("tmux gave no answer")
+			}
+			return found
 		}
 		if got := in(id, 1<<30, pane); got != key {
 			t.Errorf("%q, want %q", got, key)

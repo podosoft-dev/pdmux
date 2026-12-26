@@ -240,7 +240,7 @@ type Options struct {
 	LocalSocket string
 	// LocalSessions finds the session a calling process runs in; nil reads this
 	// host's processes, the agent's tmux server and the native sessions.
-	LocalSessions func(ctx context.Context, pid int) (protocol.LocalSession, bool)
+	LocalSessions func(ctx context.Context, pid int) (session protocol.LocalSession, ok, sure bool)
 	// LocalAnswerWait bounds the wait for the server's answer; zero is localAnswerWait.
 	LocalAnswerWait time.Duration
 }
@@ -355,7 +355,7 @@ type Agent struct {
 
 	// local* serve the local endpoint (local.go).
 	localSocket     string
-	localSessions   func(ctx context.Context, pid int) (protocol.LocalSession, bool)
+	localSessions   func(ctx context.Context, pid int) (session protocol.LocalSession, ok, sure bool)
 	localAnswerWait time.Duration
 	localWaits      localWaits
 	handed          handover
@@ -490,8 +490,8 @@ func New(options Options) *Agent {
 		a.handed.find = func(ctx context.Context, texts []*handedText) ([]*protocol.LocalSession, []bool) {
 			found, sure := make([]*protocol.LocalSession, len(texts)), make([]bool, len(texts))
 			for i, text := range texts {
-				sure[i] = true
-				if session, ok := a.localSessions(ctx, text.caller[0].pid); ok {
+				session, ok, looked := a.localSessions(ctx, text.caller[0].pid)
+				if sure[i] = looked; ok {
 					found[i] = &session
 				}
 			}

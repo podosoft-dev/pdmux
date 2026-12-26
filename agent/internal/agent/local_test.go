@@ -101,12 +101,12 @@ func TestLocalSessionLookup(t *testing.T) {
 		firstID, secondID := run("display-message", "-p", "-t", "first", "#{session_id}"), run("display-message", "-p", "-t", "second", "#{session_id}")
 
 		for pid, want := range map[int]string{first: firstID, second: secondID} {
-			session, ok := lookupLocalSession(context.Background(), nil, pid)
+			session, ok, _ := lookupLocalSession(context.Background(), nil, pid)
 			if !ok || session.Backend != "tmux" || local.SessionKey(session) != want {
 				t.Errorf("pid %d: %+v %v, want tmux %s", pid, session, ok, want)
 			}
 		}
-		if session, ok := lookupLocalSession(context.Background(), nil, os.Getpid()); ok {
+		if session, ok, _ := lookupLocalSession(context.Background(), nil, os.Getpid()); ok {
 			t.Errorf("the test process resolved to %+v", session)
 		}
 	})
@@ -127,11 +127,11 @@ func TestLocalSessionLookup(t *testing.T) {
 		})
 		shellPid := shell.Process.Pid
 		natives := listerOf(nativeSession.Info{ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", PID: &shellPid})
-		session, ok := lookupLocalSession(context.Background(), natives, child)
+		session, ok, _ := lookupLocalSession(context.Background(), natives, child)
 		if !ok || session.Backend != "native" || local.SessionKey(session) != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" {
 			t.Errorf("%+v %v, want the native session", session, ok)
 		}
-		if session, ok := lookupLocalSession(context.Background(), natives, os.Getpid()); ok {
+		if session, ok, _ := lookupLocalSession(context.Background(), natives, os.Getpid()); ok {
 			t.Errorf("the test process resolved to %+v", session)
 		}
 	})
@@ -162,14 +162,14 @@ func TestLocalLookupCost(t *testing.T) {
 
 		shellPid := shell.Process.Pid
 		natives := listerOf(nativeSession.Info{ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", PID: &shellPid})
-		if _, ok := lookupLocalSession(context.Background(), natives, child); !ok {
+		if _, ok, _ := lookupLocalSession(context.Background(), natives, child); !ok {
 			t.Fatal("the child's session was not found")
 		}
 		if len(asked) != 1 || asked[0] != child {
 			t.Errorf("read the parents of %v, want only the caller's (%d): the walk stops at its session's shell", asked, child)
 		}
 		asked = nil
-		if _, ok := lookupLocalSession(context.Background(), natives, os.Getpid()); ok {
+		if _, ok, _ := lookupLocalSession(context.Background(), natives, os.Getpid()); ok {
 			t.Fatal("the test process resolved to a session")
 		}
 		if len(asked) == 0 || len(asked) > 64 {
@@ -193,11 +193,11 @@ func localHarness(t *testing.T, wait time.Duration, found *protocol.LocalSession
 	h := start(t, func(options *Options) {
 		options.LocalSocket = path
 		options.LocalAnswerWait = wait
-		options.LocalSessions = func(context.Context, int) (protocol.LocalSession, bool) {
+		options.LocalSessions = func(context.Context, int) (protocol.LocalSession, bool, bool) {
 			if found == nil {
-				return protocol.LocalSession{}, false
+				return protocol.LocalSession{}, false, true
 			}
-			return *found, true
+			return *found, true, true
 		}
 	})
 	h.welcome(nil)
@@ -453,7 +453,7 @@ func TestLocalFreshSession(t *testing.T) {
 		var late atomic.Bool
 		h := start(t, func(options *Options) {
 			options.LocalAnswerWait = waitFor
-			options.LocalSessions = func(context.Context, int) (protocol.LocalSession, bool) { return *tmuxSession("$3"), true }
+			options.LocalSessions = func(context.Context, int) (protocol.LocalSession, bool, bool) { return *tmuxSession("$3"), true, true }
 			deps := *options.HeartbeatDeps
 			// The look at the sessions that outlasts the caller's time.
 			deps.Sessions = func(context.Context) collect.SessionReading {

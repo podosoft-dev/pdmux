@@ -211,11 +211,11 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 		if *read != "" && !uuidShape.MatchString(*read) {
 			return refuseValue(deps, "note wait", "--read takes the id of a note this session left (a UUID, as `note send` printed it)")
 		}
-		waiter := noteWaiter{deps: deps, ask: ask, path: local.SocketPath(deps.Env), session: *session, read: strings.ToLower(*read), timeout: time.Duration(*timeout) * time.Second, clock: wallClock{}}
+		waiter := noteWaiter{deps: deps, ask: ask, path: localSocketPath(deps.Env), session: *session, read: strings.ToLower(*read), timeout: time.Duration(*timeout) * time.Second, clock: wallClock{}}
 		return waiter.run(ctx)
 	}
 
-	path := local.SocketPath(deps.Env)
+	path := localSocketPath(deps.Env)
 	var response local.Response
 	var err error
 	found := true
@@ -232,7 +232,7 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 		response, err = ask(ctx, path, request)
 	}
 	if err != nil {
-		fmt.Fprintf(deps.Stderr, "pdmux-agent note: no agent answered at %s (%v). Run this inside a session of a running agent, as the agent's user.\n", path, err)
+		fmt.Fprintf(deps.Stderr, "pdmux-agent note: no agent answered at %s (%v). Run this inside a session of a running agent, as the agent's user.\n", unanswered(path, err), err)
 		return claimExitUnreachable
 	}
 	switch action {

@@ -177,20 +177,21 @@ func (i *inlets) wait(id string) (outcome <-chan string, done func()) {
 	}
 }
 
-// inletTerminal is the hook store's key of the terminal the caller runs in.
-func inletTerminal(ctx context.Context, session protocol.LocalSession, above []int) string {
+// inletTerminal is the hook store's key of the terminal the caller runs in, "" for none; sure is
+// false when tmux did not say.
+func inletTerminal(ctx context.Context, session protocol.LocalSession, above []int) (key string, sure bool) {
 	if session.Backend == "native" {
-		return activity.NativeKey(local.SessionKey(session))
+		return activity.NativeKey(local.SessionKey(session)), true
 	}
-	panes, _ := activity.ListPanes(ctx, sys.ResolveBinary("tmux", ""))
+	panes, sure := activity.ListPanes(ctx, sys.ResolveBinary("tmux", ""))
 	for _, pid := range above {
 		for _, pane := range panes {
 			if pane.PID == pid && !pane.Dead && pane.Session == local.SessionKey(session) {
-				return pane.Key()
+				return pane.Key(), true
 			}
 		}
 	}
-	return ""
+	return "", sure
 }
 
 // ancestry is pid and the processes that started it, nearest first.
@@ -214,18 +215,23 @@ func ancestry(pid int) []int {
 // Code 2.1.358 and opencode 1.19.6 start it so (measured); what their tools run stands lower.
 func (a *Agent) holdInlet(ctx context.Context, peer local.Peer, request local.Request, send func(any) error) {
 	hello := request.Inlet
-	if hello == nil || hello.CLI != "claude" && hello.CLI != "opencode" || hello.PID <= 1 || a.dispatchOff || a.activity == nil || a.inlets.store == nil {
+	if hello == nil || hello.CLI != "claude" && hello.CLI != "opencode" || hello.PID <= 1 {
 		_ = send(local.Refuse(local.CodeRequestInvalid, "This agent gives no prompts to that program."))
 		return
 	}
-	session, ok := a.localSessions(ctx, peer.PID)
+	session, ok, sure := a.localSessions(ctx, peer.PID)
 	above := ancestry(peer.PID)
 	key := ""
 	if ok && len(above) > 1 && above[1] == hello.PID {
-		key = inletTerminal(ctx, session, above)
+		key, sure = inletTerminal(ctx, session, above)
 	}
 	if key == "" {
-		_ = send(local.Refuse(local.CodeNotInSession, "This process does not run beside an AI CLI in a session of this agent."))
+		_ = send(noSession(sure, "This process does not run beside an AI CLI in a session of this agent."))
+		return
+	}
+	// After the look: the helper in another agent's session is told so, and goes there.
+	if a.dispatchOff || a.activity == nil || a.inlets.store == nil {
+		_ = send(local.Refuse(local.CodeRequestInvalid, "This agent gives no prompts to an AI CLI."))
 		return
 	}
 	ctx, end := context.WithCancel(ctx)
@@ -275,9 +281,10 @@ func (a *Agent) settleInlet(ctx context.Context, peer local.Peer, said *local.In
 	}
 	id := inletPromptOf(said.ID)
 	given, ok, err := a.inlets.ledger.get(id)
-	session, inside := a.localSessions(ctx, peer.PID)
+	session, inside, sure := a.localSessions(ctx, peer.PID)
 	if err != nil || !ok || !inside || given.Session != inletSession(session) {
-		return local.Refuse(local.CodeNotInSession, "No such prompt went to this session.")
+		// Only the agent that gave the prompt has to look.
+		return noSession(sure || err != nil || !ok, "No such prompt went to this session.")
 	}
 	if given.Try != said.ID {
 		return local.Refuse(local.CodeRequestInvalid, "The answer is to an earlier try.")

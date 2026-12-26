@@ -65,8 +65,8 @@ func newInletHost(t *testing.T, cli, ledger string, looks ...dispatchLook) *inle
 	id := inletNative
 	h := &inletHost{t: t, answers: func(int) string { return local.InletTaken }}
 	h.Agent = &Agent{logger: log.New(log.Options{}), activity: activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: dir}}),
-		localSessions: func(context.Context, int) (protocol.LocalSession, bool) {
-			return protocol.LocalSession{Backend: "native", SessionID: &id}, true
+		localSessions: func(context.Context, int) (protocol.LocalSession, bool, bool) {
+			return protocol.LocalSession{Backend: "native", SessionID: &id}, true, true
 		}}
 	h.inlets.store = &activity.HookStore{Dir: dir}
 	h.inlets.grace = 30 * time.Millisecond
@@ -672,8 +672,8 @@ func TestInletSocket(t *testing.T) {
 	h := start(t, func(options *Options) {
 		options.LocalSocket = path
 		options.Activity = activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: dir}})
-		options.LocalSessions = func(context.Context, int) (protocol.LocalSession, bool) {
-			return protocol.LocalSession{Backend: "native", SessionID: &id}, true
+		options.LocalSessions = func(context.Context, int) (protocol.LocalSession, bool, bool) {
+			return protocol.LocalSession{Backend: "native", SessionID: &id}, true, true
 		}
 	})
 	h.welcome(nil)
