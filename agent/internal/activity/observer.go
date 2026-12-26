@@ -655,6 +655,31 @@ func (p *Pass) FrontAI(target Target) int {
 	return 0
 }
 
+// OwnAI is the terminal's first process when that is itself the AI CLI this pass
+// judges the terminal by (Observe): a tmux pane opened with the CLI as its
+// command, or a shell that ran it with exec. 0 when the CLI runs below that
+// process, none is in front, or this pass cannot say.
+//
+// ⚠ IT SAYS NOTHING ABOUT WHO STARTED THE CLI, which may have been there before
+// any dispatch. FrontAI does, so a start question is answered by that one alone.
+func (p *Pass) OwnAI(target Target) int {
+	if !p.ok || target.ShellPID <= 0 {
+		return 0
+	}
+	first, ok := p.table.Proc(target.ShellPID)
+	if !ok {
+		return 0
+	}
+	foreground := target.ForegroundPgid
+	if foreground <= 0 {
+		foreground = first.TPGID
+	}
+	if _, judged, known := p.findAI(p.table.Members(foreground)); known && judged == first.PID {
+		return judged
+	}
+	return 0
+}
+
 // FrontGroup is the processes of the terminal's foreground group when an AI
 // profile knows one of them, as judgeAI matches a hook record: a launcher and
 // the program it runs are one CLI, and a pane whose own process is the CLI is

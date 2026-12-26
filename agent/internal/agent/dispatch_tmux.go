@@ -153,7 +153,7 @@ func (t tmuxDispatch) read(ctx context.Context, ordered bool) (dispatchLook, err
 	pass := t.observer.Begin()
 	target.Screen = func() (activity.Screen, bool) { return screen, read }
 	judged := pass.Observe(target)
-	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, scrolled: pane.History, shellPID: pane.PID, key: pane.Key(), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}
+	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, scrolled: pane.History, shellPID: pane.PID, key: pane.Key(), aiPID: pass.FrontAI(target), ownAI: pass.OwnAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}
 	seen.drawn = func(ctx context.Context) ([]string, error) {
 		rows, ok := activity.CaptureDrawn(ctx, t.tmux, pane)
 		if !ok {

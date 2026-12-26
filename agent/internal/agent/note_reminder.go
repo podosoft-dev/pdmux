@@ -28,14 +28,20 @@ type noteReminder struct {
 // one per CLI, in memory, on the connection that submitted the reminder.
 func (d dispatcher) prepareReminder(seen dispatchLook, text string, submit bool) (string, func()) {
 	w := d.reminders
-	if w == nil || d.reminderTarget == "" || !submit || seen.profile() != "codex" || seen.aiPID <= 1 {
+	// The Codex that reads the line: the terminal's first process when that is the CLI in
+	// front (aiPID then names a helper of it, or nothing), else the one run below it.
+	pid := seen.ownAI
+	if pid == 0 {
+		pid = seen.aiPID
+	}
+	if w == nil || d.reminderTarget == "" || !submit || seen.profile() != "codex" || pid <= 1 {
 		return text, nil
 	}
 	match := reminderLine.FindStringSubmatch(text)
 	if match == nil || match[1] != match[2] {
 		return text, nil
 	}
-	start, err := activity.Started(seen.aiPID)
+	start, err := activity.Started(pid)
 	if err != nil || start == "" {
 		return text, nil
 	}
@@ -58,12 +64,12 @@ func (d dispatcher) prepareReminder(seen dispatchLook, text string, submit bool)
 			w.reminders = make(map[string]noteReminder)
 		}
 		for key, r := range w.reminders {
-			if r.pid == seen.aiPID || !now.Before(r.expires) {
+			if r.pid == pid || !now.Before(r.expires) {
 				delete(w.reminders, key)
 			}
 		}
 		if len(w.reminders) < 128 {
-			w.reminders[id] = noteReminder{target: d.reminderTarget, birth: d.reminderBirth, pid: seen.aiPID, start: start, expires: now.Add(10 * time.Minute)}
+			w.reminders[id] = noteReminder{target: d.reminderTarget, birth: d.reminderBirth, pid: pid, start: start, expires: now.Add(10 * time.Minute)}
 		}
 	}
 }

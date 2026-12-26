@@ -593,3 +593,46 @@ func TestFrontGroup(t *testing.T) {
 		}
 	})
 }
+
+func TestOwnAI(t *testing.T) {
+	now := time.Unix(1_784_000_000, 0)
+	own := Proc{PID: 700, PPID: 1, PGID: 700, TPGID: 700, Comm: "codex"}
+	child := Proc{PID: 710, PPID: 700, PGID: 700, TPGID: 700, Comm: "codex"}
+	// first is a first process with another group in front of it.
+	first := func(comm string) Proc { return Proc{PID: 700, PPID: 1, PGID: 700, TPGID: 710, Comm: comm} }
+	front := func(comm string) Proc { return Proc{PID: 710, PPID: 700, PGID: 710, TPGID: 710, Comm: comm} }
+
+	t.Run("[TC-PDCOORD-329] a terminal's first process is named only when it is the CLI in front", func(t *testing.T) {
+		for _, c := range []struct {
+			name         string
+			procs        []Proc
+			argv         map[int][]string
+			own, started int
+		}{
+			{"the CLI itself", []Proc{own}, nil, 700, 0},
+			{"the CLI with a helper of its own name", []Proc{own, child}, nil, 700, 710},
+			{"an interpreter that runs the CLI's script", []Proc{{PID: 700, PPID: 1, PGID: 700, TPGID: 700, Comm: "node"}, child}, map[int][]string{700: {"node", "/usr/bin/codex"}}, 700, 710},
+			{"a launcher the profile does not know", []Proc{{PID: 700, PPID: 1, PGID: 700, TPGID: 700, Comm: "sh"}, child}, nil, 0, 710},
+			{"a shell that ran the CLI", []Proc{first("bash"), front("codex")}, nil, 0, 710},
+			{"the CLI behind another program", []Proc{first("codex"), front("less")}, nil, 0, 0},
+			{"the CLI behind another CLI", []Proc{first("codex"), front("claude")}, nil, 0, 710},
+			{"a program that is not an AI CLI", []Proc{{PID: 700, PPID: 1, PGID: 700, TPGID: 700, Comm: "less"}}, nil, 0, 0},
+		} {
+			pass := observerAt(t, fakeTable{procs: c.procs, argv: c.argv}, &now, nil).Begin()
+			target := Target{Key: "t-a-3", ShellPID: 700}
+			if got := pass.OwnAI(target); got != c.own {
+				t.Errorf("%s: %d, want %d", c.name, got, c.own)
+			}
+			// What a start takes for the CLI it ran is another answer.
+			if got := pass.FrontAI(target); got != c.started {
+				t.Errorf("%s: FrontAI %d, want %d", c.name, got, c.started)
+			}
+		}
+		pass := observerAt(t, fakeTable{procs: []Proc{own}}, &now, nil).Begin()
+		for name, target := range map[string]Target{"its process is gone": {ShellPID: 999}, "no process": {}, "another group in front": {ShellPID: 700, ForegroundPgid: 999}} {
+			if got := pass.OwnAI(target); got != 0 {
+				t.Errorf("%s: %d", name, got)
+			}
+		}
+	})
+}

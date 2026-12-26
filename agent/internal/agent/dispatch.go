@@ -91,6 +91,10 @@ type dispatchLook struct {
 	// was read shows in aiPID only. Only a start that may answer a start question
 	// reads it.
 	aiBefore int
+	// ownAI is the session's first process when that is the AI CLI in front
+	// (activity.Pass.OwnAI), which aiPID and aiBefore never name; 0 otherwise.
+	// Only prepareReminder reads it: a start question is never answered by it.
+	ownAI int
 	// bypassWarningAccepted says a start pressed accept on the CLI's bypass
 	// warning before this look, whatever the look shows; folderTrustAccepted the
 	// same for its folder-trust question.
@@ -1820,7 +1824,7 @@ func (n nativeDispatch) read(ctx context.Context, ordered bool) (dispatchLook, e
 	if early != nil {
 		aiBefore = early.FrontAI(activity.Target{Key: target.Key, ShellPID: *info.PID})
 	}
-	return dispatchLook{activity: judged, screen: screen, drawn: drawnBy(reply), pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, scrolled: int(facts.Scrolled), paste: facts.BracketedPaste, shellPID: *info.PID, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}, nil
+	return dispatchLook{activity: judged, screen: screen, drawn: drawnBy(reply), pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, scrolled: int(facts.Scrolled), paste: facts.BracketedPaste, shellPID: *info.PID, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), ownAI: pass.OwnAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}, nil
 }
 
 func (n nativeDispatch) clear(ctx context.Context) (dispatchLook, error) {
