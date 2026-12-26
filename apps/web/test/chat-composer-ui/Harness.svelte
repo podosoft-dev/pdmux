@@ -3,6 +3,7 @@
    * The box of one session's chat in a column as tall as the window, as the chat view mounts it. The spec turns it to
    * another session (`turn`) and says that the fleet's report or the messages changed (`feed`).
    */
+  import { untrack } from "svelte";
   import { api } from "../../src/lib/api";
   import { ChatPanel } from "../../src/lib/chat/chat-panel.svelte";
   import type { ChatSource } from "../../src/lib/chat/chat-source";
@@ -40,8 +41,10 @@
   let thread = $state.raw(new ChatThread(session("$3", "issues")));
   $effect(() => {
     const one = thread;
-    void one.refresh();
-    return one.listen(feed);
+    return untrack(() => {
+      void one.refresh();
+      return one.listen(feed);
+    });
   });
   $effect(() => {
     thread.reported(hosts.find((host) => host.id === HOST)?.sessions);
