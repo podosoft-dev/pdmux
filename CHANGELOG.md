@@ -1,5 +1,87 @@
 # CHANGELOG
 
+## 0.32.0
+
+### Upgrade notes
+
+- The host agent becomes **0.1.65**. Connected hosts update their agent by themselves after
+  the server is updated. Open tmux and native sessions stay.
+- Four database migrations add tables and columns. Take a backup first.
+- The agent adds a small extension to Claude Code together with its hooks, and removes it with
+  them. A host whose agent hooks are off does not get it.
+- A Windows host whose agent was started by hand does not update by itself. Remove its old
+  task and run the command the dashboard shows for Windows once.
+- Changing the address of an HTTP connection, a VM provider, a notification target or the mail
+  server asks for its secret again.
+- API keys no longer change sign-in, sign-up or authentication settings, nor add people to an
+  organization directly. A script that sends every setting back is refused: send only what
+  changes.
+- Only a server administrator who signed in creates or redirects an internal HTTP connection.
+  Existing ones keep working.
+- Notifications to a private address need its host in `NOTIFY_PRIVATE_HOSTS`, the operator
+  webhook included, and redirects are not followed. Check the webhook address before upgrading.
+- The addresses of the terms and the privacy policy must start with `https://`, `http://` or a
+  single `/`. A stored one that does not is treated as empty.
+- An agent started with `--config` or `PDMUX_CONFIG` reads only that file and refuses to start
+  when it is missing.
+
+### Conversations
+
+- Read and answer a session's notes and AI messages in one panel beside its terminal, which
+  stays in use. On a phone it is a sheet.
+- See on a pane what is new for you, with the sender and first line of a new message.
+- List the chats of all sessions, those that wait for an answer first, with search and filters.
+- Send a chat message while the AI works, asks a question or has unsent text in its input. pdmux
+  keeps it and delivers it once. A message that waits can be taken back, and one that could not
+  be delivered within an hour says so.
+- Deliver notes and chat messages through what Claude Code, Codex and OpenCode offer for it, in
+  native and tmux sessions, instead of typing on the screen. Where a session has no such way,
+  as with a Codex on a shared background server, pdmux types once the session is idle.
+- Keep telling a session about new notes while nobody is there: less often, but without
+  stopping after three times.
+- Keep text that was not sent when a session ends or is missing for a moment.
+- Let a Codex on a shared background server, or one that is a terminal's first process, read
+  its notes.
+
+### Hosts
+
+- Install the agent on Windows with one command. It starts with Windows or at sign-in,
+  restarts by itself, takes updates from the dashboard and goes back when one fails.
+- Report the CPU, memory, disk, uptime and listening ports of a Windows host, find git and the
+  AI CLIs installed there, and accept Windows paths for repositories.
+- Say when an AI CLI is installed but the login shell does not find it.
+- Update again after two updates in a row were taken back. Such a host refused every later one.
+- Keep the agent's connection responsive while terminals are busy.
+
+### Terminals
+
+- Stop dashboards from disconnecting and reconnecting over and over.
+- Show an icon for each host and for the program that is active in a session.
+- Drop a session from the list as soon as it was ended.
+
+### Workflows
+
+- Start from two new examples: from an issue to a pull request, and from a test environment to
+  production.
+- Warn of command outcomes that no line leads on from.
+- End the time limit of a judge whose CLI ended at once.
+
+### MCP and API keys
+
+- Manage sessions, services, repositories, files, fleet settings, AI programs and the server
+  through MCP. What deletes or publishes shows its plan until it is confirmed.
+- Give one API key extra permissions for a limited time, such as host credentials, AI sign-in,
+  conversations, teams or invitations. An administrator gives them and can take them back.
+- Set up a connection through MCP without its secret in the transcript: a person enters the
+  value on a page that the tool asks for.
+
+### Security
+
+- Bind stored secrets to the address they were entered for.
+- Close ways for an administrator's API key to change how people sign in.
+- Hide stored header values in the answers of a connection.
+- Judge private addresses for notifications by the same rule as for workflows.
+
 ## 0.31.0
 
 ### Upgrade notes
