@@ -241,6 +241,9 @@ for (const [size, viewport] of Object.entries({ ...SIZES, small: { width: 320, h
           still = await pressInPlace(page, finger);
           await expect(answer(page)).toHaveAttribute("data-pdmux-nudge", { waiting: "sent", done: "reading", unknown: "unsure" }[name] ?? "refused");
         }
+        // Under the newest note, at the end the thread opened at and stays at as the answer grows.
+        // First of all: the box goes there in the frame after the button is put in, and before that it is out of the window.
+        if (still) await expect.poll(() => thread(page).evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight), { message: `${name} ${size} ${lang}: not at the end` }).toBeLessThan(2);
         expect(await faults(page, NUDGE), `${name} ${size} ${lang}`).toEqual([]);
         // It stands under a note, on that note's side: one edge for both.
         const note = page.locator("li").filter({ has: page.getByTestId("chat-nudge") }).getByTestId("chat-note");
@@ -248,8 +251,6 @@ for (const [size, viewport] of Object.entries({ ...SIZES, small: { width: 320, h
         const right = (await note.getAttribute("data-side")) === "mine";
         expect(Math.abs(right ? button!.x + button!.width - under!.x - under!.width : button!.x - under!.x), `${name} ${size} ${lang}`).toBeLessThan(1);
         if (finger) expect(button!.height).toBeGreaterThanOrEqual(43.5);
-        // Under the newest note, at the end the thread opened at and stays at as the answer grows.
-        if (still) await expect.poll(() => thread(page).evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight), { message: `${name} ${size} ${lang}: not at the end` }).toBeLessThan(2);
         await shot(page, `nudge-${name}-${size}-${lang}`);
       }
       // Who may not operate the session sees the chat without it.
