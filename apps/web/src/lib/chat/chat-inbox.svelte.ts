@@ -41,6 +41,14 @@ const ANNOUNCE_WITHIN_MS = 60_000;
 /** Who left a chat is told what it had not shown once the place they went to is there: its panes, or the same chat again. */
 const LEFT_MS = 500;
 
+/** How many of the last times are kept: over a minute of them, as a new one comes every three seconds at most (`pace.ts`). */
+const TIMES_KEPT = 30;
+/** Times of messages, oldest first. */
+type Times = readonly string[];
+const withTime = (times: Times | undefined, at: string): Times => [...(times ?? []), at].slice(-TIMES_KEPT);
+/** The newest of them, or the newest no later than `end`; "" without one. */
+const newestOf = (times: Times | undefined, end?: string): string => times?.findLast((at) => end === undefined || at <= end) ?? "";
+
 const KINDS = ["notesAt", "answersAt"] as const;
 const kindOf = (line: ChatLine): (typeof KINDS)[number] => (line.kind === "note" ? "notesAt" : "answersAt");
 
@@ -69,8 +77,8 @@ function leftOf(row: UnseenRow, shown: SeenTimes | undefined, watched: boolean):
  */
 export class ChatInbox {
   private read = $state.raw<UnseenAnswer | null>(null);
-  /** The newest note and answer this window has shown, by session: hidden at once, before the server knows. */
-  private shown = $state.raw<ReadonlyMap<string, SeenTimes>>(new Map());
+  /** The newest notes and answers this window has shown, by session: hidden at once, before the server knows. */
+  private shown = $state.raw<ReadonlyMap<string, { readonly [kind in keyof SeenTimes]: Times }>>(new Map());
   /** The session whose newest message is on screen in this window right now (`watch`). */
   watching = $state<string | null>(null);
 
@@ -81,7 +89,7 @@ export class ChatInbox {
     const rows = new Map<string, UnseenRow>();
     for (const row of this.read?.sessions ?? []) {
       const key = chatKey(row);
-      const left = leftOf(row, this.shown.get(key), key === this.watching);
+      const left = leftOf(row, this.shownOf(key), key === this.watching);
       if (left.waiting || unseenOf(left) > 0) rows.set(key, left);
     }
     return rows;
@@ -99,8 +107,8 @@ export class ChatInbox {
   /** The last one did not arrive: it goes with the next read, however soon that is. */
   private lost = false;
   private readonly telling = new Pace(() => this.send(), SEEN_GAP_MS, true);
-  /** The newest message and the last ask known of each session, kept when its row goes: seen is not new again. */
-  private readonly newest = new Map<string, string>();
+  /** The newest messages and the last ask known of each session, kept when its row goes: seen is not new again. */
+  private readonly newest = new Map<string, Times>();
   private readonly asks = new Map<string, string>();
   /**
    * The sessions whose newest message came while the end of their thread was on screen and is not drawn there yet, with
@@ -183,32 +191,43 @@ export class ChatInbox {
 
   /** Whether any of these is news: then it is kept here and told to the server. */
   private show(key: string, ref: NamedSession, upTo: SeenTimes): boolean {
-    const shown = this.shown.get(key);
+    const shown = { ...this.shown.get(key) };
     const news: SeenTimes = {};
-    for (const kind of KINDS) if ((upTo[kind] ?? "") > (shown?.[kind] ?? "")) news[kind] = upTo[kind];
+    for (const kind of KINDS) {
+      const at = upTo[kind];
+      if (!at || at <= newestOf(shown[kind])) continue;
+      news[kind] = at;
+      shown[kind] = withTime(shown[kind], at);
+    }
     if (Object.keys(news).length === 0) return false;
-    this.shown = new Map(this.shown).set(key, { ...shown, ...news });
+    this.shown = new Map(this.shown).set(key, shown);
     this.unsent.set(key, { ref, upTo: { ...this.unsent.get(key)?.upTo, ...news } });
     return true;
+  }
+
+  /** The newest note and answer shown under this name, or the newest no later than `end`. */
+  private shownOf(key: string, end?: string): SeenTimes {
+    const shown = this.shown.get(key);
+    return Object.fromEntries(KINDS.flatMap((kind) => {
+      const at = newestOf(shown?.[kind], end);
+      return at ? [[kind, at]] : [];
+    }));
   }
 
   /**
    * An ended session has another name (`chatKey`) than the one it was shown under while it ran, and by that one the
    * server finds it no more. What was shown and known of it goes along. ⚠ ONLY WHAT IS NO LATER THAN ITS END: the next
-   * session with its id is filed under the old name, and everything of that one came after.
+   * session with its id is filed under the old name, and everything of that one came after. Its first messages can be
+   * known before this end is, so the newest time alone does not do.
    */
   private adopt(row: UnseenRow): boolean {
     const { hostId, backend, sessionKey, endedAt, chat } = row;
     const [key, before] = [chatKey(row), chatKey({ hostId, backend, sessionKey })];
     const end = endedAt ?? row.last?.at;
     if (key === before || !end) return false;
-    const known = this.newest.get(before) ?? "";
-    if (known <= end && known > (this.newest.get(key) ?? "")) this.newest.set(key, known);
-    const upTo = Object.fromEntries(KINDS.flatMap((kind) => {
-      const at = this.shown.get(before)?.[kind];
-      return at && at <= end ? [[kind, at]] : [];
-    })) as SeenTimes;
-    if (!this.show(key, { hostId, backend, sessionKey, endedAt, chat }, upTo)) return false;
+    const known = newestOf(this.newest.get(before), end);
+    if (known > newestOf(this.newest.get(key))) this.newest.set(key, [known]);
+    if (!this.show(key, { hostId, backend, sessionKey, endedAt, chat }, this.shownOf(before, end))) return false;
     const waits = this.unsent.get(before)?.upTo;
     if (waits && KINDS.every((kind) => (waits[kind] ?? "") <= end)) this.unsent.delete(before);
     return true;
@@ -223,7 +242,7 @@ export class ChatInbox {
 
   /** The newest note and answer of the session this window has shown. */
   seenUpTo(ref: Named): SeenTimes {
-    return this.shown.get(chatKey(ref)) ?? {};
+    return this.shownOf(chatKey(ref));
   }
 
   /** The end of this session's thread is on screen; returns the way to say it is not any more. */
@@ -249,7 +268,7 @@ export class ChatInbox {
   private isNews(row: UnseenRow): boolean {
     const { last } = row;
     const key = chatKey(row);
-    return last !== null && last.at > (this.newest.get(key) ?? "") && last.at > (this.shown.get(key)?.[kindOf(last)] ?? "");
+    return last !== null && last.at > newestOf(this.newest.get(key)) && last.at > newestOf(this.shown.get(key)?.[kindOf(last)]);
   }
 
   private take(answer: UnseenAnswer): void {
@@ -276,7 +295,7 @@ export class ChatInbox {
         continue;
       }
       const asks = row.waiting !== null && this.asks.get(key) !== row.waiting.id;
-      if (news && row.last) this.newest.set(key, row.last.at);
+      if (news && row.last) this.newest.set(key, withTime(this.newest.get(key), row.last.at));
       if (row.waiting) this.asks.set(key, row.waiting.id);
       if (!before || (!fresh && !asks)) continue;
       arrivals.push({
