@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { FLEET_SETTING_FALLBACK } from "../../src/lib/dashboard/fleet-settings";
-import { seenRefusal } from "../chat-seen-refusal";
+import { seenRefusal, seenTimes } from "../chat-seen-refusal";
 import type { HostState } from "./shell.svelte";
 
 /**
@@ -11,7 +11,7 @@ import type { HostState } from "./shell.svelte";
 export type End =
   | { kind: "session"; hidden: false; key: string; hostId: string | null; hostLabel: string | null; backend: "tmux" | "native" | null; sessionKey: string | null; name: string; ended: boolean; endedAt: string | null }
   | { kind: "session"; hidden: true }
-  | { kind: "person" | "run" | "pdmux"; key: string; name: string };
+  | { kind: "person" | "run" | "pdmux"; key: string; name: string; mine?: true };
 export interface FixtureNote {
   id: string;
   from: End;
@@ -36,6 +36,8 @@ export const LONG = session("fix-42-coupon-total-negative-after-the-same-coupon-
 export const NIGHTLY = session("nightly-build", "$9", HOST_B, "build-02", "2026-12-18T00:30:00.000Z");
 export const HIDDEN: End = { kind: "session", hidden: true };
 export const PAT: End = { kind: "person", key: "person-1", name: "Pat" };
+/** The person signed in (`page.svelte.ts`): what they leave from the page is theirs. */
+export const ME: End = { kind: "person", key: "person-me", name: "Haneul", mine: true };
 export const RUN: End = { kind: "run", key: "run-1", name: "Fix an issue" };
 export const PDMUX: End = { kind: "pdmux", key: "pdmux", name: "pdmux" };
 /** `API`, once its host no longer reported it. */
@@ -156,6 +158,24 @@ export interface Server {
 
 export async function serve(page: Page, notes: FixtureNote[], given: Partial<Server> = {}): Promise<Server> {
   const server: Server = { notes, retentionDays: 30, now: moment("02:10"), muted: false, broken: false, writes: [], reads: [], session: idle(), hold: null, reading: null, automation: { enabled: false, enabledFrom: "organization", wakeOnNotes: false, wakeOnNotesFrom: "organization" }, fleet: { ...FLEET_SETTING_FALLBACK }, feed: [], ...given };
+  // What the person has seen, by session, apart from what the session has read. They come having seen what was there before its oldest unread note.
+  const seenAt = new Map<string, string>();
+  const toSee = (session: string): FixtureNote[] => server.notes.filter((note) => key(note.to) === session && !("mine" in note.from));
+  for (const note of notes) {
+    const open = notes.filter((one) => key(one.to) === key(note.to) && one.deliverable && !one.readAt).map((one) => one.createdAt).sort()[0];
+    if (!("mine" in note.from) && (!open || note.createdAt < open) && note.createdAt > (seenAt.get(key(note.to)) ?? "")) seenAt.set(key(note.to), note.createdAt);
+  }
+  const unseenOf = (session: string): FixtureNote[] => toSee(session).filter((note) => note.createdAt > (seenAt.get(session) ?? "")).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const lineOf = (note: FixtureNote, direction: "received" | "sent") => ({ kind: "note", id: note.id, at: note.createdAt, text: [...note.text.replace(/\s+/g, " ").trim()].slice(0, 160).join(""), direction, from: note.from, to: note.to });
+  /** A session's row as `chat.service.ts` makes it from its notes, or null while it has none. */
+  const rowOf = (session: string) => {
+    const [last] = newest().filter((note) => key(note.from) === session || key(note.to) === session);
+    const end = last && [last.from, last.to].find((one) => key(one) === session);
+    if (!last || !end || !("hostId" in end)) return null;
+    const unseen = unseenOf(session);
+    const row = { hostId: end.hostId, backend: end.backend, sessionKey: end.sessionKey, hostLabel: end.hostLabel, name: end.name, ended: end.ended, endedAt: end.endedAt, chat: null, waiting: null, notes: unseen.length, answers: 0 };
+    return { listed: { ...row, last: lineOf(last, key(last.to) === session ? "received" : "sent"), conversations: [] }, unseen: { ...row, last: unseen[0] ? lineOf(unseen[0], "received") : null } };
+  };
   const unreadNow = (): number => server.notes.filter((note) => key(note.to) === key(API) && note.deliverable && !note.readAt).length;
   const newest = (): FixtureNote[] => [...server.notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cut = <T>(rows: T[], id: (row: T) => string, cursor: string | null, size: number) => {
@@ -169,9 +189,18 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
     const path = url.pathname.replace(/^\/api/, "");
     // What I have seen is its own record: not one of the writes that change a note or a session.
     if (path === "/chat/seen") {
-      const body = request.postDataJSON() as { at?: string };
+      const body = request.postDataJSON() as { hostId?: string; sessionKey?: string; endedAt?: string; at?: string; notesAt?: string };
       const refused = seenRefusal(body, [HOST_A, HOST_B]);
-      return refused ? route.fulfill({ status: refused.status, json: { success: false, error: { code: refused.code, message: refused.code } } }) : route.fulfill({ json: { seenAt: body.at } });
+      if (refused) return route.fulfill({ status: refused.status, json: { success: false, error: { code: refused.code, message: refused.code } } });
+      const session = `${body.hostId}/${body.sessionKey}/${body.endedAt ?? ""}`;
+      const upTo = body.notesAt ?? body.at;
+      // A session without a note keeps no mark; one with notes says how far they are seen, whatever was given.
+      if (!rowOf(session)) return route.fulfill({ json: { seenAt: seenTimes(body).sort()[0] } });
+      if (upTo && upTo > (seenAt.get(session) ?? "")) {
+        seenAt.set(session, upTo);
+        void page.evaluate(() => void dispatchEvent(new Event("chat-seen"))).catch(() => undefined);
+      }
+      return route.fulfill({ json: { seenAt: seenAt.get(session) ?? server.now } });
     }
     if (request.method() !== "GET") {
       const body = request.postDataJSON() as { text?: string; accepting?: boolean };
@@ -202,7 +231,7 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
       }
       if (path === "/notes/accepting") server.muted = !body.accepting;
       if (path === "/notes/ack") server.notes = server.notes.map((note) => (key(note.to) === key(API) && note.deliverable && !note.readAt ? { ...note, ...read("02:09", "person") } : note));
-      if (path === "/notes") server.notes = [...server.notes, left("02:08", PAT, API, body.text ?? "")];
+      if (path === "/notes") server.notes = [...server.notes, left("02:08", ME, API, body.text ?? "")];
       return route.fulfill({ json: {} });
     }
     server.reads.push(`${path}${url.search}`);
@@ -213,28 +242,14 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
       const withdrawn = unseen.flatMap((entry) => entry.withdrawn ?? []);
       return route.fulfill({ json: { items: unseen.flatMap((entry) => entry.items), cursor: `e.${server.feed.length}`, ...(withdrawn.length > 0 ? { withdrawn } : {}) } });
     }
-    // `GET /chat/unseen` (`chat.service.ts`): what I have not seen, which here is what the sessions have not read.
+    // `GET /chat/unseen` and `GET /chat/session` (`chat.service.ts`): no session here has an AI chat.
     if (path === "/chat/unseen") {
-      const by = new Map<string, FixtureNote[]>();
-      for (const note of server.notes) {
-        if (note.to.kind !== "session" || note.to.hidden || !note.deliverable || note.readAt) continue;
-        by.set(note.to.key, [...(by.get(note.to.key) ?? []), note]);
-      }
-      const sessions = [...by.values()].map((notes) => {
-        const to = notes[0]!.to as Extract<End, { hidden: false }>;
-        const newest = notes.reduce((one, two) => (two.createdAt > one.createdAt ? two : one));
-        return {
-          hostId: to.hostId, backend: "tmux", sessionKey: to.sessionKey, hostLabel: to.hostLabel, name: to.name, ended: to.ended, endedAt: to.endedAt, chat: null,
-          notes: notes.length, answers: 0, waiting: null,
-          last: { id: newest.id, kind: "note", at: newest.createdAt, text: newest.text, direction: "received", from: newest.from, to: newest.to },
-        };
-      });
-      return route.fulfill({ json: { sessions, asOf: moment("02:10") } });
+      const sessions = [...new Set(server.notes.map((note) => key(note.to)))].flatMap((session) => rowOf(session)?.unseen ?? []);
+      return route.fulfill({ json: { sessions: sessions.filter((row) => row.notes > 0).sort((a, b) => b.last!.at.localeCompare(a.last!.at)), more: false, asOf: server.now } });
     }
-    // `GET /chat/session`: a session of the fixture, with no AI chat connected to it.
     if (path === "/chat/session") {
-      const session = { hostId: url.searchParams.get("hostId"), backend: "tmux", sessionKey: url.searchParams.get("sessionKey"), hostLabel: "build-01", name: "checkout-api", ended: false, endedAt: null, chat: null, waiting: null, last: null, notes: 0, answers: 0, conversations: [] };
-      return route.fulfill({ json: { session, asOf: moment("02:10") } });
+      const row = rowOf(`${url.searchParams.get("hostId")}/${url.searchParams.get("sessionKey")}/${url.searchParams.get("endedAt") ?? ""}`);
+      return route.fulfill({ json: { session: row?.listed ?? null, asOf: server.now } });
     }
     if (path === "/conversations") return route.fulfill({ json: { conversations: [], retentionDays: server.retentionDays, canManage: true } });
     const korean = url.searchParams.get("locale") === "ko";
@@ -243,7 +258,7 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
       const unread = unreadNow();
       return route.fulfill({ json: { sessions: unread > 0 || server.muted ? [{ hostId: HOST_A, backend: "tmux", sessionKey: "$3", unread, muted: server.muted }] : [] } });
     }
-    if (server.broken) return route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "down" } } });
+    if (server.broken) return route.fulfill({ status: 500, json: { success: false, error: { code: "INTERNAL_ERROR", message: "down" } } });
     if (path === "/notes/session") {
       if (server.reading) await server.reading;
       // An end's key, as `session` above makes it: the id, then when it ended.

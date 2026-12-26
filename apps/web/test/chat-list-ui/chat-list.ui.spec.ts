@@ -76,11 +76,14 @@ test("[TC-PDCOORD-295] all, new, AI and notes filter on the server", async ({ pa
   await page.getByTestId("chat-show-new").click();
   await expect(items(page)).toHaveCount(4);
   await expect(page.getByTestId("chat-show-new")).toHaveAttribute("aria-pressed", "true");
+  // By what a session has, whatever its newest message is: `issues` has both.
   await page.getByTestId("chat-show-notes").click();
   await expect(named(page, "deploy")).toHaveCount(1);
-  await expect(named(page, "issues")).toHaveCount(0);
+  await expect(named(page, "issues")).toHaveCount(1);
+  await expect(named(page, "tasklist")).toHaveCount(0);
   await page.getByTestId("chat-show-ai").click();
   await expect(named(page, "issues")).toHaveCount(1);
+  await expect(named(page, "tasklist")).toHaveCount(1);
   await expect(named(page, "deploy")).toHaveCount(0);
   await page.getByTestId("chat-show-all").click();
   await expect(named(page, "deploy")).toHaveCount(1);
@@ -92,7 +95,7 @@ test("[TC-PDCOORD-295] all, new, AI and notes filter on the server", async ({ pa
 test("[TC-PDCOORD-296] choosing names the session in the address without a history step, and ids of older links open it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 820 });
   const server = new ListServer();
-  server.rows.find((one) => one.name === "tasklist")!.conversations = [{ id: "chat-t", createdAt: "2026-12-24T00:00:00.000Z" }];
+  const chat = server.rows.find((one) => one.name === "tasklist")!.conversations[0]!.id;
   await open(page, CHATS, server);
   await ready(page);
   await expect(page.getByTestId("chat-choose")).toHaveText(copy.choose);
@@ -105,16 +108,16 @@ test("[TC-PDCOORD-296] choosing names the session in the address without a histo
   await expect(page.getByTestId("chat-view")).toHaveAttribute("data-session", "$2");
   expect(await page.evaluate(() => history.length)).toBe(length);
 
-  await page.goto(`${CHATS}?id=chat-t`);
+  await page.goto(`${CHATS}?id=${chat}`);
   await expect(page.getByTestId("chat-view")).toHaveAttribute("data-session", "$3");
   await expect(page).toHaveURL(/session=.*%243$/);
 
-  await page.goto(`${CHATS}?id=gone`);
+  await page.goto(`${CHATS}?id=c0000000-0000-4000-8000-999999999999`);
   await expect(page.getByTestId("chat-list-notice")).toHaveText(en.conversationNav.gone);
   await expect(page).toHaveURL(/conversations$/);
   await expect(items(page).first()).toBeVisible();
 
-  await page.goto(`${CHATS}?session=11111111-1111-4111-8111-111111111111%2Ftmux%2Fnone`);
+  await page.goto(`${CHATS}?session=22222222-2222-4222-8222-222222222222%2Ftmux%2F%241`);
   await expect(page.getByTestId("chat-list-notice")).toHaveText(en.conversationNav.gone);
 });
 
@@ -214,7 +217,8 @@ test("[TC-PDCOORD-299] mark all as seen clears the counts it had, and what comes
   await expect(page.getByTestId("chat-row-count")).toHaveCount(0);
   const marked = server.asked.find((one) => one.path === "/chat/seen-all")?.body as { at: string };
   expect(marked.at.slice(0, 19)).toBe(AS_OF.slice(0, 19));
-  server.rows.find((one) => one.name === "docs")!.answers = 2;
+  server.arrive("$4", "The command is in the README.");
+  server.arrive("$4", "And in the help.");
   await fire(page, "conversations");
   await expect(named(page, "docs").getByTestId("chat-row-count")).toContainText("2");
 });
@@ -348,6 +352,24 @@ test("[TC-PDCOORD-323] what was being written goes along to the ended address wh
   await expect(page.getByTestId("chat-main")).toContainText("payroll");
   await expect(page.getByTestId("chat-composer").getByRole("textbox")).toHaveValue("");
   await expect(page.getByTestId("chat-composer-left")).toHaveCount(0);
+});
+
+test("[TC-PDCOORD-256] [TC-PDCOORD-315] a session that ended with AI messages alone opens from its row, named by its chat", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 820 });
+  const server = await open(page);
+  await ready(page);
+  await named(page, "migrate").click();
+  const main = page.getByTestId("chat-main");
+  await expect(main.getByTestId("chat-ended")).toBeVisible();
+  await expect(main.getByTestId("chat-message")).toHaveCount(2);
+  await expect(main).toContainText("I checked all 14 moved tables.");
+  await expect(chosen(page).getByTestId("chat-row-name")).toHaveText("migrate");
+  // Its id alone is another session's by now: the address, and a reload with it, name the chat.
+  expect(new URL(page.url()).searchParams.get("chat")).toBe(server.rows.find((one) => one.name === "migrate")!.chat);
+  await page.reload();
+  await expect(main.getByTestId("chat-message")).toHaveCount(2);
+  await expect(main.getByTestId("chat-head")).toContainText("migrate");
+  await expect(main.getByTestId("chat-ended")).toBeVisible();
 });
 
 test("[TC-PDCOORD-315] a press on that row wins while the address is on its way to the end", async ({ page }) => {

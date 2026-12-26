@@ -1,13 +1,16 @@
+import { ApiError } from "@podosoft/podokit-api-client";
 import type { Message, Summary } from "#lib/conversations/model.js";
-import { note as noteOf, session as endOf } from "#lib/notes/testing.js";
+import { note as noteOf, pager, session as endOf } from "#lib/notes/testing.js";
 import type { SessionNote } from "#lib/notes/types.js";
-import { ChatThread } from "./chat-thread.svelte";
-import type { ChatTarget } from "./types";
+import { ChatThread, type ChatThreadApi } from "./chat-thread.svelte";
+import type { ChatLine, ChatTarget, SessionRow } from "./types";
 
 /** One session on a server that answers as `chat.service.ts`, `conversations.service.ts` and the notes' route do, for the tests. */
 
 export const TARGET: ChatTarget = { hostId: "h1", backend: "tmux", sessionKey: "$1", name: "issues", host: "build-01" };
 const now = (): string => new Date(Date.now()).toISOString();
+const NOTE_PAGE = 50;
+const HISTORY_PAGE = 100;
 
 type Kind = "notes" | "conversations" | "seen";
 
@@ -25,13 +28,17 @@ export function fakeFeed() {
   return { feed: { onNotesChanged: on("notes"), onConversationsChanged: on("conversations"), onChatSeen: on("seen") }, fire };
 }
 
-/** `took` is how long an answer is on its way back: what it says is what was there when it was asked for. */
+/**
+ * `took` is how long an answer is on its way back: what it says is what was there when it was asked for. ⚠ A SESSION'S ID
+ * ALONE NAMES THE ONE THAT RUNS: once this one ended (`end`) it is named by that time, or by a chat where it has no note.
+ */
 export function fakeSession(took = 0) {
   const { feed, fire } = fakeFeed();
   /** Newest first. */
   const chats: { summary: Summary; messages: Message[] }[] = [];
   const notes: SessionNote[] = [];
   const asked: string[] = [];
+  let endedAt: string | null = null;
   /** What cannot be read: `notes`, `session`, or a chat by its id. */
   const down = new Set<string>();
   const answer = async <T>(what: string, value: () => T): Promise<T> => {
@@ -56,17 +63,57 @@ export function fakeSession(took = 0) {
     fire("conversations");
     return id;
   };
+  const summaryOf = ({ summary, messages }: (typeof chats)[number]): Summary => {
+    const last = messages.at(-1);
+    return { ...summary, state: summary.connected ? summary.state : "ended", ...(last ? { lastRole: last.role, lastMessageId: last.id } : {}) };
+  };
+  /** The session's row, or null while nothing was said in it. Nobody counts here what was seen. */
+  const row = (): SessionRow | null => {
+    if (notes.length === 0 && chats.length === 0) return null;
+    const lines: ChatLine[] = [
+      ...notes.map((one): ChatLine => ({ kind: "note", id: one.id, at: one.createdAt, text: one.text, direction: one.direction, from: one.from, to: one.to })),
+      ...chats.flatMap((chat) => chat.messages).map((one): ChatLine => ({ kind: one.role === "user" ? "prompt" : "answer", id: one.id, at: one.createdAt, text: one.text })),
+    ];
+    const known = notes.length > 0 ? endedAt : null;
+    return {
+      hostId: "h1", backend: "tmux", sessionKey: "$1", hostLabel: "build-01", name: "issues", ended: endedAt !== null, endedAt: known,
+      chat: endedAt && !known ? chats[0]!.summary.id : null, notes: 0, answers: 0, waiting: null,
+      last: lines.sort((a, b) => a.at.localeCompare(b.at)).at(-1) ?? null, conversations: chats.map(summaryOf),
+    };
+  };
   connect();
-  const thread = new ChatThread(TARGET, {
-    notes: () => answer("notes", () => ({ notes: [...notes].reverse(), next: null, retentionDays: 30, asOf: now(), endedAt: null })),
-    session: () => answer("session", () => ({ session: { conversations: chats.map((chat) => chat.summary) } as never })),
-    history: (id) => answer(id, () => {
-      const chat = chats.find((one) => one.summary.id === id)!;
-      return { conversation: chat.summary, messages: chat.messages, next: null };
+  const api: ChatThreadApi = {
+    notes: (ref, cursor) => answer("notes", () => {
+      const end = ref.endedAt ?? (endedAt && ref.at && notes.length > 0 && endedAt >= ref.at ? endedAt : null);
+      const { page, next } = pager(() => (end === endedAt ? notes : []), NOTE_PAGE)(cursor);
+      return { notes: page, next, retentionDays: 30, asOf: now(), endedAt: end };
     }),
-  });
+    session: (ref) => answer("session", () => {
+      const found = row();
+      if ("chat" in ref) {
+        if (!chats.some((chat) => chat.summary.id === ref.chat)) throw new ApiError("CHAT_SESSION_NOT_FOUND", "Session not found", 404);
+        return { session: found };
+      }
+      return { session: found && found.ended === (ref.endedAt !== undefined) && found.endedAt === (ref.endedAt ?? null) ? found : null };
+    }),
+    history: (id, before) => answer(id, () => {
+      const chat = chats.find((one) => one.summary.id === id);
+      const end = before ? chat?.messages.findIndex((one) => one.id === before) : chat?.messages.length;
+      if (!chat || end === undefined || end < 0) throw new ApiError("CONVERSATION_NOT_FOUND", "Conversation not found", 404);
+      const start = Math.max(0, end - HISTORY_PAGE);
+      return { conversation: summaryOf(chat), messages: chat.messages.slice(start, end), next: start > 0 ? chat.messages[start]!.id : null };
+    }),
+  };
+  const thread = new ChatThread(TARGET, api);
   return {
-    chats, notes, asked, down, thread, feed, fire, connect,
+    chats, notes, asked, down, thread, feed, fire, connect, api,
+    /** The session ends, as its host reports it. */
+    end(): string {
+      endedAt = now();
+      for (const chat of chats) chat.summary.connected = false;
+      fire("notes", "conversations");
+      return endedAt;
+    },
     /** The newest chat's AI answers. A chat takes no answer once it is not the connected one. */
     say(id: string): string {
       const at = now();

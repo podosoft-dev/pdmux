@@ -86,6 +86,10 @@ addEventListener("notes-changed", () => {
   listeners.forEach((listener) => listener());
   void shell.inbox.refresh();
 });
+addEventListener("chat-seen", () => {
+  seen.forEach((listener) => listener());
+  void shell.inbox.refresh();
+});
 addEventListener("notifications-changed", () => noticed.forEach((listener) => listener()));
 addEventListener("host-reported", (event) => (tmuxIds = (event as CustomEvent<string[]>).detail));
 addEventListener("host-state", (event) => (given = (event as CustomEvent<HostState>).detail));

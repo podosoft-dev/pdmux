@@ -1,9 +1,10 @@
 import { ApiError } from "@podosoft/podokit-api-client";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Summary } from "#lib/conversations/model.js";
 import { at, HOST_A, note, session } from "#lib/notes/testing.js";
 import { ChatList } from "./chat-list.svelte";
 import { ChatThread, type ChatThreadApi } from "./chat-thread.svelte";
+import { fakeSession, TARGET } from "./testing";
 import type { ChatTarget, SessionRow, SessionsPage } from "./types";
 
 const target: ChatTarget = { hostId: HOST_A, backend: "tmux", sessionKey: "$5", name: "issues", host: "build-01" };
@@ -92,6 +93,48 @@ describe("a thread and the end of its session", () => {
       await thread.refresh();
       expect([status, thread.status, thread.missing, thread.items.length, thread.more]).toEqual([status, "ready", missing, 1, false]);
     }
+  });
+});
+
+describe("a session that ended, on a server that gives its id to the next one", () => {
+  const ran = { backend: "tmux", tmuxId: "$1", createdAt: 1 } as const;
+  const later = (): unknown => vi.advanceTimersByTime(1_000);
+  beforeEach(() => void vi.useFakeTimers({ now: Date.UTC(2026, 11, 25, 10) }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("[TC-PDCOORD-256] keeps what it showed and reads what came last, with a note and without one", async () => {
+    for (const noted of [true, false]) {
+      const one = fakeSession();
+      one.say("a0");
+      later();
+      if (noted) one.leave("n0");
+      later();
+      one.thread.reported([ran]);
+      await one.thread.refresh();
+      one.say("last");
+      later();
+      one.end();
+      one.thread.reported([]);
+      await one.thread.refresh();
+      expect([noted, one.keys()]).toEqual([noted, ["m/c1/a0", ...(noted ? ["n/n0"] : []), "m/c1/last"]]);
+      expect([noted, one.thread.ended, one.thread.missing, one.thread.failing]).toEqual([noted, true, null, false]);
+    }
+  });
+
+  it("[TC-PDCOORD-256] is whole when it is opened by its chat, page after page, and asks for no note", async () => {
+    const one = fakeSession();
+    for (let index = 0; index < 230; index += 1) one.say(`a${index}`);
+    one.end();
+    const { session } = await one.api.session({ hostId: "h1", backend: "tmux", sessionKey: "$1" });
+    expect(session).toBeNull();
+    one.asked.length = 0;
+    const thread = new ChatThread({ ...TARGET, chat: "c1" }, one.api);
+    await thread.refresh();
+    expect([thread.items.length, thread.more, thread.ended]).toEqual([100, true, true]);
+    await thread.older();
+    await thread.older();
+    expect(thread.items.map((item) => item.key)).toEqual(Array.from({ length: 230 }, (_, index) => `m/c1/a${index}`));
+    expect([thread.more, thread.status, thread.conversations.map((chat) => chat.state), one.asked.includes("notes")]).toEqual([false, "ready", ["ended"], false]);
   });
 });
 
