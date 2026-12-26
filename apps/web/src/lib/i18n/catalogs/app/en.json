@@ -6929,13 +6929,14 @@
     "fresh": "{n} new messages",
     "freshOne": "1 new message",
     "wake": "pdmux asked the session to read its notes",
+    "otherConversation": "The messages below are from another AI conversation.",
     "you": "You",
     "myNote": "Note you left",
     "received": "received note",
     "sent": "note this session sent",
     "find": "Find in this chat",
     "findClose": "Close search",
-    "outgoing": {"waiting": "Waiting to be delivered", "delivered": "Delivered", "failed": "Not delivered", "uncertain": "It is not known whether this was delivered. Check the terminal.", "withdrawn": "Withdrawn", "expired": "It waited for an hour.", "sessionEnded": "The session or its AI ended.", "automationOff": "Automated input is off.", "notTaking": "The AI cannot take messages now.", "working": "Delivered after the AI finishes its work.", "asking": "Delivered after the AI's request is answered.", "accessLost": "You can no longer use this chat.", "changed": "The session holds another chat now.", "withdraw": "Withdraw", "reuse": "Write again", "remove": "Remove", "boxTaken": "Empty the box to write this again.", "tooLate": "It is being delivered, so it was not withdrawn.", "withdrawFailed": "It could not be withdrawn. Try again.", "removeFailed": "It could not be removed. Try again."}
+    "outgoing": {"waiting": "Waiting to be delivered", "delivered": "Delivered", "failed": "Not delivered", "uncertain": "It is not known whether this was delivered. Check the terminal.", "withdrawn": "Withdrawn", "expired": "It waited for an hour.", "moved": "The session moved to another conversation of the AI, so this message may have gone there.", "sessionEnded": "The session or its AI ended.", "automationOff": "Automated input is off.", "notTaking": "The AI cannot take messages now.", "working": "Delivered after the AI finishes its work.", "asking": "Delivered after the AI's request is answered.", "accessLost": "You can no longer use this chat.", "changed": "The session holds another chat now.", "withdraw": "Withdraw", "reuse": "Write again", "remove": "Remove", "boxTaken": "Empty the box to write this again.", "tooLate": "It is being delivered, so it was not withdrawn.", "withdrawFailed": "It could not be withdrawn. Try again.", "removeFailed": "It could not be removed. Try again.", "multiline": "The program takes each line on its own. Send one line at a time.", "hostInputOff": "The host's agent settings turn automated input off. Change them on the host and restart the agent.", "oldAgent": "The host's agent is too old to take this. Update it on the hosts screen.", "oldEngine": "This session uses an older session engine that cannot take this. Use a new session, or type in the terminal.", "engineDown": "No session engine is running on the host, so this session is most likely gone. Open a new one."}
   },
   "chatList": {
     "unseenSessions": "Sessions with new messages: {count}",

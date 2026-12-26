@@ -64,6 +64,8 @@ export interface Entry {
   fresh: boolean;
   /** An AI answer that needs its head: the one above is not of the same turn. */
   head: boolean;
+  /** The messages from here on are of another conversation of the AI than the ones above. */
+  switched: boolean;
 }
 
 export function entriesOf(
@@ -74,6 +76,7 @@ export function entriesOf(
   let day = "";
   let turn = "";
   let marked = false;
+  let conversation: string | undefined;
   return items.map((item) => {
     const at = days.day(item.at);
     const heading = at === day ? null : days.heading(item.at);
@@ -83,7 +86,11 @@ export function entriesOf(
     const answer = item.kind === "message" && item.message.role === "assistant" ? item.chat.id : "";
     const head = !answer || answer !== turn || !!heading || fresh;
     turn = answer;
-    return { item, day: heading, fresh, head };
+    // Nothing is said where one side does not name its conversation.
+    const named = item.kind === "message" ? item.chat.conversation : undefined;
+    const switched = !!named && !!conversation && named !== conversation;
+    if (item.kind === "message") conversation = named;
+    return { item, day: heading, fresh, head, switched };
   });
 }
 

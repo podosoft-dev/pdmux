@@ -5,7 +5,7 @@ import type { SessionNote } from "#lib/notes/types.js";
 
 export type TimelineItem =
   | { kind: "note"; key: string; at: string; note: SessionNote }
-  | { kind: "message"; key: string; at: string; message: Message; chat: { id: string; provider: Provider } };
+  | { kind: "message"; key: string; at: string; message: Message; chat: { id: string; provider: Provider; conversation?: string } };
 
 export interface TimelineSource {
   /** What was read of it so far, oldest first. */

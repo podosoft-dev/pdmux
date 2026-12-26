@@ -18,6 +18,7 @@
   import { aiHold, canConnect, isTyped, stateNow, waitsFor } from "../composer-model";
   import type { Destination } from "../composer-state.svelte";
   import { noteRefOf } from "../model";
+  import { failureSentence } from "../outgoing-reason";
 
   let { source, thread, onSent, onTerminal }: {
     source: ChatSource;
@@ -72,7 +73,7 @@
   });
 
   function aiLine(): Line {
-    if (said) return said === "done" ? plain(words.sent) : wrong(failures[said]);
+    if (said) return said === "done" ? plain(words.sent) : wrong(failureSentence(box.outcome?.code ?? "", i18n.t) || failures[said]);
     if (hold === "reading") return plain(words.loading);
     if (hold === "leased") return plain(words.leased);
     if (hold) return plain(copy[hold]);

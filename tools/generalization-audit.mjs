@@ -225,6 +225,8 @@ const PATTERN_ALLOW = [
 	{ file: 'apps/web/src/lib/i18n/catalogs/app/ko.json', ids: ['korean'] },
 	// This test rejects Korean wording that claims the agent pressed nothing after an uncertain answer.
 	{ file: 'apps/web/src/lib/i18n/answer-codes.test.ts', ids: ['korean'] },
+	// Pins the exact Korean sentence a reader gets for each reason a prompt did not go.
+	{ file: 'apps/web/src/lib/chat/chat-outgoing.test.ts', ids: ['korean'] },
 	{ file: 'apps/web/src/lib/i18n/catalogs/admin-dashboard/ko.json', ids: ['korean'] },
 	{ file: 'apps/web/test/i18n-placeholders.test.ts', ids: ['korean'] },
 	{ file: 'apps/web/test/layout-store.test.ts', ids: ['korean'] },

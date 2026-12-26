@@ -16,7 +16,7 @@ import { Host } from "../hosts/host.entity";
 import { refusesAccess } from "../terminal/terminal-access";
 import { Conversation, ConversationMessage, ConversationRetention } from "./conversation.entity";
 import type { ConversationOutgoing, Outgoing } from "./outgoing";
-import { matches, PROBE_LIFE_MS, reported } from "./session-match";
+import { matches, PROBE_LIFE_MS, reported, movedOn } from "./session-match";
 
 type Target = Pick<Conversation, "hostId" | "backend" | "sessionKey" | "provider">;
 /**
@@ -56,6 +56,11 @@ export interface Summary extends Target {
   lastMessageId?: string;
   /** How many messages of the chat are not delivered (`outgoing` of its detail, without the delivered ones); absent when none. */
   undelivered?: number;
+  /**
+   * Which conversation of its CLI the chat keeps, as a mark: equal for two chats of one conversation, as after a disconnect
+   * and a new connect. Absent while neither the host nor a message has named it.
+   */
+  conversation?: string;
 }
 
 export type Last = Pick<ConversationMessage, "role" | "id" | "createdAt" | "conversationId">;
@@ -256,6 +261,7 @@ export class ConversationService {
       takesPrompts: connected && (current?.activity?.takesPrompts === true || stateOf(current) !== "unknown"),
       state: row.disconnectedAt || !same ? "ended" : !online ? "offline" : connected ? stateOf(current) : "unknown",
       createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+      ...(row.cliId ? { conversation: createHash("sha256").update(row.cliId).digest("hex").slice(0, 16) } : {}),
       ...(last ? { lastRole: last.role, lastMessageId: last.id } : {}),
       ...(undelivered > 0 ? { undelivered } : {}),
       ...(connected && current?.activity?.ask ? {
@@ -269,6 +275,8 @@ export class ConversationService {
     const { row, host } = await this.find(session, id);
     const since = await this.since(row.organizationId);
     const shown = await this.outgoing?.shown(row);
+    // Only once the chat has ended: from then on its record takes nothing more, so a report that is late cannot come.
+    const movedFrom = row.disconnectedAt && movedOn(row, reported(host, row)) ? row.id : undefined;
     // ⚠ ONE MOMENT FOR BOTH: a message moves from `outgoing` into the record in one transaction, so it is in one of the two here.
     const { page, outgoing } = await this.atOnce(async (manager) => {
       const repo = manager.getRepository(ConversationMessage);
@@ -280,7 +288,7 @@ export class ConversationService {
           select: { id: true, role: true, text: true, createdAt: true },
           order: { sequence: "DESC" }, take: PAGE + 1,
         }),
-        outgoing: shown && this.outgoing ? await this.outgoing.list(session, shown, manager) : [],
+        outgoing: shown && this.outgoing ? await this.outgoing.list(session, shown, manager, movedFrom) : [],
       };
     });
     const messages = page.slice(0, PAGE).reverse().map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.createdAt.toISOString() }));

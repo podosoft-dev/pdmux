@@ -1543,3 +1543,39 @@ describe("[TC-PDCOORD-374] a turn that is over within the second", () => {
     expect(r.on.queued).toEqual([]);
   });
 });
+
+describe("[TC-PDCOORD-382] a message of a chat whose session went on to another conversation", () => {
+  const moved = { conversation: { id: "cli-2" } };
+  /** Sent and confirmed by the agent; the record has none of it, as after `/new` in the terminal before the host said so. */
+  async function delivered(by: "prompt" | "keys" = "prompt"): Promise<Rig> {
+    const r = await rig("idle", by === "keys" ? { takesPrompts: false } : {});
+    await r.send();
+    await r.h.drain();
+    expect(await states(r)).toEqual([["delivered", null]]);
+    return r;
+  }
+
+  it("[TC-PDCOORD-382] says once the chat has ended that it may have gone there, also when it was typed", async () => {
+    for (const by of ["prompt", "keys"] as const) {
+      const r = await delivered(by);
+      await r.beat("idle", { ...moved, takesPrompts: by === "prompt" });
+      expect((await r.on.chats.detail(who, r.id)).conversation.state).toBe("ended");
+      expect(await states(r)).toEqual([["delivered", "CONVERSATION_MOVED"]]);
+    }
+  });
+
+  it("[TC-PDCOORD-382] says nothing where the chat ended and the session is in the same conversation", async () => {
+    const r = await delivered();
+    await r.on.chats.disconnect(who, r.id);
+    await r.beat("idle");
+    expect(await states(r)).toEqual([["delivered", null]]);
+  });
+
+  it("[TC-PDCOORD-382] says nothing where the record got an answer after the message was handed over: only its report was missed", async () => {
+    const r = await delivered();
+    r.h.clock.now += 1_000;
+    expect(await r.answered("done")).toBe(true);
+    await r.beat("idle", moved);
+    expect(await states(r)).toEqual([["delivered", null]]);
+  });
+});

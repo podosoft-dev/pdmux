@@ -133,7 +133,7 @@ export class ChatThread {
         key: `m/${chat.summary.id}/${message.id}`,
         at: message.createdAt,
         message,
-        chat: { id: chat.summary.id, provider: chat.summary.provider },
+        chat: { id: chat.summary.id, provider: chat.summary.provider, conversation: chat.summary.conversation },
       })));
       if (chat.next) {
         more = true;

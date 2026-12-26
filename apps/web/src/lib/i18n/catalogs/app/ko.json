@@ -6929,13 +6929,14 @@
     "fresh": "새 메시지 {n}개",
     "freshOne": "새 메시지 1개",
     "wake": "pdmux가 세션에 쪽지를 읽게 했습니다",
+    "otherConversation": "아래는 AI와 나눈 다른 대화입니다.",
     "you": "나",
     "myNote": "내가 남긴 쪽지",
     "received": "받은 쪽지",
     "sent": "이 세션이 보낸 쪽지",
     "find": "이 대화에서 찾기",
     "findClose": "찾기 닫기",
-    "outgoing": {"waiting": "전달 대기", "delivered": "전달됨", "failed": "전달하지 못함", "uncertain": "전달됐는지 알 수 없습니다. 터미널에서 확인하세요.", "withdrawn": "거뒀습니다", "expired": "한 시간이 지났습니다.", "sessionEnded": "세션이나 AI가 끝났습니다.", "automationOff": "자동 입력이 꺼져 있습니다.", "notTaking": "AI가 지금은 글을 받지 못합니다.", "working": "AI의 작업이 끝나면 전달됩니다.", "asking": "AI의 요청에 답하면 전달됩니다.", "accessLost": "이 대화를 쓸 권한이 없어졌습니다.", "changed": "세션에 다른 대화가 열려 있습니다.", "withdraw": "거두기", "reuse": "다시 쓰기", "remove": "지우기", "boxTaken": "다시 쓰려면 입력 칸을 비우세요.", "tooLate": "이미 전하는 중이라 거두지 못했습니다.", "withdrawFailed": "거두지 못했습니다. 다시 시도하세요.", "removeFailed": "지우지 못했습니다. 다시 시도하세요."}
+    "outgoing": {"waiting": "전달 대기", "delivered": "전달됨", "failed": "전달하지 못함", "uncertain": "전달됐는지 알 수 없습니다. 터미널에서 확인하세요.", "withdrawn": "거뒀습니다", "expired": "한 시간이 지났습니다.", "moved": "세션이 AI와의 다른 대화로 넘어가서, 이 글은 그 대화로 갔을 수 있습니다.", "sessionEnded": "세션이나 AI가 끝났습니다.", "automationOff": "자동 입력이 꺼져 있습니다.", "notTaking": "AI가 지금은 글을 받지 못합니다.", "working": "AI의 작업이 끝나면 전달됩니다.", "asking": "AI의 요청에 답하면 전달됩니다.", "accessLost": "이 대화를 쓸 권한이 없어졌습니다.", "changed": "세션에 다른 대화가 열려 있습니다.", "withdraw": "거두기", "reuse": "다시 쓰기", "remove": "지우기", "boxTaken": "다시 쓰려면 입력 칸을 비우세요.", "tooLate": "이미 전하는 중이라 거두지 못했습니다.", "withdrawFailed": "거두지 못했습니다. 다시 시도하세요.", "removeFailed": "지우지 못했습니다. 다시 시도하세요.", "multiline": "프로그램이 줄마다 따로 받습니다. 한 줄씩 보내세요.", "hostInputOff": "호스트의 에이전트 설정에서 자동 입력이 꺼져 있습니다. 호스트에서 설정을 바꾸고 에이전트를 다시 시작하세요.", "oldAgent": "호스트의 에이전트가 오래되어 받지 못합니다. 호스트 화면에서 업데이트하세요.", "oldEngine": "이 세션은 이전 세션 엔진을 써서 받지 못합니다. 새 세션을 쓰거나 터미널에서 직접 입력하세요.", "engineDown": "호스트에 실행 중인 세션 엔진이 없어 이 세션은 끝났을 가능성이 큽니다. 세션을 새로 여세요."}
   },
   "chatList": {
     "unseenSessions": "새 메시지가 있는 세션 {count}개",

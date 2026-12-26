@@ -78,4 +78,29 @@ describe("the chat's thread", () => {
     );
     expect(lastWaiting(entries, now)).toBe("n/1");
   });
+
+  it("[TC-PDCOORD-382] an older conversation taken up again gets a line too, and the first item of a filtered thread none", () => {
+    const of = (id: string, minute: number, conversation: string): TimelineItem => {
+      const item = message(id, `2026-01-01T10:0${minute}:00Z`, "assistant") as Extract<TimelineItem, { kind: "message" }>;
+      return { ...item, chat: { id: conversation, provider: "claude", conversation } };
+    };
+    const all = [of("a", 0, "x"), of("b", 1, "y"), of("c", 2, "x")];
+    expect(entriesOf(all, days, null).map((entry) => entry.switched)).toEqual([false, true, true]);
+    expect(entriesOf(all.slice(1), days, null)[0]!.switched).toBe(false);
+  });
+
+  it("[TC-PDCOORD-382] says where the messages of another conversation of the AI begin, and nothing while it is the same", () => {
+    const of = (id: string, minute: number, chat: string, conversation?: string): TimelineItem => {
+      const item = message(id, `2026-01-01T10:0${minute}:00Z`, "assistant") as Extract<TimelineItem, { kind: "message" }>;
+      return { ...item, chat: { id: chat, provider: "claude", ...(conversation ? { conversation } : {}) } };
+    };
+    const switched = (items: TimelineItem[]) => entriesOf(items, days, null).filter((entry) => entry.switched).map((entry) => entry.item.key);
+    // A note between the two says nothing about either.
+    expect(switched([of("a", 0, "c1", "x"), note("n", "2026-01-01T10:01:00Z"), of("b", 2, "c2", "y"), of("c", 3, "c2", "y")])).toEqual(["m/c/b"]);
+    // Disconnected and connected again: two chats of one conversation.
+    expect(switched([of("a", 0, "c1", "x"), of("b", 1, "c2", "x")])).toEqual([]);
+    // An older server names none.
+    expect(switched([of("a", 0, "c1"), of("b", 1, "c2")])).toEqual([]);
+    expect(switched([of("a", 0, "c1", "x"), of("b", 1, "c2")])).toEqual([]);
+  });
 });
