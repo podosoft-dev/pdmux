@@ -65,7 +65,7 @@ func TestJobsOfTwoHosts(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-PDAGENT-533] an agent no server has welcomed starts, tells and removes nothing, and ends what is lost", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-533] [TC-PDAGENT-634] an agent no server has welcomed starts, tells and removes nothing, and ends what is lost", func(t *testing.T) {
 		b := newBench(t)
 		id := b.start(b.shell("exec sleep 300"))
 		old := b.written(map[string]any{recordFile: dead, endFile: noted(time.Now().Add(-9 * KeepFor))})
@@ -81,14 +81,12 @@ func TestJobsOfTwoHosts(t *testing.T) {
 			t.Errorf("it would tell of %v, %+v", ids, fresh.Look(id))
 		}
 		rec := b.record(id)
-		fresh.EndLost()
-		if !rec.Child.is() {
+		if left := fresh.EndLost(); left != 1 || !rec.Child.is() {
 			t.Fatal("a job that is kept was ended")
 		}
 		rec.Supervisor.signal(syscall.SIGKILL)
 		b.eventually("the supervisor is gone", rec.Supervisor.gone)
-		fresh.EndLost()
-		if !rec.Child.gone() {
+		if left := fresh.EndLost(); left != 0 || !rec.Child.gone() {
 			t.Fatal("what a dead supervisor left still runs")
 		}
 	})
