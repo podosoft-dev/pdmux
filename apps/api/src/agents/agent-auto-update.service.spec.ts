@@ -231,6 +231,45 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     expect(more.filter((id) => sent(id).length > 0)).toEqual([fourth]);
   });
 
+  it("[TC-PDHOST-137] hosts whose own files or service stopped the update do not hold the version back, and are not sent it again", async () => {
+    const faults = [
+      { code: "SWAP_FAILED", message: "cannot back up the current binary: link /usr/local/bin/pdmux-agent /usr/local/bin/pdmux-agent.bak: operation not permitted" },
+      { code: "EXE_NOT_WRITABLE", message: "/usr/local/bin is not writable by this account" },
+      { code: "NO_RESTART_SOURCE", message: "no service manager would start this agent again after it exits" },
+      { code: "STATE_UNWRITABLE", message: "open /var/lib/pdmux/update.json: permission denied" },
+    ];
+    const ids = await Promise.all(["a", "b", "c", "d", "e"].map((label) => host(label, "1.1.0")));
+    for (const id of ids) await hello(id);
+    const stopped: string[] = [];
+    for (const fault of faults) {
+      const next = ids.find((id) => !stopped.includes(id) && sent(id).length > 0) as string;
+      expect(next, fault.code).toBeDefined();
+      stopped.push(next);
+      await report(next, "failed", undefined, fault);
+    }
+    const last = ids.find((id) => !stopped.includes(id)) as string;
+    expect(sent(last)).toEqual([LATEST]);
+    ctx.clock.now += 24 * 60 * 60_000;
+    for (const id of stopped) {
+      await hello(id);
+      expect(sent(id)).toEqual([LATEST]);
+    }
+  });
+
+  it("[TC-PDHOST-137] a build that was taken back still counts, whatever the code beside it", async () => {
+    const ids = await Promise.all(["a", "b", "c"].map((label) => host(label, "1.1.0")));
+    for (const id of ids) await hello(id);
+    const back: string[] = [];
+    while (back.length < 2) {
+      const next = ids.find((id) => !back.includes(id) && sent(id).length > 0) as string;
+      back.push(next);
+      await report(next, "rolledBack", undefined, { code: "SWAP_FAILED", message: "" });
+    }
+    const third = ids.find((id) => !back.includes(id)) as string;
+    await hello(third);
+    expect(sent(third)).toEqual([]);
+  });
+
   // What an agent says of a download that failed (its internal/update/download.go).
   const badGateway = { code: "DOWNLOAD_FAILED", message: "the server answered 502 Bad Gateway for the artifact" };
   const brokenOff = { code: "DOWNLOAD_FAILED", message: "unexpected EOF" };

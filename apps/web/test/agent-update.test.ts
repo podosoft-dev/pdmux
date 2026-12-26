@@ -7,6 +7,8 @@
  * into two different answers.
  */
 import { describe, expect, it } from "vitest";
+import en from "../src/lib/i18n/catalogs/app/en.json";
+import ko from "../src/lib/i18n/catalogs/app/ko.json";
 import type { GridCell } from "@pdmux/core";
 import type { UpdateStatus } from "@pdmux/protocol";
 import {
@@ -608,5 +610,18 @@ describe("updateFailure", () => {
     expect(updateFailure(back, copy)?.sentence).toBe("rolled back");
     expect(updateFailure(host({ lastUpdate: status({ phase: "downloading" }) }), copy)).toBeNull();
     expect(updateFailure(host({ lastUpdate: null }), copy)).toBeNull();
+  });
+});
+
+describe("what a host's own fault says", () => {
+  it("[TC-PDWEB-615] an agent that may not replace its file says whose the file must be", () => {
+    expect(en.dash.agent.reason.SWAP_FAILED).toContain("belong to the account the agent runs as");
+    expect(en.dash.agent.reason.EXE_NOT_WRITABLE).toContain("give the file and its folder to the account the agent runs as");
+    // The other language says as much: what happened, then what to do on the host.
+    const sentences = (text: string): number => text.split(/\.(?:\s|$)/).filter(Boolean).length;
+    for (const code of ["SWAP_FAILED", "EXE_NOT_WRITABLE"] as const) {
+      expect(sentences(en.dash.agent.reason[code]), code).toBe(2);
+      expect(sentences(ko.dash.agent.reason[code]), code).toBe(2);
+    }
   });
 });

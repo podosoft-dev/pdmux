@@ -28,6 +28,17 @@ function keptSessions(status: UpdateStatus | null): boolean {
 }
 
 /**
+ * The agent could not replace its own file or write its state, or nothing would start it again. A
+ * person corrects that on the host, and it says nothing about the build. `SWAP_FAILED` is one of
+ * them: it comes after the new build passed its trial, when only the files are left to change.
+ */
+const HOST_FAULTS: ReadonlySet<string> = new Set(["EXE_NOT_WRITABLE", "NO_RESTART_SOURCE", "STATE_UNWRITABLE", "SWAP_FAILED"]);
+
+function hostFault(status: UpdateStatus | null): boolean {
+  return status?.phase === "failed" && HOST_FAULTS.has(status.code ?? "");
+}
+
+/**
  * How long a host whose download failed waits for the next try; after the last there is none. The
  * sweep makes the try, so each wait is up to `AUTO_UPDATE_SWEEP_MS` longer. An agent starts a
  * version at most three times in 30 minutes (its internal/update/attempts.go), and these keep
@@ -76,8 +87,9 @@ interface Undelivered {
  *   machine, which rolls itself back.
  * - TWO FAILURES STOP THE VERSION. After `MAX_FAILURES` hosts report `failed` or
  *   `rolledBack` for a version, it is no longer sent automatically. A fixed release has a
- *   new version and starts again. A host that kept its sessions instead (`keptSessions`) is
- *   not one of them: two such hosts would hold the version back from all the others.
+ *   new version and starts again. A host that kept its sessions instead (`keptSessions`), or
+ *   whose own files or service stood in the way (`hostFault`), is not one of them: two such
+ *   hosts would hold the version back from all the others.
  * - A HOST THAT FAILED A VERSION IS NOT SENT IT AGAIN, and neither is one whose update never
  *   reported back within `AUTO_UPDATE_TIMEOUT_MS`. Retrying on every reconnect would restart
  *   its terminals over and over for the same result. Updating it by hand still works.
@@ -162,7 +174,7 @@ export class AgentAutoUpdateService {
       if (failed) {
         if (expired && !(status !== null && FAILED.has(status.phase))) this.silent.add(`${hostId} ${running.version}`);
         const key = `${running.organizationId} ${running.version}`;
-        const count = (this.failures.get(key) ?? 0) + (keptSessions(status) || this.notDownloaded(hostId, status) ? 0 : 1);
+        const count = (this.failures.get(key) ?? 0) + (keptSessions(status) || hostFault(status) || this.notDownloaded(hostId, status) ? 0 : 1);
         this.failures.set(key, count);
         this.logger.warn(
           `Automatic agent update did not finish host=${hostId} version=${running.version} ` +
