@@ -477,7 +477,8 @@ implements them by calling the same services the dashboard's own controllers cal
 that gives up is "one place". What it buys is that adding a capability is an edit to an
 interface, visible in review, rather than a side effect of somebody adding a route
 somewhere else — which is why `POST /hosts/:id/move` and every admin route are out of
-reach by default.
+reach by default. Moving a host stays without a tool on purpose: all of the host goes to another
+person's account, and the one who moved it cannot bring it back.
 
 That argument is **stronger** since fleet tokens exist, not weaker.
 

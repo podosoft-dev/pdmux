@@ -184,7 +184,7 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "DELETE /hosts/:hostId": tool("host_delete"),
   "PUT /hosts/:hostId/enabled": tool("host_update"),
   "PUT /hosts/reorder": tool("host_reorder"),
-  "POST /hosts/:hostId/move": none("missing", "No tool moves a host to another person's account."),
+  "POST /hosts/:hostId/move": none("person-only", "All of the host leaves the account and its mover cannot undo it, so no tool does it. An admin key can over REST."),
   "GET /hosts/:hostId/icon/:imageId": none("screen-only", "The pages show a host's uploaded icon from here."),
   "GET /hosts/:hostId/metrics": tool("host_metrics"),
   "POST /hosts/:hostId/collect": tool("host_collect"),

@@ -11,9 +11,7 @@ import { CATEGORIES, ROUTE_TOOLS, type Entry } from "./route-tools.fixture";
  */
 
 /** The routes with no tool and no good reason. Closing one, or finding one, changes this list. */
-const MISSING = [
-  "POST /hosts/:hostId/move",
-];
+const MISSING: string[] = [];
 
 /** Routes the server has that the table does not name. */
 const unlisted = (routes: readonly string[], table: Record<string, Entry>): string[] =>
@@ -70,7 +68,7 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("every REST route has an MCP tool or a reason", () => {
-  it("[TC-PDMCP-567] names each route of the server in the table, and the missing ones here", () => {
+  it("[TC-PDMCP-567] [TC-PDMCP-586] names each route of the server in the table, and the missing ones here", () => {
     expect(routes.length).toBeGreaterThan(300);
     expect(unlisted(routes, ROUTE_TOOLS)).toEqual([]);
     expect(Object.entries(ROUTE_TOOLS).flatMap(([route, entry]) => ("none" in entry && entry.none === "missing" ? [route] : [])).sort()).toEqual(MISSING);
