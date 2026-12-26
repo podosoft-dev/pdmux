@@ -101,6 +101,16 @@
   display: none;
 }
 
+/* The row measured itself and is still short (`terminal-toolbar.svelte`): the widths below cannot know that it is
+   reconnecting, or that the chat button has a number. */
+[data-pdmux-toolbar-modes="inline"][data-folded] {
+  display: none;
+}
+
+[data-pdmux-toolbar-modes="menu"][data-folded] {
+  display: inline-flex;
+}
+
 @container toolbar (max-width: 583px) {
   [data-pdmux-toolbar-modes="inline"] {
     display: none;
@@ -121,6 +131,13 @@
   @container toolbar (max-width: 783px) {
     [data-pdmux-toolbar-word] {
       display: none;
+    }
+
+    /* Without its word the button's number goes over the icon, where it takes no width. */
+    [data-pdmux-toolbar-count] {
+      position: absolute;
+      min-width: 1rem;
+      line-height: 1rem;
     }
   }
 

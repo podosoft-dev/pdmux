@@ -103,8 +103,10 @@
    * letters and an ellipsis: the relay's sentence 28 of 128px at 600x960, the layout's name 10 of
    * 43px at 890x626. Now every control in the row keeps its width, and this measures what the row
    * has: each foldable word is drawn for a moment (no paint in between), and while the row is short
-   * the words fold in order, the layout's name first, then the status sentences. A folded word keeps
-   * its icon and its accessible name.
+   * they fold in order: the layout's name, the status sentences, the words of the panel buttons, all at
+   * once, and last the four split buttons into their menu. With a number on the chat button, a row at
+   * 890x626 that was reconnecting was still 12px short, and at 768px, with every word away, 50px. A
+   * folded word keeps its icon and its accessible name.
    */
   let row = $state<HTMLElement | null>(null);
   $effect(() => {
@@ -112,22 +114,21 @@
     void [relayStatus, feedError, compact];
     if (!element || compact) return;
     const read = (): void => {
-      const words = [...element.querySelectorAll<HTMLElement>("[data-pdmux-toolbar-fold]")];
-      for (const word of words) word.removeAttribute("data-folded");
-      const order = [...words].sort((a, b) => foldRank(a) - foldRank(b));
+      const steps = foldSteps([...element.querySelectorAll<HTMLElement>("[data-pdmux-toolbar-fold]")]);
+      for (const step of steps) fold(step, false);
       // Measure the whole row after each fold. An icon's minimum width and its own gap can
       // make the space reclaimed different from the width of the word.
       const short = (): boolean => element.scrollWidth > element.clientWidth;
-      const folded: HTMLElement[] = [];
-      for (const word of order) {
+      const folded: HTMLElement[][] = [];
+      for (const step of steps) {
         if (!short()) break;
-        if (!word.getClientRects().length) continue;
-        word.setAttribute("data-folded", "");
-        folded.push(word);
+        if (!step.some((word) => word.getClientRects().length)) continue;
+        fold(step, true);
+        folded.push(step);
       }
-      for (const word of folded.slice(0, -1)) {
-        word.removeAttribute("data-folded");
-        if (short()) word.setAttribute("data-folded", "");
+      for (const step of folded.slice(0, -1)) {
+        fold(step, false);
+        if (short()) fold(step, true);
       }
     };
     read();
@@ -142,9 +143,14 @@
     };
   });
 
-  /** Which word folds first: the layout's name, then the status sentences. */
-  function foldRank(word: HTMLElement): number {
-    return word.dataset.pdmuxToolbarFold === "layout" ? 0 : 1;
+  function fold(step: HTMLElement[], on: boolean): void {
+    for (const word of step) word.toggleAttribute("data-folded", on);
+  }
+
+  /** What folds together, first to last: the layout's name, each status sentence, the panel buttons' words, the split buttons. */
+  function foldSteps(words: HTMLElement[]): HTMLElement[][] {
+    const of = (kind: string): HTMLElement[] => words.filter((word) => word.dataset.pdmuxToolbarFold === kind);
+    return [of("layout"), ...of("status").map((word) => [word]), of("panel"), of("modes")];
   }
 </script>
 
@@ -206,6 +212,7 @@
         class="shrink-0"
         aria-label={i18n.t.dash.mode.label}
         data-pdmux-toolbar-modes="inline"
+        data-pdmux-toolbar-fold="modes"
       >
         {#each modes as mode (mode)}
           <Tooltip.Root>
@@ -247,6 +254,7 @@
               aria-label={`${i18n.t.dash.mode.label}: ${modeLabel(layout.mode)}`}
               title={`${i18n.t.dash.mode.label}: ${modeLabel(layout.mode)}`}
               data-pdmux-toolbar-modes="menu"
+              data-pdmux-toolbar-fold="modes"
               data-testid="mode-menu"
             >
               <CurrentModeIcon class="size-4" />
@@ -372,7 +380,7 @@
               onclick={onToggleDock}
             >
               <GitBranchIcon class="size-4" />
-              <span class="hidden @min-[43rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.dash.dockShort}</span>
+              <span class="hidden @min-[43rem]/toolbar:inline data-folded:hidden" aria-hidden="true" data-pdmux-toolbar-word="panel" data-pdmux-toolbar-fold="panel">{i18n.t.dash.dockShort}</span>
             </Button>
           {/snippet}
         </Tooltip.Trigger>
@@ -392,7 +400,7 @@
               onclick={onToggleFiles}
             >
               <FolderTreeIcon class="size-4" />
-              <span class="hidden @min-[43rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.dash.files.short}</span>
+              <span class="hidden @min-[43rem]/toolbar:inline data-folded:hidden" aria-hidden="true" data-pdmux-toolbar-word="panel" data-pdmux-toolbar-fold="panel">{i18n.t.dash.files.short}</span>
             </Button>
           {/snippet}
         </Tooltip.Trigger>
@@ -413,10 +421,10 @@
                 onclick={onToggleChat}
               >
                 <MessageSquareIcon class="size-4" />
-                <span class="hidden @min-[43rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.chatPane.button}</span>
+                <span class="hidden @min-[43rem]/toolbar:inline data-folded:hidden" aria-hidden="true" data-pdmux-toolbar-word="panel" data-pdmux-toolbar-fold="panel">{i18n.t.chatPane.button}</span>
                 {#if counted > 0}
                   <!-- Over the icon where the words are folded away: the number takes no width from a narrow row. -->
-                  <span class="bg-muted text-foreground absolute top-0 right-0 min-w-4 rounded-full px-1 text-center text-2xs leading-4 tabular-nums @min-[43rem]/toolbar:static @min-[43rem]/toolbar:min-w-5 @min-[43rem]/toolbar:leading-5" aria-hidden="true" data-testid="chat-count">{figure(counted)}</span>
+                  <span class="bg-muted text-foreground absolute top-0 right-0 min-w-4 rounded-full px-1 text-center text-2xs leading-4 tabular-nums pointer-coarse:top-1 pointer-coarse:right-1 @min-[43rem]/toolbar:static @min-[43rem]/toolbar:min-w-5 @min-[43rem]/toolbar:leading-5 data-folded:absolute data-folded:min-w-4 data-folded:leading-4" aria-hidden="true" data-pdmux-toolbar-fold="panel" data-pdmux-toolbar-count data-testid="chat-count">{figure(counted)}</span>
                 {/if}
               </Button>
             {/snippet}

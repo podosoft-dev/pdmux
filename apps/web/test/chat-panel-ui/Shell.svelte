@@ -84,7 +84,7 @@
   <main
     class="pdmux pdmux-shell bg-background text-foreground"
     data-pdmux-shell={stacked.current ? "stacked" : "wide"}
-    data-sidebar={pageOnly ? "hidden" : "open"}
+    data-sidebar={pageOnly || query.has("listClosed") ? "hidden" : "open"}
     data-dock={dockOpen ? "open" : "closed"}
     data-view={pageOnly ? "page" : "terminal"}
     style="--pdmux-rail:56px;--pdmux-left:232px;--pdmux-dock-top:{matchMedia("(pointer: coarse)").matches ? 48 : 40}px;--pdmux-right:{layout.dockWidth}px"
@@ -104,7 +104,8 @@
       <div class="pdmux pdmux-panel" data-pdmux-region="terminal">
         {#if !stacked.current}
           <TerminalToolbar
-            {layout} page={0} pages={1} listOpen
+            {layout} page={0} pages={Number(query.get("pages") ?? 1)} listOpen={!query.has("listClosed")}
+            relayStatus={query.has("reconnecting") ? "reconnecting" : "connected"}
             onMode={() => undefined} onPage={() => undefined} onToggleSidebar={() => undefined}
             onToggleDock={() => (layout = toggleDock(layout))} onToggleFiles={() => undefined} onAdd={() => undefined}
             chatOpen={chat.open} chatCount={Number(query.get("count") ?? 0)}

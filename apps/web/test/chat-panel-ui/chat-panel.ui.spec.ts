@@ -328,6 +328,54 @@ for (const pointer of ["fine", "coarse"] as const) {
   test.describe(`${pointer} pointer`, () => {
     test.use({ hasTouch: pointer === "coarse" });
     for (const lang of ["en", "ko"]) {
+      test(`[TC-PDWEB-614] a reconnecting row with a number on the chat button fits at every width, ${lang}`, async ({ page }) => {
+        const row = page.getByTestId("terminal-toolbar");
+        const seen = new Set<string>();
+        for (const count of [0, 1, 12, 120]) {
+          await open(page, 890, 626, `reconnecting&listClosed&pages=2&count=${count}&lang=${lang}`);
+          await expect(page.getByTestId("relay-status")).toBeVisible();
+          for (const width of [600, 656, 700, 744, 752, 768, 780, 800, 810, 820, 834, 844, 860, 875, 890, 912, 932, 960, 1000, 1024, 1100, 1180]) {
+            await page.setViewportSize({ width, height: 626 });
+            // Two frames: the row is measured by an observer.
+            await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const at = `${pointer} ${lang} ${count} at ${width}px`;
+            const found = await row.evaluate((element) => {
+              const bar = element.getBoundingClientRect();
+              const drawn = (node: Element): boolean => node.getClientRects().length > 0 && node.getBoundingClientRect().width > 0;
+              const words = [...element.querySelectorAll("[data-testid^='toggle-'] [data-pdmux-toolbar-word='panel']")];
+              const number = element.querySelector("[data-testid='chat-count']");
+              const icon = element.querySelector("[data-testid='toggle-chat'] svg")!.getBoundingClientRect();
+              const box = number?.getBoundingClientRect();
+              const word = [...words].at(-1)!.getBoundingClientRect();
+              return {
+                over: element.scrollWidth - element.clientWidth,
+                words: words.map(drawn),
+                modes: [...element.querySelectorAll("[data-pdmux-toolbar-modes]")].filter(drawn).length,
+                outside: [...element.querySelectorAll("button")].filter((node) => drawn(node) && (node.getBoundingClientRect().right > bar.right + 0.5 || node.getBoundingClientRect().left < bar.left - 0.5)).length,
+                number: box && { text: number!.textContent, inside: box.left >= bar.left && box.right <= bar.right && box.top >= bar.top, overWord: word.width > 0 && box.left < word.right, overIcon: box.left < icon.right && box.bottom > icon.top },
+              };
+            });
+            expect(found.over, `${at}: the row overflows`).toBeLessThanOrEqual(0);
+            expect(found.outside, `${at}: buttons past the row`).toBe(0);
+            expect(found.modes, `${at}: the split buttons or their menu`).toBe(1);
+            expect(found.words, at).toHaveLength(3);
+            expect(new Set(found.words).size, `${at}: the panel buttons' words go together`).toBe(1);
+            if (count) {
+              expect(found.number, `${at}: the number`).toMatchObject({ text: count > 99 ? "99+" : String(count), inside: true, overWord: false });
+              expect(found.number!.overIcon, `${at}: over the icon only without the word`).toBe(!found.words[0]);
+            } else expect(found.number, at).toBeUndefined();
+            seen.add(`${count > 0} ${found.words[0]}`);
+          }
+        }
+        // The sweep met both looks with a number, and with room nothing is folded.
+        expect(seen).toContain("true true");
+        expect(seen).toContain("true false");
+        await open(page, 890, 626, `reconnecting&listClosed&pages=2&count=12&lang=${lang}`);
+        await page.waitForTimeout(400);
+        await shot(page, `toolbar-890-count-${pointer}-${lang}`);
+        await expect(toggle(page)).toHaveAccessibleName(/12/);
+      });
+
       test(`[TC-PDCOORD-268] at 1200px with the panel open the toolbar still fits its row, ${lang}`, async ({ page }) => {
         await open(page, 1200, 800, `chatOpen&count=120&lang=${lang}`);
         await page.waitForTimeout(400);

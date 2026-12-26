@@ -444,7 +444,7 @@ test.describe("[TC-PDWEB-137] toolbar words on touch", () => {
       // Every relay socket is closed as it opens: the toolbar says the relay is reconnecting.
       await page.routeWebSocket(/\/terminal\/ws/, (socket) => socket.close());
       const sentence = text(language, "dash.terminal.reconnecting");
-      for (const [width, height] of [[600, 960], [890, 626], [744, 1133], [1440, 900]] as const) {
+      for (const [width, height] of [[600, 960], [890, 626], [744, 1133], [768, 1024], [1440, 900]] as const) {
         await openGrid(page, request, width, height);
         const status = page.getByTestId("relay-status");
         await expect(status, `${width}x${height}: no reconnecting status to measure`).toBeVisible({ timeout: 20_000 });
