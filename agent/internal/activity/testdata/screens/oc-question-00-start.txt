@@ -1,0 +1,31 @@
+# cursor 16 15 alternate 1 size 100x30
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                ▄                                   
+                               █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█                              
+                               █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀                              
+                               ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀                              
+                                                                                                    
+                                                                                                    
+             ┃                                                                                      
+             ┃  Ask anything… "Fix a TODO in the codebase"                                          
+             ┃                                                                                      
+             ┃  Build · m lab                                                                       
+             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀            
+                                                             tab agents  ctrl+p commands            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+  /srv/work/projects/demo/application/checkout/area/example:master                          1.19.6  
+                                                                                                    

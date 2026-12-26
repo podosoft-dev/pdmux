@@ -1,0 +1,31 @@
+# cursor 2 26 alternate 1 size 100x30
+                         
+  >_ OpenAI Codex (v0.180.0)                      
+     /srv/work/projects/demo/application/checkout/area/example-f                                    
+                         
+• You ran echo hi        
+  └ hi                                            
+                                                                                                    
+  Worked for <1s • 22:35                                                                            
+                                                                                                    
+• You ran ls                                                                                        
+  └ (no output)                                                                                     
+                                                                                                    
+  Worked for <1s • 22:35                                                                            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+
+                                                  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything                        
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6 Luna low · /srv/work/projects/demo/application/checkout/area/example-f                      
+  ← for agents · ? for shortcuts                                                                    

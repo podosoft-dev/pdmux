@@ -1,0 +1,31 @@
+# cursor 2 26 alternate 1 size 100x30
+                         
+  >_ OpenAI Codex (v0.180.0)                      
+     /srv/work/projects/demo/application/checkout/area/example                                      
+                         
+                                                                                                    
+› hello lab one                                                                                     
+                                                                                                    
+                                                                                                    
+• lab reply.                                                                                        
+                                                                                                    
+  Worked for <1s • 22:05                                                                            
+                                                                                                    
+                                                                                                    
+› second message                                                                                    
+                                                                                                    
+                                                                                                    
+• lab reply.                                                                                        
+                                                                                                    
+  Worked for <1s • 22:05                                                                            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                  
+                                                                                                    
+────────────────────────────────────────────────────────────────────────────────────────────────────
+!                                                                                                   
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6 Luna low fast · /srv/work/projects/demo/application/checkout/area/example · hello lab one   
+                                                                                         Shell mode 

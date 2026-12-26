@@ -232,6 +232,10 @@
           "state": "busy"
         },
         {
+          "pattern": "^!(?: |$)",
+          "state": "draft"
+        },
+        {
           "pattern": "^› ",
           "state": "idle"
         }
@@ -274,6 +278,14 @@
       "rules": [
         {
           "pattern": "△ Permission required",
+          "state": "waiting"
+        },
+        {
+          "pattern": "^\\s*┃  (?:⇆ +tab +)?(?:↑↓ +select +)?enter +(?:submit|confirm|toggle) +esc +dismiss *$",
+          "state": "waiting"
+        },
+        {
+          "pattern": "^\\s*┃  (?:tab +)?select +(?:submit|confirm|toggle) +dismiss *$",
           "state": "waiting"
         },
         {

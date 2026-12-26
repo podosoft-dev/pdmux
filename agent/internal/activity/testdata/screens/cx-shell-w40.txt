@@ -1,0 +1,31 @@
+# cursor 2 24 alternate 1 size 40x30
+          
+  >_ OpenAI Codex (v0.180.0)            
+     /srv/work/projects/…/w/cx-work     
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+          
+
+
+
+
+
+────────────────────────────────────────
+!         
+────────────────────────────────────────
+  GPT-6 Luna low · /srv/work/project    
+  demo/application/checkout/area/code---
+  work    
+                             Shell mode 

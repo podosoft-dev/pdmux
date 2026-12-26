@@ -42,6 +42,16 @@ func (d dispatcher) enterRow(ctx context.Context, target dispatchTarget, seen di
 	if err := row.shown(ctx, d, target); err != nil {
 		return err
 	}
+	// The box may be in shell mode under a question the hooks still tell of (shellBox).
+	if seen.profile() == "codex" {
+		now, err := target.look(ctx)
+		if err != nil {
+			return err
+		}
+		if shellBox(now) {
+			return refuse("PASTE_UNCONFIRMED", "The CLI's input box is in shell mode; Enter was not pressed")
+		}
+	}
 	if breaksLine(seen, text) {
 		for range len(text) - len(strings.TrimRight(text, `\`)) {
 			if err := pressBehind(ctx, target, seen, "left"); err != nil {

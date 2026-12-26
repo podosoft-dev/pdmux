@@ -960,9 +960,11 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	}
 
 	switch {
-	case verdict.State == StateDraft && hook != nil && hook.Adapter == "opencode" && hook.State == StateWaiting && hook.Ask != nil:
-		// What a person writes into opencode's question dialog ("Type your own answer") reads
-		// like a draft in its box, which the dialog covers (1.19.6, 2026-12-26).
+	case hook != nil && hook.Adapter == "opencode" && hook.State == StateWaiting && hook.Ask != nil &&
+		(verdict.State == StateDraft || verdict.State == StateWaiting && hook.Ask.Kind == AskQuestion):
+		// opencode's question, which the hooks tell: the dialog's keys read waiting, and what a
+		// person writes into it ("Type your own answer") reads like a draft in the box the dialog
+		// covers (1.19.6, 2026-12-26).
 		state, source = StateWaiting, SourceHook
 	case verdict.State != "":
 		state, source = verdict.State, SourceScreen

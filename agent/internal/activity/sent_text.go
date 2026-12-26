@@ -89,7 +89,9 @@ func BoxHolds(profile Profile, screen Screen, text string) bool {
 		}
 		rows = append(rows, strings.TrimRight(line, " "))
 	}
-	if !closed {
+	// Codex's box top also matches the echo of a prompt it took. The box is where the cursor is: with a
+	// person's `!` command open below, another Enter for the echo would run that.
+	if !closed || screen.CursorY < top || screen.CursorY >= top+len(rows) {
 		return false
 	}
 	rest := asDrawn(text)

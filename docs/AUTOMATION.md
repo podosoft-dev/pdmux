@@ -125,7 +125,10 @@ still in a state where writing is safe, and writes nothing otherwise:
 
 - **`send` goes only to an AI CLI that is idle.** A shell, another program (an editor, a dev server)
   or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is never typed
-  into a shell prompt. A long text whose first rows Claude Code has out of sight, under a rule such
+  into a shell prompt. Codex in shell mode (`!`) reads as a draft, also with nothing typed after
+  the `!`, because a text typed there runs as a command; Enter is never pressed behind a pasted text
+  that landed in that box. A text that itself starts with `!` is sent to Codex with a blank before it, which
+  keeps it a text. A long text whose first rows Claude Code has out of sight, under a rule such
   as `─── ↑ 6 more ───`, is a draft too; an older agent read it as unknown, or as idle where an
   older prompt showed above it, and the check of the input box below was what kept a dispatch out of
   it.
@@ -293,8 +296,9 @@ what a person sees now. So a tmux pane whose CLI writes fresh hook records still
 `source: screen` as long as its profile recognises the screen: the record is read, but it
 does not set the state. A record counts only when its process is in the pane's foreground
 process group, so a record left by a CLI that has exited is ignored. There are two
-exceptions: an idle-looking screen during a turn, below, and what a person writes into opencode's
-question dialog, which looks like a draft.
+exceptions: an idle-looking screen during a turn, below, and opencode's question dialog while its
+hooks say that it is open: the hooks give the state, also where a person writes an answer of their
+own into it, which looks like a draft.
 
 **The hooks supply what a screen cannot say**, whatever `source` is:
 
@@ -305,7 +309,8 @@ question dialog, which looks like a draft.
   request for the same tool; that request is the same question, not a permission.
   opencode's question dialog comes from the plugin's `question.asked` (1.19.6) and stays until it
   is answered, dismissed or its turn is over; without the plugin, or in an opencode that has no such
-  event, the dialog's screen is not recognised.
+  event, the keys under the dialog still read `waiting` (measured at 40, 60, 80 and 100 columns), with no
+  question text.
 - `ended`, once the state is `idle`: `stop` for a turn that finished, `failure`, or `interrupt`.
 - `humanInputAt`: the latest prompt a person submitted. Prompts the agent itself pasted are
   left out for as long as the CLI runs (agent 0.1.51; an older one forgets them after ten minutes,

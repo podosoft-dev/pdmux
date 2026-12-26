@@ -417,6 +417,11 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	if err := d.noted(ctx, ""); err != nil {
 		return seen, err
 	}
+	if seen.profile() == "codex" && strings.HasPrefix(text, "!") {
+		// Codex takes a pasted `!` at the start for its shell mode, also in `!important`, and with a
+		// blank before it for a text (0.180.0, 2026-12-26).
+		text = " " + text
+	}
 	text, delivered := d.prepareReminder(seen, text, submit)
 	d.marked(seen, seen.profile())
 	if d.observer != nil && seen.key != "" {
@@ -467,10 +472,28 @@ func (d dispatcher) draftShown(seen dispatchLook) bool {
 // ⚠ A BOX WITH ITS BEGINNING OUT OF SIGHT CAN HOLD ANYBODY'S TEXT. There every character
 // that shows has to be the end of this one (activity.EndShown) before an Enter goes in.
 func (d dispatcher) pastedShown(seen dispatchLook, text string) bool {
+	if shellBox(seen) {
+		return false
+	}
 	if activity.HiddenAbove(seen.screen) {
 		return activity.EndShown(seen.screen, text)
 	}
 	return d.draftShown(seen)
+}
+
+// shellBox says that Codex's input box is in shell mode, where Enter runs what stands in it as
+// a command: the box's own row starts with `!` at column 0, and the rows under it that hold the
+// cursor are indented or blank. A text that landed there is never confirmed, so no Enter follows.
+func shellBox(seen dispatchLook) bool {
+	if seen.profile() != "codex" {
+		return false
+	}
+	for y := min(seen.screen.CursorY, len(seen.screen.Lines)-1); y >= 0; y-- {
+		if row := seen.screen.Lines[y]; row != "" && !strings.HasPrefix(row, " ") {
+			return strings.HasPrefix(row, "!")
+		}
+	}
+	return false
 }
 
 // drafted waits until the pasted text shows in the input box.

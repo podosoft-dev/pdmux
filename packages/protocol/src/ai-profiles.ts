@@ -363,8 +363,15 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			// `enter confirm · esc skip` (hooks to trust).
 			{ state: 'waiting', pattern: '(?i)^\\s*enter \\w+ · esc \\w+\\b' },
 			{ state: 'busy', pattern: '\\besc to interrupt\\b' },
+			// Shell mode: a person typed `!`, also with nothing after it, and what stands in the box
+			// would run as a command (0.180.0 at 24 to 100 columns, 2026-12-26). The box's own row
+			// starts with `!` at column 0, and no row of the transcript does (`• You ran …`, output is
+			// indented). The footer's `Shell mode` is not read: ordinary output may hold the words,
+			// and delivery would wait for as long as they were on the screen.
+			{ state: 'draft', pattern: '^!(?: |$)' },
 			{ state: 'idle', pattern: '^› ' },
 		],
+		// ⚠ NOT `!` TOO: the shell box is not the input box, and a prompt typed there runs.
 		prompt: '^› ',
 		// Read off Codex 0.174.0, 0.175.0 and 0.179.0 at 20 to 140 columns. Without colours (`NO_COLOR`)
 		// it draws no frame and leaves both rows blank; in its menus the cursor stands elsewhere.
@@ -396,6 +403,14 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 		listModels: ['models'],
 		rules: [
 			{ state: 'waiting', pattern: '△ Permission required' },
+			// The keys under a question of the AI, behind the question's gutter: one row from 60
+			// columns, and at 40 the longer ones wrap into two, of which this reads the second
+			// (1.19.6, 2026-12-26). Without hooks the dialog otherwise reads as a draft or as nothing.
+			{
+				state: 'waiting',
+				pattern: '^\\s*┃  (?:⇆ +tab +)?(?:↑↓ +select +)?enter +(?:submit|confirm|toggle) +esc +dismiss *$',
+			},
+			{ state: 'waiting', pattern: '^\\s*┃  (?:tab +)?select +(?:submit|confirm|toggle) +dismiss *$' },
 			{ state: 'busy', pattern: '\\besc interrupt\\b' },
 			{ state: 'idle', pattern: 'ctrl\\+p commands' },
 		],

@@ -1,0 +1,31 @@
+# cursor 80 29 alternate 1 size 80x30
+  ┃                                                                             
+                                                                                
+     → Asked 1 question                                                         
+                                                                                
+  ┃                                                                             
+  ┃  ASKMULTI please                                                            
+  ┃                                                                             
+                                                                                
+     → Asked 1 question                                                         
+                                                                                
+  ┃                                                                             
+  ┃  ASKTWO please                                                              
+  ┃                                                                             
+                                                                                
+     → Asked 2 questions                                                        
+                                                                                
+     ▣  Build · m                                                               
+                                                                                
+  ┃                                                                             
+  ┃   Colour   Finish   Confirm                                                 
+  ┃                                                                             
+  ┃  Review                                                                     
+  ┃                                                                             
+  ┃  Colour: (not answered)                                                     
+  ┃                                                                             
+  ┃  Finish: (not answered)                                                     
+  ┃                                                                             
+  ┃  ⇆ tab  enter submit  esc dismiss                                           
+  ┃                                                                             
+                                                                                

@@ -1,0 +1,31 @@
+# cursor 80 29 alternate 1 size 80x30
+                                                                                
+  ┃                                                                             
+  ┃  ASK please                                                                 
+  ┃                                                                             
+                                                                                
+     → Asked 1 question                                                         
+                                                                                
+     ▣  Build · m                                                               
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+  ┃                                                                             
+  ┃  Which colour should the lab paint the shed, given that the old paint       
+  ┃  is peeling badly?                                                          
+  ┃                                                                             
+  ┃  1. Red                                                                     
+  ┃     A warm colour that hides dirt well                                      
+  ┃  2. Green                                                                   
+  ┃     Blends with the garden                                                  
+  ┃  3. Blue                                                                    
+  ┃     Cool and calm                                                           
+  ┃  4. Type your own answer                                                    
+  ┃                                                                             
+  ┃  ↑↓ select  enter submit  esc dismiss                                       
+  ┃                                                                             
+                                                                                
