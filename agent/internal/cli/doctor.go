@@ -58,6 +58,8 @@ type DoctorInput struct {
 	Service func() (check Check, ok bool)
 	// Command is the line about the `pdmux-agent` on this PATH; ok is false for none.
 	Command func() (check Check, ok bool)
+	// File reports an agent file its service cannot replace; ok is false when it can.
+	File func() (check Check, ok bool)
 	// Socket reports a local socket path the platform cannot take; ok is false when all fit.
 	Socket func() (check Check, ok bool)
 	// HooksOff is the config file's `"hooks": false`.
@@ -114,6 +116,11 @@ func RunDoctor(in DoctorInput) []Check {
 	}
 	if in.Command != nil {
 		if check, ok := in.Command(); ok {
+			checks = append(checks, check)
+		}
+	}
+	if in.File != nil {
+		if check, ok := in.File(); ok {
 			checks = append(checks, check)
 		}
 	}

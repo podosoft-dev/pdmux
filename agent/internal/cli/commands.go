@@ -603,6 +603,17 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 			}
 			return doctorCommand(ctx, deps, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath, wsURL), true
 		},
+		File: func() (Check, bool) {
+			host := serviceHost{goos: deps.GOOS}
+			if deps.Service != nil {
+				host = *deps.Service
+			}
+			host = host.withDefaults(deps.Home)
+			if host.goos == "windows" {
+				return Check{}, false
+			}
+			return doctorFile(host.goos, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath, DirWritableBy, FileOwnedBy)
+		},
 		Socket: func() (Check, bool) { return doctorSocket(deps) },
 		NativeCheck: func() Check {
 			probe, cancel := context.WithTimeout(ctx, time.Second)

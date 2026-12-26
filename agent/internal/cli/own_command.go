@@ -121,6 +121,43 @@ func doctorCommand(ctx context.Context, deps Deps, installed []Instance, configP
 	return check
 }
 
+// doctorFile is doctor's line about a file the service's account cannot replace, so that no update
+// can succeed; ok is false when it can, or when there is nothing to judge by. The rule is the
+// installer's (placeExec), for a host that was installed before it or changed since.
+func doctorFile(goos string, installed []Instance, configPath string, writable, owned func(path, serviceUser string) bool) (check Check, ok bool) {
+	at := slices.IndexFunc(installed, func(row Instance) bool {
+		return row.UnitPath != "" && row.ConfigPath != "" && row.ConfigPath == configPath
+	})
+	if at < 0 {
+		return Check{}, false
+	}
+	account := unitAccount(installed[at].UnitPath)
+	if account == "" && (!installed[at].User || asRoot()) {
+		// Root replaces any file, and whose a per-user service is, root's doctor does not know.
+		return Check{}, false
+	}
+	file := serviceProgram(installed[at])
+	if real, err := filepath.EvalSymlinks(file); err == nil {
+		file = real
+	} else {
+		return Check{}, false
+	}
+	who := account
+	if who == "" {
+		who = "this user"
+	}
+	check = Check{Name: "agent file", OK: true, Warn: true}
+	switch {
+	case !writable(filepath.Dir(file), account):
+		check.Detail = fmt.Sprintf("%s cannot be replaced by %s, who may not write in %s, so no update of the agent can succeed. Install the agent again: that puts it where it can be replaced", file, who, filepath.Dir(file))
+	case goos == "linux" && !owned(file, account):
+		check.Detail = fmt.Sprintf("%s does not belong to %s, so no update of the agent can succeed. Fix it with: %schown %s %s", file, who, pick(asRoot(), "", "sudo "), pick(account == "", "\"$(id -un)\"", shellWord(account)), shellWord(file))
+	default:
+		return Check{}, false
+	}
+	return check, true
+}
+
 // commandFix is the command that makes the file on the PATH the agent's, "" where none is safe.
 //
 // ⚠ NEVER A LINK FROM ROOT'S FOLDER TO THE SERVICE'S FILE, NOR A COPY OF IT THERE. The service

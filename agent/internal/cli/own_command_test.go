@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -228,6 +229,19 @@ func (l *commandLab) unit(text string) {
 // doctor runs the whole command as the file at executable and returns its line about the command.
 func (l *commandLab) doctor(executable string) string {
 	l.t.Helper()
+	report := l.report(executable)
+	for line := range strings.Lines(report) {
+		if fields := strings.Fields(line); len(fields) > 1 && fields[1] == "command" {
+			return fields[0] + " " + strings.Join(fields[2:], " ")
+		}
+	}
+	l.t.Fatalf("no line about the command:\n%s", report)
+	return ""
+}
+
+// report is all that doctor prints.
+func (l *commandLab) report(executable string) string {
+	l.t.Helper()
 	var out bytes.Buffer
 	code := Main(context.Background(), []string{"doctor", "--config", l.config}, Deps{
 		Stdout: &out, Stderr: &out, Home: filepath.Join(l.root, "home"), Executable: executable,
@@ -239,13 +253,62 @@ func (l *commandLab) doctor(executable string) string {
 	if code != 0 {
 		l.t.Errorf("doctor exits %d: the install script stops at a failure\n%s", code, out.String())
 	}
-	for line := range strings.Lines(out.String()) {
-		if fields := strings.Fields(line); len(fields) > 1 && fields[1] == "command" {
-			return fields[0] + " " + strings.Join(fields[2:], " ")
-		}
+	return out.String()
+}
+
+func TestDoctorFile(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
 	}
-	l.t.Fatalf("no line about the command:\n%s", out.String())
-	return ""
+	yes, no := func(string, string) bool { return true }, func(string, string) bool { return false }
+	lab := newCommandLab(t, "echo 0.1.41", "echo 0.1.52")
+	line := func(goos string, writable, owned func(string, string) bool) (Check, bool) {
+		return doctorFile(goos, ScanInstances(InstancesInput{Roots: lab.roots}), lab.config, writable, owned)
+	}
+
+	t.Run("[TC-PDAGENT-637] names a file of another account's and the command that gives it over", func(t *testing.T) {
+		lab.unit(RenderUnit(InstallInput{GOOS: "linux", RunAs: "worker"}, lab.service))
+		check, ok := line("linux", yes, no)
+		if !ok || !check.OK || !check.Warn || !strings.Contains(check.Detail, lab.service+" does not belong to worker") || !strings.HasSuffix(check.Detail, "chown worker "+lab.service) {
+			t.Fatalf("%v %+v", ok, check)
+		}
+		// Only Linux refuses the second name of another account's file.
+		if check, ok := line("darwin", yes, no); ok {
+			t.Fatalf("macOS: %+v", check)
+		}
+		if check, ok := line("linux", yes, yes); ok {
+			t.Fatalf("its own file: %+v", check)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-637] says nothing about a service of root's, or a host without one", func(t *testing.T) {
+		lab.unit(RenderUnit(InstallInput{GOOS: "linux"}, lab.service))
+		if check, ok := line("linux", no, no); ok {
+			t.Fatalf("root's: %+v", check)
+		}
+		if check, ok := doctorFile("linux", nil, lab.config, no, no); ok {
+			t.Fatalf("no service: %+v", check)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-637] the report warns of a folder the service may not write in, and is silent on a good one", func(t *testing.T) {
+		if os.Getuid() == 0 {
+			t.Skip("root may write in every folder")
+		}
+		lab.unit(RenderUnit(InstallInput{GOOS: "linux", RunAs: me.Username}, lab.service))
+		if report := lab.report(lab.service); strings.Contains(report, "agent file") {
+			t.Fatalf("a good one:\n%s", report)
+		}
+		folder := filepath.Dir(lab.service)
+		if err := os.Chmod(folder, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+		if report := lab.report(lab.service); !regexp.MustCompile(`(?m)^WARN  agent file +` + regexp.QuoteMeta(lab.service) + ` cannot be replaced by `).MatchString(report) {
+			t.Fatalf("no warning:\n%s", report)
+		}
+	})
 }
 
 func TestDoctorCommand(t *testing.T) {

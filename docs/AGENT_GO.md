@@ -791,7 +791,9 @@ runs. `doctor` has a line for it (`command`): which file `pdmux-agent` is on thi
 is the one the service starts, and a warning with both versions and the command that brings it up to
 date once they differ. For root's copy that command is the install script, for the reason above, and
 between two folders of one account it is a link. `doctor` changes neither file, and as root it does
-not run one it only found, so it then says no version. What tells a session to run a command names
+not run one it only found, so it then says no version. A second line (`agent file`) appears only when
+the service's account could not replace the file its unit starts, because of the folder or, on Linux,
+the file's owner: no update can succeed there, and the line says what to do. What tells a session to run a command names
 the agent by the same comparison (`ownCommand` in `internal/cli/own_command.go`).
 
 Running the one-line installer again as root over such a service runs nothing in the service
