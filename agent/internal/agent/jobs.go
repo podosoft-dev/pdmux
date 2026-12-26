@@ -319,9 +319,15 @@ func (a *Agent) watchJobs(ctx context.Context) {
 	j := a.jobs
 	// ⚠ BEFORE ANY WELCOME. What a dead supervisor left is ended by the look that finds it, and
 	// a host whose server is away must not wait for it. Whose a job is, the welcome says.
-	j.store.EndLost()
+	//
+	// ⚠ AND AGAIN UNTIL THE WELCOME, WHILE ANY RUNS. A supervisor can end after the first look,
+	// or be ending during it, and until this host has a name nothing else here looks at a job.
+	left := j.store.EndLost()
 	var swept time.Time
-	for {
+	for first := true; ; first = false {
+		if !first && j.unnamed(left) {
+			left = j.store.EndLost()
+		}
 		greet := j.greet.Swap(false)
 		if greet {
 			j.find()
@@ -339,11 +345,7 @@ func (a *Agent) watchJobs(ctx context.Context) {
 			}
 			swept = time.Now()
 		}
-		wait := jobSweepEvery
-		if len(opened) > 0 {
-			wait = jobLookEvery
-		}
-		timer := time.NewTimer(wait)
+		timer := time.NewTimer(j.pause(len(opened), left))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -353,6 +355,18 @@ func (a *Agent) watchJobs(ctx context.Context) {
 		case <-timer.C:
 		}
 	}
+}
+
+// unnamed says that jobs run here, left of them at the last look, and no server has said yet
+// which host this is, so that nobody follows them.
+func (j *hostJobs) unnamed(left int) bool { return left > 0 && j.store.Host() == "" }
+
+// pause is how long watchJobs sleeps when nothing wakes it: long unless a job runs.
+func (j *hostJobs) pause(opened, left int) time.Duration {
+	if opened > 0 || j.unnamed(left) {
+		return jobLookEvery
+	}
+	return jobSweepEvery
 }
 
 // followJob sends what is new about one job: its end, or what it printed since. greet sends

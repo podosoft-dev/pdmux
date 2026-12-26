@@ -360,6 +360,51 @@ func TestJobsOverARestart(t *testing.T) {
 		host.is(h, alone.JobID, protocol.JobLost)
 	})
 
+	t.Run("[TC-PDAGENT-633] a supervisor that ends before any welcome, but after the agent's first look", func(t *testing.T) {
+		host := newJobHost(t)
+		h := host.welcomed(nil)
+		lost := host.shell(`echo $PPID > keeper; echo $$ > pid; while :; do sleep 0.05; done`)
+		kept := host.shell(`echo $$ > kept; while [ ! -e go ]; do sleep 0.05; done`)
+		for _, job := range []protocol.AgentJobStart{lost, kept} {
+			h.session.send(&protocol.JobStartFrame{Job: job})
+			host.is(h, job.JobID, protocol.JobRunning)
+		}
+		keeper, pid, other := host.pid("keeper"), host.pid("pid"), host.pid("kept")
+		host.gone(h)
+
+		h = host.agent(nil)
+		time.Sleep(5 * jobLookEvery)
+		if syscall.Kill(pid, 0) != nil || syscall.Kill(other, 0) != nil {
+			t.Fatal("a job was ended while its supervisor ran")
+		}
+		if err := syscall.Kill(keeper, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		host.eventually("what the lost job left is ended", func() bool { return syscall.Kill(pid, 0) != nil })
+		time.Sleep(5 * jobLookEvery)
+		if syscall.Kill(other, 0) != nil {
+			t.Fatal("the job whose supervisor runs was ended too")
+		}
+		h.welcome(nil)
+		host.is(h, lost.JobID, protocol.JobLost)
+		host.touch("go")
+		host.is(h, kept.JobID, protocol.JobExited)
+	})
+
+	t.Run("[TC-PDAGENT-634] an agent looks often only while a job runs", func(t *testing.T) {
+		j := newHostJobs(filepath.Join(t.TempDir(), "jobs"))
+		if left := j.store.EndLost(); left != 0 || j.unnamed(left) || j.pause(0, left) != jobSweepEvery {
+			t.Fatalf("with no job, %d left and a pause of %v", left, j.pause(0, left))
+		}
+		if !j.unnamed(1) || j.pause(0, 1) != jobLookEvery {
+			t.Fatal("a job nobody follows yet is not looked at")
+		}
+		j.store.Own(testHostID)
+		if j.unnamed(1) || j.pause(0, 1) != jobSweepEvery || j.pause(1, 0) != jobLookEvery {
+			t.Fatal("after a welcome only the followed jobs count")
+		}
+	})
+
 	t.Run("[TC-PDAGENT-528] an agent that is ending answers nothing it does not know", func(t *testing.T) {
 		host := newJobHost(t)
 		h := host.welcomed(nil)

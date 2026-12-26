@@ -13,7 +13,7 @@
 // What the agent does with it:
 //
 //	store := jobs.Open(folder, executable) // the executable's path, taken once at the start
-//	store.EndLost()                        // at the start: what dead supervisors left
+//	store.EndLost()                        // from the start to the first welcome: what dead supervisors left
 //	store.Own(hostID)                      // at each welcome; before the first there are no jobs
 //	store.Start(ctx, spec)                 // a Refusal, or nil: look at the job
 //	store.Look(id)                         // its state now; notes a lost one as lost
