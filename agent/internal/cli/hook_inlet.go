@@ -58,7 +58,7 @@ func commandHookInlet(ctx context.Context, adapter string, said []string, deps D
 	if !ok {
 		return exitOK
 	}
-	path := local.SocketPath(deps.Env)
+	path := localSocketPath(deps.Env)
 	if len(said) > 0 {
 		if len(said) == 2 && deps.LocalAsk != nil {
 			sayInlet(ctx, deps.LocalAsk, path, local.Inlet{ID: said[0], Outcome: said[1]})
@@ -95,7 +95,11 @@ func commandHookInlet(ctx context.Context, adapter string, said []string, deps D
 	again := time.Second
 	for ctx.Err() == nil {
 		inletNext(ctx, binary, adapter, out)
-		response, err := openInlet(ctx, path, local.Inlet{CLI: adapter, PID: pid}, func(prompt local.InletPrompt) error { return out.line(&prompt) })
+		open := openInlet
+		if deps.route != nil {
+			open = deps.route.openInlet
+		}
+		response, err := open(ctx, path, local.Inlet{CLI: adapter, PID: pid}, func(prompt local.InletPrompt) error { return out.line(&prompt) })
 		if errors.Is(err, errReaderGone) {
 			return exitOK
 		}

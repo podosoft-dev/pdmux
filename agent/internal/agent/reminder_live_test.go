@@ -26,8 +26,8 @@ func TestSharedCodexSocket(t *testing.T) {
 	sid := testHostID
 	h := start(t, func(opts *Options) {
 		opts.LocalSocket = path
-		opts.LocalSessions = func(_ context.Context, pid int) (protocol.LocalSession, bool) {
-			return protocol.LocalSession{Backend: "native", SessionID: &sid, CreatedAt: 33}, pid == target
+		opts.LocalSessions = func(_ context.Context, pid int) (protocol.LocalSession, bool, bool) {
+			return protocol.LocalSession{Backend: "native", SessionID: &sid, CreatedAt: 33}, pid == target, true
 		}
 	})
 	h.welcome(nil)

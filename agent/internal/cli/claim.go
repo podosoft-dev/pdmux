@@ -121,10 +121,10 @@ func commandClaim(ctx context.Context, argv []string, deps Deps, ask LocalAsk) i
 		return refuseValue(deps, "claim "+action, problem)
 	}
 
-	path := local.SocketPath(deps.Env)
+	path := localSocketPath(deps.Env)
 	response, err := ask(ctx, path, request)
 	if err != nil {
-		fmt.Fprintf(deps.Stderr, "pdmux-agent claim: no agent answered at %s (%v). Run this inside a session of a running agent, as the agent's user.\n", path, err)
+		fmt.Fprintf(deps.Stderr, "pdmux-agent claim: no agent answered at %s (%v). Run this inside a session of a running agent, as the agent's user.\n", unanswered(path, err), err)
 		return claimExitUnreachable
 	}
 	cleanClaimAnswer(&response)

@@ -850,6 +850,19 @@ asks the server something as the session it runs in; `pdmux-agent claim` and `pd
 can` use it. The code is `internal/local` (the socket, the caller's credentials, the bounds) and
 `internal/agent/local.go` (finding the session, forwarding the question).
 
+- **Which agent is asked** (`internal/cli/local_route.go`). The environment's first, then the
+  other installed agents whose socket belongs to this user: after `LOCAL_NOT_IN_SESSION`, and
+  after a connection that never opened when the session is a native one or no default agent is
+  installed ([CLAIMS.md](./CLAIMS.md) says why). `PDMUX_STATE_DIR` names one and ends the
+  choice. Nothing is remembered between two questions, so a waiter outlives any restart. An
+  agent's folder is the `PDMUX_STATE_DIR` of its service file or of a drop-in beside it, else the
+  one its name gives. `doctor` warns of a socket path past `sun_path`.
+- **A message of a native session's conversation goes to all of them at once.** An agent says `ok`
+  before it looks for the session, and drops a message of a session it does not have. One of a
+  tmux session, which every agent has, goes to one agent alone, chosen as for a command, so that
+  its text reaches no other server.
+- **"Not in a session" is said only after a look.** `LOCAL_NOT_IN_SESSION` sends the caller to
+  another agent, so a tmux or a session engine without an answer gives `LOCAL_BUSY` instead.
 - **One JSON request and one JSON answer per connection.** A request is at most 388 KiB
   (a chat message of 65,536 units, escaped) and must arrive within 2 seconds; the answer comes within 8 seconds; 8 callers are answered at once and
   the next is told to retry (`LOCAL_BUSY`).

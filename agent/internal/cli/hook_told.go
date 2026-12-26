@@ -62,7 +62,7 @@ func hookTold(ctx context.Context, payload []byte, pid int, deps Deps, getenv fu
 	}
 	ctx, cancel := context.WithTimeout(ctx, hookToldAsk)
 	defer cancel()
-	answer, err := deps.LocalAsk(ctx, local.SocketPath(deps.Env), local.Request{Op: "grantCheck", GrantCheck: &protocol.LocalGrantCheck{Grant: "notice"}})
+	answer, err := deps.LocalAsk(ctx, localSocketPath(deps.Env), local.Request{Op: "grantCheck", GrantCheck: &protocol.LocalGrantCheck{Grant: "notice"}})
 	if err != nil || answer.Code != local.CodeOK || answer.GrantCheck == nil || answer.Message != noLeaseMessage {
 		return ""
 	}

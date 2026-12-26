@@ -110,7 +110,7 @@ func OpenInlet(ctx context.Context, path string, hello Inlet, each func(InletPro
 	dialer := net.Dialer{Timeout: ClientTimeout}
 	conn, err := dialer.DialContext(ctx, "unix", path)
 	if err != nil {
-		return Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return Response{}, unopened{err}
 	}
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()

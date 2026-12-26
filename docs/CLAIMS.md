@@ -239,6 +239,28 @@ the caller's user and process id. The agent:
    `--session` names another session than the one found (`LOCAL_SESSION_MISMATCH`);
 4. asks the server over its own connection, as that session on its host.
 
+**More than one agent on a machine.** A default agent and named instances
+(`install --instance`) each have their own socket. `claim`, `lease`, `note` and the hooks ask
+the default one first. If it answers `LOCAL_NOT_IN_SESSION`, they ask the other agents installed
+for this user, in the order `pdmux-agent instances` lists them, and take the first that answers
+anything else. A timeout or a broken answer ends the search, so a change is never made by two
+agents. With `PDMUX_STATE_DIR` set, only that agent is asked.
+
+When the default agent does not answer at all, it depends on the session:
+
+- A native session belongs to one agent, so the others are asked. If the session's own agent is
+  the one that is away, the command exits 3 and names that agent's socket.
+- A tmux session is known to every agent of the user, since they see the same tmux server. The
+  default agent has it, and nothing goes to another agent while it restarts: the command exits 3,
+  and `note wait` and the hooks go on once it is back. The others are asked only where no default
+  agent is installed.
+
+An agent that could not look for the session (tmux or the session engine gave no answer) says
+`LOCAL_BUSY`: nothing was done, ask again.
+
+A socket path longer than the system allows (107 bytes on Linux, 103 on macOS) cannot be
+listened on; `pdmux-agent doctor` says so. Give that agent a shorter `PDMUX_STATE_DIR`.
+
 The server answers with the same service and rules as the HTTP routes: the same limits, the
 same overlap notification, the same audit entries (`claim.set`, `claim.release`) with the
 session and `via: agent` added, never the patterns. The agent's requests have their own budget:

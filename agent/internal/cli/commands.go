@@ -144,6 +144,8 @@ type Deps struct {
 	// LocalAsk asks the running agent for `claim`, `lease`, `note` and the hook's note
 	// count; nil uses its local socket.
 	LocalAsk LocalAsk
+	// route sends LocalAsk, and a prompt's way in, to the agent that has the session.
+	route *agentRoute
 }
 
 func (d Deps) withDefaults() Deps {
@@ -194,6 +196,11 @@ func (d Deps) withDefaults() Deps {
 		d.Probe = func(ctx context.Context, url, token string) ProbeResult {
 			return Probe(ctx, url, token, DefaultProbeTimeout)
 		}
+	}
+	if d.route == nil {
+		// Last: it reads the environment and the home directory filled in above.
+		d.route = &agentRoute{deps: d, ask: d.LocalAsk}
+		d.LocalAsk = d.route.Ask
 	}
 	return d
 }
@@ -596,6 +603,7 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 			}
 			return doctorCommand(ctx, deps, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath, wsURL), true
 		},
+		Socket: func() (Check, bool) { return doctorSocket(deps) },
 		NativeCheck: func() Check {
 			probe, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()

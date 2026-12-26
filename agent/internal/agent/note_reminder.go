@@ -112,37 +112,40 @@ func sharedCodex(table activity.Table, pid int) bool {
 	return false
 }
 
-func (a *Agent) reminderSession(ctx context.Context, pid int, r local.Request, own protocol.LocalSession, inside bool, snapshot func() (activity.Table, bool)) (protocol.LocalSession, bool) {
+func (a *Agent) reminderSession(ctx context.Context, pid int, r local.Request, own protocol.LocalSession, inside bool, snapshot func() (activity.Table, bool)) (session protocol.LocalSession, ok, sure bool) {
 	var none protocol.LocalSession
 	if !reminderOperation(r) {
-		return none, false
+		return none, false, true
 	}
 	w := &a.localWaits
 	w.mu.Lock()
 	ref, found := w.reminders[r.Reminder]
 	w.mu.Unlock()
 	if !found || !time.Now().Before(ref.expires) {
-		return none, false
+		return none, false, true
 	}
 	if !inside {
 		table, ok := snapshot()
 		if !ok || !sharedCodex(table, pid) {
-			return none, false
+			return none, false, true
 		}
 	}
 	// Resolve the original live TUI again, including the session birth time.
-	session, ok := a.localSessions(ctx, ref.pid)
-	if !ok || session.Backend+":"+local.SessionKey(session) != ref.target || (ref.birth != 0 && session.CreatedAt != ref.birth) {
-		return none, false
+	session, ok, sure = a.localSessions(ctx, ref.pid)
+	if !ok {
+		return none, false, sure
+	}
+	if session.Backend+":"+local.SessionKey(session) != ref.target || (ref.birth != 0 && session.CreatedAt != ref.birth) {
+		return none, false, true
 	}
 	if inside && (own.Backend != session.Backend || local.SessionKey(own) != local.SessionKey(session) || own.CreatedAt != session.CreatedAt) {
-		return none, false
+		return none, false, true
 	}
 	start, err := activity.Started(ref.pid)
 	if err != nil || start != ref.start {
-		return none, false
+		return none, false, true
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return session, w.reminders[r.Reminder] == ref && time.Now().Before(ref.expires)
+	return session, w.reminders[r.Reminder] == ref && time.Now().Before(ref.expires), true
 }

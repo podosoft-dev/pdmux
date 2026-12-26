@@ -58,7 +58,7 @@ type codexQueue struct {
 	shows func(context.Context, codexIdle, codexTerminal) bool
 	// stopped is, by session, the record's time when a person was seen to have stopped a turn.
 	stopped map[string]int64
-	find    func(context.Context, int) (protocol.LocalSession, bool)
+	find    func(context.Context, int) (session protocol.LocalSession, ok, sure bool)
 	ask     func(context.Context, local.Request, protocol.LocalSession) local.Response
 	// conn is the connection to the server now.
 	conn  func() uint64
@@ -209,7 +209,7 @@ func (q *codexQueue) tell(ctx context.Context, idle codexIdle) {
 		return
 	}
 	defer free()
-	session, ok := q.find(ctx, at.pid)
+	session, ok, _ := q.find(ctx, at.pid)
 	if !ok {
 		return
 	}

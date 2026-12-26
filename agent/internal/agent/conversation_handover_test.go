@@ -732,7 +732,7 @@ func TestHandoverNative(t *testing.T) {
 				// A tmux in between that gives no answer may have a pane there.
 				want := !tmux || exit == "0"
 				_ = os.Remove(asked)
-				if session, ok := lookupLocalSession(t.Context(), natives, hook); ok != want || ok && !right(session) {
+				if session, ok, looked := lookupLocalSession(t.Context(), natives, hook); ok != want || looked != want || ok && !right(session) {
 					t.Errorf("%s, tmux ends with %s: %+v %v", name, exit, session, ok)
 				}
 				if _, err := os.Stat(asked); (err == nil) != tmux {

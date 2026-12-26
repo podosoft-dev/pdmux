@@ -60,9 +60,9 @@ func TestCodexQueue(t *testing.T) {
 				}
 				return w.home, w.seen
 			},
-			find: func(_ context.Context, pid int) (protocol.LocalSession, bool) {
+			find: func(_ context.Context, pid int) (protocol.LocalSession, bool, bool) {
 				id := native
-				return protocol.LocalSession{Backend: "native", SessionID: &id}, pid == 777
+				return protocol.LocalSession{Backend: "native", SessionID: &id}, pid == 777, true
 			},
 			ask: func(_ context.Context, r local.Request, _ protocol.LocalSession) local.Response {
 				w.asked++

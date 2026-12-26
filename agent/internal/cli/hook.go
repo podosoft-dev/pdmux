@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
-	"github.com/podosoft-dev/pdmux/agent/internal/local"
 )
 
 // hookPayloadMax bounds what a hook reads. Claude Code sends a tool's whole
@@ -106,21 +105,21 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 		if parsed {
 			_ = store.ApplyAt(key, adapter, update, pid, now.UnixMilli(), stamp)
 			if len(argv) == 1 {
-				hookConversation(ctx, deps.LocalAsk, local.SocketPath(deps.Env), adapter, update, payload)
+				hookConversation(ctx, deps.LocalAsk, localSocketPath(deps.Env), adapter, update, payload)
 			}
 		}
 	}
 	if update.Woken || adapter == "opencode" && opencodeWoken(payload) {
 		store.ToldByPrompt(session, now)
 		if adapter != "claude" { // whose hook asks at every prompt (hookNotes)
-			hookPrompted(ctx, session, store, deps.LocalAsk, local.SocketPath(deps.Env), now)
+			hookPrompted(ctx, session, store, deps.LocalAsk, localSocketPath(deps.Env), now)
 		}
 	}
 	// The session's notes are the agent's to find, from this process: no CLI pid needed.
 	// ⚠ NOT ON A SUBAGENT'S EVENT. A note is told once, and what a subagent's tool call is
 	// told is the subagent's alone: the conversation the note is for would never hear of it.
 	if parsed && adapter == "claude" && !update.Sub {
-		if line := hookNotes(ctx, update.Event, session, store, deps.LocalAsk, local.SocketPath(deps.Env), now, ownCommand(deps)); line != "" {
+		if line := hookNotes(ctx, update.Event, session, store, deps.LocalAsk, localSocketPath(deps.Env), now, ownCommand(deps)); line != "" {
 			fmt.Fprintln(deps.Stdout, line)
 		} else if ok && len(argv) == 1 {
 			// One answer per run: with notes to tell, this waits for the next session.

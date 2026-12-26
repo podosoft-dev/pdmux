@@ -145,15 +145,16 @@ func (a *Agent) answerLocal(ctx context.Context, peer local.Peer, request local.
 	if request.Op == local.OpConversationReport {
 		return a.takeConversation(peer, request)
 	}
-	session, ok := a.localSessions(ctx, peer.PID)
+	session, ok, sure := a.localSessions(ctx, peer.PID)
 	if request.Reminder != "" {
-		session, ok = a.reminderSession(ctx, peer.PID, request, session, ok, activity.Snapshot)
+		var looked bool
+		session, ok, looked = a.reminderSession(ctx, peer.PID, request, session, ok, activity.Snapshot)
 		if !ok {
-			return local.Refuse(local.CodeNotInSession, "This note reminder is no longer available to this process. Ask pdmux for a fresh reminder.")
+			return noSession(sure && looked, "This note reminder is no longer available to this process. Ask pdmux for a fresh reminder.")
 		}
 	}
 	if !ok {
-		return local.Refuse(local.CodeNotInSession, "This process does not run in a session of this agent: run it in a tmux session of the agent's tmux server, or in a native session.")
+		return noSession(sure, "This process does not run in a session of this agent: run it in a tmux session of the agent's tmux server, or in a native session.")
 	}
 	refuse := func(code, message string) local.Response {
 		response := local.Refuse(code, message)
@@ -197,6 +198,18 @@ func (a *Agent) answerLocal(ctx context.Context, peer local.Peer, request local.
 	}
 	response.Session = &session
 	return response
+}
+
+// noSession is the answer to a caller whose session was not found.
+//
+// ⚠ LOCAL_NOT_IN_SESSION SENDS THE CALLER TO ANOTHER AGENT (cli/local_route.go), so it is said
+// only after a look. When the look failed the caller asks again. Not LOCAL_TIMEOUT: after that
+// one a note may have been left, and here nothing was done.
+func noSession(sure bool, message string) local.Response {
+	if !sure {
+		return local.Refuse(local.CodeBusy, "The agent could not look for this process's session just now: tmux or the session engine gave no answer. Ask again.")
+	}
+	return local.Refuse(local.CodeNotInSession, message)
 }
 
 // beatNow sends a heartbeat that reads the sessions after this call: one already
@@ -282,7 +295,7 @@ type nativeLister interface {
 }
 
 // findLocalSession is the real session lookup for this agent.
-func (a *Agent) findLocalSession(ctx context.Context, pid int) (protocol.LocalSession, bool) {
+func (a *Agent) findLocalSession(ctx context.Context, pid int) (session protocol.LocalSession, ok, sure bool) {
 	var natives nativeLister
 	if a.nativeClient != nil {
 		natives = a.nativeClient
@@ -294,11 +307,12 @@ func (a *Agent) findLocalSession(ctx context.Context, pid int) (protocol.LocalSe
 var localParentOf = activity.ParentOf
 
 // lookupLocalSession finds the session pid runs in: the panes of the tmux server the
-// agent's heartbeat reports, and the native sessions' shells.
+// agent's heartbeat reports, and the native sessions' shells. sure is
+// false when none was found and one that could have named it gave no answer.
 //
 // ⚠ ONLY THE CALLER'S OWN PARENTS ARE READ, one process each, never the whole table:
 // a hook can ask before every tool call, and a busy host has thousands of processes.
-func lookupLocalSession(ctx context.Context, natives nativeLister, pid int) (protocol.LocalSession, bool) {
+func lookupLocalSession(ctx context.Context, natives nativeLister, pid int) (session protocol.LocalSession, ok, sure bool) {
 	type read struct {
 		parent int
 		ok     bool
@@ -316,13 +330,20 @@ func lookupLocalSession(ctx context.Context, natives nativeLister, pid int) (pro
 	if !inside {
 		listed.askTmux(ctx)
 	}
-	session, ok := local.Resolve(pid, parents, listed.Sessions)
+	session, ok = local.Resolve(pid, parents, listed.Sessions)
 	// A tmux between the caller and that native session gave no answer: the caller may be in a pane.
 	if ok && session.Backend == "native" && !inside && !listed.tmux {
-		return protocol.LocalSession{}, false
+		return protocol.LocalSession{}, false, false
 	}
 	session.CreatedAt = listed.created[local.SessionKey(session)]
-	return session, ok
+	sure = ok || listed.tmux
+	if !ok && !listed.natives {
+		// As in localListing.of: only an engine above the caller can have started it.
+		for above := range known {
+			sure = sure && !isEngine(above)
+		}
+	}
+	return session, ok, sure
 }
 
 func newLocalRequestID() (string, error) {
