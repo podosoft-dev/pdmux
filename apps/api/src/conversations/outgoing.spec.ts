@@ -956,6 +956,21 @@ describe("an AI without a way in", () => {
     expect([sentences(r), await states(r)]).toEqual([[TEXT], [["delivered", null]]]);
   });
 
+  it.each(["AGENT_BUSY", "SESSION_BUSY"])("[TC-PDCOORD-389] refused with %s it goes again after a second, however long it stood in line", async (code) => {
+    for (const age of [0, 40_000, 10 * MINUTE]) {
+      const r = await rig("busy", none);
+      const id = idOf(await r.send());
+      await r.h.drain();
+      r.h.clock.now += age;
+      r.h.typeSays.push({ code });
+      r.h.wakeUps.splice(0);
+      await step(r, "idle");
+      expect([age, r.h.wakeUps.filter((wake) => wake.id === id && wake.delayMs > 0)]).toEqual([age, [{ id, delayMs: 1_000 }]]);
+      // The harness runs the wake-up at once.
+      expect([sentences(r), await states(r)]).toEqual([[TEXT], [["delivered", null]]]);
+    }
+  });
+
   it("[TC-PDCOORD-366] somebody scrolls back in tmux: it waits, is tried once a minute and not with every report, and goes in once", async () => {
     const r = await rig("idle", none);
     r.h.typeSays.push(...Array.from({ length: 3 }, () => ({ code: "TMUX_PANE_IN_MODE", state: "idle" })));

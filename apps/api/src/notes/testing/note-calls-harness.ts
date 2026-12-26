@@ -45,6 +45,8 @@ export interface CallsProcess {
   notified: NotifyRequest[];
   /** Dispatch ids the queue holds for this process. */
   queued: string[];
+  /** Each wake-up asked for so far, with how long it waits. */
+  wakeUps: { id: string; delayMs: number }[];
 }
 
 export interface CallsHarness extends NotesHarness, CallsProcess {
@@ -125,6 +127,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   const answers: (() => Promise<void>)[] = [];
   const process = (): CallsProcess => {
     const queued: string[] = [];
+    const wakeUps: CallsProcess["wakeUps"] = [];
     const dispatch: SessionDispatchService = new SessionDispatchService(
       { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
       new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
@@ -145,7 +148,11 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
           return true;
         },
       },
-      { async enqueue(_name, payload) { queued.push((payload as { id: string }).id); } },
+      { async enqueue(_name, payload, options) {
+        const { id } = payload as { id: string };
+        queued.push(id);
+        wakeUps.push({ id, delayMs: options?.delayMs ?? 0 });
+      } },
       async () => state.serverOn,
       () => clock.now,
     );
@@ -161,7 +168,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
       defaultSince: wakeDefaultSince(settings, async () => (state.serverOn ? state.serverSince : null)),
       repos: { notes: db.getRepository(SessionNote), mutes: db.getRepository(SessionNoteMute), dispatches: db.getRepository(SessionDispatch) },
     });
-    return { dispatch, waiting, wake, nudge, calls, feed, notified, queued };
+    return { dispatch, waiting, wake, nudge, calls, feed, notified, queued, wakeUps };
   };
   const answer = async (dispatch: SessionDispatchService, hostId: string, sent: Extract<AgentDownstream, { type: "dispatch" }>["dispatch"]): Promise<void> => {
     const ref: NoteSessionRef = { hostId, backend: sent.backend, sessionKey: (sent.backend === "native" ? sent.sessionId : sent.tmuxId) ?? "" };

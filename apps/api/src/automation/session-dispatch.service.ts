@@ -314,6 +314,8 @@ export function knownDeclares(words: readonly string[] | undefined): FolderTrust
   return known.length > 0 ? known : null;
 }
 
+/** How soon a chat message goes again that the agent, or its session, had no place for. */
+const BUSY_RETRY_MS = 1_000;
 /** Nothing reached the session, and trying again later may work. */
 const RETRY_CODES = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "INLET_LATER", "INLET_GONE"]);
 
@@ -1159,7 +1161,9 @@ export class SessionDispatchService {
       if (back.affected && inlet) {
         // What waits behind it does not defer to it, but for the messages.
         await this.wakeWaitersOf(await this.slots.release(row.id), false);
-        if (!HELD_CODES.has(code)) await this.wake(row.id, this.retryDelay(row));
+        // ⚠ NOT LONGER THE LONGER IT WAITED (`retryDelay`): the agent takes a few sessions at a time and has a place again in
+        // a second or two, while a message that stood in line behind others is old before its first try.
+        if (!HELD_CODES.has(code)) await this.wake(row.id, BUSY_RETRY_MS);
         this.changed(row.hostId);
         this.outgoingChanged(row);
       } else if (back.affected) {
