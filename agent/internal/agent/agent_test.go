@@ -735,6 +735,12 @@ func TestLiveRoundTrip(t *testing.T) {
 		waitUntil(t, "the first heartbeat", func() bool {
 			return countFrames[*protocol.HeartbeatFrame](h) > 0
 		})
+		// Welcome starts a git pass too, and a collect that arrives while one runs is
+		// dropped: step 5 needs that pass over, not only its frame sent. Waited for
+		// here, before step 4 forgets the frame.
+		waitUntil(t, "the first git pass to end", func() bool {
+			return countFrames[*protocol.ReposFrame](h) > 0 && !h.agent.gitRunning.Load()
+		})
 
 		// 4. ping -> pong. Scoped with forget() so the pong is provably an answer to
 		//    THIS ping rather than a frame from earlier in the connection.
