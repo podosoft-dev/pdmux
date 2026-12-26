@@ -850,8 +850,8 @@ asks the server something as the session it runs in; `pdmux-agent claim` and `pd
 can` use it. The code is `internal/local` (the socket, the caller's credentials, the bounds) and
 `internal/agent/local.go` (finding the session, forwarding the question).
 
-- **One JSON request and one JSON answer per connection.** A request is at most 64 KiB and must
-  arrive within 2 seconds; the answer comes within 8 seconds; 8 callers are answered at once and
+- **One JSON request and one JSON answer per connection.** A request is at most 388 KiB
+  (a chat message of 65,536 units, escaped) and must arrive within 2 seconds; the answer comes within 8 seconds; 8 callers are answered at once and
   the next is told to retry (`LOCAL_BUSY`).
 - **The caller is named by the kernel**: `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` and
   `LOCAL_PEERPID` on macOS. Another user is refused before its request is read. On a system that
@@ -859,7 +859,9 @@ can` use it. The code is `internal/local` (the socket, the caller's credentials,
 - **The session is the agent's finding.** It walks up the caller's parents to the first that
   starts a session: a pane of its tmux server (`list-panes -a`, dead panes left out) or a native
   session's shell (the engine's `list`). It reads one process at a time up the chain
-  (`/proc/<pid>/stat` on Linux, `kern.proc.pid` on macOS), never the whole process table. A caller outside every session is refused, and so is a
+  (`/proc/<pid>/stat` on Linux, `kern.proc.pid` on macOS), never the whole process table. tmux is
+  not asked about a caller in a native session, unless a tmux process stands between the two; when that tmux gives no answer, the caller
+  is taken for one in no session. A caller outside every session is refused, and so is a
   caller that names a session other than the one found. This stops a session from acting as
   another by mistake; processes of one user are not a security boundary.
 - **The agent forwards, the server decides.** The question goes out as a `local` frame
@@ -871,7 +873,15 @@ can` use it. The code is `internal/local` (the socket, the caller's credentials,
 - **A server that never answered** on the current connection is answered for at once
   (`LOCAL_SERVER_UNSUPPORTED`) instead of costing every caller 5 seconds; the next connection
   starts afresh.
-- **Nothing is kept.** Every `lease can` is a question to the server; the agent caches no
+- **A chat message is handed over, not waited for** (`conversationReport`, `conversation_handover.go`).
+  A hook has under a second, and finding its session can take longer when tmux is slow to answer. So the agent checks the message, reads the hook's parents (each with its start time)
+  and answers. It then looks for the session and asks the server as `conversationProbe` and
+  `conversationAppend`, in order for each session, with a new question before every try. The
+  operation exists on this socket only. It is also answered while all 8 callers are being served,
+  from 16 places of its own. The text stays in memory, for 20 seconds at most
+  ([`CONVERSATIONS.md`](CONVERSATIONS.md#how-messages-travel)). A hook that meets an older agent asks
+  the two questions itself.
+- **No answer is kept.** Every `lease can` is a question to the server; the agent caches no
   answer, so a grant that ended answers "not held" on the next call.
 - A socket left by an agent that died is replaced. One that still answers belongs to a running
   agent and is left alone, so a second agent on the same state directory (an update's candidate)

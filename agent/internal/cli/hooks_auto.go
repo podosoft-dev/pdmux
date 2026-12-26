@@ -397,7 +397,7 @@ func (r *HookReporter) planClaude(root, version string, place ledgerPlace) hookP
 	if len(settings.own) > 0 {
 		plan.place.Rest = settings.rest
 	}
-	installable, _ := installableEvents("claude", version)
+	installable := folderEvents(version)
 	wanted := minus(installable, settings.live)
 	plan.events, plan.binaries = wanted, []string{r.Executable}
 	if folder.there {
@@ -680,7 +680,7 @@ func readClaudeSettings(path string) claudeSettings {
 	return found
 }
 
-const opencodeContent = 2
+const opencodeContent = 4
 
 // opencodeFile is what is at the plugin's path.
 type opencodeFile struct {

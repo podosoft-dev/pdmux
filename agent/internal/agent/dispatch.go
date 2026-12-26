@@ -129,7 +129,9 @@ func (l dispatchLook) profile() string {
 // dispatcher runs one dispatch against a target. The waits are fields so a spec
 // can run the whole sequence in milliseconds.
 type dispatcher struct {
-	reminders      *localWaits
+	reminders *localWaits
+	// inlet carries out a dispatch that is not typed (inlet.go); nil has none.
+	inlet          inletGiver
 	reminderTarget string
 	reminderBirth  int64
 	// A chat launch needs the CLI's own hooks to run in this terminal.
@@ -1780,6 +1782,8 @@ type nativeDispatch struct {
 	// server did not say. Every look compares it, and nothing is written without a look:
 	// the id gets another shell only once the machine restarted, and with it this agent.
 	made *sessionMade
+	// typing hears of every key and text; nil for nobody.
+	typing Typing
 }
 
 func (n nativeDispatch) look(ctx context.Context) (dispatchLook, error) {
@@ -1817,6 +1821,7 @@ func (n nativeDispatch) read(ctx context.Context, ordered bool) (dispatchLook, e
 		ForegroundPgid: facts.ForegroundPgid,
 		LastOutputAt:   facts.LastOutputAt,
 		HumanInputAt:   facts.LastInputAt,
+		InputSeq:       facts.InputSeq,
 		Screen:         func() (activity.Screen, bool) { return screen, true },
 	}
 	judged := pass.Observe(target)
@@ -1852,6 +1857,9 @@ func (n nativeDispatch) press(ctx context.Context, seen dispatchLook, key string
 		output := seen.outputSeq
 		guard.OutputSeq = &output
 	}
+	if err := n.typing.now(0); err != nil {
+		return err
+	}
 	n.made.wrote()
 	_, err := n.request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: bytes, Send: guard})
 	if err != nil && err.Error() == "SEND_INVALID_KEY" && bytes != "\r" {
@@ -1865,6 +1873,9 @@ func (n nativeDispatch) write(ctx context.Context, seen dispatchLook, text strin
 	if guardOutput {
 		output := seen.outputSeq
 		guard.OutputSeq = &output
+	}
+	if err := n.typing.now(0); err != nil {
+		return err
 	}
 	n.made.wrote()
 	_, err := n.request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: text, Send: guard})
@@ -1954,13 +1965,16 @@ func (a *Agent) runDispatch(ctx context.Context, command protocol.AgentDispatch)
 		return dispatchLook{}, refuse("SESSION_BUSY", "Another dispatch is working in this session")
 	}
 	defer a.dispatchLocks.release(key)
-	return dispatchWith(ctx, a.activity, a.nativeClient, a.notes, a.PinnedCLI, command, &a.localWaits)
+	seen, err := dispatchWith(ctx, a.activity, a.nativeClient, a.notes, a.PinnedCLI, command, &a.localWaits, a.giveInlet, a.inlets.typing(key))
+	a.markInlet(ctx, key, seen.activity, a.tmuxOnce(ctx))
+	return seen, err
 }
 
 // Dispatch runs one dispatch for a caller on this host itself (`pdmux-agent
-// session send`), through the same judging and guards as one from the server.
-func Dispatch(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, command protocol.AgentDispatch) protocol.DispatchResult {
-	seen, err := dispatchWith(ctx, observer, native, check.NoteStore{}, nil, command, nil)
+// session send`), through the same judging and guards as one from the server. typing
+// hears of the keys before they are pressed.
+func Dispatch(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, command protocol.AgentDispatch, typing Typing) protocol.DispatchResult {
+	seen, err := dispatchWith(ctx, observer, native, check.NoteStore{}, nil, command, nil, nil, typing)
 	return dispatchResult(command, seen, err)
 }
 
@@ -2004,7 +2018,7 @@ func runNoter(notes check.NoteStore, command protocol.AgentDispatch, folder func
 	}
 }
 
-func dispatchWith(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, notes check.NoteStore, pinned func(string) string, command protocol.AgentDispatch, reminders *localWaits) (dispatchLook, error) {
+func dispatchWith(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, notes check.NoteStore, pinned func(string) string, command protocol.AgentDispatch, reminders *localWaits, inlet inletGiver, typing Typing) (dispatchLook, error) {
 	if observer == nil {
 		return dispatchLook{}, refuse("DISPATCH_UNSUPPORTED", "This agent does not judge sessions")
 	}
@@ -2018,10 +2032,11 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 		if native == nil {
 			return dispatchLook{}, refuse("SESSION_NOT_FOUND", "This agent runs no native sessions")
 		}
-		target = nativeDispatch{client: native, observer: observer, id: *command.SessionID, made: made}
+		target = nativeDispatch{client: native, observer: observer, id: *command.SessionID, made: made, typing: typing}
 	case command.Backend == "tmux" && command.TmuxID != nil:
 		target = tmuxDispatch{
 			made:     made,
+			typing:   typing,
 			tmux:     sys.ResolveBinary("tmux", ""),
 			observer: observer,
 			snapshot: activity.Snapshot,
@@ -2039,7 +2054,7 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	d := newDispatcher(observer.Profiles())
-	d.observer, d.pinned, d.reminders = observer, pinned, reminders
+	d.observer, d.pinned, d.reminders, d.inlet = observer, pinned, reminders, inlet
 	d.reminderTarget = dispatchKey(command)
 	if command.SessionCreatedAt != nil {
 		d.reminderBirth = *command.SessionCreatedAt
@@ -2061,6 +2076,13 @@ func (d dispatcher) run(ctx context.Context, target dispatchTarget, command prot
 		d.chatLaunch = true
 	} else if command.ExpectedProfile != nil || command.ExpectedCliID != nil {
 		target = conversationTarget{target, command.ExpectedProfile, command.ExpectedCliID}
+	}
+	if command.Inlet != nil && *command.Inlet {
+		// ⚠ NEVER TYPED INSTEAD: what cannot be handed over goes back to the server.
+		if d.inlet == nil {
+			return dispatchLook{}, refuse("INLET_GONE", "Nothing here can hand a text to an AI CLI; nothing was handed over")
+		}
+		return d.inlet(ctx, d, target, command)
 	}
 	switch command.Action {
 	case "screen":

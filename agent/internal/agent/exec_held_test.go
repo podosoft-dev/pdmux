@@ -107,7 +107,12 @@ func TestHeldExecResults(t *testing.T) {
 			}})
 		})
 		h.welcome(nil)
-		waitUntil(t, "the welcome to be adopted", func() bool { return h.agent.HostID() == testHostID })
+		// Its line comes after what was held was sent: held before that, a result goes to the connection that ends now.
+		waitUntil(t, "the welcome to be adopted", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "Adopted server configuration") })
+		})
 		now := time.Now()
 		old, first, second := heldID(1), heldID(2), heldID(3)
 		h.agent.execHeld.hold(heldExecResult(old), now.Add(-heldResultAge-time.Minute))
@@ -127,10 +132,10 @@ func TestHeldExecResults(t *testing.T) {
 			ids = append(ids, frame.Result.CommandID)
 		}
 		mu.Lock()
+		defer mu.Unlock()
 		if !slices.Equal(ids, []string{first, second}) {
 			t.Fatalf("sent %v; log %q", ids, lines)
 		}
-		defer mu.Unlock()
 		if !slices.ContainsFunc(lines, func(line string) bool {
 			return strings.Contains(line, "Dropped a held command result") && strings.Contains(line, old) && strings.Contains(line, "too old")
 		}) {

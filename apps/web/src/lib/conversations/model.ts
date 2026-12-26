@@ -18,7 +18,18 @@ export type Summary = Candidate & {
   ask?: MuxAsk;
   lastRole?: "user" | "assistant";
   lastMessageId?: string;
+  /** Its CLI takes a prompt by a way of its own, so one can be left while it works. Absent from an older server or agent. */
+  takesPrompts?: boolean;
+  /** How many prompts its `outgoing` holds. */
+  undelivered?: number;
 };
+export type OutgoingState = "waiting" | "delivered" | "failed" | "uncertain";
+/**
+ * A prompt the server holds for an AI, until the chat's record has it: the server takes it off the list in the same
+ * answer, so it is never matched by its words. `failed` was not delivered; of `uncertain` nobody knows.
+ * `requestId` is the one the send was made with, told to its sender alone.
+ */
+export type Outgoing = { id: string; text: string; createdAt: string; state: OutgoingState; code: string | null; until: string | null; mine: boolean; requestId?: string };
 export type Message = { id: string; role: "user" | "assistant"; text: string; createdAt: string };
 export type Dispatch = NudgeDispatch;
 export type Answer = { askId: string; choice?: number; text?: string; decision?: "approve" | "deny" };

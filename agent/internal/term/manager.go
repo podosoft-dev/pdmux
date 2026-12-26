@@ -100,6 +100,9 @@ type Options struct {
 	// NativeTyped hears the same for a native session, by its id. The engine
 	// stamps the key itself; this only tells the agent. nil hears nothing.
 	NativeTyped func(sessionID string, at time.Time)
+	// Input hears everything a viewer sends to a session, `tmux:$id` or `native:id`, before it
+	// goes there, and an empty text when a viewer opened on a tmux session. nil hears nothing.
+	Input func(session, data, source string)
 	// Environment is what the shell of a new native session is given on top of its own: the
 	// host's credentials. ⚠ NATIVE SESSIONS ALONE: a tmux server that is started with them
 	// keeps them for every later session, and one that runs takes them only as arguments.
@@ -131,6 +134,7 @@ type Manager struct {
 	tmuxSessions func() (map[string]string, bool)
 	typed        func(tmuxID string, at time.Time)
 	nativeTyped  func(sessionID string, at time.Time)
+	input        func(session, data, source string)
 	environment  func() map[string]string
 	typedKeys    func(tmuxID, data string, at time.Time)
 
@@ -250,6 +254,7 @@ func NewManager(options Options) *Manager {
 		typed:           options.Typed,
 		environment:     options.Environment,
 		nativeTyped:     options.NativeTyped,
+		input:           options.Input,
 		typedKeys:       options.TypedKeys,
 		viewers:         make(map[string]int),
 		tmuxOwners:      make(map[string]*tmuxSession),
@@ -368,6 +373,7 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 					m.nativeTyped(attachment.Info.ID, time.Now())
 				}
 			}
+			m.hear("native:"+attachment.Info.ID, f.Data, source)
 			_ = attachment.Send(session.Request{Action: "input", Data: f.Data, Source: source})
 			return
 		}
@@ -389,6 +395,9 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 				case m.typed != nil:
 					m.typed(t.typedID, time.Now())
 				}
+			}
+			if t.typedID != "" {
+				m.hear("tmux:"+t.typedID, f.Data, source)
 			}
 			if err := t.pty.Write(f.Data); err != nil {
 				// A write to a pty whose child just died is the ordinary shape of a
@@ -433,12 +442,36 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 // of the same report in an input frame: it is never typing, and a button somebody
 // presses is a use. ⚠ Not to a tmux pane: tmux asks its viewer for SGR and writes
 // the older encoding for its programs itself, so no `ready` offers it there.
+func (m *Manager) hear(session, data, source string) {
+	if m.input != nil {
+		m.input(session, data, source)
+	}
+}
+
+// TmuxViewers are the processes of the viewers open on the tmux session `$id`: each is a client
+// tmux lists.
+func (m *Manager) TmuxViewers(id string) []int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var pids []int
+	for _, t := range m.terminals {
+		if t.typedID != id {
+			continue
+		}
+		if pid := t.pty.Pid(); pid != nil {
+			pids = append(pids, *pid)
+		}
+	}
+	return pids
+}
+
 func (m *Manager) mouse(f *protocol.TerminalMouse) {
 	if !session.ValidMouse(f.Button, f.X, f.Y) {
 		return
 	}
 	if attachment := m.nativeFor(f.TermID); attachment != nil {
 		if attachment.Mouse {
+			m.hear("native:"+attachment.Info.ID, session.EncodeMouse(f.Button, f.X, f.Y), "")
 			_ = attachment.Send(session.Request{Action: "mouse", Button: f.Button, X: f.X, Y: f.Y})
 		}
 		return
@@ -615,6 +648,9 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 	}
 	m.terminals[termID] = t
 	m.mu.Unlock()
+	if t.typedID != "" {
+		m.hear("tmux:"+t.typedID, "", "")
+	}
 
 	m.opened.Add(1)
 	go m.pump(termID, t)

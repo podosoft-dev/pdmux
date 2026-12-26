@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,10 +16,14 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
-// The text lives only for the duration of this hook. Never put it in the
-// activity record, on a command line, or in a retry queue.
+// hookConversation hands a prompt or a final answer to the agent, for the record of a chat.
+//
+// ⚠ NEVER PUT THE TEXT IN THE ACTIVITY RECORD, ANOTHER FILE, A LOG OR ON A COMMAND LINE. Beyond
+// this hook it is only in the agent's memory, for 20 seconds at most (handoverLife): the agent
+// tries again there, since a hook that waited for it lost what the agent was too slow for.
 func hookConversation(ctx context.Context, ask LocalAsk, path, adapter string, update activity.HookUpdate, payload []byte) {
-	if ask == nil || update.Sub || update.Conversation == "" {
+	conversation := cmp.Or(update.Said, update.Conversation)
+	if ask == nil || update.Sub || conversation == "" {
 		return
 	}
 	if update.Event != "UserPromptSubmit" && update.Event != "Stop" && update.Event != "conversation.message" {
@@ -48,7 +53,7 @@ func hookConversation(ctx context.Context, ask LocalAsk, path, adapter string, u
 	case adapter == "claude" || adapter == "codex":
 		switch update.Event {
 		case "UserPromptSubmit":
-			if !update.Prompt {
+			if !update.Prompt && !update.Woken {
 				return
 			}
 			role, text = "user", data.Prompt
@@ -75,10 +80,16 @@ func hookConversation(ctx context.Context, ask LocalAsk, path, adapter string, u
 	if event == "" {
 		event = rand.Text()
 	}
-	digest := sha256.Sum256([]byte(adapter + "\x00" + update.Conversation + "\x00" + role + "\x00" + event))
-	probe := protocol.LocalConversation{Provider: adapter, ConversationID: &update.Conversation, EventID: fmt.Sprintf("%x", digest), Role: role}
+	digest := sha256.Sum256([]byte(adapter + "\x00" + conversation + "\x00" + role + "\x00" + event))
+	probe := protocol.LocalConversation{Provider: adapter, ConversationID: &conversation, EventID: fmt.Sprintf("%x", digest), Role: role}
 	ctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
 	defer cancel()
+	report := probe
+	report.Text = &text
+	if given, err := ask(ctx, path, local.Request{Op: local.OpConversationReport, Conversation: &report}); err != nil || given.Code != local.CodeRequestInvalid {
+		return
+	}
+	// An agent from before that operation still runs beside this newer file.
 	result, err := ask(ctx, path, local.Request{Op: "conversationProbe", Conversation: &probe})
 	if err != nil || result.Code != local.CodeOK || result.Conversation == nil || !uuidShape.MatchString(result.Conversation.ID) || result.Session == nil || ctx.Err() != nil {
 		return

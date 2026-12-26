@@ -54,7 +54,8 @@ describe("the last answer of a chat that was replaced", () => {
     expect(lost).toEqual([]);
     // [TC-PDCOORD-314] at no moment was something counted as seen that was not on screen.
     expect([...passed]).toEqual([]);
-  });
+    // Hours of a fake clock: with the other files beside it on a busy machine they take longer than a test's five seconds.
+  }, 30_000);
 
   it("[TC-PDCOORD-256] is shown after the reads that would have had it failed", async () => {
     const one = fakeSession();

@@ -60,6 +60,42 @@ export const LOCAL_WINDOW_MS = 60_000;
 export const NOTE_COUNTS_PER_SESSION_WINDOW = 6;
 export const NOTE_COUNTS_PER_HOST_WINDOW = 120;
 
+/**
+ * What else an AI CLI asks by itself has budgets of its own too, per session and per host: several
+ * sessions that notes wake at the same moment read and acknowledge together, and a turn of a chat
+ * is reported in up to four requests.
+ *
+ * ⚠ A REFUSED ONE IS LOST, NOT LATE. A refused `conversationAppend` is a turn the chat never
+ * shows, and an AI CLI that was refused its notes goes on without them. The agent tries a message
+ * again for twenty seconds, which is shorter than the window. So a session's share is a turn a
+ * second, more than a person and an AI can say, and a host's is five such sessions.
+ */
+export const NOTE_READS_PER_SESSION_WINDOW = 20;
+export const NOTE_READS_PER_HOST_WINDOW = 120;
+export const CHAT_REPORTS_PER_SESSION_WINDOW = 240;
+export const CHAT_REPORTS_PER_HOST_WINDOW = 1200;
+
+/** What some operations spend instead of the host's shared budget. */
+class OwnBudget {
+  private readonly sessions: HostBudget;
+  private readonly hosts: HostBudget;
+
+  constructor(
+    private readonly what: string,
+    private readonly perSession: number,
+    private readonly perHost: number,
+  ) {
+    this.sessions = new HostBudget(perSession, LOCAL_WINDOW_MS);
+    this.hosts = new HostBudget(perHost, LOCAL_WINDOW_MS);
+  }
+
+  /** Why the request is over it, or null. */
+  refusal(hostId: string, session: string, now: number): string | null {
+    if (this.sessions.allow(session, now) && this.hosts.allow(hostId, now)) return null;
+    return `A session may ask ${this.what} at most ${this.perSession} times a minute, and a host ${this.perHost} times; wait and ask again.`;
+  }
+}
+
 /** The session a request names, as `ClaimSessionRef.sessionKey` keys it; null when the shape does not hold one. */
 export function localSessionKey(session: AgentLocalRequest["session"]): string | null {
   if (session.backend === "tmux") return session.tmuxId ?? null;
@@ -69,6 +105,14 @@ export function localSessionKey(session: AgentLocalRequest["session"]): string |
 export class AgentLocalService {
   private readonly logger = new ProductLogger(AgentLocalService.name);
   private readonly operations = new Map<string, LocalOperation>();
+  private readonly noteReads = new OwnBudget("for its notes", NOTE_READS_PER_SESSION_WINDOW, NOTE_READS_PER_HOST_WINDOW);
+  private readonly chatReports = new OwnBudget("to keep its chat", CHAT_REPORTS_PER_SESSION_WINDOW, CHAT_REPORTS_PER_HOST_WINDOW);
+  private readonly own = new Map([
+    ["noteList", this.noteReads],
+    ["noteAck", this.noteReads],
+    ["conversationProbe", this.chatReports],
+    ["conversationAppend", this.chatReports],
+  ]);
   private readonly sessionCounts = new HostBudget(NOTE_COUNTS_PER_SESSION_WINDOW, LOCAL_WINDOW_MS);
   private readonly hostCounts = new HostBudget(NOTE_COUNTS_PER_HOST_WINDOW, LOCAL_WINDOW_MS);
 
@@ -97,11 +141,15 @@ export class AgentLocalService {
     const sessionKey = localSessionKey(request.session);
     const now = this.now();
     const counts = request.op === "noteList" && request.noteList?.limit === 0;
+    const session = `${hostId}|${request.session.backend}|${sessionKey ?? ""}`;
+    const own = this.own.get(request.op);
     if (counts || (request.op === "noteSent" && request.noteSent?.ids !== undefined)) {
-      const session = `${hostId}|${request.session.backend}|${sessionKey ?? ""}`;
       if (!this.sessionCounts.allow(session, now) || !this.hostCounts.allow(hostId, now)) {
         return reply({ code: "LOCAL_RATE_LIMITED", message: `A session may ask ${counts ? "for its note count" : "what became of its notes"} at most ${NOTE_COUNTS_PER_SESSION_WINDOW} times a minute, and a host at most ${NOTE_COUNTS_PER_HOST_WINDOW}; wait and ask again.` });
       }
+    } else if (own) {
+      const refusal = own.refusal(hostId, session, now);
+      if (refusal) return reply({ code: "LOCAL_RATE_LIMITED", message: refusal });
     } else if (!this.budget.allow(hostId, now)) {
       return reply({ code: "LOCAL_RATE_LIMITED", message: `A host may ask at most ${LOCAL_REQUESTS_PER_WINDOW} local questions a minute; wait and ask again.` });
     }

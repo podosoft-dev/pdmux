@@ -243,8 +243,8 @@ The server answers with the same service and rules as the HTTP routes: the same 
 same overlap notification, the same audit entries (`claim.set`, `claim.release`) with the
 session and `via: agent` added, never the patterns. The agent's requests have their own budget:
 60 a minute for each host (`LOCAL_RATE_LIMITED`), shared by `claim` and `lease can` and by a
-session's notes when it lists, sends or marks them, or asks whom it can leave one for. The note count the Claude Code hook asks for
-is not in it: it has a budget of its own (SESSION-NOTES.md §3), so busy sessions cannot make a
+session's notes when it sends one or asks whom it can leave one for. What an AI CLI asks by itself, its notes, their count
+and the turns of its chat, is not in it: that has budgets of its own (SESSION-NOTES.md §3), so busy sessions cannot make a
 `claim check` or a `lease can` that gates a push answer `LOCAL_RATE_LIMITED`.
 
 ⚠ **This stops a session from acting as another by mistake. It is not a security boundary.**

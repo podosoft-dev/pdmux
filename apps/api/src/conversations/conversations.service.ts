@@ -2,7 +2,7 @@ import { cutoff, expireConversations, sweepConversations } from "./retention";
 import { isUUID } from "class-validator";
 import { createHash, randomUUID } from "node:crypto";
 import type { LocalConversation, MuxAsk, MuxSession } from "@pdmux/protocol";
-import { In, IsNull, LessThan, MoreThan, type DataSource, type FindOptionsWhere } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, type DataSource, type EntityManager, type FindOptionsWhere } from "typeorm";
 import type { LocalCaller } from "../agents/agent-local.service";
 import type { AuthSession } from "../auth/auth.service";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
@@ -15,6 +15,8 @@ import { assertCanManageFleet, canManageFleet, resolveScopeId } from "../fleet/s
 import { Host } from "../hosts/host.entity";
 import { refusesAccess } from "../terminal/terminal-access";
 import { Conversation, ConversationMessage, ConversationRetention } from "./conversation.entity";
+import type { ConversationOutgoing, Outgoing } from "./outgoing";
+import { matches, PROBE_LIFE_MS, reported } from "./session-match";
 
 type Target = Pick<Conversation, "hostId" | "backend" | "sessionKey" | "provider">;
 /**
@@ -39,6 +41,11 @@ export interface Summary extends Target {
   hostLabel: string;
   name: string;
   connected: boolean;
+  /**
+   * Whether a message can be sent whatever the AI is doing: the server holds it until it can go in. ⚠ NOT HOW IT GOES IN: that
+   * is the agent's own `muxActivity.takesPrompts`, read when its turn comes. False only where nothing says what the AI does.
+   */
+  takesPrompts: boolean;
   state: "idle" | "busy" | "waiting" | "draft" | "offline" | "ended" | "unknown";
   updatedAt: string;
   createdAt: string;
@@ -47,6 +54,8 @@ export interface Summary extends Target {
   askKind?: string;
   lastRole?: Role;
   lastMessageId?: string;
+  /** How many messages of the chat are not delivered (`outgoing` of its detail, without the delivered ones); absent when none. */
+  undelivered?: number;
 }
 
 export type Last = Pick<ConversationMessage, "role" | "id" | "createdAt" | "conversationId">;
@@ -56,17 +65,6 @@ const connectedAlready = (): AppException => new AppException("CONVERSATION_CONN
 const PAGE = 100;
 /** How often a key's reading of conversations is recorded, under one giving of the permission. */
 const READ_RECORD_EVERY_MS = 86_400_000;
-
-export function reported(host: Pick<Host, "lastHeartbeat">, target: Pick<Target, "backend" | "sessionKey">): MuxSession | undefined {
-  return host.lastHeartbeat?.sessions.find((item) => sessionKeyOf(item, target.backend) === target.sessionKey);
-}
-
-function matches(row: Conversation, current: MuxSession | undefined): boolean {
-  const activity = current?.activity;
-  const provider = activity?.profile ?? activity?.program;
-  return current?.createdAt === row.sessionCreatedAt && (!provider || provider === row.provider)
-    && (!row.cliId || !activity?.conversation || row.cliId === activity.conversation.id);
-}
 
 function stateOf(session: MuxSession | undefined): Summary["state"] {
   const state = session?.activity?.state;
@@ -82,6 +80,13 @@ export class ConversationService {
     private readonly now: () => number = Date.now,
     private readonly events?: ConversationEvents,
   ) {}
+
+  private outgoing: ConversationOutgoing | null = null;
+
+  /** The messages that are not in a record yet (`connectOutgoing`). */
+  setOutgoing(outgoing: ConversationOutgoing): void {
+    this.outgoing = outgoing;
+  }
 
   /** When each key's reading was last recorded, by key and giving of the permission. */
   private readonly read = new Map<string, number>();
@@ -134,7 +139,8 @@ export class ConversationService {
     return host;
   }
 
-  private async grants(session: AuthSession, row: Conversation): Promise<boolean> {
+  /** Whether the caller may operate the chat's terminal now. A read that failed throws. */
+  async grants(session: AuthSession, row: Conversation): Promise<boolean> {
     try {
       await this.authorized(session, row);
       return true;
@@ -218,18 +224,24 @@ export class ConversationService {
         .select(["m.id", "m.role", "m.conversationId", "m.createdAt"])
         .where('m.sequence IN (SELECT MAX("sequence") FROM "conversation_messages" WHERE "conversationId" IN (:...ids) GROUP BY "conversationId")',
           { ids: batch.map(({ row }) => row.id) }).getMany();
+      const undelivered = await this.undelivered(batch.map(({ row }) => row));
       const byConversation = new Map(latest.map((message) => [message.conversationId, message]));
       for (const { row, host } of batch) {
         const since = cutoff.get(row.organizationId) ?? await this.since(row.organizationId);
         cutoff.set(row.organizationId, since);
         const last = byConversation.get(row.id);
-        conversations.push(await this.summary(row, host, false, last && last.createdAt > since ? last : null));
+        conversations.push(await this.summary(row, host, false, last && last.createdAt > since ? last : null, undelivered.get(row.id)));
       }
     }
     return { conversations, retentionDays: await this.days(organizationId), canManage: canManageFleet(session) };
   }
 
-  async summary(row: Conversation, host: Host, includeAsk = false, knownLast?: Last | null): Promise<Summary> {
+  /** The `undelivered` of these chats' summaries, read at once. */
+  async undelivered(chats: readonly Conversation[]): Promise<Map<string, number>> {
+    return this.outgoing?.undelivered(chats) ?? new Map<string, number>();
+  }
+
+  async summary(row: Conversation, host: Host, includeAsk = false, knownLast?: Last | null, undelivered = 0): Promise<Summary> {
     const current = reported(host, row);
     const same = matches(row, current);
     const online = this.registry.isConnected(row.hostId);
@@ -241,9 +253,11 @@ export class ConversationService {
     return {
       id: row.id, hostId: row.hostId, hostLabel: host.label, backend: row.backend, sessionKey: row.sessionKey,
       name: same && current ? current.name : row.name, provider: row.provider, connected,
+      takesPrompts: connected && (current?.activity?.takesPrompts === true || stateOf(current) !== "unknown"),
       state: row.disconnectedAt || !same ? "ended" : !online ? "offline" : connected ? stateOf(current) : "unknown",
       createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
       ...(last ? { lastRole: last.role, lastMessageId: last.id } : {}),
+      ...(undelivered > 0 ? { undelivered } : {}),
       ...(connected && current?.activity?.ask ? {
         askId: current.activity.ask.id, askKind: current.activity.ask.kind,
         ...(includeAsk ? { ask: current.activity.ask } : {}),
@@ -251,25 +265,48 @@ export class ConversationService {
     };
   }
 
-  async detail(session: AuthSession, id: string, before?: string): Promise<{ conversation: Summary; messages: Message[]; next: string | null }> {
+  async detail(session: AuthSession, id: string, before?: string): Promise<{ conversation: Summary; messages: Message[]; outgoing: Outgoing[]; next: string | null }> {
     const { row, host } = await this.find(session, id);
-    const repo = this.db.getRepository(ConversationMessage);
-    const cursor = before ? await repo.findOneBy({ id: before, conversationId: id }) : null;
-    if (before && !cursor) throw missing();
-    const page = await repo.find({
-      where: { conversationId: id, createdAt: MoreThan(await this.since(row.organizationId)), ...(cursor ? { sequence: LessThan(cursor.sequence) } : {}) },
-      select: { id: true, role: true, text: true, createdAt: true },
-      order: { sequence: "DESC" }, take: PAGE + 1,
+    const since = await this.since(row.organizationId);
+    const shown = await this.outgoing?.shown(row);
+    // ⚠ ONE MOMENT FOR BOTH: a message moves from `outgoing` into the record in one transaction, so it is in one of the two here.
+    const { page, outgoing } = await this.atOnce(async (manager) => {
+      const repo = manager.getRepository(ConversationMessage);
+      const cursor = before ? await repo.findOneBy({ id: before, conversationId: id }) : null;
+      if (before && !cursor) throw missing();
+      return {
+        page: await repo.find({
+          where: { conversationId: id, createdAt: MoreThan(since), ...(cursor ? { sequence: LessThan(cursor.sequence) } : {}) },
+          select: { id: true, role: true, text: true, createdAt: true },
+          order: { sequence: "DESC" }, take: PAGE + 1,
+        }),
+        outgoing: shown && this.outgoing ? await this.outgoing.list(session, shown, manager) : [],
+      };
     });
     const messages = page.slice(0, PAGE).reverse().map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.createdAt.toISOString() }));
-    return { conversation: await this.summary(row, host, true), messages, next: page.length > PAGE ? messages[0].id : null };
+    const conversation = await this.summary(row, host, true, undefined, outgoing.filter(({ state }) => state !== "delivered").length);
+    return { conversation, messages, outgoing, next: page.length > PAGE ? messages[0].id : null };
   }
 
-  async requireActive(session: AuthSession, id: string): Promise<Summary & Pick<Conversation, "organizationId" | "sessionCreatedAt" | "cliId">> {
+  /** Reads from one state of the database, whatever is stored meanwhile. */
+  private atOnce<T>(read: (manager: EntityManager) => Promise<T>): Promise<T> {
+    return this.db.options.type === "postgres" ? this.db.transaction("REPEATABLE READ", read) : this.db.transaction(read);
+  }
+
+  /** The chat a request is about. `wayIn`: its CLI has a way of its own to take a prompt now. */
+  async requireActive(session: AuthSession, id: string): Promise<Summary & Pick<Conversation, "organizationId" | "sessionCreatedAt" | "cliId"> & { wayIn: boolean }> {
     const { row, host } = await this.find(session, id);
     const summary = await this.summary(row, host, true);
     if (!summary.connected) throw new AppException("CONVERSATION_INACTIVE", "The conversation is not connected", 409);
-    return { ...summary, organizationId: row.organizationId, sessionCreatedAt: row.sessionCreatedAt, cliId: row.cliId };
+    return { ...summary, organizationId: row.organizationId, sessionCreatedAt: row.sessionCreatedAt, cliId: row.cliId, wayIn: reported(host, row)?.activity?.takesPrompts === true };
+  }
+
+  /** Takes back a message that waits, or clears one that ended (`ConversationOutgoing.remove`). */
+  async removeOutgoing(session: AuthSession, id: string, outgoingId: string, expect?: "waiting"): Promise<{ ok: true }> {
+    const { row } = await this.find(session, id);
+    if (!this.outgoing) throw missing();
+    await this.outgoing.remove(session, row, outgoingId, expect);
+    return { ok: true };
   }
 
   async active(id: string): Promise<boolean> {
@@ -285,7 +322,10 @@ export class ConversationService {
   private async close(row: Pick<Conversation, "id" | "organizationId" | "hostId">): Promise<void> {
     const closed = await this.db.getRepository(Conversation).update({ id: row.id, disconnectedAt: IsNull() }, { disconnectedAt: new Date(this.now()) });
     this.asks.delete(row.id);
-    if (closed.affected) this.changed(row.organizationId, row.hostId);
+    if (!closed.affected) return;
+    this.changed(row.organizationId, row.hostId);
+    const ended = await this.db.getRepository(Conversation).findOneBy({ id: row.id });
+    if (ended) await this.outgoing?.ended(ended);
   }
 
   /** What connecting would be refused for, and what it would connect; changes nothing. */
@@ -339,6 +379,7 @@ export class ConversationService {
    */
   async connectionChanged(hostId: string): Promise<void> {
     const rows = await this.db.getRepository(Conversation).find({ where: { hostId, disconnectedAt: IsNull() }, select: { id: true, organizationId: true } });
+    this.outgoing?.connectionChanged(hostId);
     for (const row of rows) this.asks.delete(row.id);
     for (const organizationId of new Set(rows.map((row) => row.organizationId))) this.changed(organizationId, hostId);
   }
@@ -379,6 +420,7 @@ export class ConversationService {
       if (!matches(row, current)) await this.close(row);
       else this.noteAsk(row, current?.activity?.ask ? askIdentity(current.activity.ask) : undefined);
     }
+    if (rows.length > 0) await this.outgoing?.noteHeartbeat(hostId, sessions);
   }
 
   /** No prompt, answer, path or account is kept between a probe and its append. */
@@ -416,7 +458,7 @@ export class ConversationService {
     if (this.probes.size >= 4096) return null;
     const key = this.probeKey(row.id, event);
     this.probes.delete(key);
-    this.probes.set(key, now + 30_000);
+    this.probes.set(key, now + PROBE_LIFE_MS);
     return { id: row.id };
   }
 
@@ -439,9 +481,13 @@ export class ConversationService {
       const message = randomUUID();
       await tx.createQueryBuilder().insert().into(ConversationMessage)
         .values({ id: message, conversationId: id, eventId, role, text, createdAt: at }).orIgnore().execute();
-      return tx.existsBy(ConversationMessage, { id: message });
+      if (!await tx.existsBy(ConversationMessage, { id: message })) return false;
+      if (role === "user") await this.outgoing?.recorded(tx, row, text, message);
+      return true;
     });
-    if (kept) this.messageAdded(row.organizationId, row.hostId);
-    return kept;
+    if (!kept) return false;
+    this.messageAdded(row.organizationId, row.hostId);
+    if (role === "assistant") await this.outgoing?.answered(row);
+    return true;
   }
 }

@@ -19,4 +19,12 @@ describe("the audit page's names for what is done with a session's notes", () =>
     const english = await namesIn("en");
     for (const [at, name] of names.entries()) expect(name, ACTIONS[at]).not.toBe(english[at]);
   });
+
+  it.each(LOCALES)("[TC-PDCOORD-352] %s: a chat message taken back through a key has a name of its own", async (locale) => {
+    const action = "conversation.outgoing.remove";
+    const { auditActions } = await loadMessages(locale);
+    const name = auditActionLabel(action, auditActions);
+    expect(name).not.toBe(action);
+    if (locale !== "en") expect(name).not.toBe(auditActionLabel(action, (await loadMessages("en")).auditActions));
+  });
 });

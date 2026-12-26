@@ -4,13 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/agent"
+	"github.com/podosoft-dev/pdmux/agent/internal/local"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
@@ -76,6 +79,7 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 		fmt.Fprint(deps.Stderr, dispatchHelp)
 		return exitRefused
 	}
+	target := ""
 	command := protocol.AgentDispatch{
 		CommandID:      newCommandID(),
 		Action:         map[string]string{"state": "screen", "send": "send", "start": "start"}[action],
@@ -119,7 +123,7 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 			fmt.Fprintln(deps.Stderr, "SESSION_NOT_FOUND")
 			return exitFailed
 		}
-		command.TmuxID = &id
+		command.TmuxID, target = &id, "tmux:"+id
 	} else {
 		command.Backend = "native"
 		info, err := client.Find(ctx, parsed.name)
@@ -127,12 +131,35 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 			fmt.Fprintln(deps.Stderr, err)
 			return exitFailed
 		}
-		command.SessionID = &info.ID
+		command.SessionID, target = &info.ID, "native:"+info.ID
 	}
 	observer := activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: activity.DefaultHookDir()}})
-	result := agent.Dispatch(ctx, observer, client, command)
+	result := agent.Dispatch(ctx, observer, client, command, tellTyped(ctx, deps.LocalAsk, local.SocketPath(deps.Env), target))
 	return printDispatch(result, action, parsed.json, deps)
 }
+
+// tellTyped tells the agent that runs on this host of the keys this process presses in session:
+// it cannot see them, and pdmux's chat relies on what was typed (agent.Typing). Without an agent
+// there is nobody to tell; one that is only busy is asked again, and then no key is pressed.
+func tellTyped(ctx context.Context, ask LocalAsk, path, session string) agent.Typing {
+	return func(pid int) error {
+		if pid != 0 || ask == nil {
+			return nil
+		}
+		for range typedTries {
+			response, err := ask(ctx, path, local.Request{Op: local.OpTyped, Session: session})
+			if errors.Is(err, local.ErrUnreachable) || err == nil && response.Code != local.CodeBusy && response.Code != local.CodeTimeout {
+				return nil
+			}
+			if !hookWaitClock.Sleep(ctx, 200*time.Millisecond) {
+				break
+			}
+		}
+		return errors.New("the agent on this host was too busy to hear of the key, so it was not pressed")
+	}
+}
+
+const typedTries = 10
 
 func printDispatch(result protocol.DispatchResult, action string, asJSON bool, deps Deps) int {
 	code := exitOK

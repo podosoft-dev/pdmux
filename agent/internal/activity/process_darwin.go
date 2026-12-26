@@ -46,6 +46,19 @@ func ParentOf(pid int) (int, bool) {
 	return int(k.Eproc.Ppid), true
 }
 
+// CommOf reads one process's name (Proc.Comm), "" for one that is gone or cannot be read.
+func CommOf(pid int) string {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || k == nil || int(k.Proc.P_pid) != pid {
+		return ""
+	}
+	name, _, _ := bytes.Cut(k.Proc.P_comm[:], []byte{0})
+	return string(name)
+}
+
+// ArgvOf reads one process's arguments, nil for one that is gone or cannot be read.
+func ArgvOf(pid int) []string { return procArgs(pid) }
+
 // procArgs reads kern.procargs2: argc, the executable path, padding, then argc
 // NUL-terminated arguments.
 func procArgs(pid int) []string {

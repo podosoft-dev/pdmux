@@ -358,6 +358,9 @@ type Agent struct {
 	localSessions   func(ctx context.Context, pid int) (protocol.LocalSession, bool)
 	localAnswerWait time.Duration
 	localWaits      localWaits
+	handed          handover
+	typed           sessionsTyped
+	inlets          inlets
 
 	// passes tracks work started off the dispatch goroutine, so shutdown drains
 	// it instead of racing it.
@@ -479,8 +482,21 @@ func New(options Options) *Agent {
 	}
 	// Notes past their age are dropped at start too, not only at the next write.
 	a.notes.Prune(time.Now())
+	a.handed.settle(logger)
+	a.handed.find = a.findCallers
 	if a.localSessions == nil {
 		a.localSessions = a.findLocalSession
+	} else {
+		a.handed.find = func(ctx context.Context, texts []*handedText) ([]*protocol.LocalSession, []bool) {
+			found, sure := make([]*protocol.LocalSession, len(texts)), make([]bool, len(texts))
+			for i, text := range texts {
+				sure[i] = true
+				if session, ok := a.localSessions(ctx, text.caller[0].pid); ok {
+					found[i] = &session
+				}
+			}
+			return found, sure
+		}
 	}
 	if a.localAnswerWait <= 0 {
 		a.localAnswerWait = localAnswerWait
@@ -506,6 +522,24 @@ func New(options Options) *Agent {
 	a.deps = deps
 	if options.Activity != nil {
 		a.activityHookDir = options.Activity.HookDir()
+	}
+	a.inlets.since, a.inlets.askTmux = time.Now().UnixMilli(), askTmux
+	a.inlets.watch.start = watchTmux
+	a.inlets.viewers = func(id string) []int { return a.terminals.TmuxViewers(id) }
+	if options.Activity != nil {
+		a.inlets.engineInputs = func(session string) uint64 {
+			return options.Activity.InputSeq(activity.NativeKey(strings.TrimPrefix(session, "native:")))
+		}
+	}
+	a.inlets.grace, a.inlets.prompt = inletAnswerGrace, inletPromptWait
+	if a.activityHookDir != "" {
+		a.inlets.store = &activity.HookStore{Dir: a.activityHookDir}
+		a.inlets.codex = newCodexInlets(a.inlets.store, a.requestHeartbeat)
+	}
+	if options.LedgerStore == nil && options.LinkStore == nil && stateDir != "" {
+		a.inlets.ledger.path = filepath.Join(stateDir, inletFile)
+		a.inlets.keptPath = filepath.Join(stateDir, tmuxKeptFile)
+		a.inlets.codex.keepLeft(filepath.Join(stateDir, codexLeftFile), a.inlets.ledger.settle)
 	}
 	if options.NativeSessions != nil {
 		legacy := deps.Sessions
@@ -586,7 +620,7 @@ func New(options Options) *Agent {
 	if sessions == nil {
 		sessions = func(ctx context.Context) collect.SessionReading { return collect.ReadSessions(ctx, 4000) }
 	}
-	a.deps.Sessions = a.tmuxServerSessions(a.noticeSessions(sessions))
+	a.deps.Sessions = a.tmuxServerSessions(a.noticeSessions(a.markInlets(a.typed.keep(sessions))))
 
 	a.credentials = credential.New(credential.Options{
 		Logger: logger,
@@ -629,6 +663,7 @@ func New(options Options) *Agent {
 		Typed:           a.typedKey("tmux", tmuxTyped(options.Activity)),
 		TypedKeys:       a.viewerKeys(options.Activity),
 		NativeTyped:     a.typedKey("native", nil),
+		Input:           a.inlets.input,
 	})
 	hello := BuildHello(options.Hostname, version, options.URL, ability())
 	if options.NativeSessions != nil {
@@ -709,7 +744,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// collector wait behind the expensive one — and the heartbeat is the frame
 	// that decides whether the dashboard thinks this host is alive.
 	var timers sync.WaitGroup
-	timers.Add(10)
+	timers.Add(12)
 	go func() { defer timers.Done(); a.tick(ctx, "heartbeat", a.heartbeatReset, a.heartbeatPass) }()
 	go func() { defer timers.Done(); a.tick(ctx, "git", a.gitReset, a.gitPass) }()
 	// A third loop rather than a job on one of the two above: this one must report
@@ -725,6 +760,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.lookHooks(ctx, a.findHooks, a.hooksStamp, a.hooksPoll, a.hooksInterval)
 	}()
 	go func() { defer timers.Done(); a.watchNotices(ctx) }()
+	go func() { defer timers.Done(); a.watchCodexQueue(ctx) }()
+	go func() { defer timers.Done(); a.inlets.codex.sweepLeft(ctx) }()
 	go func() { defer timers.Done(); a.credentials.Run(ctx) }()
 	go func() { defer timers.Done(); a.aiClis.Run(ctx) }()
 	if a.jobs.store != nil {
@@ -749,6 +786,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	cancel()
 	timers.Wait()
 	a.passes.Wait()
+	a.inlets.watch.end()
 	a.terminals.CloseAll()
 	a.cloudflared.Close()
 	term.FinishKills()

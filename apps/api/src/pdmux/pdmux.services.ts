@@ -92,6 +92,8 @@ import { HttpConnection } from "../http-connections/http-connection.entity";
 import { credentialsLeftOn } from "../host-credentials/held-credentials";
 import { DeviceSignIns } from "../host-credentials/device-sign-ins";
 import { signInKeyGone } from "../key-permissions/sign-in-key";
+import { writerStands } from "../conversations/message-writer";
+import { connectOutgoing, type ConversationOutgoing } from "../conversations/outgoing";
 import { HostCredentialDeliveries } from "../host-credentials/host-credential-delivery";
 import { HostCredentialLogins } from "../host-credentials/host-credential-logins";
 import { HostTurns } from "../host-credentials/host-turns";
@@ -220,6 +222,8 @@ export interface PdmuxServices {
   /** Session notes (`docs/SESSION-NOTES.md`): text left for a session, read by the program in it. */
   notes: SessionNotesService;
   conversations: ConversationService;
+  /** A chat's messages that its record does not have yet. */
+  conversationOutgoing: ConversationOutgoing;
   /** A person's "ask it to read its notes" (`POST /notes/nudge`). */
   noteNudge: NoteNudge;
 }
@@ -572,6 +576,14 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const conversations = new ConversationService(dataSource, access, agentRegistry, Date.now, events);
   agentIngest.setConversations(conversations);
   sessionDispatch.setChatActive((id) => conversations.active(id));
+  const conversationOutgoing = connectOutgoing({
+    db: dataSource, registry: agentRegistry, hosts, dispatches: sessionDispatch, events,
+    grants: (session, chat) => conversations.grants(session, chat),
+    // The desktop has one person, no organizations and no keys.
+    standing: async (writer) => isDesktopRuntime() || writerStands(writer, {
+      authority, permissions: keyPermissions, keysOn: async () => (await readFeatureFlags(featureFlags)).apiKey, find: (keyId) => betterAuthApiKeys().find(keyId),
+    }),
+  }, conversations);
   const chatsFollow = (hostId: string): void => void conversations.connectionChanged(hostId).catch(() => undefined);
   agentRegistry.onHostConnect(chatsFollow);
   agentRegistry.onHostDisconnect(chatsFollow);
@@ -595,7 +607,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   registerConversationOperations(agentLocal, conversations);
   registerClaimOperations(agentLocal, claims, recordAudit);
   registerGrantOperations(agentLocal, automationSlots);
-  registerNoteOperations(agentLocal, notes, claims, recordAudit, (hostId) => agentRegistry.isConnected(hostId), (organizationId, to, noteId) => noteWake.wakesFor(organizationId, to, noteId));
+  registerNoteOperations(agentLocal, notes, claims, recordAudit, (hostId) => agentRegistry.isConnected(hostId), (organizationId, to, noteId) => noteWake.wakesFor(organizationId, to, noteId),
+    (organizationId, ref, unread, counted) => noteWake.mayWake(organizationId, ref, unread, counted));
   agentIngest.setLocal(agentLocal);
   agentIngest.setNotices(new SessionNotices(notices, desktop
     // No usage alerts on the desktop: they are an operator event, and it has no notifier.
@@ -715,6 +728,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     claims,
     notes,
     conversations,
+    conversationOutgoing,
     noteNudge,
   };
   services.register(PDMUX, result);

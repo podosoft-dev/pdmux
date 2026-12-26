@@ -378,12 +378,16 @@ func keys[V any](of map[string]V) func(func(string) bool) {
 	}
 }
 
-// say sets how one of the list stands, while that list is the newest.
+// say sets how one of the list stands, while that list is the newest or the newest asks for
+// the same.
+//
+// ⚠ NOT OF ONE THAT IS BEING TAKEN AWAY. It keeps the revision it had, and only "removing" ends
+// with the CLI (sayHeld): "installed" from the pass before would be said for ever.
 func (k *Keeper) say(serial uint64, item protocol.AgentAiCli, state, code string, inUse int) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	had, listed := k.states[item.ProgramID]
-	if k.serial != serial && (!listed || had.Revision != item.Revision) {
+	if k.serial != serial && (!listed || had.State == StateRemoving || had.Revision != item.Revision) {
 		return
 	}
 	next := protocol.AgentAiCliItemState{ProgramID: item.ProgramID, Revision: item.Revision, State: state}

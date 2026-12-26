@@ -88,7 +88,7 @@ export function registerConversationTools(server: McpServer, gateway: () => Pdmu
   server.registerTool(
     "conversation_get",
     {
-      description: describe("One chat with up to 100 messages, newest last, and the question that waits. next, when not null, is the before that gives the older ones. Read-only."),
+      description: describe("One chat with up to 100 messages, newest last, the question that waits, and under outgoing the messages sent that are not in it yet: state waiting (until says how long), delivered, failed or uncertain (it may have arrived: look at the terminal before you send it again). next, when not null, is the before that gives the older ones. Read-only."),
       inputSchema: { conversationId: CONVERSATION_ID, before: z.string().max(64).optional() },
     },
     ({ conversationId, before }) => call(() => gateway().get(conversationId, before)),
@@ -113,7 +113,7 @@ export function registerConversationTools(server: McpServer, gateway: () => Pdmu
   server.registerTool(
     "conversation_send",
     {
-      description: describe(`Type one prompt into the idle AI CLI of a connected chat and submit it. ${AS_SENT} A text that starts with / or ! is refused. ${CONFIRM}`),
+      description: describe(`Send one prompt to the AI CLI of a connected chat. Where the chat says takesPrompts, the message is stored at once and the answer has it under outgoing, with its id and state waiting: that is not delivered yet. It goes in when the CLI is free, or fails after an hour; read conversation_get for what became of it, and do not send it again meanwhile. A chat that does not say so refuses it. ${AS_SENT} A text that starts with / or ! is refused. ${CONFIRM}`),
       inputSchema: { conversationId: CONVERSATION_ID, text: TEXT, requestId: REQUEST_ID, confirm: z.boolean().optional() },
     },
     ({ conversationId, text, requestId = crypto.randomUUID(), confirm }) =>

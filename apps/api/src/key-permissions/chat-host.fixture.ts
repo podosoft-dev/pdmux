@@ -9,6 +9,8 @@ export async function chatHost(api: LiveApi, doors: KeyDoors, owner: Who, label:
   const sessionKey = crypto.randomUUID();
   const createdAt = Math.floor(Date.now() / 1000) - 60;
   const typed: Json[] = [];
+  /** Every message handed to the CLI by its own means (`inlet`). */
+  const handed: Json[] = [];
   let say: ((frame: Json) => void) | null = null;
   await api.connectAgent(token, undefined, {
     hello: {
@@ -19,19 +21,20 @@ export async function chatHost(api: LiveApi, doors: KeyDoors, owner: Who, label:
       say = send;
       if (frame.type !== "dispatch") return;
       const dispatch = frame.dispatch as Json;
-      typed.push(dispatch);
-      send({ type: "dispatchResult", result: { commandId: dispatch.commandId, code: "ok", message: "", lines: [] } });
+      (dispatch.inlet === true ? handed : typed).push(dispatch);
+      const activity = { state: "busy", source: "hook", since: Math.floor(Date.now() / 1000) };
+      send({ type: "dispatchResult", result: { commandId: dispatch.commandId, code: "ok", message: "", lines: [], activity } });
     },
   });
   /** A beat with the session as it now is, and the wait until the server has it. */
-  const report = async (state = "idle", ask?: Json): Promise<void> => {
+  const report = async (state = "idle", ask?: Json, takesPrompts?: boolean): Promise<void> => {
     if (!say && !(await until(() => say !== null))) throw new Error("the agent was not spoken to");
-    const session = { name: `${label} agent`, backend: "native", sessionId: sessionKey, createdAt, attached: 0, windows: 1, activity: { state, source: "hook", program: "claude", ...(ask ? { ask } : {}) } };
+    const session = { name: `${label} agent`, backend: "native", sessionId: sessionKey, createdAt, attached: 0, windows: 1, activity: { state, source: "hook", program: "claude", since: Math.floor(Date.now() / 1000), ...(ask ? { ask } : {}), ...(takesPrompts === undefined ? {} : { takesPrompts }) } };
     say?.({ type: "heartbeat", heartbeat: { ts: Math.floor(Date.now() / 1000), sessions: [session] } });
     await Bun.sleep(150);
   };
   await report();
-  return { hostId, sessionKey, typed, report, target: { hostId, backend: "native", sessionKey, provider: "claude" } };
+  return { hostId, sessionKey, typed, handed, report, target: { hostId, backend: "native", sessionKey, provider: "claude" } };
 }
 
 /** A message the host's CLI would have reported, put in the database: the test's agent runs no hooks. */

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { AgentLocalRequest, AgentLocalResult } from "@pdmux/protocol";
 
-import { AgentLocalService, LOCAL_REQUESTS_PER_WINDOW, NOTE_COUNTS_PER_HOST_WINDOW, NOTE_COUNTS_PER_SESSION_WINDOW } from "../agents/agent-local.service";
+import { AgentLocalService, CHAT_REPORTS_PER_HOST_WINDOW, CHAT_REPORTS_PER_SESSION_WINDOW, LOCAL_REQUESTS_PER_WINDOW, NOTE_COUNTS_PER_HOST_WINDOW, NOTE_COUNTS_PER_SESSION_WINDOW, NOTE_READS_PER_HOST_WINDOW, NOTE_READS_PER_SESSION_WINDOW } from "../agents/agent-local.service";
 import type { AuditEntry } from "../audit/audit-events";
 import { HOST_A, HOST_B, HOST_X, NATIVE_1, native, ORG, tmux } from "../claims/testing/claims-harness";
 import { Host } from "../hosts/host.entity";
@@ -120,7 +120,7 @@ describe("[TC-PDCOORD-089] the hook's note count has a budget of its own, so it 
     const refused = await ask(HOST_A, count("$3"));
     expect(refused).toMatchObject({ code: "LOCAL_RATE_LIMITED", message: "A session may ask for its note count at most 6 times a minute, and a host at most 120; wait and ask again." });
     // The host's shared budget is untouched: sixty questions of another kind all get an answer, the sixty-first does not.
-    const others = await codes(Array.from({ length: LOCAL_REQUESTS_PER_WINDOW + 1 }, () => ({ op: "noteList", session: inTmux("$3"), noteList: { limit: 1 } })));
+    const others = await codes(Array.from({ length: LOCAL_REQUESTS_PER_WINDOW + 1 }, () => ({ op: "noteTargets", session: inTmux("$3"), noteTargets: {} })));
     expect(others.slice(0, LOCAL_REQUESTS_PER_WINDOW).every((code) => code === "ok")).toBe(true);
     expect(others.at(-1)).toBe("LOCAL_RATE_LIMITED");
     // A minute later the session counts again.
@@ -139,5 +139,62 @@ describe("[TC-PDCOORD-089] the hook's note count has a budget of its own, so it 
     expect(answered).toBe(NOTE_COUNTS_PER_HOST_WINDOW);
     // Another host has its own.
     expect((await ask(HOST_B, count("$5"))).code).toBe("ok");
+  });
+});
+
+describe("what an AI CLI asks by itself and the host's other questions do not starve each other", () => {
+  const refusedOf = async (asked: Array<Promise<{ code: string }>>): Promise<number> => (await Promise.all(asked)).filter((answer) => answer.code === "LOCAL_RATE_LIMITED").length;
+  const times = <T>(length: number, make: (at: number) => T): T[] => Array.from({ length }, (_, at) => make(at));
+
+  it("[TC-PDCOORD-358] ten sessions that wake together all read and acknowledge, whatever else was asked, and one alone has its limit", async () => {
+    const { h, ask } = await harness();
+    const read = (tmuxId: string) => ask(HOST_A, { op: "noteList", session: inTmux(tmuxId), noteList: { unreadOnly: true } });
+    const other = () => ask(HOST_A, { op: "noteTargets", session: inTmux("$3"), noteTargets: {} });
+    expect(await refusedOf(times(LOCAL_REQUESTS_PER_WINDOW + 1, other))).toBe(1);
+    const woken = times(10, (at) => `$${200 + at}`);
+    // Six each: what the shared budget of sixty would have refused altogether.
+    expect(await refusedOf(woken.flatMap((id) => times(6, () => read(id))))).toBe(0);
+    expect(await refusedOf(times(NOTE_READS_PER_SESSION_WINDOW + 1, () => read("$3")))).toBe(1);
+    expect((await read("$3")).message).toBe("A session may ask for its notes at most 20 times a minute, and a host 120 times; wait and ask again.");
+    h.clock.now += 60_001;
+    // The other way: notes read to the host's limit leave the shared budget whole.
+    expect(await refusedOf(times(20, (at) => `$${300 + at}`).flatMap((id) => times(10, () => read(id))))).toBe(200 - NOTE_READS_PER_HOST_WINDOW);
+    expect(await refusedOf(times(LOCAL_REQUESTS_PER_WINDOW, other))).toBe(0);
+  });
+
+  it("[TC-PDCOORD-358] an acknowledgement spends what reading does", async () => {
+    const { ask } = await harness();
+    const ack = () => ask(HOST_A, { op: "noteAck", session: inTmux("$3"), noteAck: { ids: ["00000000-0000-4000-8000-000000000001"] } });
+    expect(await refusedOf(times(NOTE_READS_PER_SESSION_WINDOW + 1, ack))).toBe(1);
+    expect((await ask(HOST_A, { op: "noteList", session: inTmux("$3"), noteList: { unreadOnly: true } })).code).toBe("LOCAL_RATE_LIMITED");
+  });
+
+  it("[TC-PDCOORD-359] a chat's turns are kept with every other budget spent, and spend none of them", async () => {
+    const { h, ask } = await harness();
+    // The handler is not here: what counts is that the budget let the request through to it.
+    const turn = (op: "conversationProbe" | "conversationAppend", tmuxId: string) => ask(HOST_A, { op, session: inTmux(tmuxId) });
+    const other = () => ask(HOST_A, { op: "noteTargets", session: inTmux("$3"), noteTargets: {} });
+    await Promise.all(times(LOCAL_REQUESTS_PER_WINDOW, other));
+    await Promise.all(times(NOTE_READS_PER_SESSION_WINDOW, () => ask(HOST_A, { op: "noteList", session: inTmux("$3"), noteList: { limit: 1 } })));
+    const both = times(CHAT_REPORTS_PER_SESSION_WINDOW / 2, () => [turn("conversationProbe", "$3"), turn("conversationAppend", "$3")]).flat();
+    expect(await refusedOf(both)).toBe(0);
+    expect((await turn("conversationAppend", "$3")).code).toBe("LOCAL_RATE_LIMITED");
+    h.clock.now += 60_001;
+    expect(await refusedOf(times(10, (at) => `$${400 + at}`).flatMap((id) => times(200, () => turn("conversationAppend", id))))).toBe(2000 - CHAT_REPORTS_PER_HOST_WINDOW);
+    expect((await other()).code).toBe("ok");
+    expect((await ask(HOST_A, { op: "noteList", session: inTmux("$3"), noteList: { limit: 1 } })).code).toBe("ok");
+  });
+
+  it("[TC-PDCOORD-376] a turn a second for a minute is kept whole, in five sessions of a host at once", async () => {
+    const { h, ask } = await harness();
+    // A turn is what the person said and what the AI answered, each asked about and then stored.
+    const turn = (tmuxId: string) => (["conversationProbe", "conversationAppend", "conversationProbe", "conversationAppend"] as const)
+      .map((op) => ask(HOST_A, { op, session: inTmux(tmuxId) }));
+    let refused = 0;
+    for (let second = 0; second < 60; second += 1) {
+      refused += await refusedOf(times(5, (at) => turn(`$${500 + at}`)).flat());
+      h.clock.now += 1_000;
+    }
+    expect(refused).toBe(0);
   });
 });

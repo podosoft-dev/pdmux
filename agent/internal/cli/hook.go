@@ -32,6 +32,12 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 		return exitOK
 	}
 	adapter := argv[0]
+	if len(argv) > 1 && argv[1] == hookWaitWord {
+		return commandHookWait(ctx, adapter, len(argv) > 2, deps)
+	}
+	if len(argv) > 1 && argv[1] == hookInletWord {
+		return commandHookInlet(ctx, adapter, argv[2:], deps)
+	}
 	var payload []byte
 	if len(argv) > 1 {
 		payload = []byte(argv[1])
@@ -56,6 +62,7 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 	if !ok {
 		return exitOK
 	}
+	session, _ := activity.SessionKey(getenv)
 	dir := activity.DefaultHookDir()
 	store := &activity.HookStore{Dir: dir}
 	store.MarkSeen(adapter, now)
@@ -83,6 +90,13 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 		// The CLI ended, not the terminal: the tool record stays for a check that
 		// asks about it afterwards, and goes when the terminal does.
 		_ = store.RemoveOf(key, pid)
+		if release, alone := store.HoldAsk(session); alone {
+			if session != key {
+				// Nobody waits for the session's notes: what it was told went with this CLI.
+				store.ForgetTold(session, now.UnixMilli())
+			}
+			release()
+		}
 		return exitOK
 	}
 	if ok {
@@ -96,11 +110,17 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 			}
 		}
 	}
+	if update.Woken || adapter == "opencode" && opencodeWoken(payload) {
+		store.ToldByPrompt(session, now)
+		if adapter != "claude" { // whose hook asks at every prompt (hookNotes)
+			hookPrompted(ctx, session, store, deps.LocalAsk, local.SocketPath(deps.Env), now)
+		}
+	}
 	// The session's notes are the agent's to find, from this process: no CLI pid needed.
 	// ⚠ NOT ON A SUBAGENT'S EVENT. A note is told once, and what a subagent's tool call is
 	// told is the subagent's alone: the conversation the note is for would never hear of it.
 	if parsed && adapter == "claude" && !update.Sub {
-		if line := hookNotes(ctx, update.Event, key, store, deps.LocalAsk, local.SocketPath(deps.Env), now, ownCommand(deps)); line != "" {
+		if line := hookNotes(ctx, update.Event, session, store, deps.LocalAsk, local.SocketPath(deps.Env), now, ownCommand(deps)); line != "" {
 			fmt.Fprintln(deps.Stdout, line)
 		} else if ok && len(argv) == 1 {
 			// One answer per run: with notes to tell, this waits for the next session.

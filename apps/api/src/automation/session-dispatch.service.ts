@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { MoreThanOrEqual, In, LessThan, type Repository } from "typeorm";
+import { MoreThanOrEqual, In, LessThan, type EntityManager, type FindOptionsWhere, type Repository } from "typeorm";
 
 import { asksBeforeNothing } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES, FOLDER_TRUST_WHY, type AgentDownstream, type AgentTerminalAbility, type DispatchResult, type FolderTrustDeclare, type FolderTrustWhy, type MuxActivity, type MuxSession } from "@pdmux/protocol";
@@ -15,6 +15,7 @@ import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor, sentPer
 import type { AutomationEnabled } from "./automation-enabled";
 import type { AutomationSlot } from "./automation-slot.entity";
 import { type AiPlace, type SlotClaim, aiStartResource, leaseResource, sessionResource, type AutomationSlots, type PickLimit } from "./automation-slots";
+import { CLEARED_ROW, HELD_CODES, INLET_ROW, NOT_INLET_ROW, TAKEN_BACK, UNCLEARED_ROW, clearedRequest, inletKept, isInlet, isTyped, typedCode, typedEnd, unclearedRequest, type OutgoingGo, type OutgoingLook, type OutgoingPort } from "./inlet";
 import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
 import { isNoteLine, isNoteNudge } from "./note-line";
 import { OffLife } from "./off-life";
@@ -33,6 +34,8 @@ export const DISPATCH_SWEEP_JOB = "pdmux.session.dispatch-sweep";
 
 /** A queued dispatch nobody could run for this long is given up rather than sent late. */
 export const QUEUE_TTL_MS = 10 * 60_000;
+/** A chat message waits for the AI's turn to end, which can take longer. */
+export const INLET_TTL_MS = 60 * 60_000;
 /** A queued row not woken for this long (longer than the longest back-off) is woken by the sweeper. */
 const MISSED_WAKEUP_MS = 45_000;
 /** The host could not be read just before a send: nothing was sent, and the row ends failed. */
@@ -40,7 +43,9 @@ const HOST_READ_FAILED = "HOST_READ_FAILED";
 /** Kept for the history view and the audit trail, then pruned. */
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
 /** Past the agent's own deadline, so its answer wins the race. */
-const SERVER_GRACE_MS = 5_000;
+export const SERVER_GRACE_MS = 5_000;
+/** How long the agent may take over a request that names no time of its own. */
+export const DISPATCH_TIMEOUT_MS = 60_000;
 /** The slot outlives the server's wait, so a slot is never free while its answer may still come. */
 const SLOT_GRACE_MS = 30_000;
 const LEASE_DEFAULT_MS = 30 * 60_000;
@@ -310,7 +315,7 @@ export function knownDeclares(words: readonly string[] | undefined): FolderTrust
 }
 
 /** Nothing reached the session, and trying again later may work. */
-const RETRY_CODES = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY"]);
+const RETRY_CODES = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "INLET_LATER", "INLET_GONE"]);
 
 /**
  * Text may have reached the session, or a program is now asking a person something.
@@ -325,6 +330,7 @@ const ATTENTION_CODES = new Set([
   "START_WAITING",
   "AGENT_SILENT",
   "AGENT_DISCONNECTED",
+  "INLET_UNSURE",
 ]);
 
 /**
@@ -392,6 +398,13 @@ export class SessionDispatchService {
 
   setChatActive(check: (id: string) => Promise<boolean>): void {
     this.chatActive = check;
+  }
+
+  private outgoing: OutgoingPort | null = null;
+
+  /** Who judges a chat message when its turn comes, and is told what becomes of it. ⚠ WITHOUT IT NONE GOES OUT. */
+  setOutgoing(port: OutgoingPort): void {
+    this.outgoing = port;
   }
 
   private noteLook: NoteLook | null = null;
@@ -529,6 +542,8 @@ export class SessionDispatchService {
       view(slot.hostId, parsed.backend, parsed.sessionKey).lease = leaseView(slot.holderId, slot.hostId, parsed, slot.expiresAt, slot, run);
     }
     for (const row of pending) {
+      // A chat message that waits for the AI to finish holds the session for nobody.
+      if (row.status === "queued" && isInlet(row)) continue;
       const current = view(row.hostId, row.backend, row.sessionKey);
       // The one in flight wins over one still waiting behind it.
       if (!current.pending || row.status === "sent") current.pending = { id: row.id, action: row.action, status: row.status };
@@ -572,13 +587,15 @@ export class SessionDispatchService {
    * ⚠ WHICH SESSION IT IS FOR IS WRITTEN DOWN HERE, not when it goes out. After a restart of tmux or of the machine the server
    * knows the old sessions for a few seconds more, and their keys are the new ones' already: only the agent can tell, by
    * this time.
+   *
+   * `along` writes something else in the transaction that stores the row: both are there afterwards, or neither.
    */
-  async submit(input: DispatchSubmit): Promise<SessionDispatch> {
+  async submit(input: DispatchSubmit, along?: (manager: EntityManager) => Promise<void>): Promise<SessionDispatch> {
     const { answer, nudge } = await this.judge(input);
     const textBytes = Buffer.byteLength(input.request.text ?? "", "utf8");
     const held = input.leaseId ? (await this.slots.byHolder(input.leaseId, "lease"))?.sessionCreatedAt : null;
     const createdAt = input.sessionCreatedAt ?? held ?? (await this.createdAtOf(input.organizationId, input.hostId, input.target));
-    const { noteNudge: _asked, sessionCreatedAt: _said, ...request } = noteKept(input.action, consentKept(input.action, input.request, input.caller.via), input.caller.via);
+    const { noteNudge: _asked, sessionCreatedAt: _said, ...request } = inletKept(input.action, noteKept(input.action, consentKept(input.action, input.request, input.caller.via), input.caller.via), input.caller.via);
     const row: Partial<SessionDispatch> = {
       id: input.id ?? randomUUID(),
       organizationId: input.organizationId,
@@ -606,9 +623,15 @@ export class SessionDispatchService {
       createdAt: new Date(this.now()),
       updatedAt: new Date(this.now()),
     };
-    await this.repos.dispatches.insert(row);
+    if (along) {
+      await this.repos.dispatches.manager.transaction(async (manager) => {
+        await along(manager);
+        await manager.getRepository(this.repos.dispatches.target).insert(row);
+      });
+    } else await this.repos.dispatches.insert(row);
     const saved = await this.repos.dispatches.findOneOrFail({ where: { id: row.id } });
     this.changed(input.hostId);
+    this.outgoingChanged(saved);
     await this.wake(saved.id);
     return saved;
   }
@@ -668,6 +691,22 @@ export class SessionDispatchService {
     const row = await this.get(organizationId, id);
     if (row.status === "queued") await this.close(row, "expired", code, message);
     return this.get(organizationId, id);
+  }
+
+  /** Takes a chat message back that waits. ⚠ ONE STEP: false says that this call did not, because its turn came or it ended. */
+  async takeBack(row: SessionDispatch): Promise<boolean> {
+    return this.close(row, "expired", TAKEN_BACK, "Its writer took this message back before it was sent");
+  }
+
+  /** Tries a chat message that waits once more: its session's activity changed. */
+  async retryHeld(id: string): Promise<void> {
+    await this.wake(id);
+  }
+
+  /** Ends a chat message that was not handed over yet; one that is with the agent, or has ended, is left as it is. */
+  async refuseHeld(id: string, code: string, message: string): Promise<void> {
+    const row = await this.find(id);
+    if (row?.status === "queued") await this.close(row, "refused", code, message);
   }
 
   /** Waits up to `ms` for an outcome; returns the row either way. */
@@ -953,26 +992,40 @@ export class SessionDispatchService {
       await this.wakeWaitersOf(resourcesOf(row));
       return;
     }
-    if (this.now() - row.createdAt.getTime() > QUEUE_TTL_MS) {
+    const inlet = isInlet(row);
+    if (this.now() - row.createdAt.getTime() > ttlOf(row)) {
       await this.close(row, "expired", "QUEUE_EXPIRED", "Nothing could run it before it expired");
       return;
     }
     // First come, first served on one session: the oldest waiter goes, not this one.
     // Found by ordering rather than by comparing stamps, which a database may store
     // at another precision than the parameter it is compared with.
-    const oldest = await this.repos.dispatches.findOne({
-      where: { hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey, status: "queued" },
-      order: { createdAt: "ASC", id: "ASC" },
-    });
+    // ⚠ A CHAT MESSAGE CAN WAIT AN HOUR, so only a later one of its kind stands behind it: an answer to the question that
+    // keeps it waiting must go in before it.
+    const oldest = (await this.waitingIn(row)).find((each) => inlet || !isInlet(each));
     if (oldest && oldest.id !== row.id) {
-      await this.wake(oldest.id);
+      // An older message has its own next try; waking it from every one behind it would try it once for each.
+      if (!isInlet(oldest)) await this.wake(oldest.id);
       return;
     }
     // A queued chat action cannot follow an agent reconnect or a disconnected conversation.
     const guard = row.request?.conversationGuard;
-    if (guard && (this.transport.connectedSince?.(row.hostId) !== guard.since || (guard.id && !await this.chatActive?.(guard.id)))) {
+    if (guard && !inlet && (this.transport.connectedSince?.(row.hostId) !== guard.since || (guard.id && !await this.chatActive?.(guard.id)))) {
       await this.close(row, "refused", "CONVERSATION_INACTIVE", "The conversation or its agent connection changed");
       return;
+    }
+    let go: OutgoingGo | null = null;
+    if (inlet) {
+      const look = await this.lookAt(row);
+      if ("later" in look) {
+        await this.hold(row, look.later);
+        return;
+      }
+      if ("refuse" in look) {
+        await this.close(row, "refused", look.refuse, look.message);
+        return;
+      }
+      go = look.go;
     }
     const nudge = isNoteNudge({ ...row.request, action: row.action, via: row.via });
     const refusal = await this.gate(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey }, row.leaseId, {
@@ -983,7 +1036,8 @@ export class SessionDispatchService {
     if (refusal) {
       // Offline at request time is refused; gone since then is waited out until the row expires.
       if (refusal.code === "HOST_OFFLINE") {
-        await this.wake(row.id, this.retryDelay(row));
+        if (inlet) await this.hold(row, refusal.code);
+        else await this.wake(row.id, this.retryDelay(row));
         return;
       }
       await this.close(row, "refused", refusal.code, refusal.message);
@@ -998,7 +1052,7 @@ export class SessionDispatchService {
         return;
       }
     }
-    const timeoutMs = row.request?.timeoutMs ?? 60_000;
+    const timeoutMs = row.request?.timeoutMs ?? DISPATCH_TIMEOUT_MS;
     const expiresAt = new Date(this.now() + timeoutMs + SERVER_GRACE_MS + SLOT_GRACE_MS);
     const claimed = await this.slots.claim(resourcesOf(row).map((resource) => ({
       resource,
@@ -1010,6 +1064,12 @@ export class SessionDispatchService {
     })));
     // Held by another dispatch: its release wakes this row.
     if (!claimed) return;
+    // ⚠ ASKED AGAIN NOW THAT NOTHING ELSE CAN BE WITH THE AGENT: an older message that was, when this one was found to be the
+    // first, may have come back unsent since. It is queued before it lets go of the session, so it is seen here.
+    if (inlet && (await this.waitingIn(row)).find((each) => isInlet(each))?.id !== row.id) {
+      await this.releaseAndWake(row.id);
+      return;
+    }
     // ⚠ CONSENTS GO ONLY TO AN AGENT THAT LOOKS AT THE FOLDER FIRST, judged by the version
     // the host reports when the start is sent, not when it was asked for.
     // ⚠ READ BEFORE THE ROW IS `sent`. A read that fails after it would leave a row holding the
@@ -1029,6 +1089,9 @@ export class SessionDispatchService {
       await this.releaseAndWake(row.id);
       return;
     }
+    // The row says how it went, for who asks later whether its prompt was pdmux's own (`own-prompt.ts`).
+    const otherWay = go !== null && go.typed !== isTyped(row);
+    if (otherWay) row.request = { ...row.request, typed: go?.typed === true };
     const moved = await this.repos.dispatches.update(
       { id: row.id, status: "queued" },
       {
@@ -1036,7 +1099,7 @@ export class SessionDispatchService {
         sentAt: new Date(this.now()),
         attempts: row.attempts + 1,
         // Set or cleared on every send: a start sent again after a retry is judged again.
-        ...(withheld !== (row.request?.startConsentWithheld === true) ? { request: noted(row.request, withheld) } : {}),
+        ...(withheld !== (row.request?.startConsentWithheld === true) ? { request: noted(row.request, withheld) } : otherWay ? { request: row.request } : {}),
       },
     );
     if (!moved.affected) {
@@ -1044,8 +1107,10 @@ export class SessionDispatchService {
       return;
     }
     this.changed(row.hostId);
-    const frame = dispatchFrame(row, timeoutMs, withheld, agentVersion);
-    if ((guard && this.transport.connectedSince?.(row.hostId) !== guard.since) || !this.transport.sendToHost(row.hostId, frame)) {
+    // ⚠ THE CLI'S CONVERSATION AS THE CHAT HAS IT NOW: when the message was written the chat may not have known it yet, and
+    // without it the agent gives the message to whatever conversation is open.
+    const frame = dispatchFrame(go?.cliId ? { ...row, request: { ...row.request, expectedCliId: go.cliId } } : row, timeoutMs, withheld, agentVersion);
+    if ((guard && !inlet && this.transport.connectedSince?.(row.hostId) !== guard.since) || !this.transport.sendToHost(row.hostId, frame)) {
       // Never left this process, so sending it later cannot type it twice.
       await this.settle(row.hostId, { commandId: row.id, code: "HOST_OFFLINE", message: "The host's agent is not connected", lines: [] });
       return;
@@ -1069,12 +1134,35 @@ export class SessionDispatchService {
       clearTimeout(pending.timer);
       this.timers.delete(result.commandId);
     }
+    // The chat's record can mark a message between the read and the write (`request.cleared`), once at most.
+    for (let tries = 0; tries < 3; tries += 1) if (await this.settleOnce(hostId, result)) return;
+  }
+
+  /** False where the row changed since it was read, so that what was decided does not hold. */
+  private async settleOnce(hostId: string, result: SettledResult): Promise<boolean> {
     const row = await this.repos.dispatches.findOne({ where: { id: result.commandId, hostId } });
-    if (!row || row.status !== "sent") return;
-    const outcome = outcomeOf(row.action, result.code);
-    if (outcome === "retry" && this.now() - row.createdAt.getTime() < QUEUE_TTL_MS) {
-      const back = await this.repos.dispatches.update({ id: row.id, status: "sent" }, { status: "queued", code: result.code });
-      if (back.affected) {
+    if (!row || row.status !== "sent") return true;
+    const inlet = isInlet(row);
+    const typed = inlet && isTyped(row);
+    const end = typed ? typedEnd(result.code, result.activity) : null;
+    // Nothing was typed, and it can be tried again: a message waits for that.
+    const code = end === "waits" || (inlet && result.code === "NOT_READY") ? "INLET_LATER" : result.code;
+    const outcome = end === "unknown" ? "needs-attention" : outcomeOf(row.action, code);
+    // ⚠ THE RECORD KNOWS BETTER THAN A LOST ANSWER, AND NOT BETTER THAN "NOTHING WAS HANDED OVER": then the same words were
+    // somebody's at the terminal, and the message has not been said.
+    if (row.request?.cleared === true && (outcome === "needs-attention" || outcome === "failed")) {
+      return this.close(row, "done", "ok", null, result.activity ?? null, null, "sent");
+    }
+    if (outcome === "retry" && this.now() - row.createdAt.getTime() < ttlOf(row)) {
+      // Nothing of a message was handed over, so it was never sent: `sentAt` must not read as input into the session.
+      const back = await this.repos.dispatches.update(asRead(row, "sent"), { status: "queued", code, ...(inlet ? { sentAt: null, updatedAt: new Date(this.now()), request: unclearedRequest(row.request) } : {}) });
+      if (back.affected && inlet) {
+        // What waits behind it does not defer to it, but for the messages.
+        await this.wakeWaitersOf(await this.slots.release(row.id), false);
+        if (!HELD_CODES.has(code)) await this.wake(row.id, this.retryDelay(row));
+        this.changed(row.hostId);
+        this.outgoingChanged(row);
+      } else if (back.affected) {
         // ⚠ RELEASED WITHOUT WAKING. This row is now the session's oldest waiter, so the
         // usual wakeup would run it again at once instead of after the back-off; the
         // newer rows behind it defer to it anyway.
@@ -1082,7 +1170,7 @@ export class SessionDispatchService {
         await this.wake(row.id, this.retryDelay(row));
         this.changed(row.hostId);
       }
-      return;
+      return Boolean(back.affected);
     }
     const status: DispatchStatus = outcome === "retry" ? "expired" : outcome;
     // An agent older than the fields never sends them: false, as before.
@@ -1094,7 +1182,7 @@ export class SessionDispatchService {
       folderTrustWhy: row.action === "start" ? knownWhy(result.folderTrustWhy) : null,
       bypassWarningWouldAccept: row.action === "start" && result.bypassWarningWouldAccept === true,
     };
-    await this.close(row, status, result.code, result.message || null, result.activity ?? null, row.action === "screen" ? result.lines : null, "sent", accepted);
+    return this.close(row, status, inlet && outcome === "retry" ? "QUEUE_EXPIRED" : typed ? typedCode(code) : code, result.message || null, result.activity ?? null, row.action === "screen" ? result.lines : null, "sent", accepted);
   }
 
   /** Drops the in-process deadlines; the slots' expiry covers what they would have decided. */
@@ -1119,9 +1207,17 @@ export class SessionDispatchService {
       }
       await this.wakeWaitersOf([slot.resource]);
     }
-    const queued = await this.repos.dispatches.find({ where: { status: "queued" }, order: { createdAt: "ASC" }, take: 500 });
-    for (const row of queued) {
-      if (now - row.createdAt.getTime() > QUEUE_TTL_MS) {
+    // ⚠ A `sent` ROW WHOSE SLOT IS GONE IS SETTLED HERE. The next claim on the session clears a lapsed slot away without looking
+    // whose it was, and the deadline was in the process that ended: nothing else would ever settle it.
+    const late = now - SERVER_GRACE_MS - SLOT_GRACE_MS;
+    for (const row of await this.repos.dispatches.find({ where: { status: "sent", sentAt: LessThan(new Date(late)) }, order: { sentAt: "ASC" }, take: 500 })) {
+      if ((row.sentAt?.getTime() ?? 0) + (row.request?.timeoutMs ?? DISPATCH_TIMEOUT_MS) >= late) continue;
+      await this.settle(row.hostId, { commandId: row.id, code: "AGENT_SILENT", message: "No answer arrived in the time it had", lines: [] });
+    }
+    // Read apart: messages that wait an hour must not fill the page and keep a lost wakeup from being seen.
+    const oldest = (request: typeof INLET_ROW): Promise<SessionDispatch[]> => this.repos.dispatches.find({ where: { status: "queued", request }, order: { createdAt: "ASC" }, take: 500 });
+    for (const row of [...await oldest(NOT_INLET_ROW), ...await oldest(INLET_ROW)]) {
+      if (now - row.createdAt.getTime() > ttlOf(row)) {
         await this.close(row, "expired", "QUEUE_EXPIRED", "Nothing could run it before it expired");
       } else if (now - row.updatedAt.getTime() > MISSED_WAKEUP_MS) {
         await this.wake(row.id);
@@ -1132,6 +1228,31 @@ export class SessionDispatchService {
   }
 
   // ---------------------------------------------------------------- internals
+
+  /** What becomes of a chat message whose turn came. */
+  private async lookAt(row: SessionDispatch): Promise<OutgoingLook> {
+    // Without its words it would go in as an empty prompt.
+    if (!row.request?.text) return { refuse: "SEND_EMPTY", message: "The text of this message is gone" };
+    return this.outgoing ? this.outgoing.look(row) : { refuse: "CONVERSATION_INACTIVE", message: "Nothing could tell whether the conversation still stands" };
+  }
+
+  /** What waits for one session, first come first. */
+  private async waitingIn({ hostId, backend, sessionKey }: DispatchTarget & { hostId: string }): Promise<SessionDispatch[]> {
+    return this.repos.dispatches.find({ where: { hostId, backend, sessionKey, status: "queued" }, order: { createdAt: "ASC", id: "ASC" } });
+  }
+
+  /**
+   * Leaves a chat message waiting. ⚠ NO TIMER OF ITS OWN: the session's next change tries it again (`retryHeld`), and the
+   * sweeper once a minute, which also reaches it after a restart.
+   */
+  private async hold(row: SessionDispatch, code: string): Promise<void> {
+    await this.repos.dispatches.update({ id: row.id, status: "queued" }, { code, updatedAt: new Date(this.now()) });
+    if (row.code !== code) this.outgoingChanged(row);
+  }
+
+  private outgoingChanged(row: SessionDispatch): void {
+    if (isInlet(row)) this.outgoing?.changed(row);
+  }
 
   /** Longer the longer it has waited, so a host that stays away costs a handful of jobs. */
   private retryDelay(row: SessionDispatch): number {
@@ -1227,6 +1348,19 @@ export class SessionDispatchService {
     return rows.filter(({ status, sentAt }) => sentAt !== null || (status !== "refused" && status !== "expired"));
   }
 
+  /** The lease that stands on the session the host reports under this key. */
+  private async leaseOn(host: Host, target: DispatchTarget, leaseId: string | null): Promise<AutomationSlot | null> {
+    const found = await this.slots.holder(leaseResource(host.id, target.backend, target.sessionKey));
+    // One of the session that had this key before keeps nobody out of this one; the report that shows it ends it. What its own
+    // holder sends goes out with the time of the session it holds, so the agent refuses it and says why.
+    return found && found.holderId !== leaseId && anotherSession(found.sessionCreatedAt, reportedCreatedAt(host, target)) ? null : found;
+  }
+
+  /** Whether a run or a tool holds the session, so that nobody else types there now. */
+  async isHeld(organizationId: string, hostId: string, target: DispatchTarget): Promise<boolean> {
+    return (await this.leaseOn(await this.hosts.get(organizationId, hostId, target.backend === "native"), target, null)) !== null;
+  }
+
   private async gate(
     organizationId: string,
     hostId: string,
@@ -1254,10 +1388,7 @@ export class SessionDispatchService {
     if (options.nudge !== true && !(await this.switchStore.of(organizationId, { ...target, hostId }, settings)).enabled) {
       return new AppException("SESSION_AUTOMATION_OFF", "Automated input is off for this session. Turn it on in the pane menu, or for every session in the fleet settings.", 409);
     }
-    const found = options.lease ? await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey)) : null;
-    // One of the session that had this key before keeps nobody out of this one; the report that shows it ends it. What its own
-    // holder sends goes out with the time of the session it holds, so the agent refuses it and says why.
-    const lease = found && found.holderId !== leaseId && anotherSession(found.sessionCreatedAt, reportedCreatedAt(host, target)) ? null : found;
+    const lease = options.lease ? await this.leaseOn(host, target, leaseId) : null;
     // ⚠ A PERSON'S ANSWER TO THE QUESTION THE CLI ASKS NOW passes a lease somebody else holds, and is no
     // intervention: the run goes on (`answerAskIdOf`). Checked again when the row goes out.
     const answers = lease ? lease.holderId !== leaseId && (await this.answersAskNow(organizationId, hostId, target, options.answer)) : false;
@@ -1302,16 +1433,16 @@ export class SessionDispatchService {
     await this.wakeWaitersOf(await this.slots.release(holderId));
   }
 
-  /** The oldest waiter of each freed resource goes next. */
-  private async wakeWaitersOf(resources: string[]): Promise<void> {
+  /** The oldest waiter of each freed resource goes next, and with `messages` the oldest chat message beside it: it may have to wait on. */
+  private async wakeWaitersOf(resources: string[], messages = true): Promise<void> {
     for (const resource of resources) {
       const session = parseSessionResource(resource, "session");
       if (session) {
-        const next = await this.repos.dispatches.findOne({
-          where: { hostId: session.hostId, backend: session.backend, sessionKey: session.sessionKey, status: "queued" },
-          order: { createdAt: "ASC" },
-        });
+        const waiting = await this.waitingIn(session);
+        const next = waiting.find((each) => !isInlet(each));
         if (next) await this.wake(next.id);
+        const message = messages ? waiting.find((each) => isInlet(each)) : undefined;
+        if (message) await this.wake(message.id);
         continue;
       }
       const start = /^host:([0-9a-f-]{36}):ai-start$/.exec(resource);
@@ -1331,9 +1462,9 @@ export class SessionDispatchService {
     lines: string[] | null = null,
     from: DispatchStatus = "queued",
     accepted: StartAccepted = NOTHING_ACCEPTED,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const moved = await this.repos.dispatches.update(
-      { id: row.id, status: from },
+      asRead(row, from),
       {
         status,
         // The agent's words, cut by code point and made well-formed (PostgreSQL refuses a NUL in a text column).
@@ -1348,19 +1479,38 @@ export class SessionDispatchService {
         folderTrustWhy: accepted.folderTrustWhy,
         bypassWarningWouldAccept: accepted.bypassWarningWouldAccept,
         finishedAt: new Date(this.now()),
-        // ⚠ THE TEXT GOES THE MOMENT IT IS NO LONGER NEEDED.
-        request: withoutText(row.request),
+        // ⚠ THE TEXT GOES THE MOMENT IT IS NO LONGER NEEDED. A chat still shows a message's (`conversations/outgoing.ts`).
+        request: isInlet(row) ? endedMessage(row, status, code) : withoutText(row.request),
       },
     );
-    if (!moved.affected) return;
+    if (!moved.affected) return false;
     await this.releaseAndWake(row.id);
+    // It held no slot, so nothing above woke the message behind it.
+    if (from === "queued" && isInlet(row)) await this.wakeWaitersOf(resourcesOf(row));
     const closed = await this.repos.dispatches.findOne({ where: { id: row.id } });
     if (closed) {
       for (const resolve of this.waiters.get(row.id) ?? []) resolve(closed);
       for (const listener of this.outcomes) listener(closed);
     }
     this.changed(row.hostId);
+    this.outgoingChanged(row);
+    return true;
   }
+}
+
+/** The row as it was read: in this state, and a chat message with or without the mark that its chat's record has it. */
+function asRead(row: SessionDispatch, status: DispatchStatus): FindOptionsWhere<SessionDispatch> {
+  return { id: row.id, status, ...(isInlet(row) ? { request: row.request?.cleared === true ? CLEARED_ROW : UNCLEARED_ROW } : {}) };
+}
+
+/** What is kept of a chat message that ended: nothing to show once it was taken back or its record has it, else its text. */
+function endedMessage(row: SessionDispatch, status: DispatchStatus, code: string): DispatchRequest {
+  return code === TAKEN_BACK || (status === "done" && row.request?.cleared === true) ? clearedRequest(row.request) : unclearedRequest(row.request);
+}
+
+/** How long a request may wait for its turn. */
+function ttlOf(row: Pick<SessionDispatch, "request">): number {
+  return isInlet(row) ? INLET_TTL_MS : QUEUE_TTL_MS;
 }
 
 /** What a request holds while it is under way: its session, and for a start the host's one place for starting an AI CLI. */
@@ -1449,6 +1599,7 @@ export function dispatchFrame(row: SessionDispatch, timeoutMs: number, withheld:
       noteFolder: request.noteFolder === true,
       // An agent that predates the field ignores it and presses the key on a question too.
       busyOnly: request.busyOnly === true,
+      ...(request.inlet === true && request.typed !== true ? { inlet: true } : {}),
     },
   };
 }
@@ -1490,7 +1641,7 @@ function noted(request: DispatchRequest | null, withheld: boolean): DispatchRequ
   return withheld ? { ...rest, startConsentWithheld: true } : rest;
 }
 
-function withoutText(request: DispatchRequest | null): DispatchRequest | null {
+export function withoutText(request: DispatchRequest | null): DispatchRequest | null {
   if (!request) return null;
   const { text: _text, ...rest } = request;
   return rest;

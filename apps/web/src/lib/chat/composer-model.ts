@@ -31,6 +31,8 @@ export function aiHold(input: { reading: boolean; host: HostView | undefined; re
   const automation = reportedSession(host, noteRefOf(ref))?.automation;
   if (automation?.enabled === false) return "automationOff";
   if (automation?.lease) return "leased";
+  // The server holds the prompt until it can go in, whatever the AI is doing now.
+  if (chat.takesPrompts) return null;
   switch (chat.state) {
     case "idle":
       return null;
@@ -43,4 +45,29 @@ export function aiHold(input: { reading: boolean; host: HostView | undefined; re
     default:
       return "checking";
   }
+}
+
+/** Whether a prompt is typed into the terminal: the CLI has no way of its own at the moment, by its host's last report. */
+export function isTyped(host: HostView | undefined, ref: ChatRef): boolean {
+  return reportedSession(host, noteRefOf(ref))?.activity?.takesPrompts !== true;
+}
+
+/**
+ * What the AI of a connected chat is at, by its host's last report. ⚠ NOT THE CHAT'S OWN WORD: a chat is read again when it
+ * has something new, and a line begun in the terminal is nothing new in it.
+ */
+export function stateNow(host: HostView | undefined, ref: ChatRef, chat: Summary | undefined): string | undefined {
+  const activity = reportedSession(host, noteRefOf(ref))?.activity;
+  if (!chat || !activity) return chat?.state;
+  return activity.ask ? "waiting" : activity.state;
+}
+
+/** What has to end before a prompt the server holds goes in; null where nothing in the session is in its way. */
+export type Wait = "working" | "asking" | "draft" | null;
+
+export function waitsFor(state: string | undefined, typed: boolean): Wait {
+  if (state === "busy") return "working";
+  if (state === "waiting") return "asking";
+  // The CLI's own way leaves the box of the terminal alone. Typing would go into the person's line.
+  return state === "draft" && typed ? "draft" : null;
 }

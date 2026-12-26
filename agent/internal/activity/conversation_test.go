@@ -103,6 +103,52 @@ func TestConversationOfHooks(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDCOORD-343] only an event that says what is on the screen says when, and one of another conversation takes that back", func(t *testing.T) {
+		message := func(id, screen string) string {
+			return `{"event":"conversation.message","state":"idle","primary":true` + screen + `,"session_id":"` + id + `"}`
+		}
+		const on, off = `,"on_screen":true`, `,"on_screen":false`
+		store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		at := int64(0)
+		tell := func(adapter, payload string, stamp int64) HookRecord {
+			t.Helper()
+			update, ok := ParseHook(adapter, []byte(payload))
+			if !ok {
+				t.Fatalf("not taken: %s", payload)
+			}
+			at++
+			if err := store.ApplyAt("n-x", adapter, update, 600, at, stamp); err != nil {
+				t.Fatal(err)
+			}
+			record, _ := store.Read("n-x")
+			return record
+		}
+		for n, step := range []struct {
+			payload, conversation string
+			at                    int64
+		}{
+			{message("ses_a", on), "ses_a", 1},
+			{`{"event":"session.idle","state":"idle","session_id":"ses_a"}`, "ses_a", 1},
+			{message("ses_a", off), "ses_a", 1},
+			{message("ses_a", ""), "ses_a", 1}, // a plugin from before this
+			{message("ses_b", on), "ses_b", 5},
+			{message("ses_a", off), "ses_b", 5}, // the answer of the one that was left
+			{message("ses_c", ""), "ses_c", 0},
+			{message("ses_c", on), "ses_c", 8},
+		} {
+			if got := tell("opencode", step.payload, Stamp()); got.Conversation != step.conversation || got.ConversationAt != step.at {
+				t.Errorf("step %d: %s at %d, want %s at %d", n+1, got.Conversation, got.ConversationAt, step.conversation, step.at)
+			}
+		}
+		// Its hook ran before the latest one's and came to the record after it.
+		if got := tell("opencode", message("ses_d", on), 1); got.Conversation != "ses_d" || got.ConversationAt != 9 {
+			t.Errorf("late: %s at %d", got.Conversation, got.ConversationAt)
+		}
+		if got := tell("codex", string(claudePayload("Stop", conversationA, nil)), Stamp()); got.Conversation != conversationA || got.ConversationAt != 10 {
+			t.Errorf("codex: %s at %d", got.Conversation, got.ConversationAt)
+		}
+	})
+
 	t.Run("[TC-PDAGENT-256] keeps exactly the ids and paths the shared table marks, and a path only with its id", func(t *testing.T) {
 		values := readConversationValues(t)
 		for _, c := range values.IDs {

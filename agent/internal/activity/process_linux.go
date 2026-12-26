@@ -38,14 +38,19 @@ func snapshotProc(dir string) (Table, bool) {
 			procs = append(procs, proc)
 		}
 	}
-	return newSnapshot(procs, func(pid int) []string {
-		raw, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(pid), "cmdline"))
-		if err != nil || len(raw) == 0 {
-			return nil
-		}
-		return strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
-	}), true
+	return newSnapshot(procs, func(pid int) []string { return argvIn(dir, pid) }), true
 }
+
+func argvIn(dir string, pid int) []string {
+	raw, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(pid), "cmdline"))
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+}
+
+// ArgvOf reads one process's arguments, nil for one that is gone or cannot be read.
+func ArgvOf(pid int) []string { return argvIn("/proc", pid) }
 
 // ParentOf reads one process's parent, without reading the rest of the table.
 // ok is false for a process that is gone or cannot be read.
@@ -56,6 +61,16 @@ func ParentOf(pid int) (int, bool) {
 	}
 	proc, ok := parseStat(pid, stat)
 	return proc.PPID, ok
+}
+
+// CommOf reads one process's name (Proc.Comm), "" for one that is gone or cannot be read.
+func CommOf(pid int) string {
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return ""
+	}
+	proc, _ := parseStat(pid, stat)
+	return proc.Comm
 }
 
 // parseStat reads /proc/<pid>/stat. The name is in parentheses and may itself

@@ -88,6 +88,18 @@ func (s ownTmux) open(argv ...string) (string, int64) {
 	return id, at
 }
 
+// tellsAlone is whether this tmux shows the commands it ran while no client is attached: 3.6 does
+// and 3.4 does not. Where it does, the agent never needs a client of its own (inlet_watch.go).
+// Asked while no client is attached and a session runs.
+func (s ownTmux) tellsAlone() bool {
+	s.t.Helper()
+	if clients := s.run("list-clients"); clients != "" {
+		s.t.Fatalf("clients are attached: %s", clients)
+	}
+	told, _ := exec.Command(s.wrapper, "show-messages").Output()
+	return len(told) > 0
+}
+
 // again ends the server and opens argv on a new one in a later second, under the id the
 // session before had.
 func (s ownTmux) again(id string, created int64, argv ...string) int64 {
@@ -143,7 +155,7 @@ func TestSameSession(t *testing.T) {
 			case "keys":
 				command.Keys = []string{"1"}
 			}
-			return Dispatch(ctx, observer, nil, command)
+			return Dispatch(ctx, observer, nil, command, nil)
 		}
 		for _, action := range []string{"send", "start", "keys", "interrupt", "screen"} {
 			if got := dispatch(action, "old "+action, &old); got.Code != "SESSION_MAY_BE_ANOTHER" || got.Message == "" || len(got.Lines) != 0 {
@@ -236,7 +248,7 @@ func TestSameSession(t *testing.T) {
 		server.run("send-keys", "-t", id, "-l", "half a command")
 		waitUntil(t, "the half-typed line", func() bool { return screen() == "$ half a command" })
 		start := func(at *int64) protocol.DispatchResult {
-			return Dispatch(context.Background(), observer, nil, protocol.AgentDispatch{CommandID: commandID, Backend: "tmux", TmuxID: &id, SessionCreatedAt: at, Action: "start", Program: ptr("claude"), PermissionMode: "default", TimeoutMs: 3000})
+			return Dispatch(context.Background(), observer, nil, protocol.AgentDispatch{CommandID: commandID, Backend: "tmux", TmuxID: &id, SessionCreatedAt: at, Action: "start", Program: ptr("claude"), PermissionMode: "default", TimeoutMs: 3000}, nil)
 		}
 		if got := start(&old); got.Code != "SESSION_MAY_BE_ANOTHER" {
 			t.Errorf("the start answered %q (%s)", got.Code, got.Message)

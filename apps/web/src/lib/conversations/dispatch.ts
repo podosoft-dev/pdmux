@@ -2,14 +2,15 @@ import { ApiError } from "@podosoft/podokit-api-client";
 import { conversationsApi as api } from "./api";
 import { delivery, type Dispatch } from "./model";
 
-export type Result = "done" | "stale" | "refused" | "uncertain" | "intervened" | "leased" | "duplicate" | "automation";
+export type Result = "done" | "stale" | "refused" | "uncertain" | "intervened" | "leased" | "duplicate" | "automation" | "full";
 
-const disabled = new Set(["AUTOMATION_DISABLED", "AUTOMATION_PAUSED", "SESSION_AUTOMATION_OFF"]);
+export const disabled = new Set(["AUTOMATION_DISABLED", "AUTOMATION_PAUSED", "SESSION_AUTOMATION_OFF"]);
 
 export function failure(cause: unknown): Result {
   if (!(cause instanceof ApiError) || cause.statusCode < 400 || cause.statusCode >= 500) return "uncertain";
   if (disabled.has(cause.code)) return "automation";
   if (cause.code === "CONVERSATION_DUPLICATE") return "duplicate";
+  if (cause.code === "CONVERSATION_QUEUE_FULL") return "full";
   if (cause.code.includes("ASK") || cause.code.includes("STALE")) return "stale";
   if (cause.code.includes("LEASE")) return "leased";
   if (/DRAFT|INPUT|CHANGED|INTERVEN|TYPED|BUSY/.test(cause.code)) return "intervened";

@@ -1,13 +1,14 @@
 import { ApiError } from "@podosoft/podokit-api-client";
 import type { MuxSession } from "@pdmux/protocol";
 import { conversationsApi, type History } from "#lib/conversations/api.js";
-import { mergeMessages, type Message, type Summary } from "#lib/conversations/model.js";
+import { mergeMessages, type Message, type Outgoing, type Summary } from "#lib/conversations/model.js";
 import { notesApi } from "#lib/notes/api.js";
 import { ReadQueue } from "#lib/notes/read-queue.js";
 import { SessionThread } from "#lib/notes/session-thread.svelte.js";
 import type { NotePage, NoteSessionRef, SessionNote } from "#lib/notes/types.js";
 import { chatApi } from "./api";
 import { noteRefOf } from "./model";
+import { OutgoingLedger, type OutgoingRow } from "./outgoing.svelte";
 import { MESSAGES_GAP_MS, Pace, SESSION_GAP_MS } from "./pace";
 import { mergeTimeline, type TimelineItem, type TimelineSource } from "./timeline";
 import type { ChatRef, ChatTarget, SeenTimes, SessionRow } from "./types";
@@ -40,6 +41,8 @@ interface Chat {
   /** Oldest first. */
   messages: Message[];
   next: string | null;
+  /** What waits to be delivered, or was not, by the last read of the newest page. */
+  outgoing: Outgoing[];
   /** Whether a page of it was read: an older chat waits until the newer one has no page left. */
   opened: boolean;
   /**
@@ -49,6 +52,8 @@ interface Chat {
   due: boolean;
 }
 
+/** It will change by itself, also in a chat that is over. */
+const onItsWay = (one: Pick<OutgoingRow, "state">): boolean => one.state === "waiting" || one.state === "delivered";
 const refusedForGood = (cause: unknown): boolean => cause instanceof ApiError && (cause.statusCode === 403 || cause.statusCode === 404);
 
 /**
@@ -85,6 +90,8 @@ export class ChatThread {
   constructor(
     readonly target: ChatTarget,
     private readonly api: ChatThreadApi = { notes: notesApi.session, session: chatApi.session, history: conversationsApi.history },
+    /** What this browser did to the prompts since they were read: the box's, so it is there on the way back. */
+    private readonly ledger = new OutgoingLedger(),
   ) {
     this.noted = new SessionThread(
       { ...noteRefOf(target), ...(target.endedAt ? { endedAt: target.endedAt } : {}) },
@@ -139,6 +146,13 @@ export class ChatThread {
   private readonly timeline = $derived(mergeTimeline([this.noteSource, this.aiSource]));
   readonly items = $derived(this.timeline.items);
   readonly more = $derived(this.timeline.more);
+  /**
+   * The prompts on their way to an AI, chat by chat and as sent. ⚠ NOT PART OF THE TIMELINE: nothing counts them.
+   * What did not go is its sender's to write again or to remove: another person could do neither with it.
+   */
+  readonly outgoing = $derived.by<OutgoingRow[]>(() =>
+    [...this.chats].reverse().flatMap((chat) => this.ledger.rows(chat.summary.id, chat.outgoing)).filter((row) => row.mine || onItsWay(row)),
+  );
 
   /**
    * How far the notes and the answers are on screen, each for itself. ⚠ A CHAT THAT IS DUE MAY HOLD AN ANSWER NOBODY SAW:
@@ -303,9 +317,13 @@ export class ChatThread {
     const chat = this.chats.find((one) => !one.opened || one.next !== null);
     if (!chat) return true;
     try {
+      const sent = this.ledger.mark(chat.summary.id);
       const page = await this.api.history(chat.summary.id, chat.opened ? (chat.next ?? undefined) : undefined);
+      // An older page says nothing about what is on its way.
+      if (!chat.opened) this.ledger.settle(chat.summary.id, sent, page.outgoing ?? []);
       this.put(chat.summary.id, (now) => ({
         summary: page.conversation,
+        outgoing: chat.opened ? now.outgoing : (page.outgoing ?? []),
         messages: mergeMessages(page.messages, now.messages),
         next: page.next,
         opened: true,
@@ -344,7 +362,9 @@ export class ChatThread {
 
   /** The newest page of the newest chat, of each one that is due, and of those opened before: of these only the ones that go on unless `all`. */
   private async readPages(all: boolean): Promise<void> {
-    let read = await this.readNewest((chat, index) => index === 0 || chat.due || (chat.opened && (all || chat.summary.connected)));
+    let read = await this.readNewest(
+      (chat, index) => index === 0 || chat.due || (chat.opened && (all || chat.summary.connected)) || chat.outgoing.some(onItsWay),
+    );
     // One that this very read found ended: an answer may have come after its messages were looked up.
     if (read) read = await this.readNewest((chat) => chat.due);
     this.pagesFailed = !read;
@@ -360,7 +380,10 @@ export class ChatThread {
     const read = await Promise.all(
       this.chats.filter(which).map(async (chat) => {
         try {
+          const sent = this.ledger.mark(chat.summary.id);
           const page = await this.api.history(chat.summary.id);
+          // ⚠ ONE STEP WITH THE MESSAGES: a frame shows a prompt on its way or in the record, never both and never neither.
+          this.ledger.settle(chat.summary.id, sent, page.outgoing ?? []);
           this.put(chat.summary.id, (now) => ({ ...latest(now, page), due: chat.summary.connected && !page.conversation.connected }));
           return true;
         } catch (cause) {
@@ -382,10 +405,12 @@ export class ChatThread {
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
       .map((summary, index) => {
         const chat = known.get(summary.id);
-        if (!chat) return { summary, messages: [], next: null, opened: false, due: !first || index === 0 };
+        if (!chat) return { summary, messages: [], next: null, outgoing: [], opened: false, due: !first || index === 0 || !!summary.undelivered };
         // Over, and written to since it was read: `updatedAt` also tells of one whose host was away at that read.
         const over = !summary.connected && (chat.summary.connected || chat.summary.updatedAt !== summary.updatedAt);
-        return { ...chat, summary, due: chat.due || over };
+        // What did not go stays with the chat it was sent to, also when another one took its place, until the server clears it.
+        const other = (summary.undelivered ?? 0) !== chat.outgoing.filter((row) => row.state !== "delivered").length;
+        return { ...chat, summary, due: chat.due || over || (chat.opened && other) };
       });
   }
 
@@ -401,9 +426,10 @@ export class ChatThread {
 /** The newest page put in place of the end of what was read. */
 function latest(chat: Chat, page: History): Omit<Chat, "due"> {
   const last = chat.messages.at(-1)?.id;
+  const outgoing = page.outgoing ?? [];
   const overlap = chat.opened && page.next !== null && last !== undefined && page.messages.some((message) => message.id === last);
   // Without an overlap the page is all there is in order: more came than it holds, or older ones expired.
   return overlap
-    ? { ...chat, summary: page.conversation, messages: mergeMessages(chat.messages, page.messages) }
-    : { summary: page.conversation, messages: page.messages, next: page.next, opened: true };
+    ? { ...chat, summary: page.conversation, messages: mergeMessages(chat.messages, page.messages), outgoing }
+    : { summary: page.conversation, messages: page.messages, next: page.next, outgoing, opened: true };
 }

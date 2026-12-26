@@ -115,12 +115,12 @@ export class ApiConversationTools implements PdmuxConversationGateway {
 
   async sendPlan(conversationId: string, text: string, requestId: string): Promise<DestroyPlan> {
     const asking = await this.asking();
-    const { current } = await asking.tools.actions.planSend(asking.session, conversationId, { text }, this.caller(asking));
+    const { current, payload } = await asking.tools.actions.planSend(asking.session, conversationId, { text }, this.caller(asking));
     this.planned("conversation_send", { type: "host", id: current.hostId }, asking.used, { conversationId: current.id });
     return {
       willDestroy: [{
         type: "conversation", id: current.id, label: `${current.name} on ${current.hostLabel}`,
-        note: `${current.provider} gets this text (${text.length} characters) as a prompt and acts on it, sent by ${this.caller(asking).name}`,
+        note: `${current.provider} gets this text (${text.length} characters) as a prompt and acts on it, sent by ${this.caller(asking).name}${payload.inlet ? "; while it works or asks something the message waits here, up to an hour, and conversation_get shows it under outgoing" : ""}`,
       }],
       reversible: false,
       retryWith: { conversationId, text, requestId, confirm: true },

@@ -246,6 +246,9 @@ type MuxActivity struct {
 	// pdmux viewer (whole seconds); such keys do not move HumanInputAt. Absent when
 	// nobody has, and from older agents.
 	HumanAnswerAt *int64 `json:"humanAnswerAt,omitempty"`
+	// TakesPrompts says the AI CLI can be given a person's words by its own means
+	// (AgentDispatch.Inlet); absent when it cannot, and from older agents.
+	TakesPrompts *bool `json:"takesPrompts,omitempty"`
 	// Conversation is the AI CLI's current conversation, as its hooks named it;
 	// absent without hooks, before the first hook, and from older agents.
 	Conversation *MuxConversation `json:"conversation,omitempty"`
@@ -1577,6 +1580,10 @@ type AgentDispatch struct {
 	// BusyOnly, on an interrupt, has the agent press the key only on a turn under
 	// way: a CLI that asks something is NOT_READY and gets none.
 	BusyOnly bool `json:"busyOnly"`
+	// Inlet gives Text to the AI CLI by its own means, as a person's words, and
+	// presses no key: INLET_LATER and INLET_GONE handed nothing over, INLET_UNSURE
+	// may have and is never sent again. Only with action send; nil types as before.
+	Inlet *bool `json:"inlet,omitempty"`
 }
 
 // DispatchResult is the outcome of one AgentDispatch: Code is "ok" or why
@@ -1828,6 +1835,9 @@ type LocalNoteListResult struct {
 	Unread   int         `json:"unread"`
 	More     int         `json:"more"`
 	NewestAt *string     `json:"newestAt,omitempty"`
+	// MayWake says whether notes may wake the session that asked; nil, from an
+	// older server, is not a yes.
+	MayWake *bool `json:"mayWake,omitempty"`
 }
 
 // LocalNoteAckResult answers `noteAck` with how many notes it marked.

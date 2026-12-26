@@ -246,7 +246,8 @@ What `conversations:use` opens, for a key of the write tier or above ([CONVERSAT
 | `GET /conversations/:id` | `conversation_get` | one chat, 100 messages at a time |
 | `POST /conversations` | `conversation_connect` | from now what is said in a session is stored |
 | `POST /conversations/:id/disconnect` | `conversation_disconnect` | stops storing it |
-| `POST /conversations/:id/send` | `conversation_send` | a prompt into the idle CLI |
+| `POST /conversations/:id/send` | `conversation_send` | a prompt for the CLI: it is stored at once and waits until the CLI is free. Without a way in of its own the CLI is typed into |
+| `DELETE /conversations/:id/outgoing/:outgoingId` | | takes a waiting message back, or clears one that ended; `?expect=waiting` only takes back |
 | `POST /conversations/:id/answer` | `conversation_answer` | an answer to the question the CLI asks |
 | `POST /conversations/start` | `conversation_start` | a new session with an AI CLI in it |
 | `PUT /conversations/retention` | `conversation_retention_set` | how long messages are kept; admin tier, as over REST |
@@ -264,6 +265,7 @@ What `conversations:use` opens, for a key of the write tier or above ([CONVERSAT
   `conversation.disconnect`, `conversation.retention`, `session.dispatch.*`); reading once a day for each key
   (`conversation.read`), and again when the permission was given anew. Each server process keeps its own record of
   that, so a restart, or another process, records it again.
+- A message that still waits when the permission ends is not sent (`CONVERSATION_ACCESS_LOST`).
 - What was connected or sent stays after the permission ends: a chat goes on being stored until somebody disconnects it.
 
 Without the permission a key is refused with `API_KEY_FORBIDDEN` (403, `details.permission`).

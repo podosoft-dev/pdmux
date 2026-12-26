@@ -38,8 +38,8 @@ const codeRateLimited = "LOCAL_RATE_LIMITED"
 
 // hookNotes is what the hook prints for event, "" for nothing. It asks the agent for
 // the session's unread count and the newest unread note's time, and tells when a note
-// arrived since it last told this terminal; a CLI that starts (SessionStart) has been
-// told nothing.
+// arrived since the session was last told; a CLI that starts (SessionStart) has been
+// told nothing. key is the session's (activity.SessionKey).
 //
 // ⚠ THE COUNT ALONE DOES NOT SAY THAT A NOTE ARRIVED. A session that read the one it was
 // told of, and was left another, has a count of 1 again, and the hook saw no 0 between:
@@ -57,45 +57,68 @@ func hookNotes(ctx context.Context, event, key string, store *activity.HookStore
 	if !ok || ask == nil {
 		return ""
 	}
-	known := store.ReadNoteMark(key)
+	known := store.ReadNoteMark(key).Timed()
 	if spacing > 0 && now.Sub(time.UnixMilli(known.AskedAt)) < spacing {
 		return ""
 	}
-	if known.NewestAt == 0 && known.Unread > 0 {
-		// Kept by an older agent, or from a server that gives no time: what was counted had
-		// arrived when the hook asked.
-		known.NewestAt = known.AskedAt
-	}
-	told := known
-	if event == "SessionStart" {
-		told = activity.NoteMark{}
-	}
+	fresh := event == "SessionStart"
 	ctx, cancel := context.WithTimeout(ctx, noteHookWait)
 	defer cancel()
 	unreadOnly, none := true, 0
 	response, err := ask(ctx, path, local.Request{Op: "noteList", NoteList: &protocol.LocalNoteList{UnreadOnly: &unreadOnly, Limit: &none}})
-	next := activity.NoteMark{AskedAt: now.UnixMilli()}
+	key = activity.SessionKeyIn(key, response.Session)
+	next := activity.NoteMark{AskedAt: now.UnixMilli(), KnownAt: now.UnixMilli()}
 	switch {
 	case err == nil && response.NoteList != nil:
 		next.Unread, next.NewestAt = response.NoteList.Unread, noteTime(response.NoteList.NewestAt)
 	case err == nil && (response.Code == codeRateLimited || response.Code == local.CodeBusy):
 		// Over a budget: what it last knew stands in.
-		next.Unread, next.NewestAt = known.Unread, known.NewestAt
+		next.Unread, next.NewestAt, next.KnownAt = known.Unread, known.NewestAt, known.KnownAt
 	default:
 		// A refusal carries no list (only an "ok" carries its payload). Spaced all the
 		// same: an agent that does not answer costs the CLI up to noteHookWait on every
 		// tool otherwise.
-		next.Unread, next.NewestAt = told.Unread, told.NewestAt
-		_ = store.WriteNoteMark(key, next)
+		store.AskedInVain(key, now.UnixMilli(), fresh)
+		return ""
+	}
+	// Compared with the mark as it is by now: the waiter may have told it (hook_wait.go).
+	if !store.TellByHook(key, next, fresh) {
 		return ""
 	}
 	unread := next.Unread
-	arrived := unread > told.Unread || unread > 0 && next.NewestAt > told.NewestAt
-	if store.WriteNoteMark(key, next) != nil || !arrived {
-		return ""
-	}
 	raw, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event, "additionalContext": waitingLine(unread, command)}})
 	return string(raw)
+}
+
+// hookPrompted records what waits now as told: pdmux's sentence is the CLI's prompt, so it is
+// about to read all of it. ⚠ THE SENTENCE NAMES NO NOTE, and one that is new to the session's mark
+// was told again by the waiter while the AI read it.
+func hookPrompted(ctx context.Context, key string, store *activity.HookStore, ask LocalAsk, path string, now time.Time) {
+	if ask == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, noteHookWait)
+	defer cancel()
+	unreadOnly, none := true, 0
+	response, err := ask(ctx, path, local.Request{Op: "noteList", NoteList: &protocol.LocalNoteList{UnreadOnly: &unreadOnly, Limit: &none}})
+	if err != nil || response.NoteList == nil {
+		return
+	}
+	store.TellByHook(activity.SessionKeyIn(key, response.Session), activity.NoteMark{
+		Unread: response.NoteList.Unread, NewestAt: noteTime(response.NoteList.NewestAt), AskedAt: now.UnixMilli(), KnownAt: now.UnixMilli(),
+	}, false)
+}
+
+// opencodeWoken is whether the plugin reports pdmux's sentence as a prompt at the terminal.
+// One the plugin put in itself is not on the screen's behalf, and was recorded when it was told.
+func opencodeWoken(payload []byte) bool {
+	var message struct {
+		Event    string `json:"event"`
+		Role     string `json:"role"`
+		OnScreen bool   `json:"on_screen"`
+		Text     string `json:"text"`
+	}
+	return json.Unmarshal(payload, &message) == nil && message.Event == "conversation.message" && message.Role == "user" && message.OnScreen && local.IsNoteSentence(message.Text)
 }
 
 // waitingLine says how many notes wait and how to read them, never what they say.

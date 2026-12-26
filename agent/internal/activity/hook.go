@@ -80,6 +80,9 @@ type HookRecord struct {
 	// the old. Kept for one process (PID), like the prompts.
 	Conversation           string `json:"conversation,omitempty"`
 	ConversationTranscript string `json:"conversationTranscript,omitempty"`
+	// ConversationAt is when an event last said that the terminal shows that conversation, Unix
+	// milliseconds; 0 when none did (HookUpdate.OnScreen).
+	ConversationAt int64 `json:"conversationAt,omitempty"`
 	// Seq is when the event that set the state reached its hook, on the host's
 	// monotonic clock (Stamp), and PromptSeq the same for the latest prompt. An
 	// event that reached its hook earlier never replaces what a later one said
@@ -440,6 +443,9 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 		if previous.PID != pid {
 			return previous
 		}
+		if atMs > previous.ConversationAt {
+			previous.name(update, atMs)
+		}
 		previous.Rest = previous.Rest.after(update, stamp)
 		if !update.Prompt {
 			return previous
@@ -454,7 +460,7 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 	sameRun := ok && sameBoot && previous.PID == pid
 	if sameRun {
 		record = record.withPrompts(previous.Prompts())
-		record.Conversation, record.ConversationTranscript = previous.Conversation, previous.ConversationTranscript
+		record.Conversation, record.ConversationTranscript, record.ConversationAt = previous.Conversation, previous.ConversationTranscript, previous.ConversationAt
 		if update.KeepAsk {
 			record.Ask, record.AskID = previous.Ask, previous.AskID
 			record.AskCalls, record.Queued = previous.AskCalls, previous.Queued
@@ -481,10 +487,21 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 		record.Ask, record.AskID = withOccurrence(*update.Ask), update.AskID
 		record.AskCalls = callsAsked(record.Calls, update)
 	}
-	if update.Conversation != "" {
-		record.Conversation, record.ConversationTranscript = update.Conversation, update.ConversationTranscript
-	}
+	record.name(update, atMs)
 	return record
+}
+
+// name takes the conversation update names, if it names one.
+func (r *HookRecord) name(update HookUpdate, atMs int64) {
+	switch {
+	case update.Conversation == "":
+		return
+	case update.OnScreen:
+		r.ConversationAt = atMs
+	case update.Conversation != r.Conversation:
+		r.ConversationAt = 0
+	}
+	r.Conversation, r.ConversationTranscript = update.Conversation, update.ConversationTranscript
 }
 
 // refusedOf is the question an Interrupt with reason permission_denied closed:
@@ -565,16 +582,22 @@ func (s *HookStore) RemoveOf(key string, pid int) error {
 	return s.Remove(key)
 }
 
-// NoteMark is what a terminal's CLI was last told about its session's notes: the
-// unread count, when the hook last asked, and when the newest note it has told of
+// NoteMark is what a session's CLI was last told about its notes: the unread
+// count, when the hook last asked, and when the newest note it has told of
 // arrived (Unix milliseconds). A mark written before NewestAt was kept has none.
 type NoteMark struct {
 	Unread   int   `json:"unread"`
 	AskedAt  int64 `json:"askedAt"`
 	NewestAt int64 `json:"newestAt,omitempty"`
+	// KnownAt is when the question was asked that Unread answers.
+	KnownAt int64 `json:"knownAt,omitempty"`
+	// ToldAt is when the notes were last told, and Again how many times they were
+	// told again (wakeAgain).
+	ToldAt int64 `json:"toldAt,omitempty"`
+	Again  int   `json:"again,omitempty"`
 }
 
-func notePath(record string) string { return strings.TrimSuffix(record, ".json") + ".notes" }
+func notePath(record string) string { return strings.TrimSuffix(record, ".json") + noteSuffix }
 
 // ReadNoteMark is a terminal's note mark; the zero mark when there is none to trust.
 func (s *HookStore) ReadNoteMark(key string) NoteMark {
@@ -592,7 +615,7 @@ func (s *HookStore) ReadNoteMark(key string) NoteMark {
 		return NoteMark{}
 	}
 	var mark NoteMark
-	if json.Unmarshal(data, &mark) != nil || mark.Unread < 0 || mark.NewestAt < 0 {
+	if json.Unmarshal(data, &mark) != nil || mark.Unread < 0 || mark.NewestAt < 0 || mark.Again < 0 {
 		return NoteMark{}
 	}
 	return mark

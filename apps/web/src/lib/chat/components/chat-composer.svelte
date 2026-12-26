@@ -10,7 +10,7 @@
     source: ChatSource;
     thread: ChatThread;
     /** Something was sent and the thread was read again. */
-    onSent?: () => void;
+    onSent?: (held: boolean) => void;
     /** Shows the session's terminal. Absent where it is beside this already. */
     onTerminal?: (target: Target) => void;
   } = $props();

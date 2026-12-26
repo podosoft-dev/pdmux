@@ -167,7 +167,7 @@ describe('[TC-PDPROTO-036] a note list can ask for the count alone, and lists at
 	it('[TC-PDPROTO-036] answers the notes, the unread count and how many more there are', () => {
 		const frame = agentDownstreamSchema.parse({ type: 'localResult', result: { requestId, op: 'noteList', code: 'ok', noteList: { notes: [note], unread: 3 } } });
 		expect(frame.type === 'localResult' && frame.result.noteList).toEqual({ notes: [note], unread: 3, more: 0 });
-		expect(Object.keys(localNoteListResultSchema.shape).sort()).toEqual(['more', 'newestAt', 'notes', 'unread']);
+		expect(Object.keys(localNoteListResultSchema.shape).sort()).toEqual(['mayWake', 'more', 'newestAt', 'notes', 'unread']);
 		expect(Object.keys(localNoteSchema.shape).sort()).toEqual(['createdAt', 'from', 'id', 'kind', 'text']);
 		expect(localNoteListResultSchema.safeParse({ notes: Array.from({ length: 21 }, () => note), unread: 21 }).success).toBe(false);
 		expect(localNoteListResultSchema.safeParse({ notes: [] }).success, 'the count is never left out').toBe(false);

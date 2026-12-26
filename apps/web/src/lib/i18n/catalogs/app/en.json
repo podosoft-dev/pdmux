@@ -6506,6 +6506,7 @@
     "conversation_connect": "An API key connected a conversation",
     "conversation_disconnect": "An API key disconnected a conversation",
     "conversation_retention": "An API key changed how long conversations are kept",
+    "conversation_outgoing_remove": "An API key took back a chat message",
     "mcp_tool_conversation_connect": "MCP connected a conversation",
     "mcp_tool_conversation_disconnect": "MCP disconnected a conversation",
     "mcp_tool_conversation_send": "MCP sent a prompt in a conversation",
@@ -6904,7 +6905,8 @@
     "received": "received note",
     "sent": "note this session sent",
     "find": "Find in this chat",
-    "findClose": "Close search"
+    "findClose": "Close search",
+    "outgoing": {"waiting": "Waiting to be delivered", "delivered": "Delivered", "failed": "Not delivered", "uncertain": "It is not known whether this was delivered. Check the terminal.", "withdrawn": "Withdrawn", "expired": "It waited for an hour.", "sessionEnded": "The session or its AI ended.", "automationOff": "Automated input is off.", "notTaking": "The AI cannot take messages now.", "working": "Delivered after the AI finishes its work.", "asking": "Delivered after the AI's request is answered.", "accessLost": "You can no longer use this chat.", "changed": "The session holds another chat now.", "withdraw": "Withdraw", "reuse": "Write again", "remove": "Remove", "boxTaken": "Empty the box to write this again.", "tooLate": "It is being delivered, so it was not withdrawn.", "withdrawFailed": "It could not be withdrawn. Try again.", "removeFailed": "It could not be removed. Try again."}
   },
   "chatList": {
     "unseenSessions": "Sessions with new messages: {count}",
@@ -6994,7 +6996,7 @@
     "invalid": "Use plain text without a leading / or !, up to {bytes} bytes. Only line breaks are allowed as control characters.",
     "invalidName": "Use up to 32 letters (A–Z, a–z), numbers, _ or -.",
     "unsupported": "This agent cannot collect conversations. Update the host agent.",
-    "duplicate": "A matching request is already being handled. Check the terminal.",
+    "duplicate": "A matching request is already being handled. Check the terminal.", "full": "Too many messages are waiting. Withdraw one, or send this after they are delivered.",
     "automation": "Automated input is off or paused. Check server, organization and session settings."
   },
   "conversationNav": {
@@ -7023,7 +7025,13 @@
     "sessionEnded": "This session ended. Nothing more can be sent.",
     "left": "Left in the box",
     "approvalWait": "{ai} is waiting for your approval",
-    "questionWait": "{ai} has a question"
+    "questionWait": "{ai} has a question",
+    "queuedBusy": "Sent now, it is delivered after the AI finishes its work.",
+    "queuedAsking": "It is delivered after you answer the request above.",
+    "queuedTyping": "It is delivered without touching what is half written in the terminal.",
+    "queuedDraft": "Delivered once what is half written in the terminal is sent or cleared.",
+    "queuedIdle": "Delivered as soon as the AI can take it.",
+    "queuedBehind": "Delivered after the messages that wait before it."
   },
   "chatNotice": {
     "chat": "Chat",

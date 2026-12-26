@@ -140,7 +140,7 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 
 	it('[TC-PDPROTO-021] freezes the key sets of the grown shapes, as additions', () => {
 		expect(Object.keys(agentDispatchSchema.shape).sort()).toEqual([
-			'acceptBypassWarning', 'acceptFolderTrust', 'action', 'answer', 'askId', 'backend', 'busyOnly', 'commandId', 'cwd', 'effort', 'expectedCliId', 'expectedProfile', 'judgeStartQuestions', 'keys', 'model', 'noteFolder',
+			'acceptBypassWarning', 'acceptFolderTrust', 'action', 'answer', 'askId', 'backend', 'busyOnly', 'commandId', 'cwd', 'effort', 'expectedCliId', 'expectedProfile', 'inlet', 'judgeStartQuestions', 'keys', 'model', 'noteFolder',
 			'permissionMode', 'program', 'sessionCreatedAt', 'sessionId', 'submit', 'text', 'timeoutMs', 'tmuxId',
 		]);
 		expect(Object.keys(dispatchResultSchema.shape).sort()).toEqual([
@@ -148,7 +148,7 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 			'folderTrustWhy', 'lines', 'message',
 		]);
 		expect(Object.keys(muxActivitySchema.shape).sort()).toEqual([
-			'ask', 'background', 'conversation', 'draftIsLastSent', 'effort', 'ended', 'humanAnswerAt', 'humanInputAt', 'humanInputBy', 'lastOutputAt', 'model', 'permissionMode', 'profile', 'program', 'since', 'source', 'state',
+			'ask', 'background', 'conversation', 'draftIsLastSent', 'effort', 'ended', 'humanAnswerAt', 'humanInputAt', 'humanInputBy', 'lastOutputAt', 'model', 'permissionMode', 'profile', 'program', 'since', 'source', 'state', 'takesPrompts',
 		]);
 		expect(Object.keys(muxAskSchema.shape).sort()).toEqual(['id', 'kind', 'mode', 'path', 'questions', 'text', 'tool', 'truncated']);
 		expect(agentDispatchSchema.shape.action.options).toEqual(['send', 'start', 'screen', 'keys', 'interrupt']);

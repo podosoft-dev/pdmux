@@ -76,9 +76,7 @@ func TestHookInside(t *testing.T) {
 		}
 	}
 	for _, path := range []string{outer, inner} {
-		if err := os.WriteFile(path, []byte(insideCLI), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeCLI(t, path, insideCLI)
 	}
 	run := func(t *testing.T, program string, env ...string) {
 		t.Helper()
@@ -216,9 +214,7 @@ func TestHookInsideItsOwnShell(t *testing.T) {
 	for name, inside := range map[string]bool{"shell": false, "claude": true} {
 		t.Run("[TC-PDAGENT-542] what runs under a program named "+name+" is inside another AI CLI only when that is one", func(t *testing.T) {
 			path := filepath.Join(root, name)
-			if err := os.WriteFile(path, []byte("#!/bin/bash\nsleep 30 &\necho $!\nread -r _\nkill $!\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			writeCLI(t, path, "#!/bin/bash\nsleep 30 &\necho $!\nread -r _\nkill $!\n")
 			command := exec.Command(path)
 			stdin, err := command.StdinPipe()
 			if err != nil {

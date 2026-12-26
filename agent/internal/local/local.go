@@ -44,6 +44,8 @@ const (
 	ClientTimeout = 10 * time.Second
 	// Slots is how many callers are answered at once; the next one is told to retry.
 	Slots = 8
+	// QuickSlots is how many more are read while every slot is taken, for OpConversationReport.
+	QuickSlots = 16
 )
 
 // Codes the agent answers with itself. Every other code is the server's.
@@ -76,6 +78,19 @@ var opPattern = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,31}$`)
 // ValidOp reports whether op can name an operation.
 func ValidOp(op string) bool { return opPattern.MatchString(op) }
 
+// OpTyped says that the caller is about to press keys in Request.Session ("native:<id>" or
+// "tmux:$<n>"), which need not be the one it runs in. The agent answers it itself.
+const OpTyped = "typed"
+
+// OpConversationReport hands a message of a conversation, with its text, to the agent, which
+// answers that it has it and does the rest itself: a hook has no time to wait for the session to
+// be found. The server knows no such operation. An agent from before it answers
+// CodeRequestInvalid and sends nothing on.
+//
+// ⚠ IT IS ANSWERED WHEN THE SLOTS ARE FULL, TOO. The others wait for the server in theirs, and a
+// hook that is told to try again has no time to.
+const OpConversationReport = "conversationReport"
+
 // Request is what a caller sends: an operation and its payload, under the key of
 // the same name, as the server's `local` frame carries them.
 type Request struct {
@@ -95,6 +110,8 @@ type Request struct {
 	NoteSend     *protocol.LocalNoteSend     `json:"noteSend,omitempty"`
 	NoteTargets  *protocol.LocalNoteTargets  `json:"noteTargets,omitempty"`
 	NoteSent     *protocol.LocalNoteSent     `json:"noteSent,omitempty"`
+	// Inlet goes with OpInlet and OpInletAck, which the agent answers itself.
+	Inlet *Inlet `json:"inlet,omitempty"`
 }
 
 // Response is the answer: Code is "ok", one of the agent's codes above, or the
@@ -113,6 +130,9 @@ type Response struct {
 	NoteSend     *protocol.LocalNoteSendResult     `json:"noteSend,omitempty"`
 	NoteTargets  *protocol.LocalNoteTargetsResult  `json:"noteTargets,omitempty"`
 	NoteSent     *protocol.LocalNoteSentResult     `json:"noteSent,omitempty"`
+	// HumanInputAt is when a person last typed in the session, Unix seconds, as the agent
+	// last saw it. The agent's own word to a program on this host; the server sends none.
+	HumanInputAt int64 `json:"humanInputAt,omitempty"`
 }
 
 // Refuse is a response with a code and a message.

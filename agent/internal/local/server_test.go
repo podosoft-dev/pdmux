@@ -288,6 +288,56 @@ func TestBounds(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDCOORD-371] a message of a chat is taken while every slot waits", func(t *testing.T) {
+		release := make(chan struct{})
+		held := make(chan struct{}, Slots)
+		s := serve(t, func(_ context.Context, _ Peer, request Request) Response {
+			if request.Op != OpConversationReport {
+				held <- struct{}{}
+				<-release
+			}
+			return Response{Code: CodeOK}
+		}, Options{})
+		go func() {
+			for {
+				select {
+				case <-s.peers:
+				case <-s.done:
+					return
+				}
+			}
+		}()
+		answers := make(chan string, Slots)
+		for i := 0; i < Slots; i++ {
+			go func() {
+				response, _ := Ask(context.Background(), s.path, Request{Op: "claimCheck"})
+				answers <- response.Code
+			}()
+		}
+		for i := 0; i < Slots; i++ {
+			<-held
+		}
+		// More than the room beside the slots: each gives its place back.
+		for i := 0; i < 2*QuickSlots; i++ {
+			for op, want := range map[string]string{OpConversationReport: CodeOK, "claimCheck": CodeBusy, OpInlet: CodeBusy} {
+				if response, err := Ask(context.Background(), s.path, Request{Op: op}); err != nil || response.Code != want {
+					t.Fatalf("%s: %v %v, want %s", op, response, err, want)
+				}
+			}
+		}
+		close(release)
+		for i := 0; i < Slots; i++ {
+			select {
+			case code := <-answers:
+				if code != CodeOK {
+					t.Errorf("a held caller got %q", code)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("a held caller got no answer")
+			}
+		}
+	})
+
 	t.Run("[TC-PDAGENT-182] says unreachable when no agent listens", func(t *testing.T) {
 		_, err := Ask(context.Background(), filepath.Join(shortDir(t), SocketName), Request{Op: "claimCheck"})
 		if !errors.Is(err, ErrUnreachable) {

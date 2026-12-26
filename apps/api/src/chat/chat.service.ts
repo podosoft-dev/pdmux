@@ -4,7 +4,8 @@ import type { AuthSession } from "../auth/auth.service";
 import { AppException } from "../common/app-exception";
 import { cutText } from "../common/text-cut";
 import { Conversation } from "../conversations/conversation.entity";
-import { askIdentity, type ConversationService, type Last, reported, type Summary } from "../conversations/conversations.service";
+import { askIdentity, type ConversationService, type Last, type Summary } from "../conversations/conversations.service";
+import { reported } from "../conversations/session-match";
 import { resolveScopeId } from "../fleet/session-scope";
 import { Host } from "../hosts/host.entity";
 import type { NoticeLocale } from "../notifications/notice-copy";
@@ -209,7 +210,7 @@ function edgeOf(cursor: string): { at: number; key: string } {
 export class ChatService {
   constructor(
     private readonly db: DataSource,
-    private readonly conversations: Pick<ConversationService, "reachable" | "scopesOf" | "since" | "summary">,
+    private readonly conversations: Pick<ConversationService, "reachable" | "scopesOf" | "since" | "summary" | "undelivered">,
     private readonly noteDays: (organizationId: string) => Promise<number>,
     private readonly events: ChatEvents,
     private readonly now: () => number = Date.now,
@@ -521,13 +522,14 @@ export class ChatService {
   private async sessionRows(reading: Reading, rows: readonly Row[], q?: string): Promise<SessionRow[]> {
     const line = await this.lines(reading, rows.flatMap((row) => row.newest ?? []));
     const found = await this.lines(reading, rows.flatMap((row) => row.found ?? []), q);
+    const undelivered = await this.conversations.undelivered(rows.flatMap((row) => row.chats.map((chat) => chat.row)));
     const sessions: SessionRow[] = [];
     for (const row of rows) {
       const match = found(row.found);
       sessions.push({
         ...this.unseenRow(row, line(row.newest)),
         ...(match ? { found: match } : {}),
-        conversations: await this.summaries(row.chats),
+        conversations: await this.summaries(row.chats, undelivered),
       });
     }
     return sessions;
@@ -578,10 +580,10 @@ export class ChatService {
   }
 
   /** The chats of a row with what the rows' read already holds of their newest messages. */
-  private async summaries(chats: readonly Chat[]): Promise<Summary[]> {
+  private async summaries(chats: readonly Chat[], undelivered: ReadonlyMap<string, number>): Promise<Summary[]> {
     return Promise.all(chats.map(({ row, host, last }) => {
       const known: Last | null = last ? { id: last.messageId, role: last.role, createdAt: last.at, conversationId: row.id } : null;
-      return this.conversations.summary(row, host, false, known);
+      return this.conversations.summary(row, host, false, known, undelivered.get(row.id));
     }));
   }
 

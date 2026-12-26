@@ -1,14 +1,17 @@
+import { ApiError } from "@podosoft/podokit-api-client";
 import { conversationsApi } from "#lib/conversations/api.js";
 import { failure, receipt, type Result } from "#lib/conversations/dispatch.js";
-import type { Answer, Dispatch } from "#lib/conversations/model.js";
+import type { Answer, Dispatch, Outgoing } from "#lib/conversations/model.js";
 import { notesApi } from "#lib/notes/api.js";
 import type { NoteSessionRef } from "#lib/notes/types.js";
 import type { ChatDraft } from "./chat-panel.svelte";
+import { OutgoingLedger, type OutgoingRow } from "./outgoing.svelte";
 
 export type Destination = "ai" | "note";
 
 export interface ComposerCalls {
-  send(id: string, text: string): Promise<{ dispatch: Dispatch }>;
+  send(id: string, text: string, requestId: string): Promise<{ dispatch: Dispatch; outgoing?: Outgoing }>;
+  remove(id: string, outgoingId: string, expect?: "waiting"): Promise<unknown>;
   answer(id: string, answer: Answer): Promise<{ dispatch: Dispatch }>;
   note(ref: NoteSessionRef, text: string): Promise<unknown>;
 }
@@ -19,7 +22,16 @@ export interface AiOutcome {
   after: string | undefined;
 }
 
-const calls: ComposerCalls = { send: conversationsApi.send, answer: conversationsApi.answer, note: notesApi.send };
+interface LostSend {
+  chatId: string;
+  /** The server held prompts for that AI as it was sent. */
+  held: boolean;
+  requestId: string;
+  text: string;
+  outcome: AiOutcome;
+}
+
+const calls: ComposerCalls = { send: conversationsApi.send, remove: conversationsApi.removeOutgoing, answer: conversationsApi.answer, note: notesApi.send };
 
 /**
  * What one session's box holds: the draft, the send that is on its way and what came of it.
@@ -42,8 +54,18 @@ export class ComposerState {
   /** Counts the attempts that ended and, of those, the ones that went: a screen reads again on a change. */
   ended = $state(0);
   delivered = $state(0);
+  /** The prompts this box sent or took back since the thread read them. */
+  readonly ledger = new OutgoingLedger();
+  /** The prompts a withdrawal or a removal is on its way for. */
+  removing = $state.raw<ReadonlySet<string>>(new Set());
+  /** Why one is still there: it is being delivered by now, or the call failed. */
+  problems = $state.raw<ReadonlyMap<string, "tooLate" | "withdraw" | "remove">>(new Map());
+  /** Counts the prompts the server took to hold. */
+  stored = $state(0);
+  /** The prompt whose answer was lost. ⚠ It outlives `reviewed`: one that waits is in no terminal to be seen there. */
+  private lost: LostSend | null = null;
   /** What `forget` took besides the text, for a session that runs on after all. */
-  private before: Pick<ComposerState, "to" | "outcome" | "answered"> | null = null;
+  private before: (Pick<ComposerState, "to" | "outcome" | "answered"> & { lost: LostSend | null }) | null = null;
 
   constructor(
     private readonly drafts: Map<string, ChatDraft>,
@@ -85,7 +107,9 @@ export class ComposerState {
       to: this.to ?? this.before?.to ?? null,
       outcome: this.outcome ?? this.before?.outcome ?? null,
       answered: this.answered || (this.before?.answered ?? ""),
+      lost: this.lost ?? this.before?.lost ?? null,
     };
+    this.lost = null;
     this.text = "";
     this.to = null;
     this.outcome = null;
@@ -104,6 +128,7 @@ export class ComposerState {
     // ⚠ A delivery nobody can vouch for holds the next one still.
     this.outcome ??= before.outcome;
     this.answered ||= before.answered;
+    this.lost ??= before.lost;
     this.keep();
   }
 
@@ -111,9 +136,88 @@ export class ComposerState {
     return this.outcome?.result === "uncertain";
   }
 
-  async sendAi(chatId: string, after: string | undefined): Promise<void> {
-    const text = this.text;
-    await this.typed(after, () => this.api.send(chatId, text), () => this.sent(text));
+  /** `holds`: the server holds prompts for this AI. */
+  async sendAi(chatId: string, after: string | undefined, holds = false): Promise<void> {
+    const { text, lost } = this;
+    // ⚠ THE SAME WORDS ARE THE SAME REQUEST while nobody knows what became of the first one: the server refuses it where it
+    // holds that one. What counts is how the first one went: the AI may have stopped taking prompts since.
+    const again = lost?.held && lost.outcome.result === "uncertain" && lost.chatId === chatId && lost.text === text;
+    const requestId = again ? lost.requestId : crypto.randomUUID();
+    await this.typed(after, () => this.api.send(chatId, text, requestId), () => this.sent(text), {
+      stored: (outgoing) => {
+        this.ledger.add(chatId, outgoing);
+        this.stored += 1;
+      },
+      over: (outcome) => {
+        // A duplicate of a lost one: the server had it, so it is looked for still, and the next press is a new request.
+        const open = outcome && (outcome.result === "uncertain" || (again && outcome.result === "duplicate"));
+        this.lost = open ? { chatId, held: again || holds, requestId, text, outcome } : null;
+      },
+    });
+  }
+
+  /** The server has the prompt whose answer was lost: it went, and the box must not offer it a second time. */
+  found(rows: readonly OutgoingRow[]): void {
+    const { lost } = this;
+    if (!lost || !rows.some((row) => row.requestId === lost.requestId)) return;
+    this.lost = null;
+    if (this.outcome === lost.outcome) this.outcome = null;
+    this.sent(lost.text);
+  }
+
+  /**
+   * Takes back one that waits. Its words return to an empty box; over words already there they stay in the thread,
+   * to be copied or written again.
+   */
+  async withdraw(row: OutgoingRow): Promise<void> {
+    if (!(await this.takeBack(row, "withdraw"))) return;
+    this.ledger.remove(row.id);
+    if (!row.text) return;
+    // ⚠ Not into the box of a session that is over: its id's draft is the next session's.
+    if (!this.text && !this.before) this.restore(row.text);
+    else this.ledger.hold(row, "withdrawn");
+  }
+
+  /** Removes one that is over. */
+  async discard(row: OutgoingRow): Promise<void> {
+    if (row.local || (await this.takeBack(row, "remove"))) this.ledger.remove(row.id);
+  }
+
+  /** Moves the words of one that did not go into an empty box, never over others. */
+  async reuse(row: OutgoingRow): Promise<void> {
+    if (this.text || this.busy || this.before) return;
+    this.restore(row.text);
+    await this.discard(row);
+  }
+
+  /** True once the server has it no more. */
+  private async takeBack(row: OutgoingRow, what: "withdraw" | "remove"): Promise<boolean> {
+    if (this.removing.has(row.id)) return false;
+    this.removing = new Set([...this.removing, row.id]);
+    this.problems = new Map([...this.problems].filter(([id]) => id !== row.id));
+    try {
+      await this.api.remove(row.chatId, row.id, what === "withdraw" ? "waiting" : undefined);
+      return true;
+    } catch (cause) {
+      const status = cause instanceof ApiError ? cause.statusCode : 0;
+      // The answer was lost, and the server may have dropped it: the words are kept until a read says.
+      if (what === "withdraw" && (status < 400 || status >= 500)) this.ledger.doubt(row);
+      // Gone already: reading says what became of it.
+      if (status !== 404) this.problems = new Map([...this.problems, [row.id, status === 409 && what === "withdraw" ? "tooLate" : what]]);
+      this.ended += 1;
+      return false;
+    } finally {
+      this.removing = new Set([...this.removing].filter((id) => id !== row.id));
+    }
+  }
+
+  private restore(text: string): void {
+    this.text = text;
+    this.to = "ai";
+    this.left = "";
+    this.noteError = "";
+    if (!this.uncertain) this.outcome = null;
+    this.keep();
   }
 
   async sendAnswer(chatId: string, answer: Answer, after: string | undefined): Promise<void> {
@@ -140,22 +244,31 @@ export class ComposerState {
     }
   }
 
-  private async typed(after: string | undefined, call: () => Promise<{ dispatch: Dispatch }>, done: () => void): Promise<void> {
+  private async typed(
+    after: string | undefined,
+    call: () => Promise<{ dispatch: Dispatch; outgoing?: Outgoing }>,
+    done: () => void,
+    prompt?: { stored(outgoing: Outgoing): void; over(outcome: AiOutcome | null): void },
+  ): Promise<void> {
     if (this.busy || this.uncertain) return;
     this.busy = "ai";
     this.outcome = null;
-    let result: Result;
+    /** Null once the server has stored it: the thread says what becomes of it. */
+    let result: Result | null = null;
     try {
+      const reply = await call();
+      if (reply.outgoing && prompt) prompt.stored(reply.outgoing);
       // Followed to its end even with the screen gone: the outcome is kept here.
-      result = await receipt((await call()).dispatch, () => true);
+      else result = await receipt(reply.dispatch, () => true);
     } catch (cause) {
       result = failure(cause);
     }
-    if (result === "done") {
+    if (result === null || result === "done") {
       done();
       this.delivered += 1;
     }
-    this.outcome = { result, after };
+    this.outcome = result && { result, after };
+    prompt?.over(this.outcome);
     this.busy = null;
     this.ended += 1;
   }

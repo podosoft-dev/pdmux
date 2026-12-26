@@ -267,3 +267,14 @@ describe("[TC-PDAUTO-150] a session that changed hands after pdmux's prompt", ()
     }
   });
 });
+
+describe("[TC-PDCOORD-341] a chat message as pdmux's own prompt", () => {
+  it("[TC-PDCOORD-341] counts while it is with the agent where the CLI takes it by its own means, and like any typed text where it was typed", () => {
+    const sentAt = new Date(1_797_000_000_000);
+    const at = sentAt.getTime() / 1000 + 1;
+    const row = (request: SubmittedRow["request"], finishedAt: Date | null = null): SubmittedRow => ({ textBytes: 5, request, sentAt, finishedAt });
+    expect(submittedAt([row({ submit: true, inlet: true })], at)).toBe(true);
+    expect(submittedAt([row({ submit: true, inlet: true, typed: true })], at)).toBe(false);
+    expect(submittedAt([row({ submit: true, inlet: true, typed: true }, sentAt)], at)).toBe(true);
+  });
+});

@@ -7,14 +7,13 @@ import { answerRequest, conversationActions, type Typing, reserve, sendRequest }
 import { ConversationRequest } from "./conversation-request.entity";
 
 describe("Conversation input", () => {
-  it("[TC-PDCOORD-226] sends only plain prompts at an idle CLI and guards both the occurrence and the request", async () => {
-    const idle = { state: "idle", provider: "claude" };
-    expect(sendRequest(idle, "first\nsecond")).toEqual({ text: "first\nsecond", submit: true });
-    for (const state of ["draft", "waiting", "busy", "offline", "ended", "unknown"]) {
-      expect(() => sendRequest({ ...idle, state }, "hello")).toThrow();
-    }
+  it("[TC-PDCOORD-226] sends only plain prompts and guards both the occurrence and the request", async () => {
+    const open = { takesPrompts: true, wayIn: true };
+    expect(sendRequest(open, "first\nsecond")).toEqual({ text: "first\nsecond", submit: true, inlet: true });
+    expect(sendRequest({ ...open, wayIn: false }, "hello")).toEqual({ text: "hello", submit: true, inlet: true, typed: true });
+    expect(() => sendRequest({ takesPrompts: false, wayIn: false }, "hello")).toThrow();
     for (const text of [" ", " \n/exit", "!shell", "x\x1b", "x\r", "é".repeat(DISPATCH_TEXT_MAX)]) {
-      expect(() => sendRequest(idle, text)).toThrow();
+      expect(() => sendRequest(open, text)).toThrow();
     }
     const h = await claimsHarness();
     try {

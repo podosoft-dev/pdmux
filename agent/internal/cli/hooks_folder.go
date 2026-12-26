@@ -27,7 +27,7 @@ const (
 	hookPluginKey = hookFolderName + "@skills-dir"
 	// hookContent numbers what the agent writes. A folder with a higher one was written by
 	// a newer agent of this account and is not rewritten by this one.
-	hookContent = 1
+	hookContent = 3
 	// hookMaxBinaries bounds how many agent files one hook command tries.
 	hookMaxBinaries = 4
 )
@@ -37,12 +37,17 @@ const (
 	folderPlugin     = ".claude-plugin/plugin.json"
 	folderHooks      = "hooks/hooks.json"
 	folderIgnore     = ".gitignore"
+	folderInlet      = "hooks/inlet.js"
 	// folderStaging holds a folder until it is whole. It is in Claude's own folder, for the
 	// rename, and outside `skills/`, where Claude would read it half written.
 	folderStaging = ".pdmux-agent-hooks.tmp"
 )
 
-var folderFileNames = []string{folderPlugin, folderHooks, folderIgnore}
+// folderFileNames are in the order an update writes them: a file before the one that names it.
+var folderFileNames = []string{folderPlugin, folderInlet, folderHooks, folderIgnore}
+
+// folderFileSince is the content a file came with; an older folder does not have it.
+var folderFileSince = map[string]int{folderInlet: 3}
 
 // folderMarker says the folder is the agent's and what it wrote in it.
 type folderMarker struct {
@@ -94,17 +99,33 @@ func shellQuote(value string) string {
 func folderFiles(events, binaries []string) map[string][]byte {
 	hooks := map[string][]hookGroup{}
 	for _, event := range events {
-		hooks[event] = []hookGroup{{Hooks: []hookEntry{{Type: "command", Command: hookGuarded(binaries, "claude"), Timeout: hookTimeoutSeconds}}}}
+		if event != hookWaitEvent && event != hookInletEvent {
+			hooks[event] = append(hooks[event], hookGroup{Hooks: []hookEntry{{Type: "command", Command: hookGuarded(binaries, "claude"), Timeout: hookTimeoutSeconds}}})
+		}
+	}
+	if slices.Contains(events, hookWaitEvent) {
+		for _, event := range hookWaitEvents {
+			if !slices.Contains(events, event) {
+				continue
+			}
+			hooks[event] = append(hooks[event], hookGroup{Hooks: []hookEntry{{Type: "command", Command: hookGuarded(binaries, "claude "+hookWaitWord), Timeout: hookWaitSeconds, Async: true, AsyncRewake: true}}})
+		}
+	}
+	file := map[string]any{"description": "Reports this session's state to the pdmux agent.", "hooks": hooks}
+	if slices.Contains(events, hookInletEvent) {
+		file["description"] = "Reports this session's state to the pdmux agent, and takes what its person writes in pdmux's chat."
+		file["modules"] = []string{"./" + strings.TrimPrefix(folderInlet, "hooks/")}
 	}
 	plugin := map[string]any{
 		"name":        hookFolderName,
 		"version":     fmt.Sprintf("1.0.%d", hookContent),
-		"description": "Tells the pdmux agent on this host what Claude Code is doing. Written by pdmux-agent; take it out with: pdmux-agent hooks uninstall",
+		"description": "Tells the pdmux agent on this host what Claude Code is doing, and gives it what you write in pdmux's chat. Written by pdmux-agent; take it out with: pdmux-agent hooks uninstall",
 		"author":      map[string]string{"name": "pdmux"},
 	}
 	return map[string][]byte{
 		folderPlugin: prettyJSON(plugin),
-		folderHooks:  prettyJSON(map[string]any{"description": "Reports this session's state to the pdmux agent.", "hooks": hooks}),
+		folderHooks:  prettyJSON(file),
+		folderInlet:  []byte(inletMod(binaries)),
 		folderIgnore: []byte("*\n"),
 	}
 }
@@ -145,9 +166,15 @@ func readClaudeFolder(path string) (claudeFolder, error) {
 		found.events, found.binaries = readFolderHooks(path)
 		return found, nil
 	}
+	// The plugin file says its content's number, so every update of the content changes it.
+	updating := len(found.marker.Files[folderPlugin]) > 1
 	for _, name := range folderFileNames {
 		data, err := readPlain(filepath.Join(path, filepath.FromSlash(name)))
 		sums := found.marker.Files[name]
+		if errors.Is(err, fs.ErrNotExist) && folderFileSince[name] > 0 && (len(sums) == 0 && found.marker.Content < folderFileSince[name] || len(sums) == 1 && updating) {
+			// Of a folder from before the file, or cut off before it was written.
+			continue
+		}
 		if err != nil || !slices.Contains(sums, sumOf(data)) {
 			found.edited = true
 		}
@@ -203,7 +230,8 @@ func readFolderHooks(path string) (events, binaries []string) {
 		return nil, nil
 	}
 	var file struct {
-		Hooks map[string][]struct {
+		Modules []string `json:"modules"`
+		Hooks   map[string][]struct {
 			Hooks []struct {
 				Command string `json:"command"`
 			} `json:"hooks"`
@@ -217,10 +245,17 @@ func readFolderHooks(path string) (events, binaries []string) {
 			for _, hook := range group.Hooks {
 				if found := quotedPaths(hook.Command); len(found) > 0 && strings.Contains(hook.Command, " hook claude") {
 					binaries = found
+					if strings.Contains(hook.Command, " hook claude "+hookWaitWord) {
+						events = append(events, hookWaitEvent)
+						continue
+					}
 					events = append(events, event)
 				}
 			}
 		}
+	}
+	if len(file.Modules) > 0 {
+		events = append(events, hookInletEvent)
 	}
 	slices.Sort(events)
 	return slices.Compact(events), binaries

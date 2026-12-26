@@ -27,6 +27,9 @@ func TestHookConversation(t *testing.T) {
 			if r.Conversation == nil {
 				return local.Response{}, nil
 			}
+			if r.Op == local.OpConversationReport { // as an agent from before it
+				return local.Refuse(local.CodeRequestInvalid, ""), nil
+			}
 			requests = append(requests, r)
 			if !grant {
 				return local.Response{}, nil
@@ -53,12 +56,22 @@ func TestHookConversation(t *testing.T) {
 			t.Fatal("unapproved text")
 		}
 		grant = true
+		// As the real plugin tells them: an answer says it is not on the screen.
+		plugin := opencodeSays(t, "private", "private")
 		for _, provider := range []string{"codex", "claude", "opencode"} {
+			if provider == "opencode" && plugin == nil {
+				continue // no plugin to run here
+			}
 			for role, fields := range map[string]string{"user": prompt, "assistant": stop} {
 				if provider == "opencode" {
-					fields = `"event":"conversation.message","state":"idle","messageID":"msg1","role":"` + role + `","text":"private","primary":true`
+					requests = nil
+					deps.Stdin = strings.NewReader(plugin[map[string]string{"user": "m1", "assistant": "a"}[role]])
+					if code := commandHook(context.Background(), []string{provider}, deps); code != 0 || out.Len() > 0 {
+						t.Fatal("hook changed the CLI")
+					}
+				} else {
+					run(provider, fields)
 				}
-				run(provider, fields)
 				if len(requests) != 2 || requests[0].Op != "conversationProbe" || requests[1].Op != "conversationAppend" {
 					t.Fatal(provider, role, "missing request")
 				}
@@ -72,6 +85,11 @@ func TestHookConversation(t *testing.T) {
 		data, _ := json.Marshal(record)
 		if record.State != "idle" || bytes.Contains(data, []byte("private")) {
 			t.Fatal("hook state lost or text persisted")
+		}
+		woken, _ := json.Marshal(local.NoteSentence(1, "x"))
+		run("codex", `"hook_event_name":"UserPromptSubmit","prompt":`+string(woken))
+		if len(requests) != 2 || *requests[1].Conversation.Text != local.NoteSentence(1, "x") {
+			t.Fatal("what pdmux typed is missing in the conversation")
 		}
 	})
 }

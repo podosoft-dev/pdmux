@@ -184,6 +184,7 @@ const WORK = lines(`
   GET /conversations/:id
   POST /conversations
   POST /conversations/:id/disconnect
+  DELETE /conversations/:id/outgoing/:outgoingId
   POST /conversations/:id/send
   POST /conversations/:id/answer
   POST /conversations/start

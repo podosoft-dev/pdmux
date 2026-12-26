@@ -34,6 +34,8 @@ type tmuxDispatch struct {
 	// made is the session the server meant, by when tmux created it; nil when the
 	// server did not say.
 	made *sessionMade
+	// typing hears of every key and text; nil for nobody.
+	typing Typing
 }
 
 // sessionMade tells the session a dispatch was sent for from one that has the same id now:
@@ -227,6 +229,9 @@ func (t tmuxDispatch) moved(ctx context.Context, seen dispatchLook, pane activit
 	return seen.state() == activity.StateShell && (screen.CursorX != seen.screen.CursorX || screen.CursorY != seen.screen.CursorY)
 }
 
+// started tells typing of the tmux command that types.
+func (t tmuxDispatch) started(pid int) { _ = t.typing.now(pid) }
+
 func (t tmuxDispatch) clear(ctx context.Context) (dispatchLook, error) {
 	return clearLine(ctx, t, t.observer, lineWaits)
 }
@@ -243,9 +248,12 @@ func (t tmuxDispatch) press(ctx context.Context, seen dispatchLook, key string) 
 	if t.moved(ctx, seen, pane) {
 		return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; the key was not pressed")
 	}
+	if err := t.typing.now(0); err != nil {
+		return err
+	}
 	t.made.wrote()
 	argv := append([]string{"send-keys", "-t", pane.ID}, args...)
-	if result := sys.Run(ctx, t.tmux, argv, sys.Options{TimeoutMs: 4000}); result.Code != 0 {
+	if result := sys.Run(ctx, t.tmux, argv, sys.Options{TimeoutMs: 4000, Started: t.started}); result.Code != 0 {
 		return refuse("DISPATCH_FAILED", "tmux did not take the key")
 	}
 	return nil
@@ -268,7 +276,11 @@ func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string,
 		if seen.guardOutput = guardOutput; t.moved(ctx, seen, pane) {
 			return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; Enter was not pressed")
 		}
+		if err := t.typing.now(0); err != nil {
+			return err
+		}
 		t.made.wrote()
+		options.Started = t.started
 		if result := sys.Run(ctx, t.tmux, []string{"send-keys", "-t", pane.ID, "Enter"}, options); result.Code != 0 {
 			return refuse("DISPATCH_FAILED", "tmux did not take the key")
 		}
@@ -284,7 +296,12 @@ func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string,
 		_ = sys.Run(ctx, t.tmux, []string{"delete-buffer", "-b", t.buffer}, sys.Options{TimeoutMs: 4000})
 		return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; nothing was typed")
 	}
+	if err := t.typing.now(0); err != nil {
+		_ = sys.Run(ctx, t.tmux, []string{"delete-buffer", "-b", t.buffer}, sys.Options{TimeoutMs: 4000})
+		return err
+	}
 	t.made.wrote()
+	options.Started = t.started
 	// -p marks the paste when the program asked for that; -d drops the buffer.
 	if result := sys.Run(ctx, t.tmux, []string{"paste-buffer", "-p", "-d", "-b", t.buffer, "-t", pane.ID}, options); result.Code != 0 {
 		_ = sys.Run(ctx, t.tmux, []string{"delete-buffer", "-b", t.buffer}, sys.Options{TimeoutMs: 4000})

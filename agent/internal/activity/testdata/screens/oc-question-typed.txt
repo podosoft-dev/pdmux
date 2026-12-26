@@ -1,0 +1,31 @@
+# cursor 13 25 alternate 1 size 100x30
+
+  ┃
+  ┃  ask me two
+  ┃
+
+     → Asked 2 questions
+
+     ▣  Build · lab
+
+
+
+
+
+
+
+  ┃
+  ┃   Pick   Sizes   Confirm
+  ┃
+  ┃  Which one do you want?
+  ┃
+  ┃  1. Red
+  ┃     the warm one
+  ┃  2. Blue
+  ┃     the cold one
+  ┃  3. Type your own answer
+  ┃     green
+  ┃
+  ┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss
+  ┃
+

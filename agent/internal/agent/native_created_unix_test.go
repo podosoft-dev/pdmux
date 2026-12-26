@@ -110,16 +110,42 @@ func TestNativeCreated(t *testing.T) {
 			t.Fatalf("%s created at %v, want no time", *got.SessionID, got.CreatedAt)
 		}
 		command := protocol.AgentDispatch{CommandID: "c", Backend: "native", SessionID: ptr(id), Action: "screen", TimeoutMs: 2000}
-		if got := Dispatch(ctx, activity.NewObserver(activity.Options{}), client, command); got.Code != "ok" {
+		if got := Dispatch(ctx, activity.NewObserver(activity.Options{}), client, command, nil); got.Code != "ok" {
 			t.Errorf("without a time: %s (%s)", got.Code, got.Message)
 		}
 		// The server has a time for this id, so the session it means was in an engine that says.
 		command.SessionCreatedAt, command.Action, command.Text = ptr(int64(1_790_000_000)), "send", "hello"
-		if got := Dispatch(ctx, activity.NewObserver(activity.Options{}), client, command); got.Code != "SESSION_MAY_BE_ANOTHER" || !strings.Contains(got.Message, "does not say") {
+		if got := Dispatch(ctx, activity.NewObserver(activity.Options{}), client, command, nil); got.Code != "SESSION_MAY_BE_ANOTHER" || !strings.Contains(got.Message, "does not say") {
 			t.Errorf("with a time: %s (%s)", got.Code, got.Message)
 		}
 		if len(sends) != 0 {
 			t.Errorf("sent %q", <-sends)
+		}
+	})
+
+	t.Run("[TC-PDCOORD-343] a key into a native session is told of before it is pressed, and not pressed when that fails", func(t *testing.T) {
+		client, sends := standInEngine(t, func() string { return "" })
+		var failure error
+		told := 0
+		n := nativeDispatch{client: client, id: standInSession, typing: func(int) error {
+			if told++; len(sends) != 0 {
+				t.Error("told after the key")
+			}
+			return failure
+		}}
+		for name, press := range map[string]func() error{
+			"press": func() error { return n.press(ctx, dispatchLook{}, "enter") },
+			"write": func() error { return n.write(ctx, dispatchLook{}, "x", false, false) },
+		} {
+			told, failure = 0, refuse("X", "not told")
+			if err := press(); err == nil || told != 1 || len(sends) != 0 {
+				t.Errorf("%s: %v, told %d times, sent %d", name, err, told, len(sends))
+			}
+			failure = nil
+			if err := press(); err != nil || told != 2 || len(sends) != 1 {
+				t.Fatalf("%s: %v, told %d times, sent %d", name, err, told, len(sends))
+			}
+			<-sends
 		}
 	})
 
@@ -192,7 +218,7 @@ func TestNativeCreated(t *testing.T) {
 			if action == "start" {
 				command.Program = ptr("claude")
 			}
-			return Dispatch(ctx, observer, client, command)
+			return Dispatch(ctx, observer, client, command, nil)
 		}
 		for _, action := range []string{"send", "start", "keys", "interrupt", "screen"} {
 			if got := dispatch(action, "old "+action, &old); got.Code != "SESSION_MAY_BE_ANOTHER" || got.Message == "" || len(got.Lines) != 0 {

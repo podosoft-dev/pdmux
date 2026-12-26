@@ -15,14 +15,15 @@
   import { noteDraftProblem, noteSendFailure } from "#lib/notes/notes-model.js";
   import type { ChatSource } from "../chat-source";
   import type { ChatThread } from "../chat-thread.svelte";
-  import { aiHold, canConnect } from "../composer-model";
+  import { aiHold, canConnect, isTyped, stateNow, waitsFor } from "../composer-model";
   import type { Destination } from "../composer-state.svelte";
   import { noteRefOf } from "../model";
 
   let { source, thread, onSent, onTerminal }: {
     source: ChatSource;
     thread: ChatThread;
-    onSent?: () => void;
+    /** `held`: the server holds it for the AI, and the thread shows it. */
+    onSent?: (held: boolean) => void;
     onTerminal?: (target: Target) => void;
   } = $props();
 
@@ -67,7 +68,7 @@
   /** Named one by one, so that nothing else of that part of the catalogue counts as drawn here. */
   const failures = $derived({
     stale: words.stale, refused: words.refused, uncertain: words.uncertain, intervened: words.intervened,
-    leased: words.leased, duplicate: words.duplicate, automation: words.automation,
+    leased: words.leased, duplicate: words.duplicate, automation: words.automation, full: words.full,
   });
 
   function aiLine(): Line {
@@ -76,7 +77,19 @@
     if (hold === "leased") return plain(words.leased);
     if (hold) return plain(copy[hold]);
     if (box.text.trim() && !validPrompt(box.text)) return wrong(fmt(words.invalid, { bytes: DISPATCH_TEXT_MAX }));
-    return plain(copy.aiHint);
+    return plain(chat?.takesPrompts ? queuedHint(stateNow(host, target, chat)) : copy.aiHint);
+  }
+
+  /** When a prompt the server holds will reach the AI. */
+  function queuedHint(state: string | undefined): string {
+    // The one in front says what it waits for (`chat-outgoing.svelte`).
+    if (thread.outgoing.some((row) => row.state === "waiting")) return copy.queuedBehind;
+    const typed = isTyped(host, target);
+    const wait = waitsFor(state, typed);
+    if (wait) return { working: copy.queuedBusy, asking: copy.queuedAsking, draft: copy.queuedDraft }[wait];
+    if (state === "draft") return copy.queuedTyping;
+    if (state !== "idle") return copy.checking;
+    return typed ? copy.aiHint : copy.queuedIdle;
   }
 
   const line = $derived(box.busy === "ai" ? plain(words.pending) : to === "note" ? noteLine() : aiLine());
@@ -84,7 +97,7 @@
   function send(): void {
     if (!sendable) return;
     if (to === "note") void box.sendNote(ref, (cause) => noteSendFailure(cause, i18n.t.notes));
-    else if (chat) void box.sendAi(chat.id, lastKey);
+    else if (chat) void box.sendAi(chat.id, lastKey, chat.takesPrompts === true);
   }
 
   /** The question takes an answer: nothing is on its way, and nothing but the question holds the terminal. */
@@ -99,17 +112,25 @@
   // What the server has after an attempt, whichever component made it.
   let attempts = untrack(() => box.ended);
   let went = untrack(() => box.delivered);
+  let stored = untrack(() => box.stored);
   $effect(() => {
     if (box.ended === attempts) return;
     attempts = box.ended;
     const delivered = box.delivered !== went;
     went = box.delivered;
+    const held = box.stored !== stored;
+    stored = box.stored;
     untrack(() => {
       void source.notes.refresh();
       void thread.refresh().then(() => {
-        if (delivered) onSent?.();
+        if (delivered) onSent?.(held);
       });
     });
+  });
+
+  $effect(() => {
+    const rows = thread.outgoing;
+    untrack(() => box.found(rows));
   });
 
   $effect(() => {

@@ -75,6 +75,8 @@ type Options struct {
 	// ExtraFiles are open files the command inherits, from descriptor 3 on. Not on Windows,
 	// where a command given one does not start.
 	ExtraFiles []*os.File
+	// Started is told the command's process id once it runs.
+	Started func(pid int)
 }
 
 // hidden puts a writer before out that hides texts, and end tells it that nothing follows.
@@ -246,7 +248,13 @@ func Run(ctx context.Context, file string, args []string, options Options) Resul
 	cmd.Stdout = stream(stdout, options.WatchStdout)
 	cmd.Stderr = stream(stderr, options.WatchStderr)
 
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		if options.Started != nil {
+			options.Started(cmd.Process.Pid)
+		}
+		err = cmd.Wait()
+	}
 	for _, end := range ends {
 		end()
 	}

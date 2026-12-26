@@ -13,7 +13,6 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	nativeSession "github.com/podosoft-dev/pdmux/agent/internal/session"
-	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // The local endpoint's half in the agent: find the caller's session, forward the
@@ -119,7 +118,9 @@ func (w *localWaits) dropAll() {
 // serveLocal runs the endpoint until ctx ends. A platform that cannot name its
 // caller, or a socket another agent already serves, leaves this agent without one.
 func (a *Agent) serveLocal(ctx context.Context) {
-	server, err := local.Listen(a.localSocket, a.answerLocal, local.Options{})
+	a.handed.begin(ctx)
+	defer a.handed.end()
+	server, err := local.Listen(a.localSocket, a.answerLocal, local.Options{Holder: a.holdInlet})
 	if errors.Is(err, local.ErrUnsupported) {
 		a.logger.Info("No local endpoint: this platform cannot name a local caller")
 		return
@@ -134,6 +135,16 @@ func (a *Agent) serveLocal(ctx context.Context) {
 
 // answerLocal answers one caller the endpoint has checked is this agent's user.
 func (a *Agent) answerLocal(ctx context.Context, peer local.Peer, request local.Request) local.Response {
+	if request.Op == local.OpInletAck {
+		return a.settleInlet(ctx, peer, request.Inlet)
+	}
+	if request.Op == local.OpTyped {
+		_ = a.inlets.typing(request.Session)(0)
+		return local.Response{Code: local.CodeOK}
+	}
+	if request.Op == local.OpConversationReport {
+		return a.takeConversation(peer, request)
+	}
 	session, ok := a.localSessions(ctx, peer.PID)
 	if request.Reminder != "" {
 		session, ok = a.reminderSession(ctx, peer.PID, request, session, ok, activity.Snapshot)
@@ -180,6 +191,9 @@ func (a *Agent) answerLocal(ctx context.Context, peer local.Peer, request local.
 	}
 	if request.Op == "conversationProbe" && request.Conversation != nil && response.Code == local.CodeOK && response.Conversation != nil {
 		a.localWaits.grant(conn, grantFor(peer, session, request.Conversation, response.Conversation.ID))
+	}
+	if request.Op == "noteList" {
+		response.HumanInputAt = a.typed.at(session)
 	}
 	response.Session = &session
 	return response
@@ -285,28 +299,29 @@ var localParentOf = activity.ParentOf
 // ⚠ ONLY THE CALLER'S OWN PARENTS ARE READ, one process each, never the whole table:
 // a hook can ask before every tool call, and a busy host has thousands of processes.
 func lookupLocalSession(ctx context.Context, natives nativeLister, pid int) (protocol.LocalSession, bool) {
-	created := map[string]int64{}
-	sessions := local.Sessions{TmuxPanes: map[int]string{}, Natives: map[int]string{}}
-	if panes, ok := activity.ListPanes(ctx, sys.ResolveBinary("tmux", "")); ok {
-		for _, pane := range panes {
-			if !pane.Dead {
-				sessions.TmuxPanes[pane.PID] = pane.Session
-				created[pane.Session] = pane.CreatedAt
-			}
-		}
+	type read struct {
+		parent int
+		ok     bool
 	}
-	if natives != nil {
-		if reply, err := natives.Request(ctx, nativeSession.Request{Action: "list"}); err == nil {
-			for _, info := range reply.Sessions {
-				if info.PID != nil {
-					sessions.Natives[*info.PID] = info.ID
-					created[info.ID] = info.CreatedAt
-				}
-			}
+	known := map[int]read{}
+	parents := func(pid int) (int, bool) {
+		if _, had := known[pid]; !had {
+			parent, ok := localParentOf(pid)
+			known[pid] = read{parent, ok}
 		}
+		return known[pid].parent, known[pid].ok
 	}
-	session, ok := local.Resolve(pid, localParentOf, sessions)
-	session.CreatedAt = created[local.SessionKey(session)]
+	listed := listNatives(ctx, natives)
+	inside := listed.inNative(pid, parents, isTmux)
+	if !inside {
+		listed.askTmux(ctx)
+	}
+	session, ok := local.Resolve(pid, parents, listed.Sessions)
+	// A tmux between the caller and that native session gave no answer: the caller may be in a pane.
+	if ok && session.Backend == "native" && !inside && !listed.tmux {
+		return protocol.LocalSession{}, false
+	}
+	session.CreatedAt = listed.created[local.SessionKey(session)]
 	return session, ok
 }
 

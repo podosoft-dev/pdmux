@@ -6,6 +6,7 @@ import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import { tmux } from "../claims/testing/claims-harness";
 import { Host } from "../hosts/host.entity";
 import { sessionSenderKey } from "./note-session";
+import { SessionNote, SessionNoteMute } from "./session-note.entity";
 import { WAKE_LIMITS, wakeId } from "./note-wake";
 import { registerNoteOperations } from "./notes-local";
 import { HOST_A, HOST_B, ORG, callsHarness, closeCalls, doing, person, targetOf, writer, type CallsHarness } from "./testing/note-calls-harness";
@@ -87,7 +88,7 @@ describe("[TC-PDAUTO-519] who leaves a note is told whether pdmux wakes the sess
     expect(said).toEqual({ busy: true, waiting: false, draft: false, shell: false, program: false, unknown: false, "": false });
   });
 
-  it("[TC-PDAUTO-519] not once it was woken as often as it may be, until somebody types there; what only puts a wake off does not count", async () => {
+  it("[TC-PDAUTO-519] also once it was woken several times with nobody there: what only puts a wake off does not count", async () => {
     const { h, leave } = await harness();
     const said: (boolean | undefined)[] = [];
     for (let round = 0; round < WAKE_LIMITS.untilTyped + 1; round += 1) {
@@ -99,10 +100,14 @@ describe("[TC-PDAUTO-519] who leaves a note is told whether pdmux wakes the sess
       if (round === 0) said.push((await leave("again"))?.wakes);
       h.clock.now += WAKE_LIMITS.apartMs;
     }
-    expect(said).toEqual([true, true, true, true, false]);
+    expect(said).toEqual([true, true, true, true, true]);
+    // The fourth waits for its thirty minutes, and then goes out, as was said.
     expect(h.typed).toHaveLength(WAKE_LIMITS.untilTyped);
-    await idle(h, undefined, { humanInputAt: Math.floor(h.clock.now / 1000) });
-    expect((await leave("after that"))?.wakes).toBe(true);
+    await leave("after that");
+    h.clock.now += WAKE_LIMITS.spentApartMs;
+    await idle(h);
+    await h.drain();
+    expect(h.typed).toHaveLength(WAKE_LIMITS.untilTyped + 1);
   });
 
   it("[TC-PDAUTO-519] what could not be read is left out, and the note is left all the same", async () => {
@@ -113,6 +118,82 @@ describe("[TC-PDAUTO-519] who leaves a note is told whether pdmux wakes the sess
     expect(receiver).toMatchObject({ name: "w3", connected: true });
     expect(receiver).not.toHaveProperty("wakes");
     expect(await h.noteRows()).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDCOORD-336] a session's own CLI is told whether notes may start a turn there", () => {
+  /** What `noteList` answers `$3` of `HOST_A`; `limit: 0` is the hook's count. */
+  async function asked(h: CallsHarness, limit = 0): Promise<unknown> {
+    const local = new AgentLocalService({ getById: (id) => h.db.getRepository(Host).findOne({ where: { id } }) }, () => true, undefined, () => h.clock.now);
+    registerNoteOperations(local, h.notes, h.service, async () => undefined, () => h.state.connected,
+      (organizationId, to, noteId) => h.wake.wakesFor(organizationId, to, noteId), (organizationId, to, unread, counted) => h.wake.mayWake(organizationId, to, unread, counted));
+    const answer = agentLocalResultSchema.parse(await local.handle(HOST_A, { requestId: crypto.randomUUID(), session: { backend: "tmux", tmuxId: "$3" }, op: "noteList", noteList: { limit } }));
+    expect(answer.code).toBe("ok");
+    return answer.noteList?.mayWake;
+  }
+
+  it.each<[string, boolean, (h: CallsHarness) => unknown]>([
+    ["by the organization's default", true, () => undefined],
+    ["the default does not wake", false, (h) => h.settings.update(ORG, { wakeOnNotesDefault: false })],
+    ["a person switched it off there", false, (h) => h.dispatch.setWakeOnNotes(ORG, HOST_A, T3, false, person)],
+    ["a person switched it on there, against the default", true, async (h) => {
+      await h.settings.update(ORG, { wakeOnNotesDefault: false });
+      await h.dispatch.setWakeOnNotes(ORG, HOST_A, T3, true, person);
+    }],
+    ["automated input is off in it", false, (h) => h.dispatch.setEnabled(ORG, HOST_A, T3, false, person)],
+    ["automated input is off on the server", false, (h) => { h.state.serverOn = false; }],
+    ["paused for the organization", false, (h) => { h.state.paused = true; }],
+    ["its notes are muted", false, (h) => h.db.getRepository(SessionNoteMute).insert({ organizationId: ORG, hostId: HOST_A, backend: "tmux", sessionKey: "$3" })],
+  ])("[TC-PDCOORD-336] %s: %p, by the count and by the list, with a note and without", async (_name, may, set) => {
+    const { h, leave } = await harness();
+    await set(h);
+    expect([await asked(h), await asked(h, 20)]).toEqual([may, may]);
+    // One that turned its notes off takes no new one.
+    if (await h.db.getRepository(SessionNoteMute).count()) return;
+    await leave();
+    expect([await asked(h), await asked(h, 20)]).toEqual([may, may]);
+  });
+
+  it("[TC-PDCOORD-336] with unread notes it is yes only where the server itself would wake for one of them", async () => {
+    const { h, leave } = await harness();
+    const mine = async (): Promise<unknown[]> => [await asked(h), await asked(h, 20)];
+    await h.notes.leaveOverlap(ORG, A3, "Two sessions claimed overlapping paths.", "shape", "session:other");
+    expect(await mine()).toEqual([false, false]);
+    // Also where a person switched it on there.
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, T3, true, person);
+    expect(await mine()).toEqual([false, false]);
+    await h.notes.send(ORG, A3, { kind: "person", key: "person:u1", name: "Pat" }, "from a person");
+    expect(await mine()).toEqual([true, true]);
+    await h.notes.ackAll(ORG, A3);
+    expect(await mine()).toEqual([true, true]);
+    const { leaseId } = await h.dispatch.lease(ORG, HOST_A, T3, { id: "owner", name: "Run", via: "flow" });
+    // With none unread the switches alone say it.
+    expect(await mine()).toEqual([true, true]);
+    await leave();
+    expect(await mine()).toEqual([false, false]);
+    await h.dispatch.releaseLease(ORG, leaseId);
+    expect(await mine()).toEqual([true, true]);
+  });
+
+  it("[TC-PDCOORD-336] notes from before the default held do not count, and a lease of the session that had the number before does not either", async () => {
+    const { h, leave } = await harness();
+    await leave();
+    await h.db.getRepository(SessionNote).update({ organizationId: ORG }, { wakesByDefault: false });
+    expect(await asked(h)).toBe(false);
+    await leave("a new one");
+    await h.beat(HOST_A, [{ ...doing(tmux("$3", "w3"), "idle", h.clock.now), createdAt: T1 }]);
+    await h.dispatch.lease(ORG, HOST_A, T3, person);
+    expect(await asked(h)).toBe(false);
+    await h.db.getRepository(Host).update({ id: HOST_A }, { lastHeartbeat: { ts: Math.floor(h.clock.now / 1000), sessions: [{ ...doing(tmux("$3", "w3"), "idle", h.clock.now), createdAt: T2 }] } as never });
+    expect(await asked(h)).toBe(true);
+  });
+
+  it("[TC-PDCOORD-336] is left out when it cannot be read, and the count is answered all the same", async () => {
+    const { h } = await harness();
+    const read = spyOn(h.dispatch, "switchesWhereInputGoes").mockRejectedValue(new Error("database is locked"));
+    const may = await asked(h);
+    read.mockRestore();
+    expect(may).toBeUndefined();
   });
 });
 

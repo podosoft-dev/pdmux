@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { LIVE_ADMIN, LIVE_PAGE, startLiveApi, type LiveApi, type Who } from "../testing/live-api";
+import { LIVE_ADMIN, LIVE_PAGE, startLiveApi, until, type LiveApi, type Who } from "../testing/live-api";
 import { chatHost, said } from "./chat-host.fixture";
 import { AT, keyDoors, type Json, type Key, type KeyDoors, type Said } from "./key-doors.fixture";
 
@@ -38,15 +38,15 @@ async function connected(of: Awaited<ReturnType<typeof chatHost>>): Promise<stri
 }
 
 /** As `rest`, without its short patience: a prompt is answered when the host has said how it went. */
-async function typedByRest(key: Key, path: string, body: Json): Promise<Json> {
+async function typedByRest(key: Key, path: string, body: Json, status = 200): Promise<Json> {
   const response = await fetch(`http://127.0.0.1:${api.port}${path}`, { method: "POST", headers: { origin: LIVE_PAGE, "content-type": "application/json", ...key.who }, body: JSON.stringify(body) });
-  expect(response.status).toBe(200);
+  expect(response.status).toBe(status);
   return (await response.json()) as Json;
 }
 
 /** The value without what differs from one call to the next. */
-const steady = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (field, inner: unknown) =>
-  (["id", "commandId", "requestId", "createdAt", "sentAt", "finishedAt", "updatedAt", "via"].includes(field) ? null : inner)));
+const steady = (value: unknown, also: string[] = []): unknown => JSON.parse(JSON.stringify(value, (field, inner: unknown) =>
+  (["id", "commandId", "requestId", "createdAt", "sentAt", "finishedAt", "updatedAt", "since", "via", ...also].includes(field) ? null : inner)));
 
 async function confirmed(key: Key, name: string, args: Json): Promise<{ plan: Json; result: Said }> {
   const plan = await tool(key, name, args);
@@ -69,10 +69,18 @@ describe("a key with conversations:use", () => {
     expect(read.body.messages).toMatchObject([{ role: "assistant", text: SECRET }]);
     expect((await tool(key, "conversation_get", { conversationId: id })).body).toEqual(read.body);
 
-    const byRest = await typedByRest(key, `/conversations/${id}/send`, { text: PROMPT, requestId: crypto.randomUUID() });
+    const byRest = await typedByRest(key, `/conversations/${id}/send`, { text: PROMPT, requestId: crypto.randomUUID() }, 202);
+    expect(await until(() => chat.typed.length === 1)).toBe(true);
+    // The AI rests again, in a later second than it began: one prompt for one turn.
+    await Bun.sleep(1_100);
+    await chat.report();
     const byTool = await confirmed(key, "conversation_send", { conversationId: id, text: PROMPT });
     expect([byTool.result.code, byTool.result.text.slice(0, 300)]).toEqual([null, expect.any(String)]);
-    expect(steady(byTool.result.body.result)).toEqual(steady(byRest));
+    // Its turn can come while it is answered.
+    const moves = ["until", "status", "attempts"];
+    expect(steady(byTool.result.body.result, moves)).toEqual(steady(byRest, moves));
+    expect(byRest.outgoing).toMatchObject({ text: PROMPT, state: "waiting", mine: true });
+    expect(await until(() => chat.typed.length === 2)).toBe(true);
     expect((byRest.dispatch as Json).requestedByName).toBe(`Administrator (API key ${key.name})`);
     expect((byTool.result.body.result as { dispatch: Json }).dispatch.requestedByName).toBe(`Administrator (API key ${key.name})`);
     expect(chat.typed.map((each) => each.text)).toEqual([PROMPT, PROMPT]);
@@ -231,6 +239,55 @@ describe("a key with conversations:use", () => {
     expect(both.map(({ code }) => String(code)).sort()).toEqual(["CONVERSATION_DUPLICATE", "null"]);
     expect((await rest(key, "POST", `/conversations/${id}/answer`, { ...answer, requestId: crypto.randomUUID() })).code).toBe("CONVERSATION_DUPLICATE");
     expect(chat.typed).toHaveLength(typed + 1);
+    await chat.report();
+  }, 60_000);
+
+  it("[TC-PDCOORD-347] a message that waits is stored at once over REST and MCP, taken back by its writer, and refused once the key lost its permission", async () => {
+    const key = await makeKey("write");
+    const held = await give(key, "conversations:use");
+    await chat.report("busy", undefined, true);
+    const id = await connected(chat);
+    const [handed, typed] = [chat.handed.length, chat.typed.length];
+    const send = async (text: string): Promise<Json> => {
+      const response = await fetch(`http://127.0.0.1:${api.port}/conversations/${id}/send`, { method: "POST", headers: { origin: LIVE_PAGE, "content-type": "application/json", ...key.who }, body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
+      expect(response.status).toBe(202);
+      return ((await response.json()) as { outgoing: Json }).outgoing;
+    };
+    const shown = async (): Promise<Json[]> => (await ok(owner, "GET", `/conversations/${id}`)).outgoing as Json[];
+
+    const back = await send("take me back");
+    expect(back).toMatchObject({ text: "take me back", state: "waiting", mine: true });
+    expect((await rest(key, "GET", `/conversations/${id}`)).body.conversation).toMatchObject({ takesPrompts: true });
+    expect((await rest(key, "DELETE", `/conversations/${id}/outgoing/${String(back.id)}`)).body).toEqual({ ok: true });
+    expect((await rest(key, "DELETE", `/conversations/${id}/outgoing/${String(back.id)}`)).code).toBe("OUTGOING_NOT_FOUND");
+    // The dispatch's own row names who wrote it; this one the key that took it back.
+    expect(audits("conversation.outgoing.remove")).toEqual([{ dispatchId: back.id, apiKey: { id: key.id, name: key.name }, permission: { id: held.id, name: "conversations:use" } }]);
+    expect((await rest(key, "DELETE", `/conversations/${id}/outgoing/${String(back.id)}?expect=anything`)).status).toBe(400);
+    expect(await shown()).toEqual([]);
+
+    const byTool = await confirmed(key, "conversation_send", { conversationId: id, text: PROMPT });
+    expect(byTool.plan.willDestroy).toMatchObject([{ note: expect.stringContaining("the message waits here") }]);
+    const told = (byTool.result.body.result as { outgoing: Json }).outgoing;
+    expect([typeof told.id, told.state]).toEqual(["string", "waiting"]);
+    await chat.report("idle", undefined, true);
+    expect(await until(() => chat.handed.length > handed)).toBe(true);
+    expect(chat.handed.at(-1)).toMatchObject({ text: PROMPT, inlet: true, submit: true });
+    // Who asked, and through which key, is the server's own: the agent is not told.
+    for (const own of ["as", "requestId"]) expect(chat.handed.at(-1)).not.toHaveProperty(own);
+    await Bun.sleep(150);
+    expect(await shown()).toMatchObject([{ id: told.id, state: "delivered" }]);
+    await ok(owner, "DELETE", `/conversations/${id}/outgoing/${String(told.id)}`);
+
+    await chat.report("busy", undefined, true);
+    const late = await send("too late");
+    await ok(owner, "DELETE", `${AT}/${held.id}`);
+    await chat.report("idle", undefined, true);
+    for (let look = 0; look < 40 && (await shown())[0]?.state === "waiting"; look += 1) await Bun.sleep(100);
+    expect(await shown()).toMatchObject([{ id: late.id, state: "failed", code: "CONVERSATION_ACCESS_LOST" }]);
+    expect([chat.handed.length, chat.typed.length]).toEqual([handed + 1, typed]);
+    await ok(owner, "DELETE", `/conversations/${id}/outgoing/${String(late.id)}`);
+    const all = JSON.stringify(["session.dispatch.send", "session.dispatch.expired", "session.dispatch.refused", "mcp.tool.conversation_send"].map(audits));
+    expect(["take me back", PROMPT, "too late"].map((text) => all.includes(text))).toEqual([false, false, false]);
     await chat.report();
   }, 60_000);
 

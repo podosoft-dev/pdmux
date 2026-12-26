@@ -43,6 +43,12 @@ class PageDto {
   before?: string;
 }
 
+class TakeBackDto {
+  @IsOptional()
+  @IsIn(["waiting"])
+  expect?: "waiting";
+}
+
 /** How a key without `conversations:use` is refused, over REST and MCP alike. */
 export const CONVERSATIONS_NEED_PERSON: PermissionRefusal = {
   code: "API_KEY_FORBIDDEN", message: "Conversations require a signed-in person", status: 403, details: { reason: "surface" },
@@ -110,6 +116,13 @@ export const conversationsPlugin: AppPlugin = (context) => {
       const detail = await service.detail(caller.session, params.id, dto(PageDto, query).before);
       await keyRead(pdmux, caller);
       return detail;
+    })
+    .delete("/conversations/:id/outgoing/:outgoingId", async ({ request, params, query }) => {
+      const caller = await conversationCaller(pdmux, request);
+      const done = await service.removeOutgoing(caller.session, params.id, params.outgoingId, dto(TakeBackDto, query).expect);
+      // The dispatch's own audit row (`TAKEN_BACK`) names who sent it, which can be the person or another key of theirs.
+      await keyChanged(pdmux, request, caller, "conversation.outgoing.remove", { type: "conversation", id: params.id, metadata: { dispatchId: params.outgoingId } });
+      return done;
     })
     .post("/conversations/:id/disconnect", async ({ request, params }) => {
       const caller = await conversationCaller(pdmux, request);

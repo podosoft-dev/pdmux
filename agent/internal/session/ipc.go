@@ -321,7 +321,18 @@ func (c *Client) requestAt(ctx context.Context, dir string, r Request) (Reply, e
 		return Reply{}, err
 	}
 	defer connection.Close()
-	return readReply(input)
+	if r.Action != "list" {
+		return readReply(input)
+	}
+	// An engine that hangs answers nothing for as long as the read may take. Listing changes
+	// nothing, so whoever gave up need not wait for that, and is told what a connection that was
+	// given up tells.
+	defer context.AfterFunc(ctx, func() { connection.Close() })()
+	reply, err := readReply(input)
+	if err != nil && ctx.Err() != nil {
+		return Reply{}, fmt.Errorf("SESSION_ENGINE_NOT_RUNNING")
+	}
+	return reply, err
 }
 
 // request asks the engine in Root, the one the legacy name catalog belongs to.

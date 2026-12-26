@@ -2,6 +2,7 @@ package activity
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"strings"
 
@@ -112,6 +113,8 @@ func questionAsk(input map[string]json.RawMessage) *protocol.MuxAsk {
 			Description string `json:"description"`
 		} `json:"options"`
 		MultiSelect *bool `json:"multiSelect"`
+		// Multiple is opencode's word for it.
+		Multiple *bool `json:"multiple"`
 	}
 	_ = json.Unmarshal(input["questions"], &questions)
 	if len(questions) > askQuestionsMax {
@@ -120,7 +123,7 @@ func questionAsk(input map[string]json.RawMessage) *protocol.MuxAsk {
 	}
 	var wasCut bool
 	for _, q := range questions {
-		question := protocol.MuxAskQuestion{Options: []protocol.MuxAskOption{}, Multi: q.MultiSelect}
+		question := protocol.MuxAskQuestion{Options: []protocol.MuxAskOption{}, Multi: cmp.Or(q.MultiSelect, q.Multiple)}
 		question.Text, wasCut = cut(q.Question, askQuestionMax)
 		ask.Truncated = orTrue(ask.Truncated, wasCut)
 		if header, wasCut := cut(q.Header, askHeaderMax); header != "" {

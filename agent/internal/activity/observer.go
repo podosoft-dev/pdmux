@@ -3,6 +3,7 @@ package activity
 import (
 	"cmp"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -81,6 +82,8 @@ type Observer struct {
 	// typed is when a person last typed into each tmux session through a pdmux
 	// viewer, Unix milliseconds by session `$id` (TmuxTyped).
 	typed map[string]int64
+	// inputs is Target.InputSeq as last seen, by terminal key.
+	inputs map[string]uint64
 	// answers judges keys typed while the CLI asks its own question (answer.go), by tmux `$id`.
 	answers map[string]*answerBook
 	// lookingAll: a look at every session began then and runs (answer.go).
@@ -288,7 +291,7 @@ func (o *Observer) TmuxServer(socket, server string) {
 	records := ToolRecord{Dir: o.hooks.Dir}
 	for _, entry := range entries {
 		key, kind := "", ""
-		for _, suffix := range []string{".tools", ".json", ".lock", lateSuffix} {
+		for _, suffix := range []string{".tools", ".json", ".lock", lateSuffix, wakeSuffix, waitSuffix, askSuffix, noteSuffix} {
 			if trimmed := strings.TrimSuffix(entry.Name(), suffix); trimmed != entry.Name() {
 				key, kind = trimmed, suffix
 				break
@@ -302,6 +305,8 @@ func (o *Observer) TmuxServer(socket, server string) {
 			_ = records.Remove(key)
 		case ".json", lateSuffix:
 			_ = o.hooks.Remove(key)
+		case wakeSuffix, waitSuffix, askSuffix, noteSuffix:
+			_ = os.Remove(filepath.Join(o.hooks.Dir, entry.Name()))
 		default:
 			// A hook's lock (HookStore.lock): nobody locks a gone server's terminal.
 			if file, err := o.hooks.lockPath(key); err == nil {
@@ -429,6 +434,14 @@ func (o *Observer) TmuxTypedAt(id string) int64 {
 	return o.typed[id]
 }
 
+// InputSeq is how many inputs of a person the engine of the native session with that terminal
+// key had counted at the last look.
+func (o *Observer) InputSeq(key string) uint64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.inputs[key]
+}
+
 // KeepTmuxTyped forgets the typing of every tmux session not in live: a session
 // that ended, whose `$id` a later session may take.
 func (o *Observer) KeepTmuxTyped(live map[string]bool) {
@@ -461,6 +474,8 @@ type Target struct {
 	ForegroundPgid int
 	// LastOutputAt and HumanInputAt are Unix milliseconds, 0 when unknown.
 	LastOutputAt, HumanInputAt int64
+	// InputSeq is how many inputs of a person a native session's engine counted (InputSeq).
+	InputSeq uint64
 	// Revision changes whenever the screen may have: a cached verdict is reused
 	// only while it is the same. Empty never reuses.
 	Revision string
@@ -501,6 +516,7 @@ func (o *Observer) forget(at time.Time) {
 	for key, memory := range o.memory {
 		if at.Sub(memory.seen) > forgetAfter {
 			delete(o.memory, key)
+			delete(o.inputs, key)
 			gone = append(gone, key)
 		}
 	}
@@ -543,6 +559,14 @@ func (o *Observer) forget(at time.Time) {
 // Observe judges one terminal. nil means this agent cannot say: the platform
 // has no process table it reads, or the terminal's process is gone.
 func (p *Pass) Observe(target Target) *protocol.MuxActivity {
+	if target.InputSeq != 0 {
+		p.o.mu.Lock()
+		if p.o.inputs == nil {
+			p.o.inputs = map[string]uint64{}
+		}
+		p.o.inputs[target.Key] = target.InputSeq
+		p.o.mu.Unlock()
+	}
 	if !p.ok || target.ShellPID <= 0 {
 		return nil
 	}
@@ -936,6 +960,10 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	}
 
 	switch {
+	case verdict.State == StateDraft && hook != nil && hook.Adapter == "opencode" && hook.State == StateWaiting && hook.Ask != nil:
+		// What a person writes into opencode's question dialog ("Type your own answer") reads
+		// like a draft in its box, which the dialog covers (1.19.6, 2026-12-26).
+		state, source = StateWaiting, SourceHook
 	case verdict.State != "":
 		state, source = verdict.State, SourceScreen
 		if verdict.State == StateBusy {

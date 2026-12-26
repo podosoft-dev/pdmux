@@ -823,7 +823,7 @@ server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?
                                                   program?, model?, effort?,
                                                   permissionMode, cwd?, timeoutMs,
                                                   acceptBypassWarning, acceptFolderTrust,
-                                                  noteFolder, judgeStartQuestions, busyOnly } }
+                                                  noteFolder, judgeStartQuestions, busyOnly, inlet } }
 agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, activity?, lines[],
                                                       bypassWarningAccepted, folderTrustAccepted,
                                                       folderTrustDeclares[], folderTrustWhy?,
@@ -850,6 +850,13 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `interrupt` stops an AI CLI's turn. In state `idle` it answers `ok` and writes nothing. In
   `busy` or `waiting` it presses the profile's interrupt key (`aiProfile.interrupt`, `escape`
   when absent) and answers when the CLI is idle, or `INTERRUPT_NO_EFFECT` at `timeoutMs`.
+- `inlet` (optional, agent 0.1.65), on a `send` with `text` and `submit`, gives the text to the AI
+  CLI by its own means, as the words of the person who wrote it, and presses no key. The server
+  sets it only for what a person wrote in a conversation, and only where the session said
+  `takesPrompts`. `INLET_LATER` (a turn under way, a question open, a turn the person stopped) and
+  `INLET_GONE` (the way in is no longer there) say that nothing was handed over, so the server may
+  send it again; `INLET_UNSURE` says that it was handed over and nothing more is known, so it is
+  never sent again. A draft in the input box stays. An older agent ignores the field and types.
 - `busyOnly` (default `false`) keeps an `interrupt` off a question: in `waiting` the agent answers
   `NOT_READY` and presses nothing, because the key would refuse what the CLI asks. The server sets
   it for the `agent.stop` step. An agent before 0.1.51 ignores the field and presses the key.
@@ -987,6 +994,9 @@ parsing a newer agent's heartbeat:
 - `humanAnswerAt` (optional, epoch seconds, newer agents) is when a person last answered the AI
   CLI's own question through a pdmux viewer. The agent judges it as it passes the keys on, and
   those keys do not move `humanInputAt`. An older server ignores it.
+- `takesPrompts` (optional, agent 0.1.65) says that the AI CLI can be given a person's words by its
+  own means, so a `send` with `inlet` reaches it without a key pressed. It does not say that the
+  CLI is idle. Absent when there is no such way in, and from an older agent.
 - `humanInputBy` (optional, agent 0.1.49) says what that input was: `source` (`keys` typed
   through a pdmux terminal, or `prompt` submitted in the CLI; at most 16 characters), and for a
   prompt `tag` (the tag it started with when the CLI does not own it, at most 40) and `origin`
@@ -1064,7 +1074,11 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   (`LOCAL_NOTE_TARGETS_MAX`) and `more` counts the rest. `targets` is required, so nobody is `ok`
   with `[]`, while a server that does not know the question answers `LOCAL_OP_UNSUPPORTED`.
 - **What server 0.27.0 adds to the notes' payloads is optional, and an absence is not a "no".**
-  `noteList` answers `newestAt`, the time of the newest unread note. `noteSend.to` also takes
+  `noteList` answers `newestAt`, the time of the newest unread note. It also answers
+  `mayWake` (server 0.32.0): whether notes may start a turn in the session now, by the rule of pdmux's own wakes. With
+  nothing unread the switches and the pause alone say it. With unread notes it is true only when one of them may wake the
+  session (never pdmux's own overlap note, and by the organization's default none from before it held) and no run holds it. It
+  can change with the next question. Absent is not a yes. `noteSend.to` also takes
   `noteId`, a note the asking session received, and the note goes to the session that left it; an
   older server drops the field and answers `NOTE_TARGET_INVALID`. `noteSend` answers `receiver`
   (`{ name, hostLabel, state?, connected, told, wakes? }`): how that session was, and `told` whether
@@ -1076,7 +1090,8 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   string. An id that is not one of its own is left out. With `ids` it spends the count's budget
   ([`SESSION-NOTES.md`](SESSION-NOTES.md) §3), not the host's 60 a minute.
 - ⚠ **`code` is an open string**: `ok`, the claims service's own codes (`CLAIM_…`),
-  `LOCAL_RATE_LIMITED` (60 requests a minute for each host), `LOCAL_REQUEST_INVALID`,
+  `LOCAL_RATE_LIMITED` (60 requests a minute for each host; notes read and chat turns have
+  budgets of their own, [`SESSION-NOTES.md`](SESSION-NOTES.md) §3), `LOCAL_REQUEST_INVALID`,
   `HOST_NOT_FOUND` or `LOCAL_FAILED`.
 - ⚠ **An older server answers nothing.** It does not know the frame and drops it, so the agent
   waits 5 seconds for a `localResult` and then tells the caller the server does not support it

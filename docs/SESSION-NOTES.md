@@ -216,12 +216,68 @@ session learns about its notes in one of two ways:
    second, and on any failure says nothing and exits 0: a hook never blocks or changes the
    session's turn. Measured with Claude Code 2.1.346 (2026-12-14).
 
+   The answer also says whether notes may start a turn in the session now (`mayWake`): by its own switch or the
+   organization's default, and never while automated input is off or paused or its notes are muted. With unread
+   notes it is a yes only where §9 would wake the session for one of them: not for the overlap note alone, not by
+   the default for notes from before it held, and not while a run holds the session. Absent: an older server, or
+   one that could not read it.
+
    **Budgets.** The count has a budget of its own on the server: 6 a minute for each session and
    120 a minute for each host. `note wait` and `note sent <id>` spend the same one. It never spends the host's budget for other local requests (60 a
-   minute, shared by `claim`, `lease can` and `note list`, `send` and `ack`), so many busy
+   minute, shared by `claim`, `lease can` and `note send`), so many busy
    sessions cannot make a command that gates a push answer `LOCAL_RATE_LIMITED`. Over the count's
    budget (or when every slot of the agent is busy) the hook goes on with the last count it knew:
-   a CLI that starts is told that count, and any other event says nothing new.
+   a CLI that starts is told that count, and any other event says nothing new. Reading and
+   acknowledging notes (`note list`, `ack`) has another: 20 a minute for each session and 120 for each
+   host, so that several sessions woken together all read theirs. The turns of a chat have a third:
+   60 for each session and 300 for each host.
+
+### A session that is idle: the CLI's own means
+
+The hook above speaks only when an event comes, and an idle session has none. So a process waits beside the
+CLI and tells it by the CLI's own means, with nothing typed into the terminal. All of them use the fixed
+sentence of §9, which asks the model to read the notes. The line above only tells, which is enough within a
+turn; an idle session woken with it has no task, and a small model read nothing.
+
+| CLI | How it is told | From version |
+|---|---|---|
+| Claude Code | a background hook with `asyncRewake`, `pdmux-agent hook claude wait`. When a note comes it ends with exit code 2 and the sentence on stderr. An idle session wakes at once, and a half-typed prompt stays as it is | 2.1.333 |
+| opencode | the plugin runs `pdmux-agent hook opencode wait` and puts the sentence in the conversation a person last wrote in | 1.18.29 |
+| Codex | the agent asks for the session and puts the sentence in its conversation's queue with `codex queue`, only while no turn runs. Codex takes it up within 10 seconds, and a half-typed prompt stays as it is. After a turn a person stopped, Codex holds its queue, so pdmux types it (§9). It types it too where the terminal may have left the conversation the hooks named, as after `/new`. With a shared app server the hooks name no terminal, and on macOS the session's `CODEX_HOME` cannot always be read; there pdmux types it (§9) | 0.180.0 |
+
+**The switches of §9 hold here too.** The server's answer says whether notes may wake the session (`mayWake`).
+While it says no, nothing is told and it is asked once a minute. A server before 0.32.0 does not say; then
+the process ends, and pdmux types its sentence as §9 describes. It also does so for a note that is still unread
+because the model did not read it.
+
+- **One process for each CLI, and one that asks for each session.** The start of a session, a prompt and the end
+  of a turn, also one that failed (`StopFailure`) or was interrupted (`Interrupt`, from 2.1.335), each start one;
+  a lock leaves the first and ends the others. Where several CLIs are in one session, as in two panes of a tmux
+  session, one process asks and wakes its CLI. The others ask nothing and take over when it ends, or when its CLI
+  is put in the background. It looks every second whether its CLI still runs and ends with it, also when the CLI
+  was killed.
+- **It follows the agent.** After an update the same process goes on as the new binary, with nobody typing. It
+  ends when the hooks are taken out (`hooks uninstall`, `"hooks": false`), and a CLI that is still open starts no
+  other.
+- **None without a person's session**: not under `claude -p`, the SDK or `opencode run`, not for a subagent's
+  event, not for a CLI another CLI runs, and not outside a pdmux session.
+- **It asks as `note wait` does** (§5), every 20 seconds and from the same budget, and goes on while the agent
+  restarts or the server is away, also when it began with none there. A refusal does not end it either: it asks
+  ever more seldom, at least once in 5 minutes.
+- **A note that is not read is told again twice**: 10 minutes after it was told, and 30 minutes after that. Then
+  not until a new note comes. The last of the three is always pdmux's typed sentence (§9): it reaches the AI also where
+  the CLI took the words of its own means and dropped them. pdmux's typed sentence counts as one of these where the CLI's hooks or
+  plugin report it, and for a new note as the first. Otherwise no note is told twice: all of these and the hook share one mark for each
+  session, kept on the disk, and an answer that comes late does not take it back. What a CLI was told goes with
+  it when it ends.
+- **A call is not a person's input.** The words of a call reach Claude Code's and Codex's hooks as a prompt, and
+  are known by what they say.
+- **Slowed, never stopped.** With nobody typing, 10 calls in an hour go at once; above that, one every 10
+  minutes. All the notes that wait are one call, and a person's input starts the count over. The count is on
+  the disk too, so a restarted agent goes on from it.
+
+`pdmux-agent hooks status` says whether it is installed. The agent puts it only in its own folder, so an
+install with `--project`, or in the `settings.json` of a Claude Code older than 2.1.157, has none.
 
 ⚠ **The line is information, not the user's instruction, and the model treats it that way.**
 Claude Code gives hook context to the model as information, not as a request from the user
@@ -248,7 +304,7 @@ when a note is here.
 
 A session is woken by itself unless that is off for it or for the organization (§9), so `note wait` is
 for two cases: an answer wanted sooner than a wake comes (the session has to be idle for 30 seconds, and
-wakes are 10 minutes apart, at most three until a person types there), and a session where the wake or
+wakes are 10 minutes apart, and 30 after three with no person there), and a session where the wake or
 automated input is off, or a server where automated input is.
 
 **Without it, a session may leave its notes unread**, and the count stays on its row for a
@@ -372,9 +428,8 @@ and pdmux's wake (§9), which makes an idle one read its notes. The server answe
 - `wakes`: pdmux wakes the session for this very note once it is idle. It is true only where every condition of a wake that
   does not pass by itself holds: automated input is on for the server and not paused for the organization, the host's agent
   is connected and takes it, the session's two switches are on (its own, or the organization's default), an AI CLI
-  is idle or at work in it, and it was not woken three times already since somebody typed there. What only puts a
-  wake off is not counted: the thirty seconds, a person who typed a moment ago, the ten minutes between two wakes, a run that
-  holds the session. `false` is also said of a session that waits for a person's answer or draft. Absent: an older server, or the server
+  is idle or at work in it. What only puts a wake off is not counted: the thirty seconds, a person who typed a moment ago,
+  the ten or thirty minutes between two wakes, a run that holds the session. `false` is also said of a session that waits for a person's answer or draft. Absent: an older server, or the server
   could not read it.
 
 `told` is false for every session whose
@@ -594,23 +649,45 @@ a save of the application settings that includes automated input is one.
 
 | Bound | Value |
 |---|---|
-| What wakes | an unread note from another session or a run; never the overlap note or a person's |
+| What wakes | an unread note from another session, a run or a person; never the overlap note alone |
 | The session | an AI CLI, idle for 30 seconds and on two reports, with no subagent at work, held by no run |
 | A person | nobody typed or answered there for 2 minutes, by the host's own clock |
-| How often | one wake for all the notes that wait, one wake per note, 10 minutes apart |
-| How many | 3, until a person types there |
+| How often | one wake for all the notes that wait, and 10 minutes between two wakes; 1 minute when the note the last one was for has been read and a newer one waits |
+| A note that stays unread | is told again 10 minutes after it was told, and once more 30 minutes after that; then not until a new note comes |
+| With nobody there | after 3 wakes with no person typing or answering there, 30 minutes apart. Wakes get rarer, they never stop |
 
-The bounds are counted from stored requests, so a restart resets none of them, nor does turning the switch
+**The CLI's own means (§3) and pdmux's sentence are one count.** The server is not told what a hook or a waiting command
+says to its CLI, but it is asked for the count of notes first, and takes that for the telling: of a note it had not been
+asked about, or that was due again in an idle session. It keeps this in memory. After a restart of the server a note the
+CLI heard of by itself can be told up to three times more.
+
+**Where the CLI's own means are at work, the turn is theirs**, for a new note and for one told before. The host and the server
+each count the minutes by a clock of their own, so one of them is always a little early. pdmux therefore types nothing in an
+idle session whose own means asked within the last 90 seconds. Where they stopped, its sentence comes that much later at
+most; where there never were any, it comes as the table says.
+
+**The last telling of a note is always pdmux's sentence.** That the own means asked does not prove that the AI heard. While the
+session has a half-typed text, somebody typed there, or a run holds it, that telling waits until it can go in or the note is read.
+
+The other bounds are counted from stored requests, so a restart resets none of them, nor does turning the switch
 off and on. They belong to the session: where the host says when it was created, a new tmux session with the number of one that
-ended starts with none, and can be woken for a note the former one left unread. Each is checked again when the sentence goes out: when the notes were read, somebody began to
+ended starts with none, and can be woken for a note the former one left unread. A person's typing there, or their answer to
+a question the CLI asked, starts the count of three over.
+
+Each bound is checked again when the sentence goes out: when the notes were read, somebody began to
 type, or the CLI shows a menu or a half-typed text there ([AUTOMATION.md](AUTOMATION.md) §2), nothing is sent. A wake that
-was refused or did not arrive is not repeated for the same note, and one whose answer was lost still counts. One the agent
-refused because the number was another session's by then (`SESSION_MAY_BE_ANOTHER`) was heard by nobody, and is none of the three.
+typed nothing is none of the three, and its note is tried again: one taken back before it was sent as soon as the conditions
+hold, one the agent refused before it touched the session (`NOT_READY` and the like) no sooner than 10 minutes later. Each
+further refusal doubles that, up to 4 hours, so a session left with a half-typed text does not fill the log; a new note or a
+person's typing there begins at 10 minutes again. One whose answer was lost or unconfirmed may have typed: it counts as a
+telling. One the agent
+refused because the number was another session's by then (`SESSION_MAY_BE_ANOTHER`) was heard by nobody: it is none of the
+three, and is not repeated for that note either.
 The notice above tells a person, once for each note: it does not come back when the session then worked on
 something else and left the note unread.
 
 ⚠ **By default, other sessions can make an idle one work while nobody is there.** The sentence itself is
 pdmux's, but the notes it has the session read are not: they come from sessions and runs of the organization,
 and a note can try to talk the CLI into something. What the CLI may do without asking is its own permission
-mode, so turn the switch off in a session that asks nothing. Two sessions that answer each other stop after
-three wakes each.
+mode, so turn the switch off in a session that asks nothing. Two sessions that answer each other do not stop by
+themselves: the first three wakes of each are at least a minute apart, and then they go on once in 30 minutes.

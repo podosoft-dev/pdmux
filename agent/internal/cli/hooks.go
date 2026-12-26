@@ -108,6 +108,42 @@ type hookEntry struct {
 	Type    string `json:"type"`
 	Command string `json:"command"`
 	Timeout int    `json:"timeout"`
+	// Async and AsyncRewake are the waiter's alone (hookWaitEvent).
+	Async       bool `json:"async,omitempty"`
+	AsyncRewake bool `json:"asyncRewake,omitempty"`
+}
+
+// hookWaitEvent stands, in the lists of what the agent's own folder answers, for the process
+// that waits for a note beside the session (hook_wait.go). It is no event of Claude Code's and
+// is never written as one: it goes in as a second hook of each of hookWaitEvents.
+//
+// ⚠ A CLAUDE CODE THAT DOES NOT KNOW `asyncRewake` WOULD RUN THE WAITER IN THE FOREGROUND, so
+// it goes in by version only, and `async` stands beside it. The changelog first names the field
+// in 2.1.287 and does not list its arrival; 2.1.333 is the first that ends a waiter that keeps
+// waking a session at once, so that is the version asked for.
+const (
+	hookWaitEvent = "(waits for notes)"
+	hookWaitSince = "2.1.333"
+	// hookWaitSeconds is how long Claude Code lets a waiter run: a session can be idle for
+	// days, and a waiter that ran out would be started again only by its next event. In
+	// milliseconds it has to stay below 2^31, where a JavaScript timer ends at once.
+	hookWaitSeconds = 14 * 24 * 60 * 60
+)
+
+// hookWaitEvents start a waiter, those of them the CLI knows; the one that already waits
+// stays the only one. A turn that failed or was interrupted ends with no Stop.
+var hookWaitEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt"}
+
+// folderEvents are what the agent's own folder answers with Claude Code at version.
+func folderEvents(version string) []string {
+	events, _ := installableEvents("claude", version)
+	if order, ok := semver.CompareStrings(version, hookWaitSince); ok && order >= 0 {
+		events = append(events, hookWaitEvent)
+	}
+	if order, ok := semver.CompareStrings(version, hookInletSince); ok && order >= 0 {
+		events = append(events, hookInletEvent)
+	}
+	return events
 }
 
 // hookTimeoutSeconds bounds one hook run; recording a state takes milliseconds.
@@ -128,6 +164,8 @@ accurate than reading its screen. A running agent installs them by itself for
 Claude Code (a folder of its own, ~/.claude/skills/pdmux-agent; your settings are
 not changed) and opencode. uninstall takes them out and keeps the agent from
 putting them back; install does it by hand and switches that on again.
+With them, what you write in pdmux's chat reaches Claude Code and opencode as
+your own prompt, without keys pressed in the terminal.
 
 For a Claude Code older than 2.1.157 and for Codex, install merges only entries
 it owns into the CLI's settings; uninstall removes exactly those.
@@ -248,6 +286,12 @@ func commandHooks(argv []string, deps Deps) int {
 		case "status":
 			text, path := hookStatus(file, deps.Executable)
 			fmt.Fprintf(deps.Stdout, "%-9s %s  %s\n", provider, text, path)
+			if readHooks(file, deps.Executable).waits {
+				fmt.Fprintf(deps.Stdout, "%-9s waits for notes beside each session  %s\n", provider, file.folder)
+			}
+			if readHooks(file, deps.Executable).takes {
+				fmt.Fprintf(deps.Stdout, "%-9s takes what you write in pdmux's chat  %s\n", provider, file.folder)
+			}
 			if wrapStatusline {
 				fmt.Fprintf(deps.Stdout, "%-9s statusline %s  %s\n", provider, statuslineStatus(file.path, deps.Executable), file.path)
 			}
@@ -375,6 +419,10 @@ type hookReading struct {
 	text    string
 	// bySettings and byFolder are where Claude Code's were found.
 	bySettings, byFolder bool
+	// waits is whether the folder starts a waiter for notes.
+	waits bool
+	// takes is whether the folder's mod gives a session its person's words from pdmux's chat.
+	takes bool
 }
 
 // maxSettingsBytes caps what is read of one settings file. A real one is a few
@@ -498,6 +546,8 @@ func readHooks(file hookFile, executable string) hookReading {
 		}
 	}
 	reading.found = found
+	reading.waits = slices.Contains(folder, hookWaitEvent)
+	reading.takes = slices.Contains(folder, hookInletEvent)
 	switch {
 	case found == 0:
 		reading.state, reading.text = HookAbsent, "not installed"
@@ -1006,7 +1056,10 @@ func compactJSON(value any) []byte {
 // opencodePlugin reports opencode's state to the agent. It runs inside
 // opencode (1.19.6, checked 2026-12-09), which loads a V1 plugin object from
 // 1.18.29 on and sends `session.status` (busy/idle/retry), `permission.asked`,
-// `permission.replied` and `session.idle`; `chat.params` carries the model.
+// `permission.replied` and `session.idle`; `chat.params` carries the model. The question
+// tool's dialog is `question.asked` ({id, sessionID, questions}), then `question.replied` or
+// `question.rejected` ({sessionID, requestID}) (1.19.6, 2026-12-26). An opencode that has
+// not got them sends none, and is reported as before.
 //
 // With more than one agent file (a home several machines share), the plugin calls the
 // first that is here.
@@ -1025,6 +1078,100 @@ const AGENT = ` + agent + `;
 export const PdmuxActivity = async ({ client } = {}) => {
   let last = "";
   let model = "";
+  // The conversation a person last wrote in, never a subagent's, and whether a process waits
+  // for its notes. That process ends with 2 and a line when the session is to hear of one.
+  let root = "";
+  let waiting = false;
+  // The texts this plugin puts in, until opencode reports them: no person typed them, so they
+  // say nothing of what the screen shows.
+  const mine = [];
+  const put = async (id, text) => {
+    const own = { id, text };
+    mine.push(own);
+    const drop = () => { if (mine.includes(own)) mine.splice(mine.indexOf(own), 1); };
+    try {
+      const answer = await client.session.promptAsync({ path: { id }, body: { parts: [{ type: "text", text }] } });
+      if (answer?.response && !answer.response.ok) drop();
+      return answer;
+    } catch (error) {
+      drop();
+      throw error;
+    }
+  };
+  // What the person writes in pdmux's chat, as their own prompt in the conversation it was
+  // written in. Only the agent's own process, started here, hands a text over.
+  let taking = false;
+  const say = (id, outcome) => {
+    try {
+      const child = spawn(AGENT, ["hook", "opencode", "inlet", id, outcome], { stdio: "ignore" });
+      child.on("error", () => {});
+      child.unref();
+    } catch {}
+  };
+  const give = async ({ id, conversation, text }) => {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return;
+    let outcome = "later";
+    try {
+      const { data: session } = await client.session.get({ path: { id: conversation } });
+      const { data: states } = await client.session.status();
+      if (session?.id !== conversation || session.parentID || conversation !== root) outcome = "gone";
+      else if (!asking.size && states && (states[conversation]?.type ?? "idle") === "idle") {
+        outcome = "unsure";
+        const { response } = await put(conversation, text);
+        if (response?.ok) outcome = "taken";
+        else if (response?.status === 404) outcome = "gone";
+      }
+    } catch {}
+    say(id, outcome);
+  };
+  const take = (wait = 1000) => {
+    if (taking || typeof client?.session?.promptAsync !== "function") return;
+    taking = true;
+    const began = Date.now();
+    const again = (code) => {
+      if (!taking) return;
+      taking = false;
+      if (code === 0) return;
+      setTimeout(take, wait, Date.now() - began > 60000 ? 1000 : Math.min(wait * 2, 60000)).unref?.();
+    };
+    try {
+      let rest = "";
+      const child = spawn(AGENT, ["hook", "opencode", "inlet"], { stdio: ["ignore", "pipe", "ignore"] });
+      child.on("error", again);
+      child.stdout.on("data", (data) => {
+        rest += data;
+        for (let at; (at = rest.indexOf("\n")) >= 0; ) {
+          const line = rest.slice(0, at);
+          rest = rest.slice(at + 1);
+          try {
+            if (line) void give(JSON.parse(line));
+          } catch {}
+        }
+      });
+      child.on("close", again);
+      child.unref();
+    } catch {
+      again();
+    }
+  };
+  const wait = () => {
+    if (waiting || !root || typeof client?.session?.promptAsync !== "function") return;
+    waiting = true;
+    try {
+      let line = "";
+      const child = spawn(AGENT, ["hook", "opencode", "wait"], { stdio: ["ignore", "ignore", "pipe"] });
+      child.on("error", () => { waiting = false; });
+      child.stderr.on("data", (data) => { if (line.length < 4096) line += data; });
+      child.on("close", (code) => {
+        waiting = false;
+        if (code !== 2 || !line.trim()) return;
+        put(root, line.trim()).then(wait, () => {});
+      });
+      child.unref();
+    } catch {
+      waiting = false;
+    }
+  };
   const send = (payload) => {
     try {
       const child = spawn(AGENT, ["hook", "opencode"], { stdio: ["pipe", "ignore", "ignore"] });
@@ -1033,8 +1180,33 @@ export const PdmuxActivity = async ({ client } = {}) => {
       child.stdin.end(JSON.stringify(payload));
     } catch {}
   };
+  // The questions nobody has answered yet, by request. While one is open, what else opencode
+  // does (a subagent's end, a retry) does not hide it. Of several, opencode's dialog shows the
+  // first by session and then by request (1.19.6), and that one is told of.
+  const asking = new Map();
+  let told = "";
+  const question = () => {
+    const before = (a, b) => a[1].sessionID === b[1].sessionID ? a[0] < b[0] : a[1].sessionID < b[1].sessionID;
+    const [id, asked] = [...asking].reduce((a, b) => before(b, a) ? b : a);
+    if (id === told) return;
+    told = id;
+    last = "waiting";
+    send({ event: "question.asked", state: last, model, id, questions: asked.questions });
+  };
+  // What is left when questions went: the next one, or what opencode does.
+  const left = (event, state) => {
+    if (asking.size) return question();
+    told = "";
+    report(event, state);
+  };
+  // A session that ended its turn or was deleted asks nothing any more.
+  const over = (sessionID) => {
+    for (const [id, asked] of asking) if (asked.sessionID === sessionID) asking.delete(id);
+  };
+  // The session of the permission asked last, while it is open.
+  let permission = "";
   const report = (event, state) => {
-    if (state === last) return;
+    if (asking.size || state === last) return;
     last = state;
     send({ event, state, model });
   };
@@ -1046,6 +1218,16 @@ export const PdmuxActivity = async ({ client } = {}) => {
     const signal = AbortSignal.timeout(1000);
     const { data: session } = await client.session.get({ path: { id }, signal });
     if (session?.id !== id || session.parentID) return;
+    const own = role === "user" ? mine.findIndex((m) => m.id === id && parts.some((p) => p.text === m.text)) : -1;
+    if (own >= 0) mine.splice(own, 1);
+    // Only a person's prompt shows that the terminal has this conversation: after /new an answer
+    // may end, or a text of this plugin's go in, where nobody looks.
+    const typed = role === "user" && own < 0;
+    if (typed) {
+      root = id;
+      wait();
+      take();
+    }
     if (role === "assistant") {
       const { data } = await client.session.message({ path: { id, messageID }, signal });
       if (data?.info?.id !== messageID || data.info.sessionID !== id || data.info.role !== role) return;
@@ -1053,7 +1235,7 @@ export const PdmuxActivity = async ({ client } = {}) => {
     }
     const text = parts.filter(p => p.type === "text" && !p.synthetic && !p.ignored && typeof p.text === "string")
       .map(p => p.text).join("\n");
-    if (text.trim()) send({ event: "conversation.message", state: last, model, primary: true, session_id: id, messageID, role, text });
+    if (text.trim()) send({ event: "conversation.message", state: last, model, primary: true, on_screen: typed, session_id: id, messageID, role, text });
   };
   report("plugin.init", "idle");
   return {
@@ -1071,18 +1253,46 @@ export const PdmuxActivity = async ({ client } = {}) => {
         case "session.status": {
           const status = event.properties && event.properties.status && event.properties.status.type;
           if (status === "busy" || status === "retry") report(event.type, "busy");
-          else if (status === "idle") report(event.type, "idle");
+          else if (status === "idle") {
+            over(event.properties.sessionID);
+            left(event.type, "idle");
+            wait();
+          }
           break;
         }
         case "permission.asked":
+          permission = event.properties?.sessionID ?? "";
           report(event.type, "waiting");
           break;
         case "permission.replied":
+          permission = "";
           report(event.type, "busy");
           break;
-        case "session.idle":
-          report(event.type, "idle");
+        case "question.asked": {
+          const { id, sessionID, questions } = event.properties ?? {};
+          if (!id || !Array.isArray(questions)) break;
+          asking.set(id, { sessionID, questions });
+          question();
           break;
+        }
+        case "question.replied":
+        case "question.rejected":
+          if (!asking.delete(event.properties?.requestID)) break;
+          left(event.type, "busy");
+          break;
+        case "session.idle":
+          over(event.properties?.sessionID);
+          left(event.type, "idle");
+          break;
+        case "session.deleted": {
+          // opencode says nothing else of a question or a permission that went with its session.
+          const id = event.properties?.info?.id;
+          const asked = asking.size;
+          over(id);
+          if (asking.size < asked || id && id === permission) left("session.idle", "idle");
+          if (id === permission) permission = "";
+          break;
+        }
       }
     },
     "chat.params": async (input) => {

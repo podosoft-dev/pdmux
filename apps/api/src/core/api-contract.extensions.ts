@@ -22,6 +22,7 @@ export const APP_DOCUMENTED_ROUTES: readonly string[] = [
   "GET /conversations/:id",
   "POST /conversations",
   "POST /conversations/:id/disconnect",
+  "DELETE /conversations/:id/outgoing/:outgoingId",
   "PUT /conversations/retention",
   "POST /conversations/:id/send",
   "POST /conversations/:id/answer",

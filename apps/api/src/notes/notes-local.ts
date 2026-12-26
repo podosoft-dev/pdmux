@@ -82,7 +82,8 @@ function invalidTarget(): AppException {
 
 /**
  * Registers `noteList`, `noteAck`, `noteTargets`, `noteSend` and `noteSent`. `connected` says whether a host's agent is
- * connected now; `wakes` whether pdmux wakes a session for a note by itself (`NoteWake.wakesFor`).
+ * connected now; `wakes` whether pdmux wakes a session for a note by itself (`NoteWake.wakesFor`), and `mayWake` whether
+ * notes may wake the session that asks (`NoteWake.mayWake`). `counted`: it asked for the count alone, as the CLI's own means do.
  */
 export function registerNoteOperations(
   local: AgentLocalService,
@@ -91,6 +92,7 @@ export function registerNoteOperations(
   audit: (entry: AuditEntry) => Promise<void>,
   connected: (hostId: string) => boolean,
   wakes: (organizationId: string, to: NoteSessionRef, noteId: string) => Promise<boolean | undefined>,
+  mayWake?: (organizationId: string, ref: NoteSessionRef, unread: number, counted: boolean) => Promise<boolean | undefined>,
 ): void {
   local.register("noteList", async (caller, request: AgentLocalRequest): Promise<LocalAnswer> => {
     const input = payload(request.noteList, "noteList");
@@ -98,7 +100,15 @@ export function registerNoteOperations(
       ...(input.unreadOnly !== undefined ? { unreadOnly: input.unreadOnly } : {}),
       ...(input.limit !== undefined ? { limit: input.limit } : {}),
     });
-    return { code: "ok", message: "", noteList: { notes: listed.notes.map(noteOf), unread: listed.unread, more: listed.more, ...(listed.newestAt === undefined ? {} : { newestAt: listed.newestAt }) } };
+    const may = await mayWake?.(caller.organizationId, refOf(caller), listed.unread, input.limit === 0);
+    return {
+      code: "ok", message: "",
+      noteList: {
+        notes: listed.notes.map(noteOf), unread: listed.unread, more: listed.more,
+        ...(listed.newestAt === undefined ? {} : { newestAt: listed.newestAt }),
+        ...(may === undefined ? {} : { mayWake: may }),
+      },
+    };
   });
 
   local.register("noteAck", async (caller, request) => {

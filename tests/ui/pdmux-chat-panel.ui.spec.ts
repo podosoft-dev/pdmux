@@ -124,7 +124,13 @@ test("[TC-PDCOORD-261][TC-PDCOORD-267] the column covers an open dock and gives 
     await expect(panel(page)).toHaveCount(0);
     await expect(dock).not.toHaveAttribute("inert", "");
     await expect.poll(async () => (await kept(request)).dockOpen).toBe(true);
-    // Leaving for another page and back does not change it.
+  });
+});
+
+test("[TC-PDCOORD-267] leaving for another page and back does not change the panel", async ({ page, request, baseURL }) => {
+  await withPanes(request, baseURL, async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, "/terminals");
     await page.getByTestId("toggle-chat").click();
     await expect.poll(async () => (await kept(request)).chatOpen).toBe(true);
     await ready(page, "/hosts");

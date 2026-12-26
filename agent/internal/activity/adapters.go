@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/local"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
@@ -36,6 +37,9 @@ type HookUpdate struct {
 	// Prompt says a person submitted a prompt (UserPromptSubmit, less the
 	// prompts the CLI submits itself: automaticPrompt).
 	Prompt bool
+	// Woken says the prompt is pdmux's own sentence about waiting notes, typed or put in
+	// the CLI's queue: not a person's either.
+	Woken bool
 	// PromptTag is the tag a person's prompt begins with (promptTag): a wrapper
 	// a newer CLI submits itself shows up by name. Never the prompt's text.
 	PromptTag string
@@ -46,6 +50,11 @@ type HookUpdate struct {
 	// ConversationTranscript the path of its transcript, both "" when the
 	// payload does not name a usable one (conversationOf).
 	Conversation, ConversationTranscript string
+	// Said is the conversation an opencode message belongs to, for the record of its text,
+	// whether or not the terminal shows it. It never moves the terminal's record.
+	Said string
+	// OnScreen is that the terminal shows that conversation now, as far as this CLI can say.
+	OnScreen bool
 	// Tool says the event is about the CLI's tool calls (PreToolUse,
 	// PostToolUse, PostToolUseFailure, PostToolBatch); Call is the call it
 	// names (`tool_use_id`), CallEnds that it is that call's result, and
@@ -124,7 +133,10 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 			}
 			if update.Event == "UserPromptSubmit" {
 				prompt := stringOf(raw["prompt"])
-				update.Prompt = !automaticPrompt(adapter, prompt)
+				// ⚠ BY ITS WORDS, NOT BY WHEN IT CAME (Observer.OwnPrompt): Codex 0.180.0 looks at
+				// its queue every 10 seconds, and only after its turn when it is at work.
+				update.Woken = local.IsNoteSentence(prompt)
+				update.Prompt = !update.Woken && !automaticPrompt(adapter, prompt)
 				if update.Prompt {
 					update.PromptTag = promptTag(prompt)
 				}
@@ -159,8 +171,21 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 	case "opencode":
 		update.Event = stringOf(raw["event"])
 		update.State = stringOf(raw["state"])
+		// ⚠ AN ANSWER THAT ENDS AFTER `/new`, AND A TEXT PDMUX PUT IN, NAME THE CONVERSATION THE
+		// TERMINAL LEFT (measured with 1.19.6). The plugin says which is on the screen; one from
+		// before that says nothing, and proves nothing.
 		if update.Event == "conversation.message" && string(raw["primary"]) == "true" {
-			update.Conversation, _ = conversationOf(raw)
+			update.Said, _ = conversationOf(raw)
+			if screen := string(raw["on_screen"]); screen != "false" {
+				update.Conversation, update.OnScreen = update.Said, screen == "true"
+			}
+		}
+		if update.State == StateWaiting {
+			if update.Event == "question.asked" {
+				update.Ask, update.AskID = questionAsk(raw), bounded(stringOf(raw["id"]), 128)
+			}
+			// A message of the conversation says nothing of the question on the screen.
+			update.KeepAsk = update.Event == "conversation.message"
 		}
 		if update.Event == "session.deleted" {
 			update.End = true
@@ -172,6 +197,7 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 	}
 	if adapter == "claude" || adapter == "codex" {
 		update.Conversation, update.ConversationTranscript = conversationOf(raw)
+		update.OnScreen = true
 	}
 	if adapter == "claude" {
 		update.Tool, update.Call, update.CallKey, update.CallEnds = callOf(update.Event, raw)

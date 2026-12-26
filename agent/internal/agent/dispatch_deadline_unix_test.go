@@ -159,7 +159,7 @@ func TestTmuxWithoutAnAnswer(t *testing.T) {
 			seen, err := looks.look(context.Background())
 			return err == nil && seen.state() == activity.StateWaiting && seen.pgid > 0
 		})
-		got := Dispatch(context.Background(), observer, nil, protocol.AgentDispatch{CommandID: "c", Backend: "tmux", TmuxID: &id, Action: "keys", Keys: []string{"left"}, TimeoutMs: 1500})
+		got := Dispatch(context.Background(), observer, nil, protocol.AgentDispatch{CommandID: "c", Backend: "tmux", TmuxID: &id, Action: "keys", Keys: []string{"left"}, TimeoutMs: 1500}, nil)
 		if _, err := os.Stat(pressed); err != nil {
 			t.Fatalf("no key was pressed: %s (%s)", got.Code, got.Message)
 		}

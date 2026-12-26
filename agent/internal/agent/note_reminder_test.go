@@ -245,7 +245,7 @@ func TestReminderFirstProcess(t *testing.T) {
 		for _, c := range terminals {
 			sending.Go(func() {
 				c.command.CommandID, c.command.Action, c.command.Text, c.command.Submit, c.command.TimeoutMs = "note-"+c.name, "send", reminderPrompt, true, 10_000
-				if _, err := dispatchWith(ctx, observer, client, check.NoteStore{}, nil, c.command, &a.localWaits); err != nil {
+				if _, err := dispatchWith(ctx, observer, client, check.NoteStore{}, nil, c.command, &a.localWaits, nil, nil); err != nil {
 					t.Errorf("%s: %v", c.name, err)
 				}
 			})

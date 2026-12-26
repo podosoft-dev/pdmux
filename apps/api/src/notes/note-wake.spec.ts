@@ -229,7 +229,6 @@ describe("[TC-PDCOORD-192] a switched-on idle session is woken once, with the bu
     const h = await harness();
     await send(h);
     await h.notes.send(ORG, A3, { kind: "run", key: "run:1", name: "nightly" }, SECRET);
-    // It wakes nobody by itself, and is one of the unread notes the sentence counts.
     await h.notes.send(ORG, A3, { kind: "person", key: "person:u1", name: "Pat" }, "from a person");
     await idleBeats(h);
     expect(h.typed).toEqual([{ to: `session:${HOST_A}/tmux/$3`, text: noteLine(3, null) }]);
@@ -258,10 +257,18 @@ describe("[TC-PDCOORD-192] a switched-on idle session is woken once, with the bu
     expect(await other.wakes()).toEqual([]);
   });
 
-  it("[TC-PDCOORD-192] pdmux's overlap note and a person's note wake nobody, nor does one in a session with notes off", async () => {
+  it("[TC-PDCOORD-192] a person's note wakes it too, alone and by the organization's default", async () => {
+    for (const on of [true, false]) {
+      const h = await harness(on);
+      await h.notes.send(ORG, A3, { kind: "person", key: "person:u1", name: "Pat" }, "from a person");
+      await idleBeats(h);
+      expect([on, h.typed.map(({ text }) => text)]).toEqual([on, [noteLine(1, null)]]);
+    }
+  });
+
+  it("[TC-PDCOORD-192] pdmux's overlap note alone wakes nobody, nor does a note in a session with notes off", async () => {
     const h = await harness();
     await h.notes.leaveOverlap(ORG, A3, "Two sessions claimed overlapping paths.", "shape", "session:other");
-    await h.notes.send(ORG, A3, { kind: "person", key: "person:u1", name: "Pat" }, "from a person");
     await idleBeats(h);
     await send(h);
     await h.notes.setAccepting(ORG, A3, false);
@@ -270,8 +277,8 @@ describe("[TC-PDCOORD-192] a switched-on idle session is woken once, with the bu
   });
 });
 
-describe("[TC-PDCOORD-193] two sessions that write to each other wake each other three times, ten minutes apart", () => {
-  it("[TC-PDCOORD-193] then no more until a person types there", async () => {
+describe("[TC-PDCOORD-193] two sessions that write to each other wake each other three times, a minute apart", () => {
+  it("[TC-PDCOORD-193] then every thirty minutes until a person types there", async () => {
     const h = await harness();
     await h.dispatch.setEnabled(ORG, HOST_B, targetOf(B9), true, person);
     await h.dispatch.setWakeOnNotes(ORG, HOST_B, targetOf(B9), true, person);
@@ -302,43 +309,30 @@ describe("[TC-PDCOORD-193] two sessions that write to each other wake each other
     await send(h);
     await round(start + 120 * MINUTE);
     const perSession = async (sessionKey: string) => (await h.wakes()).filter((row) => row.sessionKey === sessionKey && row.sentAt !== null).map((row) => row.createdAt.getTime());
+    const minutes = (times: number[]) => times.slice(1).map((time, index) => Math.floor((time - (times[index] ?? 0)) / MINUTE));
+    const alone = new Map<string, number>();
     for (const key of ["$3", "$9"]) {
       const times = await perSession(key);
-      expect([key, times.length]).toEqual([key, 3]);
-      for (const [index, time] of times.slice(1).entries()) expect(time - (times[index] ?? 0)).toBeGreaterThanOrEqual(WAKE_LIMITS.apartMs);
+      alone.set(key, times.length);
+      // Each read its note: twice a minute, and from the third on thirty.
+      expect([key, minutes(times)]).toEqual([key, [1, 1, 30, 30, 30]]);
     }
-    expect(h.typed).toHaveLength(6);
     // A person types in both: the count starts over, and the bounds with it.
     typedAt = h.clock.now;
-    await round(typedAt + 120 * MINUTE);
-    for (const key of ["$3", "$9"]) expect([key, (await perSession(key)).length]).toEqual([key, 6]);
+    await round(typedAt + 60 * MINUTE);
+    for (const key of ["$3", "$9"]) expect([key, minutes((await perSession(key)).slice(alone.get(key), (alone.get(key) ?? 0) + 3))]).toEqual([key, [1, 1]]);
   });
 });
 
-describe("[TC-PDCOORD-194] one note wakes a session once, and one read in time wakes nobody", () => {
-  it("[TC-PDCOORD-194] a note the session left unread wakes it once, however long it waits; a newer one wakes it again", async () => {
+describe("[TC-PDCOORD-194] one note wakes a session, and one read in time wakes nobody", () => {
+  it("[TC-PDCOORD-194] a newer note wakes it again, with both in the sentence", async () => {
     const h = await harness();
     await send(h);
-    for (let turn = 0; turn < 4; turn += 1) {
-      await idleBeats(h);
-      h.clock.now += 11 * MINUTE;
-    }
-    expect(await h.wakes()).toHaveLength(1);
+    await idleBeats(h);
+    h.clock.now += WAKE_LIMITS.apartMs;
     await send(h, "newer");
     await idleBeats(h);
     expect(h.typed.map(({ text }) => text)).toEqual([noteLine(1, null), noteLine(2, null)]);
-  });
-
-  it("[TC-PDCOORD-194] an older note the session left unread while it read the newest wakes it no more", async () => {
-    const h = await harness();
-    await send(h, "older");
-    h.clock.now += 1_000;
-    const newest = await send(h, "newest");
-    await idleBeats(h);
-    await h.notes.ack(ORG, A3, [newest.id], "session");
-    h.clock.now += 11 * MINUTE;
-    await idleBeats(h);
-    expect(h.typed).toHaveLength(1);
   });
 
   it("[TC-PDCOORD-194] what was queued is taken back when the notes were read, or the session changed, before it went out", async () => {
@@ -429,6 +423,7 @@ describe("[TC-PDCOORD-196] a restart forgets no wake", () => {
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
     await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
     await send(h, "a fourth");
+    // Ten minutes after the third: enough before it, not any more.
     await idleBeats(h, {}, h.process());
     expect(h.typed).toHaveLength(3);
     expect(await h.wakes()).toHaveLength(3);
@@ -495,6 +490,300 @@ describe("[TC-PDCOORD-196] a restart forgets no wake", () => {
     await h.drain(other);
     expect(h.typed).toHaveLength(1);
     expect((await codes(h)).sort()).toEqual([["done", "ok"], ["expired", "WAKE_TOO_SOON"]]);
+  });
+});
+
+/** Two beats that show `$3` idle, and the wake they queued, not yet sent. */
+async function queueWake(h: CallsHarness, extra: Parameters<typeof doing>[3] = {}): Promise<void> {
+  const since = h.clock.now - MINUTE;
+  for (let beat = 0; beat < 2; beat += 1) {
+    h.clock.now += 5_000;
+    await h.beat(HOST_A, [doing(tmux("$3", "w3"), "idle", since, extra)]);
+  }
+}
+
+/** Three wakes of `$3`, each for a note of its own, ten minutes apart; answers when the third went out. */
+async function threeWakes(h: CallsHarness): Promise<number> {
+  let third = 0;
+  for (let wake = 1; wake <= WAKE_LIMITS.untilTyped; wake += 1) {
+    if (wake > 1) h.clock.now += WAKE_LIMITS.apartMs;
+    await send(h, `note ${wake}`);
+    await idleBeats(h);
+    expect(h.typed).toHaveLength(wake);
+    third = h.clock.now;
+    await reads(h);
+    // A note left in the same millisecond as a wake counts as covered by it.
+    h.clock.now += 1_000;
+  }
+  return third;
+}
+
+/** Idle beats that end `ms` after `from`; answers how many sentences were typed by then. */
+async function typedAfter(h: CallsHarness, from: number, ms: number, extra: Parameters<typeof doing>[3] = {}): Promise<number> {
+  h.clock.now = from + ms - 10_000;
+  await idleBeats(h, extra);
+  return h.typed.length;
+}
+
+/** Two more wakes, ten minutes apart: what came before them is none of the three. */
+async function twoMore(h: CallsHarness): Promise<void> {
+  await reads(h);
+  for (const wake of [2, 3]) {
+    h.clock.now += WAKE_LIMITS.apartMs;
+    await send(h, `note ${wake}`);
+    await idleBeats(h);
+    expect(h.typed).toHaveLength(wake);
+    await reads(h);
+  }
+}
+
+describe("[TC-PDCOORD-338] after three wakes with nobody typing, a new note still wakes the session", () => {
+  it("[TC-PDCOORD-338] thirty minutes after the last wake, and so on for each one after it", async () => {
+    const h = await harness();
+    const third = await threeWakes(h);
+    await send(h, "a fourth");
+    expect(await typedAfter(h, third, WAKE_LIMITS.apartMs + MINUTE)).toBe(3);
+    expect(await typedAfter(h, third, WAKE_LIMITS.spentApartMs - MINUTE)).toBe(3);
+    expect(await typedAfter(h, third, WAKE_LIMITS.spentApartMs + MINUTE)).toBe(4);
+    const fourth = h.clock.now;
+    await reads(h);
+    h.clock.now += 1_000;
+    await send(h, "a fifth");
+    expect(await typedAfter(h, fourth, WAKE_LIMITS.spentApartMs - MINUTE)).toBe(4);
+    expect(await typedAfter(h, fourth, WAKE_LIMITS.spentApartMs + MINUTE)).toBe(5);
+    // Left unread it is told twice more, thirty minutes apart as well, and then no more.
+    for (const [before, after] of [[5, 6], [6, 7], [7, 7], [7, 7]] as const) {
+      h.live.clear();
+      const last = h.clock.now;
+      expect(await typedAfter(h, last, WAKE_LIMITS.spentApartMs - MINUTE)).toBe(before);
+      expect(await typedAfter(h, last, WAKE_LIMITS.spentApartMs + MINUTE)).toBe(after);
+    }
+  });
+});
+
+describe("[TC-PDCOORD-339] a person's answer to a question there starts the count over", () => {
+  /** Three wakes, one more note, and a time after the third wake, long enough before the next report. */
+  const answered = async (h: CallsHarness): Promise<{ third: number; at: number }> => {
+    const third = await threeWakes(h);
+    await send(h, "a fourth");
+    return { third, at: Math.floor((third + 5 * MINUTE) / 1000) };
+  };
+
+  it("[TC-PDCOORD-339] so the next wake is ten minutes after the last again", async () => {
+    const h = await harness();
+    const { third, at } = await answered(h);
+    expect(await typedAfter(h, third, WAKE_LIMITS.apartMs + MINUTE, { humanAnswerAt: at })).toBe(4);
+  });
+
+  it("[TC-PDCOORD-339] not keys pdmux pressed itself in that second, unless a person asked for them", async () => {
+    for (const [personAnswer, typed] of [[false, 3], [true, 4]] as const) {
+      const h = await harness();
+      const { third, at } = await answered(h);
+      const [wake] = await h.wakes();
+      const moment = new Date(at * 1000);
+      const keys = { ...wake, id: wakeId("keys"), via: "flow", action: "keys", textBytes: 0, request: { keys: ["enter"], ...(personAnswer ? { personAnswer } : {}) }, sentAt: moment, finishedAt: moment, createdAt: moment };
+      await h.db.getRepository(SessionDispatch).insert(keys as SessionDispatch);
+      expect([personAnswer, await typedAfter(h, third, WAKE_LIMITS.apartMs + MINUTE, { humanAnswerAt: at })]).toEqual([personAnswer, typed]);
+    }
+  });
+});
+
+describe("[TC-PDCOORD-340] a wake that typed nothing is tried again for its note, and is none of the three", () => {
+  const session = `session:${HOST_A}/tmux/$3`;
+
+  it("[TC-PDCOORD-340] one taken back before it was sent, as soon as the session is idle again", async () => {
+    const h = await harness();
+    await send(h);
+    for (let turn = 0; turn < WAKE_LIMITS.untilTyped; turn += 1) {
+      await queueWake(h);
+      // A report while it is queued must not settle the note as dealt with.
+      await queueWake(h);
+      // Taken back while the session stays idle all along.
+      await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), false, person);
+      await h.drain();
+      await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
+    }
+    expect(await codes(h)).toEqual(Array.from({ length: 3 }, () => ["expired", "WAKE_OFF"]));
+    await idleBeats(h);
+    expect(h.typed).toHaveLength(1);
+    await twoMore(h);
+  });
+
+  it("[TC-PDCOORD-340] one the agent refused as not ready, ten minutes later and no sooner, and twice as long after each one more", async () => {
+    const h = await harness();
+    await send(h);
+    for (let turn = 0; turn < WAKE_LIMITS.untilTyped; turn += 1) {
+      await queueWake(h);
+      h.live.set(session, "draft");
+      await h.drain();
+      const refused = h.clock.now;
+      const next = WAKE_LIMITS.apartMs * 2 ** turn;
+      expect(await typedAfter(h, refused, next - MINUTE)).toBe(0);
+      expect(await h.wakes()).toHaveLength(turn + 1);
+      h.clock.now = refused + next;
+    }
+    expect(await codes(h)).toEqual(Array.from({ length: 3 }, () => ["refused", "NOT_READY"]));
+    await idleBeats(h);
+    expect(h.typed).toHaveLength(1);
+    await twoMore(h);
+  });
+
+  it("[TC-PDCOORD-340] a session left with a draft makes a few rows and not one every ten minutes, and a new note or a person's typing begins anew", async () => {
+    const h = await harness();
+    await send(h);
+    const standsFor = async (ms: number, extra: Parameters<typeof doing>[3] = {}): Promise<number> => {
+      const before = (await h.wakes()).length;
+      const until = h.clock.now + ms;
+      while (h.clock.now < until) {
+        h.clock.now += 10 * MINUTE;
+        await queueWake(h, extra);
+        h.live.set(session, "draft");
+        await h.drain();
+      }
+      return (await h.wakes()).length - before;
+    };
+    // At 0, 10, 30, 70, 150 and 310 minutes, and every four hours from then on, until the note's day is over.
+    expect(await standsFor(6 * 60 * MINUTE)).toBe(6);
+    expect(await standsFor(8 * 60 * MINUTE)).toBe(2);
+    await send(h, "a new one");
+    expect(await standsFor(40 * MINUTE)).toBe(3);
+    const typed = { humanInputAt: Math.floor(h.clock.now / 1000) };
+    expect(await standsFor(40 * MINUTE, typed)).toBe(3);
+    expect(h.typed).toEqual([]);
+  });
+
+  it.each(["NOT_JUDGED", "DISPATCH_DISABLED", "SESSION_ENGINE_UPDATE_REQUIRED", "DISPATCH_UNSUPPORTED", "SEND_OUTPUT_CHANGED"])("[TC-PDCOORD-340] a refusal %s tells the note only where something can have been typed", async (code) => {
+    const h = await harness();
+    await send(h);
+    for (let turn = 0; turn < 3; turn += 1) {
+      await queueWake(h);
+      for (const id of h.queued.splice(0)) await h.dispatch.run({ id });
+      h.lost();
+      const [row] = (await h.wakes()).slice(-1);
+      await h.dispatch.settle(HOST_A, { commandId: row?.id ?? "", code, message: "refused", lines: [] });
+      h.clock.now += WAKE_LIMITS.spentApartMs + MINUTE;
+      await send(h, "another");
+    }
+    await idleBeats(h);
+    await h.notes.ackAll(ORG, A3);
+    h.clock.now += WAKE_LIMITS.apartMs;
+    await send(h, "last");
+    await idleBeats(h);
+    // Three that may have typed count towards the limit of three, and these do not.
+    expect(h.typed).toHaveLength(code === "SEND_OUTPUT_CHANGED" ? 1 : 2);
+  });
+
+  it("[TC-PDCOORD-340] two processes that try it again write one row, and one whose answer was lost is not tried again", async () => {
+    const h = await harness();
+    const other = h.process();
+    await idleBeats(h, {}, other);
+    await send(h);
+    await queueWake(h);
+    h.live.set(session, "draft");
+    await h.drain();
+    h.clock.now += WAKE_LIMITS.apartMs;
+    const sessions = [doing(tmux("$3", "w3"), "idle", h.clock.now - MINUTE)];
+    const host = { id: HOST_A, label: "build-01", organizationId: ORG, reportedAt: h.clock.now / 1000 + 5, receivedAt: h.clock.now + 5_000 };
+    // Both have the two reports, and neither has woken yet when the last one reaches them at once.
+    h.state.paused = true;
+    h.clock.now += 5_000;
+    await h.beat(HOST_A, sessions);
+    await h.beat(HOST_A, sessions, other);
+    h.state.paused = false;
+    await Promise.all([h.wake.noteHeartbeat(host, sessions), other.wake.noteHeartbeat(host, sessions)]);
+    expect((await codes(h)).map(([status]) => status)).toEqual(["refused", "queued"]);
+    for (const id of [...h.queued.splice(0), ...other.queued.splice(0)]) await h.dispatch.run({ id });
+    const [, sent] = await h.wakes();
+    h.lost();
+    await h.dispatch.settle(HOST_A, { commandId: sent?.id ?? "", code: "AGENT_SILENT", message: "The agent did not answer before the deadline", lines: [] });
+    h.queued.splice(0);
+    h.clock.now += WAKE_LIMITS.apartMs - MINUTE;
+    await idleBeats(h);
+    expect((await codes(h)).map(([status]) => status)).toEqual(["refused", "needs-attention"]);
+  });
+});
+
+describe("[TC-PDCOORD-354] a note that was told and is still unread is told again twice", () => {
+  /** The minutes at which the sentence was typed, looked at every ten minutes for so long; `ask`: what the CLI's own means ask meanwhile. */
+  async function tellings(h: CallsHarness, minutes: number, ask: (minute: number) => unknown = () => undefined, on: () => CallsProcess = () => h, woken: () => unknown = () => undefined): Promise<number[]> {
+    const start = h.clock.now;
+    const at: number[] = [];
+    for (let minute = 0; minute < minutes; minute += 10) {
+      h.clock.now = start + minute * MINUTE;
+      await ask(minute);
+      const before = h.typed.length;
+      await idleBeats(h, {}, on());
+      if (h.typed.length > before) {
+        at.push(minute);
+        await woken();
+      }
+      // The turn it began ends with the note unread.
+      h.live.clear();
+    }
+    return at;
+  }
+  const counts = (h: CallsHarness, on: CallsProcess = h): Promise<boolean | undefined> => on.wake.mayWake(ORG, A3, 1, true);
+
+  it("[TC-PDCOORD-354] after ten minutes and thirty minutes later, then not until a new note comes", async () => {
+    const h = await harness();
+    await send(h);
+    expect(await tellings(h, 120)).toEqual([0, 10, 40]);
+    await send(h, "a new one");
+    // Nobody has typed there for three wakes, so these are thirty minutes apart at least.
+    expect(await tellings(h, 120)).toEqual([0, 30, 60]);
+  });
+
+  it("[TC-PDCOORD-354] also when the server restarts between them, and of two processes one tells it", async () => {
+    const h = await harness();
+    const processes = [h.process(), h.process()];
+    await send(h);
+    let turn = 0;
+    // Each process reads two beats in turn, so both know the session as idle.
+    const at = await tellings(h, 120, () => undefined, () => processes[(turn += 1) % 2]!);
+    expect(at).toHaveLength(3);
+    const times = (await h.wakes()).map((row) => row.createdAt.getTime());
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(10 * MINUTE);
+    expect(times[2]! - times[1]!).toBeGreaterThanOrEqual(30 * MINUTE);
+  });
+
+  it("[TC-PDCOORD-354] what the CLI's own means told counts with it: together three times, in the same time apart", async () => {
+    const h = await harness();
+    await send(h);
+    // Its hook heard of the note, and nothing of its own tells it again.
+    expect(await tellings(h, 120, (minute) => (minute === 0 ? counts(h) : undefined))).toEqual([10, 40]);
+
+    const waits = await harness();
+    await send(waits);
+    // A waiting command asks all the time and tells it again itself, but for the last time.
+    expect(await tellings(waits, 120, () => counts(waits))).toEqual([40]);
+
+    const typed = await harness();
+    await send(typed);
+    // The hook that runs on the sentence hears of the same note: that is one telling.
+    expect(await tellings(typed, 120, () => undefined, () => typed, () => counts(typed))).toEqual([0, 10, 40]);
+  });
+
+  it("[TC-PDCOORD-354] a hook that asks with every event of a long turn told it once, and not once more each time", async () => {
+    const h = await harness();
+    await send(h);
+    for (let turn = 0; turn < 9; turn += 1) {
+      h.clock.now += 10 * MINUTE;
+      await h.beat(HOST_A, [doing(tmux("$3", "w3"), "busy", h.clock.now - MINUTE)]);
+      await counts(h);
+    }
+    expect((await tellings(h, 60)).slice(0, 1)).toEqual([0]);
+  });
+
+  it("[TC-PDCOORD-354] an older note left unread while the newest was read is told again as well", async () => {
+    const h = await harness();
+    await send(h, "older");
+    h.clock.now += 1_000;
+    const newest = await send(h, "newest");
+    await idleBeats(h);
+    await h.notes.ack(ORG, A3, [newest.id], "session");
+    h.live.clear();
+    h.clock.now += MINUTE;
+    expect((await tellings(h, 60)).length).toBe(2);
   });
 });
 

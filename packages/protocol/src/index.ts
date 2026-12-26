@@ -228,6 +228,13 @@ export const muxActivitySchema = z.object({
 	 * from older agents.
 	 */
 	humanAnswerAt: epochSeconds.optional(),
+	/**
+	 * The AI CLI of this session is reachable by its own means (an extension, a queue or a
+	 * server of the CLI), so a `send` with `inlet` can give it a person's words without typing
+	 * into the screen. True says that the way in is open, not that the CLI is idle. Absent when
+	 * there is none, and from older agents.
+	 */
+	takesPrompts: z.boolean().optional(),
 	/** The model and effort the AI CLI reported or was started with; absent when unknown. */
 	model: z.string().min(1).max(128).optional(),
 	effort: z.string().min(1).max(32).optional(),
@@ -2077,6 +2084,18 @@ export const agentDispatchSchema = z.object({
 	 * 0.1.51 ignores the field and presses the key on a question too.
 	 */
 	busyOnly: z.boolean().default(false),
+	/**
+	 * `send` only, with `text` and `submit`: give the text to the AI CLI by its own means, as the
+	 * words of the person who wrote it, and press no key. The server sets it only for what a
+	 * person wrote in a conversation, never for a note or a workflow, and only where the session
+	 * said `takesPrompts`. The agent hands the text over once per `commandId` and answers
+	 * `INLET_LATER` when the CLI takes nothing now (a turn under way, a question open, a turn the
+	 * person stopped) and `INLET_GONE` when the way in is no longer there: with both, nothing was
+	 * handed over and the server may send it again. `INLET_UNSURE` says that the text was handed
+	 * over and the CLI did not say what became of it: it is never sent again. A draft in the
+	 * input box is left as it is. An agent that predates the field ignores it and types.
+	 */
+	inlet: z.boolean().optional(),
 });
 export type AgentDispatch = z.infer<typeof agentDispatchSchema>;
 
@@ -2453,6 +2472,14 @@ export const localNoteListResultSchema = z.object({
 	 * 0.27.0. ⚠ WHAT THE HOOK COMPARES: a count goes 1, 0, 1 between two events and looks unchanged.
 	 */
 	newestAt: z.string().max(40).optional(),
+	/**
+	 * Whether notes may start a turn in this session now, by the rule of pdmux's own wakes. With
+	 * nothing unread: the session's switches, the organization's and its pause. With unread notes:
+	 * whether one of them may wake it (not pdmux's own overlap note, and by the organization's
+	 * default none from before it held) while no run holds the session. False and absent (a server
+	 * before 0.32.0) both mean that nothing but the person starts a turn there.
+	 */
+	mayWake: z.boolean().optional(),
 });
 export type LocalNoteListResult = z.infer<typeof localNoteListResultSchema>;
 

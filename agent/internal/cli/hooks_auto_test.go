@@ -48,7 +48,7 @@ func (h *autoHost) folder() string { return filepath.Join(h.claude, "skills", ho
 
 func (h *autoHost) events() []string {
 	events, _ := readFolderHooks(h.folder())
-	return events
+	return without(without(events, hookWaitEvent), hookInletEvent)
 }
 
 func (h *autoHost) wantReason(program protocol.HookProgram, want string) {
@@ -183,14 +183,19 @@ func TestHooksAutoInstall(t *testing.T) {
 		if program.State != HookInstalled || *program.By != "both" || h.theirs() != before {
 			t.Fatalf("%+v", program)
 		}
-		// The person's file now has them all: the folder goes, or each would run twice.
+		// The person's file now has them all: none stays in the folder, or each would run twice.
+		// What waits for notes is in no settings file, so the folder stays for it.
 		all, _ := installableEvents("claude", "2.1.348")
 		writeFileAt(t, settings, entriesFor(h.binary, all...), 0o600)
 		program = h.run(h.agent(), claudeAt("2.1.348"), false, "claude")
-		if _, err := os.Lstat(h.folder()); !os.IsNotExist(err) || program.State != HookInstalled || *program.By != "person" {
-			t.Fatalf("%v %+v", err, program)
+		if got := h.events(); len(got) != 0 || program.State != HookInstalled || *program.By != "person" {
+			t.Fatalf("%v %+v", got, program)
 		}
 		h.wantReason(program, "")
+		program = h.run(h.agent(), claudeAt("2.1.332"), false, "claude")
+		if _, err := os.Lstat(h.folder()); !os.IsNotExist(err) {
+			t.Fatalf("%v %+v", err, program)
+		}
 
 		// Another agent's file counts while it is here; entries that call nothing do not.
 		h = newAutoHost(t)
@@ -762,6 +767,8 @@ func folderCommand(t *testing.T, folder, event string) string {
 	if err := json.Unmarshal([]byte(readText(t, filepath.Join(folder, folderHooks))), &file); err != nil {
 		t.Fatal(err)
 	}
+	// The waiter for notes stands beside it (TestHooksWaiter).
+	file.Hooks[event] = slices.DeleteFunc(file.Hooks[event], func(group hookGroup) bool { return group.Hooks[0].AsyncRewake })
 	if len(file.Hooks[event]) != 1 {
 		t.Fatalf("no one hook for %s", event)
 	}

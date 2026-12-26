@@ -292,8 +292,9 @@ A session's activity carries `source`, the evidence its `state` came from:
 what a person sees now. So a tmux pane whose CLI writes fresh hook records still reports
 `source: screen` as long as its profile recognises the screen: the record is read, but it
 does not set the state. A record counts only when its process is in the pane's foreground
-process group, so a record left by a CLI that has exited is ignored. The one exception is an
-idle-looking screen during a turn, below.
+process group, so a record left by a CLI that has exited is ignored. There are two
+exceptions: an idle-looking screen during a turn, below, and what a person writes into opencode's
+question dialog, which looks like a draft.
 
 **The hooks supply what a screen cannot say**, whatever `source` is:
 
@@ -302,6 +303,9 @@ idle-looking screen during a turn, below.
 - `ask`, while the state is `waiting`: the question, the plan or the permission the CLI is
   asking about (C6-6 in `CONTRACTS.md`). A question or a plan is followed by a permission
   request for the same tool; that request is the same question, not a permission.
+  opencode's question dialog comes from the plugin's `question.asked` (1.19.6) and stays until it
+  is answered, dismissed or its turn is over; without the plugin, or in an opencode that has no such
+  event, the dialog's screen is not recognised.
 - `ended`, once the state is `idle`: `stop` for a turn that finished, `failure`, or `interrupt`.
 - `humanInputAt`: the latest prompt a person submitted. Prompts the agent itself pasted are
   left out for as long as the CLI runs (agent 0.1.51; an older one forgets them after ten minutes,
@@ -529,7 +533,7 @@ them out again. It does this without asking, so it opens no file of the person's
 
 | CLI | What it writes | From version |
 |---|---|---|
-| Claude Code | one folder, `~/.claude/skills/pdmux-agent/`, which Claude Code reads as a plugin when a session starts. `settings.json` is not changed by a byte | 2.1.157 |
+| Claude Code | one folder, `~/.claude/skills/pdmux-agent/`, which Claude Code reads as a plugin when a session starts. `settings.json` is not changed by a byte. For 2.1.333 and later its hooks file also names a mod, `hooks/inlet.js` | 2.1.157 |
 | opencode | one file, `~/.config/opencode/plugins/pdmux-activity.js` | 1.18.29 |
 | Codex | nothing. Codex stops at every start until a person trusts a new hook, so a person runs `pdmux-agent hooks install --provider codex` and trusts it with `/hooks` | |
 
@@ -542,6 +546,14 @@ folder leaves that event out, so no hook runs twice. A project's own settings ar
 "Installing by hand"). A session that was open before keeps running
 without the hooks until it is restarted or `/reload-plugins` is run in it. Claude's status line, the
 only place it reports plan limits, is still wrapped only by `hooks install`.
+
+**The mod and the plugin also give the CLI what its person writes in pdmux's chat**
+([CONVERSATIONS.md](CONVERSATIONS.md)). They start one more process beside each session a person has
+open, `pdmux-agent hook <cli> inlet`, which keeps a connection to the agent and ends with its CLI. They
+are put in and taken out together with the hooks, so a host, an account or an organization that has the
+hooks off has neither. The mod's file is in the folder for every version, and a Claude Code before
+2.1.333 is not told of it. In its state folder the agent keeps `inlet.json`: the ids of the messages it
+handed over in the last day and the sessions they went to, without their text.
 
 The text of the hooks is in the agent; the server sends none. The hook command runs the agent only when
 its file is there, so an agent that was deleted leaves no error in a session. In the first session a
@@ -912,7 +924,7 @@ workflow until somebody releases it, while a missed one would let it type over a
 A prompt pdmux submitted itself is no intervention, also when the host reports it as a person's. An
 older agent does that: it forgets a request ten minutes after it ended, and reports its prompt once the
 next one goes to the same session. The server compares the reported second with the requests it sent
-to that session, under this lease or any other, that the agent answered `ok`. Keys typed, input whose
+to that session, under this lease or any other, that the agent answered `ok`, and with the chat messages it handed over. Keys typed, input whose
 source the agent does not name, a prompt at any other time, and text a request left in the input
 box without Enter (`submit: false`) stop the lease as before.
 
@@ -977,6 +989,12 @@ settles the row.
   oldest waiter for it, so a session's requests run in the order they arrived.
 - **Retries.** `AGENT_BUSY`, `SESSION_BUSY` and an offline host go back in line with a back-off.
   A queued request expires after 10 minutes.
+- **A chat message that waits for the AI** ([CONVERSATIONS.md](CONVERSATIONS.md)) is a request of this queue
+  with `inlet`: the agent gives it to the CLI by the CLI's own means and types nothing. It waits up to an
+  hour, holds no resource meanwhile, and is not said to hold the session. Only a later chat message waits
+  behind it; every other request passes it. On `INLET_LATER`, `INLET_GONE` and an offline host it has no
+  back-off: the session's next change or the sweeper tries it again. `INLET_UNSURE` is `needs-attention`.
+  A note's wake and a workflow's step never have `inlet`.
 - **No resending when the outcome is unknown.** If the agent goes silent, the paste or Enter is
   not confirmed, or the time runs out, the request becomes `needs-attention`, not a retry:
   typing the same prompt twice is worse than asking a person.
@@ -984,7 +1002,8 @@ settles the row.
 - **A sweeper** runs every minute. It wakes requests whose wakeup was lost, expires resources
   whose holder disappeared and closes old rows. Rows are kept for 30 days.
 - **The text is kept only until an outcome.** A finished row keeps the length of what was sent,
-  not the text.
+  not the text. A chat message keeps it until the chat's history has it, its writer clears it or its time
+  there is over.
 
 A wake for a session's notes has `via: "note"`, and can hold nothing but pdmux's sentence about them.
 A workflow's requests are dispatches like these, with `via: "flow"`; the workflow engine is

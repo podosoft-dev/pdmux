@@ -4,6 +4,7 @@ package aicli
 
 import (
 	"archive/tar"
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -556,6 +558,41 @@ func TestInUse(t *testing.T) {
 			t.Error(err)
 		}
 	})
+
+	// The pass over the list before still has "installed" to say when the list that takes the CLI
+	// away comes. Each holds that pass there: hold blocks the first time it is called.
+	for when, holdAt := range map[string]func(h *host, hold func()){
+		"while its install ends": func(h *host, hold func()) {
+			h.k.options.LoginPath = func(context.Context) string { hold(); return "" }
+		},
+		"while it is looked at again": func(h *host, hold func()) {
+			passes := 0
+			h.k.at = func(stage string) {
+				if stage != "noted" {
+					return
+				}
+				if passes++; passes == 2 {
+					hold()
+				}
+			}
+		},
+	} {
+		t.Run("[TC-PDAGENT-569] one that is taken away "+when+" is said to be gone in the end", func(t *testing.T) {
+			h := newHost(t)
+			reached, goOn := make(chan struct{}), make(chan struct{})
+			holdAt(h, sync.OnceFunc(func() { close(reached); <-goOn }))
+			h.start()
+			h.k.Receive(h.list(h.program("2.1.200")))
+			h.eventually("it is installed", func() bool { return h.k.Launcher("claude") != "" })
+			signal(h.k.wake) // as the timer does
+			<-reached
+			none := h.list()
+			h.k.Receive(none)
+			close(goOn)
+			h.eventually("nothing is left", func() bool { _, err := os.Lstat(h.dir); return os.IsNotExist(err) })
+			h.wants(none.SyncID, "")
+		})
+	}
 
 	t.Run("[TC-PDAGENT-569] a host that was deleted keeps none, and answers nobody", func(t *testing.T) {
 		h := newHost(t)

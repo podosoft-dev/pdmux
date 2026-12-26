@@ -37,6 +37,11 @@ func (s *HookStore) lock(key string, wait time.Duration) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	return lockFile(file, wait)
+}
+
+// lockFile is lock for one file of the store.
+func lockFile(file string, wait time.Duration) (func(), error) {
 	deadline := time.Now().Add(wait)
 	for {
 		handle, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)

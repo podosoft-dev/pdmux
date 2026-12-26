@@ -8,7 +8,33 @@ export type DispatchStatus = "queued" | "sent" | "done" | "refused" | "failed" |
 
 /** What a dispatch sends; only a queued one still holds its text. */
 export interface DispatchRequest {
-  conversationGuard?: { since: number; id?: string };
+  /** The agent connection (`since`) and the conversation a chat's input is for. A message that waits (`inlet`) outlives a connection and names none. */
+  conversationGuard?: { since?: number; id?: string };
+  /**
+   * `send`: a person's message in a conversation, given to the AI CLI by its own means and held here until it takes it
+   * (`inlet.ts`). Kept only for that (`inletKept`): never a note's wake, never a workflow's step.
+   */
+  inlet?: boolean;
+  /** With `inlet`: in which scope and through which key its writer asked, to judge their access again when it goes out. Never sent. */
+  as?: { scope: string; keyId?: string };
+  /** With `inlet`: the id its writer's client gave the send, so that one whose answer was lost is found again. Never sent. */
+  requestId?: string;
+  /**
+   * With `inlet`: it is typed, and not given to the CLI by its own means. Set where the CLI had no such way when the message
+   * was written, then by each try (`OutgoingGo.typed`).
+   */
+  typed?: boolean;
+  /**
+   * With `inlet`: it left its chat. The record has it, its writer took it back or cleared it, or its time is up. Set by the
+   * service, never by a caller. While the row is `sent` its text is still there: the CLI reported these words, and the agent
+   * can still answer that it handed nothing over, so that they were somebody else's.
+   */
+  cleared?: boolean;
+  /**
+   * With `cleared`: the id of the record's own message that is this one, where that is certain. The answer that comes after
+   * it says that its turn ended (`ConversationOutgoing`). Never sent, and never taken from a caller.
+   */
+  recordedAs?: string;
   expectedProfile?: string;
   expectedCliId?: string;
   text?: string;
@@ -82,6 +108,10 @@ export interface DispatchRequest {
  * ⚠ THE TEXT LIVES HERE ONLY WHILE IT IS NEEDED. A prompt can carry anything the
  * caller had, so it is wiped the moment the row reaches an outcome; the audit log
  * records its length, never its body, and the queue carries only this row's id.
+ * One exception: a chat message (`request.inlet`) keeps it past its outcome, until the
+ * conversation's record has the message, its writer clears it or its time is up
+ * (`conversations/outgoing.ts`). ⚠ `request.cleared` TAKES IT OUT OF THE CHAT, not the missing text: a server that
+ * predates these messages ends them like any row and wipes the text, and their writer still has to see that.
  */
 @Entity("session_dispatches")
 @Index(["hostId", "status"])

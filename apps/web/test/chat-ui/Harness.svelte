@@ -24,7 +24,7 @@
   let state = $state(query.get("activity") ?? "idle");
   let stale = $state(false);
   const hosts = $derived([
-    { id: HOST, label: "build-01", enabled: true, connected: true, sharing: null, sessions: ended ? [] : [{ backend: "tmux", tmuxId: "$1", name: "issues", activity: { state, profile: "claude" } }] },
+    { id: HOST, label: "build-01", enabled: true, connected: true, sharing: null, sessions: ended ? [] : [{ backend: "tmux", tmuxId: "$1", name: "issues", activity: { state, profile: "claude", takesPrompts: !query.has("typed") } }] },
   ]);
   const notes = new NoteCounts();
   const inbox = new ChatInbox();

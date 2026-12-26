@@ -50,6 +50,12 @@ export interface CallsProcess {
 export interface CallsHarness extends NotesHarness, CallsProcess {
   /** Every text the agents typed into a session, by session. */
   typed: { to: string; text: string }[];
+  /** Every message handed to an AI CLI by its own means (`inlet`), which types nothing. */
+  handed: { to: string; text: string; commandId: string }[];
+  /** What the agent says to the next messages instead of what it sees; `INLET_UNSURE` hands the text over all the same. */
+  inletSays: string[];
+  /** What the agent says to the next texts it would type, instead of typing them. `state`: what its last look saw. */
+  typeSays: { code: string; state?: string }[];
   frames: AgentDownstream[];
   audited: AuditEntry[];
   /**
@@ -61,6 +67,8 @@ export interface CallsHarness extends NotesHarness, CallsProcess {
   settings: FleetSettingsService;
   /** What the agent sees when it looks, if that is not what it last reported: the report is seconds old. */
   live: Map<string, string>;
+  /** Which conversation the CLI is in by now, if that is not the one its host last reported. */
+  talking: Map<string, string>;
   /** When tmux made the session that has the number by now, if that is not the one the host last reported. */
   made: Map<string, number>;
   /** Another API process over the same database, or this one after a restart. */
@@ -95,6 +103,9 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   const h = await notesHarness(retentionDays);
   const { db, clock } = h;
   const typed: { to: string; text: string }[] = [];
+  const handed: CallsHarness["handed"] = [];
+  const inletSays: string[] = [];
+  const typeSays: CallsHarness["typeSays"] = [];
   const frames: AgentDownstream[] = [];
   const audited: AuditEntry[] = [];
   const state = { serverOn: true, serverSince: 0, paused: false, connected: true, takesInput: true, hostBehindMs: 0 };
@@ -102,6 +113,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   const received = new Map<string, number>();
   const live = new Map<string, string>();
   const made = new Map<string, number>();
+  const talking = new Map<string, string>();
   const hosts = {
     async get(organizationId: string, id: string): Promise<Host> {
       const host = await db.getRepository(Host).findOne({ where: { id, organizationId } });
@@ -160,18 +172,42 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
       await dispatch.settle(hostId, { commandId: sent.commandId, code: "SESSION_MAY_BE_ANOTHER", message: "Another session has this number now", lines: [] });
       return;
     }
+    const conversation = talking.get(sessionSenderKey(ref)) ?? session?.activity?.conversation?.id;
+    if (sent.expectedCliId && conversation && conversation !== sent.expectedCliId) {
+      await dispatch.settle(hostId, { commandId: sent.commandId, code: "CONVERSATION_CHANGED", message: "The CLI is in another conversation", lines: [] });
+      return;
+    }
     const seen = live.get(sessionSenderKey(ref)) ?? session?.activity?.state ?? "shell";
+    if (sent.inlet) {
+      // As the agent answers it: nothing goes in while a turn runs or a question is open, and a draft is in nobody's way.
+      const free = (seen === "idle" || seen === "draft") && !session?.activity?.ask;
+      const code = inletSays.shift() ?? (session?.activity?.takesPrompts !== true ? "INLET_GONE" : free ? "ok" : "INLET_LATER");
+      if (code === "ok" || code === "INLET_UNSURE") {
+        handed.push({ to: sessionSenderKey(ref), text: sent.text, commandId: sent.commandId });
+        live.set(sessionSenderKey(ref), "busy");
+      }
+      await dispatch.settle(hostId, { commandId: sent.commandId, code, message: code === "ok" ? "" : "The AI took nothing now", lines: [] });
+      return;
+    }
     if (seen !== "idle") {
       await dispatch.settle(hostId, { commandId: sent.commandId, code: "NOT_READY", message: `The session is ${seen}; a prompt goes only to an AI CLI that is idle`, lines: [] });
       return;
     }
+    const says = typeSays.shift();
+    if (says) {
+      const activity = says.state ? { state: says.state, source: "screen" } : undefined;
+      await dispatch.settle(hostId, { commandId: sent.commandId, code: says.code, message: "", lines: [], ...(activity ? { activity } : {}) });
+      return;
+    }
     typed.push({ to: sessionSenderKey(ref), text: sent.text });
     live.set(sessionSenderKey(ref), "busy");
-    await dispatch.settle(hostId, { commandId: sent.commandId, code: "ok", message: "", lines: [] });
+    // The agent's last look goes with its answer, by the host's clock.
+    const activity: MuxActivity = { state: "busy", source: "hook", since: Math.floor((clock.now - state.hostBehindMs) / 1000) };
+    await dispatch.settle(hostId, { commandId: sent.commandId, code: "ok", message: "", lines: [], activity });
   };
   const first = process();
   const base = Object.assign(h, first, {
-    typed, frames, audited, state, settings, live, made, process,
+    typed, handed, inletSays, typeSays, frames, audited, state, settings, live, made, talking, process,
     async beat(hostId: string, sessions: MuxSession[], on: CallsProcess = first): Promise<void> {
       await h.report(hostId, sessions);
       const reportedAt = Math.floor((clock.now - state.hostBehindMs) / 1000);
@@ -183,6 +219,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
         const key = sessionSenderKey({ hostId, backend, sessionKey: sessionKeyOf(session, backend) ?? "" });
         live.delete(key);
         made.delete(key);
+        talking.delete(key);
       }
       await on.dispatch.noteHeartbeat(hostId, sessions);
       await h.notes.noteHeartbeat(hostId, sessions);

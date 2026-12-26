@@ -23,6 +23,7 @@
   import { counted, keptWords } from "#lib/notes/thread-model.js";
   import { ChatThread } from "../chat-thread.svelte";
   import type { ChatSource } from "../chat-source";
+  import { isTyped, stateNow, waitsFor } from "../composer-model";
   import { Covered } from "../covered.svelte";
   import { chatKey, noteRefOf } from "../model";
   import { entriesOf, firstUnseen, isMine, lastWaiting, matches, otherEnds, type ChatFilter } from "../thread-view";
@@ -34,6 +35,7 @@
   import ChatMessage from "./chat-message.svelte";
   import ChatNote from "./chat-note.svelte";
   import ChatNudge from "./chat-nudge.svelte";
+  import ChatOutgoing from "./chat-outgoing.svelte";
 
   let { source, target: asked, head, lead, actions, filterEnd, onTerminal }: {
     source: ChatSource;
@@ -49,7 +51,9 @@
   const target = untrack(() => asked);
   const key = chatKey(target);
   const ref = noteRefOf(target);
-  const thread = new ChatThread(target);
+  // The box outlives this view, and what it sent or took back with it.
+  const composer = untrack(() => source.chat.boxOf(target));
+  const thread = new ChatThread(target, undefined, composer.ledger);
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.chat);
@@ -67,6 +71,12 @@
   const filtered = $derived(filter.kind !== "all" || (finding && words.trim() !== ""));
   const shown = $derived(thread.items.filter(match));
   const senders = $derived(otherEnds(thread.items));
+  /** The prompts on their way are the AI's side; a search takes those with its words. */
+  const sending = $derived.by(() => {
+    if (filter.kind !== "all" && filter.kind !== "ai") return [];
+    const looked = finding ? words.trim().toLowerCase() : "";
+    return thread.outgoing.filter((row) => row.text.toLowerCase().includes(looked));
+  });
 
   /** Where what was not seen starts, found once: seeing it takes nothing of the line away. */
   let newFrom = $state.raw<string | null>(null);
@@ -90,21 +100,59 @@
   // ── The reading place ──────────────────────────────────────────────────────
   let box = $state<HTMLElement | null>(null);
   let list = $state<HTMLElement | null>(null);
-  /** The end is in view, in a box that is on screen. */
+  /** The top of the prompts on their way, where there are any: what was said ends above it. */
+  let edge = $state<HTMLElement | null>(null);
+  /** The end of what was said is in view, in a box that is on screen. ⚠ A long prompt under it can fill the box alone. */
   let atEnd = $state(false);
   let fresh = $state(0);
+  /** Less than the gap above the prompts and a line. */
+  const EDGE = 24;
   const place = new ReadingPlace("data-pdmux-item", (follows) => {
-    atEnd = follows && (place.box?.clientHeight ?? 0) > 0;
-    if (follows) fresh = 0;
+    atEnd = (edge ? inBox(edge) : follows) && (place.box?.clientHeight ?? 0) > 0;
+    if (atEnd || (follows && !edge)) fresh = 0;
   });
+
+  function inBox(element: HTMLElement): boolean {
+    const frame = place.box?.getBoundingClientRect();
+    const { top } = element.getBoundingClientRect();
+    return !!frame && top >= frame.top + EDGE && top <= frame.bottom + 1;
+  }
 
   function toEnd(): void {
     place.toEnd();
   }
 
+  /** To the end of what was said, also where the prompts under it are longer than the box. */
+  function toNewest(): void {
+    toEnd();
+    if (!box || !edge || inBox(edge)) return;
+    box.scrollTop += edge.getBoundingClientRect().top - box.getBoundingClientRect().bottom;
+    place.scrolled();
+  }
+
+  /** Where the focus goes when the button that had it is gone. */
+  const focusThread = (): void => box?.focus({ preventScroll: true });
+
+  // A prompt goes on by itself, and with its state its buttons go.
+  $effect.pre(() => {
+    void sending;
+    if (!untrack(() => edge)?.contains(document.activeElement)) return;
+    void tick().then(() => {
+      if (document.activeElement === document.body) focusThread();
+    });
+  });
+
+  /** What went under a filter or a search that hides it would be gone without a trace. */
+  function sent(held: boolean): void {
+    if (!held || sending.length === thread.outgoing.length) return toEnd();
+    finding = false;
+    void choose({ kind: "all" });
+  }
+
   $effect.pre(() => {
     void entries;
     void thread.more;
+    void sending;
     untrack(() => {
       place.box = box;
       const keep = place.hold();
@@ -140,7 +188,7 @@
         fresh = 0;
       } else if (newest) {
         const came = items.filter((item) => item.at >= newest && !had.has(item.key));
-        if (!place.follows) fresh += came.length;
+        if (edge ? !atEnd : !place.follows) fresh += came.length;
         else {
           const others = came.filter((item) => (item.kind === "note" ? !isMine(item.note) : item.message.role === "assistant"));
           if (others.length > 0) announce(others.length);
@@ -148,6 +196,22 @@
       }
       newest = items.at(-1)?.at ?? "";
       had = new Set(items.map((item) => item.key));
+    });
+  });
+
+  /** For a screen reader: a prompt that turned out not to have gone, or not surely. Said once, at the change. */
+  let turned = $state("");
+  let states = new Map<string, string>();
+  $effect(() => {
+    const rows = thread.outgoing;
+    untrack(() => {
+      const lost = (["failed", "uncertain"] as const).filter((state) =>
+        rows.some((row) => row.state === state && states.has(row.id) && states.get(row.id) !== state),
+      );
+      states = new Map(rows.map((row) => [row.id, row.state]));
+      if (lost.length === 0) return;
+      turned = "";
+      void tick().then(() => (turned = lost.map((state) => copy.outgoing[state]).join(" ")));
     });
   });
 
@@ -181,7 +245,14 @@
   $effect(() => (looking ? () => source.inbox.leave(target) : undefined));
   $effect(() => {
     const upTo = thread.drawn;
-    if (looking) untrack(() => source.inbox.see(target, upTo));
+    if (!looking) return;
+    untrack(() => {
+      if (!edge) return source.inbox.see(target, upTo);
+      // What has just come may have been put out of view: the place knows once it is drawn.
+      void tick().then(() => {
+        if (looking) source.inbox.see(target, upTo);
+      });
+    });
   });
 
   // ── Reading ────────────────────────────────────────────────────────────────
@@ -240,6 +311,7 @@
   let toolError = $state("");
   let busy = $state(false);
   const connected = $derived(thread.conversations.find((chat) => chat.connected));
+  const wait = $derived(waitsFor(stateNow(host, target, connected), isTyped(host, target)));
 
   async function act(action: () => Promise<unknown>, failed: () => string): Promise<boolean> {
     if (busy) return false;
@@ -263,6 +335,14 @@
 
 {#snippet keptLine(centred: boolean)}
   {#if kept}<p class={["text-muted-foreground text-xs", centred && "text-center"]} data-testid="chat-kept">{kept}</p>{/if}
+{/snippet}
+
+{#snippet onTheWay()}
+  {#if sending.length > 0}
+    <div bind:this={edge}>
+      <ChatOutgoing rows={sending} box={composer} {times} {wait} ended={thread.ended} onGone={focusThread} />
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet menu()}
@@ -297,6 +377,7 @@
 
 <div class="relative flex min-h-0 flex-1 flex-col">
   <p class="sr-only" role="status" data-testid="chat-announced">{announced}</p>
+  <p class="sr-only" role="status" data-testid="chat-outgoing-announced">{turned}</p>
   <!-- The box takes the focus, so the arrow keys scroll it in every browser. It is `relative`, so what is
        placed out of view inside it (the words for a screen reader) stays inside it and scrolls no page. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -321,8 +402,9 @@
         </div>
       {:else if showing === "empty"}
         <!-- Of one that ended, what was said may only not be readable by its id any more. -->
-        {#if !thread.ended}<p class="text-muted-foreground text-sm">{copy.empty}</p>{/if}
+        {#if !thread.ended && sending.length === 0}<p class="text-muted-foreground text-sm">{copy.empty}</p>{/if}
         {@render keptLine(false)}
+        {@render onTheWay()}
       {:else}
         {#if thread.more}
           <div class="mx-auto flex w-fit flex-col items-center gap-1">
@@ -332,7 +414,7 @@
         {/if}
         {@render keptLine(true)}
         {#if showing === "nothing"}
-          <p class="text-muted-foreground text-center text-sm" data-testid="chat-nothing">{finding && words.trim() ? copy.nothingFound : copy.nothing}</p>
+          {#if sending.length === 0}<p class="text-muted-foreground text-center text-sm" data-testid="chat-nothing">{finding && words.trim() ? copy.nothingFound : copy.nothing}</p>{/if}
         {:else}
           <ol class="grid grid-cols-1 gap-4" data-testid="chat-list">
             {#each entries as entry (entry.item.key)}
@@ -356,14 +438,15 @@
         {#if nudging && under === null}
           <ChatNudge {nudge} {askable} {hold} {unread} mine={false} onAsk={ask} />
         {/if}
+        {@render onTheWay()}
       {/if}
     </div>
   </div>
   <div class="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center" aria-live="polite">
     {#if fresh > 0}
-      <Button variant="outline" size="sm" class="tap-target bg-background dark:bg-background dark:hover:bg-muted pointer-events-auto rounded-full shadow-md" onclick={toEnd} data-testid="chat-fresh"><ArrowDownIcon class="size-3.5" aria-hidden="true" />{counted(fresh, copy.freshOne, copy.fresh)}</Button>
+      <Button variant="outline" size="sm" class="tap-target bg-background dark:bg-background dark:hover:bg-muted pointer-events-auto rounded-full shadow-md" onclick={toNewest} data-testid="chat-fresh"><ArrowDownIcon class="size-3.5" aria-hidden="true" />{counted(fresh, copy.freshOne, copy.fresh)}</Button>
     {/if}
   </div>
 </div>
 
-<ChatComposer {source} {thread} onSent={toEnd} {onTerminal} />
+<ChatComposer {source} {thread} onSent={sent} {onTerminal} />

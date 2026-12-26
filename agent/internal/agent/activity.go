@@ -140,7 +140,7 @@ func nativeTarget(ctx context.Context, client *nativeSession.Client, info native
 	target := activity.Target{Key: activity.NativeKey(info.ID), ShellPID: *info.PID}
 	if facts := info.Activity; facts != nil {
 		target.ForegroundPgid = facts.ForegroundPgid
-		target.LastOutputAt, target.HumanInputAt = facts.LastOutputAt, facts.LastInputAt
+		target.LastOutputAt, target.HumanInputAt, target.InputSeq = facts.LastOutputAt, facts.LastInputAt, facts.InputSeq
 		target.Revision = fmt.Sprintf("%d:%d:%d:%d", facts.OutputSeq, facts.InputSeq, facts.CursorX, facts.CursorY)
 	}
 	target.Screen = func() (activity.Screen, bool) {

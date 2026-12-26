@@ -31,6 +31,9 @@ const (
 	// noteWaitStrays is how many times in a row an agent that has just started may not find
 	// the session it found before: its tmux or its session engine has not answered yet.
 	noteWaitStrays = 3
+	// noteWaitRare is the longest time between two questions that are refused, for the
+	// process beside a CLI, which goes on for as long as the CLI does.
+	noteWaitRare = 5 * time.Minute
 )
 
 // Exit codes of `note wait`, beside those it shares with `claim`.
@@ -75,6 +78,9 @@ type noteWaiter struct {
 	clock   waitClock
 	// seen is true once the server knew the note read names.
 	seen bool
+	// judge, when set, reads an answer in settle's place (hook_wait.go): whether the wait is
+	// over and with which code, and how long until the next question, 0 for the usual time.
+	judge func(local.Response) (code int, over bool, pause time.Duration)
 }
 
 // question is what it asks, over and over. The server answers both from the session's count
@@ -130,6 +136,7 @@ func (w *noteWaiter) run(ctx context.Context) int {
 	var answered time.Time // the last answer that says whether the wait is over
 	heard := start         // the last sign that an agent and its server are there
 	retry, strays, why := time.Second, 0, ""
+	refused := noteWaitEvery
 	for {
 		response, err := w.ask(ctx, w.path, w.question())
 		if ctx.Err() != nil {
@@ -139,12 +146,21 @@ func (w *noteWaiter) run(ctx context.Context) int {
 		kind := worth(response, err, !answered.IsZero(), strays)
 		switch kind {
 		case waitKnown:
-			code, over := w.settle(response)
+			code, over, longer := 0, false, time.Duration(0)
+			if w.judge != nil {
+				code, over, longer = w.judge(response)
+			} else {
+				code, over = w.settle(response)
+			}
 			if over {
 				return code
 			}
+			if longer > 0 {
+				pause = longer
+			}
 			answered, heard = w.clock.Now(), w.clock.Now()
 			retry, strays, why = time.Second, 0, ""
+			refused = noteWaitEvery
 		case waitLonger:
 			heard, pause, why = w.clock.Now(), noteWaitOver, response.Code
 		case waitAgain:
@@ -157,10 +173,16 @@ func (w *noteWaiter) run(ctx context.Context) int {
 			}
 			pause, retry = retry, min(2*retry, noteWaitEvery)
 		case waitRefused:
-			return w.refuse(response)
+			// ⚠ NO REFUSAL IS THE LAST WORD BESIDE A CLI: nothing starts another waiter there
+			// until somebody types, and a server or an agent that starts refuses at first.
+			if w.judge == nil {
+				return w.refuse(response)
+			}
+			pause, refused, why = refused, min(2*refused, noteWaitRare), response.Code
 		}
 		now := w.clock.Now()
-		if answered.IsZero() && now.Sub(heard) >= noteWaitUnheard {
+		// Nobody reads what a process beside a CLI says, and no other would take its place.
+		if w.judge == nil && answered.IsZero() && now.Sub(heard) >= noteWaitUnheard {
 			w.say("not one answer in %s: %s.", spokenTime(now.Sub(start).Truncate(time.Second)), why)
 			return claimExitUnreachable
 		}

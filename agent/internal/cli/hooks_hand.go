@@ -118,7 +118,7 @@ func (h *handHooks) installFolder(root, version string) error {
 		h.say("claude", "unchanged (written by a newer pdmux-agent)", path)
 		return nil
 	}
-	installable, _ := installableEvents("claude", version)
+	installable := folderEvents(version)
 	plan := hookPlan{folder: folder, events: minus(installable, settings.own), binaries: []string{h.reporter.Executable}}
 	switch {
 	case len(plan.events) == 0 && !folder.there:

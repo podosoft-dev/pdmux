@@ -1,4 +1,4 @@
-import { backgroundLeft } from "@pdmux/core";
+import { backgroundLeft, type NoteSenderKind } from "@pdmux/core";
 import type { MuxActivity, MuxSession } from "@pdmux/protocol";
 import { In, IsNull, type Repository } from "typeorm";
 
@@ -34,14 +34,17 @@ export function noteSessionOf(hostId: string, session: MuxSession): NoteSessionR
   return sessionKey === null ? null : { hostId, backend, sessionKey };
 }
 
+/** Whose notes call a person, and whose may wake the session. ⚠ PDMUX'S OWN OVERLAP NOTE DOES NEITHER, and nobody has to be called to a person's own words. */
+export const CALLING: readonly NoteSenderKind[] = ["session", "run"];
+export const WAKING: readonly NoteSenderKind[] = ["session", "run", "person"];
+
 /**
- * The unread notes that other sessions and runs left for a host's sessions (or for `ref` alone), oldest first, as
- * long as the session can receive them. ⚠ NOT A PERSON'S AND NOT PDMUX'S OVERLAP NOTE: neither calls a person nor
- * wakes a session.
+ * The unread notes that senders of these kinds left for a host's sessions (or for `ref` alone), oldest first, as long as
+ * the session can receive them.
  */
-export function waitingNotes(notes: Repository<SessionNote>, organizationId: string, hostId: string, now: number, ref?: NoteSessionRef): Promise<WaitingNote[]> {
+export function waitingNotes(notes: Repository<SessionNote>, organizationId: string, hostId: string, now: number, from: readonly NoteSenderKind[], ref?: NoteSessionRef): Promise<WaitingNote[]> {
   return notes.find({
-    where: { organizationId, hostId, ...(ref ?? {}), senderKind: In(["session", "run"]), readAt: IsNull(), sessionEndedAt: IsNull(), ...deliverableAt(now) },
+    where: { organizationId, hostId, ...(ref ?? {}), senderKind: In(from), readAt: IsNull(), sessionEndedAt: IsNull(), ...deliverableAt(now) },
     select: { id: true, backend: true, sessionKey: true, senderName: true, createdAt: true, personToldAt: true, wakesByDefault: true },
     order: { createdAt: "ASC", id: "ASC" },
   });
@@ -114,7 +117,7 @@ export class NoteWaiting {
   async noteHeartbeat(host: NoteBeatHost, sessions: readonly MuxSession[]): Promise<void> {
     const now = this.now();
     const resting = this.rest(host.id, sessions, now, hostClock(host.reportedAt, host.receivedAt));
-    const waiting = waitingBySession(host.id, await waitingNotes(this.notes, host.organizationId, host.id, now));
+    const waiting = waitingBySession(host.id, await waitingNotes(this.notes, host.organizationId, host.id, now, CALLING));
     this.takeBack(host.id, sessions, waiting);
     if (waiting.size === 0) return;
     const off = new Set((await this.mutes.find({ where: { hostId: host.id } })).map(sessionSenderKey));

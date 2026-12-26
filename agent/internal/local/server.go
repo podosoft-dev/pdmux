@@ -26,6 +26,11 @@ type Server struct {
 	// uid is the only user answered: the agent's own.
 	uid   int
 	slots chan struct{}
+	// quick are read while the slots are full, for OpConversationReport alone.
+	quick chan struct{}
+	// holder serves OpInlet, outside the slots: those connections stay open.
+	holder Holder
+	lines  chan struct{}
 	// readTimeout and handleTimeout are ReadTimeout and HandleTimeout; a spec
 	// shortens them.
 	readTimeout, handleTimeout time.Duration
@@ -38,6 +43,8 @@ type Options struct {
 	UID           *int
 	ReadTimeout   time.Duration
 	HandleTimeout time.Duration
+	// Holder serves the connections that stay open (OpInlet); nil has none.
+	Holder Holder
 }
 
 // Listen opens the socket at path: its folder 0700, the socket 0600.
@@ -81,7 +88,8 @@ func Listen(path string, handler Handler, options Options) (*Server, error) {
 		uid = *options.UID
 	}
 	s := &Server{
-		listener: listener, handler: handler, uid: uid, slots: make(chan struct{}, Slots),
+		listener: listener, handler: handler, uid: uid, slots: make(chan struct{}, Slots), quick: make(chan struct{}, QuickSlots),
+		holder: options.Holder, lines: make(chan struct{}, InletLines),
 		readTimeout: ReadTimeout, handleTimeout: HandleTimeout,
 	}
 	if options.ReadTimeout > 0 {
@@ -112,13 +120,25 @@ func (s *Server) Serve(ctx context.Context) {
 			s.conns.Add(1)
 			go func() {
 				defer s.conns.Done()
-				defer func() { <-s.slots }()
-				s.answer(ctx, conn)
+				free := sync.OnceFunc(func() { <-s.slots })
+				defer free()
+				s.answer(ctx, conn, free, false)
+			}()
+			continue
+		default:
+		}
+		select {
+		case s.quick <- struct{}{}:
+			s.conns.Add(1)
+			go func() {
+				defer s.conns.Done()
+				defer func() { <-s.quick }()
+				s.answer(ctx, conn, func() {}, true)
 			}()
 		default:
 			// Answered in line and briefly: the caller learns to retry instead of waiting.
 			conn.SetWriteDeadline(time.Now().Add(time.Second))
-			write(conn, Refuse(CodeBusy, "The agent is answering other requests; try again."))
+			write(conn, busy)
 			conn.Close()
 		}
 	}
@@ -131,7 +151,11 @@ func (s *Server) Close() { s.listener.Close() }
 // Path is the socket's path.
 func (s *Server) Path() string { return s.listener.Addr().String() }
 
-func (s *Server) answer(ctx context.Context, conn *net.UnixConn) {
+var busy = Refuse(CodeBusy, "The agent is answering other requests; try again.")
+
+// answer answers one caller; free gives its slot back early, for one that stays. full: the slots
+// were taken, and only a request that needs none is handled.
+func (s *Server) answer(ctx context.Context, conn *net.UnixConn, free func(), full bool) {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(s.readTimeout + s.handleTimeout + time.Second))
 	peer, err := peerOf(conn)
@@ -147,6 +171,15 @@ func (s *Server) answer(ctx context.Context, conn *net.UnixConn) {
 	request, refusal := readRequest(conn)
 	if refusal != nil {
 		write(conn, *refusal)
+		return
+	}
+	if full && request.Op != OpConversationReport {
+		write(conn, busy)
+		return
+	}
+	if request.Op == OpInlet && s.holder != nil {
+		free()
+		s.hold(ctx, conn, peer, request)
 		return
 	}
 	handled, cancel := context.WithTimeout(ctx, s.handleTimeout)

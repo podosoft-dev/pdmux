@@ -1,4 +1,5 @@
 import { LessThanOrEqual, type DataSource } from "typeorm";
+import { expireOutgoing, expireOutgoingOf } from "./outgoing";
 import { sweepChatSeen } from "../chat/chat-retention";
 import { Conversation, ConversationMessage, ConversationRetention } from "./conversation.entity";
 
@@ -23,6 +24,7 @@ export async function expireConversations(db: DataSource, organizationId: string
   await db.getRepository(ConversationMessage).createQueryBuilder().delete()
     .where('"createdAt" <= :since AND "conversationId" IN (SELECT "id" FROM "conversations" WHERE "organizationId" = :organizationId)', { organizationId, since })
     .execute();
+  await expireOutgoingOf(db, organizationId, since);
   await db.getRepository(Conversation).delete({ organizationId, disconnectedAt: LessThanOrEqual(since) });
   for (const { hostId } of hosts) removed?.(organizationId, hostId);
 }
@@ -34,6 +36,7 @@ export async function sweepConversations(db: DataSource, now: number, removed?: 
     const setting = await db.getRepository(ConversationRetention).findOneBy({ organizationId: scope });
     await expireConversations(db, scope, cutoff(now, setting?.days), removed);
   }
+  await expireOutgoing(db, now);
   await sweepChatSeen(db, now);
 }
 
