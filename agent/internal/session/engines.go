@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/semver"
@@ -116,6 +117,61 @@ type engineList struct {
 	reply Reply
 }
 
+// engineAnswer is what came of asking the engine in one directory for its sessions.
+type engineAnswer struct {
+	engineList
+	// left is an engine left out of the lists, and silent one of those that may be running.
+	left, silent bool
+	// err is Root's own error, which is reported.
+	err error
+}
+
+func (a engineAnswer) has(id string) bool {
+	return slices.ContainsFunc(a.reply.Sessions, func(info Info) bool { return info.ID == id })
+}
+
+func (c *Client) askList(ctx context.Context, dir string, activity bool) engineAnswer {
+	answer := engineAnswer{engineList: engineList{dir: dir}}
+	reply, err := c.requestAt(ctx, dir, Request{Action: "list", Activity: activity})
+	if err != nil && c.skippable(dir, err) {
+		answer.left, answer.silent = true, !engineGone(ctx, dir)
+		return answer
+	}
+	if err == nil && dir == c.Root {
+		err = c.applyNames(&reply)
+	}
+	if err != nil {
+		answer.err = err
+		return answer
+	}
+	answer.reply = reply
+	return answer
+}
+
+// askLists asks every engine for its sessions at the same time, so that engines which accept
+// and never answer cost one deadline together and not one each. The answers are in the order
+// of engineDirs, whichever came first; all is what allEngineDirs says.
+//
+// An answer that is enough ends the requests still open. Those then read as engines that gave
+// no answer, so the caller may use only the answer that was enough.
+func (c *Client) askLists(ctx context.Context, activity bool, enough func(engineAnswer) bool) (answers []engineAnswer, all bool) {
+	dirs, all := allEngineDirs(c.Root)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	answers = make([]engineAnswer, len(dirs))
+	var asked sync.WaitGroup
+	for i, dir := range dirs {
+		asked.Go(func() {
+			answers[i] = c.askList(ctx, dir, activity)
+			if enough(answers[i]) {
+				cancel()
+			}
+		})
+	}
+	asked.Wait()
+	return answers, all
+}
+
 // listsWith asks every engine for its sessions, Root's shown by catalog name, and for each
 // session's Activity when activity is set.
 // An engine older than Activity answers without it.
@@ -123,23 +179,20 @@ type engineList struct {
 // partial says that an engine left out of the answer may be running: what it holds is
 // unknown, which is not the same as nothing.
 func (c *Client) listsWith(ctx context.Context, activity bool) (lists []engineList, partial bool, err error) {
-	dirs, all := allEngineDirs(c.Root)
+	return listsOf(c.askLists(ctx, activity, func(answer engineAnswer) bool { return answer.err != nil }))
+}
+
+func listsOf(answers []engineAnswer, all bool) (lists []engineList, partial bool, err error) {
 	partial = !all
-	for _, dir := range dirs {
-		reply, err := c.requestAt(ctx, dir, Request{Action: "list", Activity: activity})
-		if err != nil {
-			if c.skippable(dir, err) {
-				partial = partial || !engineGone(ctx, dir)
-				continue
-			}
-			return nil, false, err
+	for _, answer := range answers {
+		switch {
+		case answer.err != nil:
+			return nil, false, answer.err
+		case answer.left:
+			partial = partial || answer.silent
+		default:
+			lists = append(lists, answer.engineList)
 		}
-		if dir == c.Root {
-			if err := c.applyNames(&reply); err != nil {
-				return nil, false, err
-			}
-		}
-		lists = append(lists, engineList{dir: dir, reply: reply})
 	}
 	return lists, partial, nil
 }
@@ -314,21 +367,29 @@ func (c *Client) Find(ctx context.Context, name string) (Info, error) {
 	return Info{}, notFound(reply.Partial)
 }
 
-// owner is the directory of the engine running session id.
-func (c *Client) owner(ctx context.Context, id string) (string, error) {
-	lists, partial, err := c.listsWith(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	if len(lists) == 0 {
-		return "", fmt.Errorf("SESSION_ENGINE_NOT_RUNNING")
-	}
-	for _, list := range lists {
-		for _, info := range list.reply.Sessions {
-			if info.ID == id {
-				return list.dir, nil
-			}
+// holder is the directory of the engine that says it has session id. That engine settles it,
+// whatever the others would say: a session of an engine that answers does not wait for one that
+// does not. Only a session that no engine names needs every answer; dir is "" then, and lists,
+// partial and err are those answers as listsWith gives them.
+func (c *Client) holder(ctx context.Context, id string) (dir string, lists []engineList, partial bool, err error) {
+	answers, all := c.askLists(ctx, false, func(answer engineAnswer) bool { return answer.has(id) })
+	for _, answer := range answers {
+		if answer.has(id) {
+			return answer.dir, nil, false, nil
 		}
+	}
+	lists, partial, err = listsOf(answers, all)
+	return "", lists, partial, err
+}
+
+// owner is the directory of the engine running session id (holder).
+func (c *Client) owner(ctx context.Context, id string) (string, error) {
+	dir, lists, partial, err := c.holder(ctx, id)
+	switch {
+	case err != nil || dir != "":
+		return dir, err
+	case len(lists) == 0:
+		return "", fmt.Errorf("SESSION_ENGINE_NOT_RUNNING")
 	}
 	return "", notFound(partial)
 }
@@ -427,17 +488,13 @@ func (c *Client) Attach(ctx context.Context, request Request) (*Attachment, erro
 // passive viewer: it only joins what is running, and no engine is asked, or
 // started, to bring back a shell nobody would sit at.
 func (c *Client) attachID(ctx context.Context, r Request) (*Attachment, error) {
-	lists, partial, err := c.listsWith(ctx, false)
+	dir, _, partial, err := c.holder(ctx, r.ID)
 	if err != nil {
 		return nil, err
 	}
-	for _, list := range lists {
-		for _, info := range list.reply.Sessions {
-			if info.ID == r.ID {
-				r.Environment = nil // it runs
-				return c.attachWithNames(ctx, list.dir, r)
-			}
-		}
+	if dir != "" {
+		r.Environment = nil // it runs
+		return c.attachWithNames(ctx, dir, r)
 	}
 	if r.Passive {
 		return nil, notFound(partial)

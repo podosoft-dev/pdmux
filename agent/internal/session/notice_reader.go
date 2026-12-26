@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"errors"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -10,7 +12,9 @@ import (
 // noticeRetry is how long a reader leaves an engine that does not know
 // `notices` (one older than notifications) before asking again. Such an engine
 // keeps its programs through agent updates, so it may be around for weeks;
-// asking every second would only collect the same refusal.
+// asking every second would only collect the same refusal. One that let the
+// deadline pass is left as long: until it answers, each look would hold up the
+// notices of the others by that deadline. Its own are kept for noticeKeep.
 const noticeRetry = time.Minute
 
 // NoticeReader reads every engine's notices with cursors of its own, so other
@@ -75,7 +79,7 @@ func (r *NoticeReader) Read(ctx context.Context, c *Client) ([]Notice, uint64) {
 func (r *NoticeReader) readEngine(ctx context.Context, c *Client, dir string, cursor *noticeCursor) ([]Notice, uint64) {
 	reply, err := c.requestAt(ctx, dir, Request{Action: "notices", After: cursor.after})
 	if err != nil {
-		if err.Error() == "INVALID_SESSION_ACTION" {
+		if err.Error() == "INVALID_SESSION_ACTION" || errors.Is(err, os.ErrDeadlineExceeded) {
 			cursor.retry = r.now().Add(noticeRetry)
 		}
 		return nil, 0
