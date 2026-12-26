@@ -354,6 +354,57 @@ test("[TC-PDCOORD-323] what was being written goes along to the ended address wh
   await expect(page.getByTestId("chat-composer-left")).toHaveCount(0);
 });
 
+for (const [when, between] of [
+  ["at once", false],
+  ["after a report without it", true],
+] as const) {
+  test(`[TC-PDCOORD-328] what was being written to a session with nothing said stays with it, as its id goes to another ${when}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 820 });
+    await page.clock.install();
+    await page.addInitScript(() => void Object.assign(window, { hostAtFirst: { sessions: [["$40", "quiet"]] } }));
+    const server = await open(page, `${CHATS}?session=${HOST}/tmux/$40`);
+    await ready(page);
+    const main = page.getByTestId("chat-main");
+    await expect(main).toContainText("quiet");
+    await page.getByTestId("chat-composer").getByRole("textbox").fill("for the one that ran 🙂");
+    if (between) {
+      await report(page, null);
+      await settled(page);
+      await expect(page.getByTestId("chat-composer-left").getByRole("textbox")).toHaveValue("for the one that ran 🙂");
+    }
+    await report(page, "$40", "payroll", 2);
+    await settled(page);
+    await expect(main.getByTestId("chat-ended")).toBeVisible();
+    await expect(main).toContainText("quiet");
+    await expect(page.getByTestId("chat-composer-left").getByRole("textbox")).toHaveValue("for the one that ran 🙂");
+    await expect(page.getByTestId("chat-composer")).toHaveCount(0);
+    // The next one says something: its row is not the chat that is open, and a press on it opens that one, which got nothing.
+    server.start("$40", "payroll");
+    await settled(page);
+    await expect(named(page, "payroll")).toBeVisible();
+    await expect(chosen(page)).toHaveCount(0);
+    await expect(main).toContainText("quiet");
+    await named(page, "payroll").click();
+    await expect(main).toContainText("payroll");
+    await expect(chosen(page).getByTestId("chat-row-name")).toHaveText("payroll");
+    await expect(page.getByTestId("chat-composer").getByRole("textbox")).toHaveValue("");
+    await expect(page.getByTestId("chat-composer-left")).toHaveCount(0);
+  });
+}
+
+test("[TC-PDCOORD-328] with nothing left in the box, the next session with the id is the one that is open", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await page.clock.install();
+  await page.addInitScript(() => void Object.assign(window, { hostAtFirst: { sessions: [["$40", "quiet"]] } }));
+  await open(page, `${CHATS}?session=${HOST}/tmux/$40`);
+  const main = page.getByTestId("chat-main");
+  await expect(main).toContainText("quiet");
+  await report(page, "$40", "payroll", 2);
+  await settled(page);
+  await expect(main).toContainText("payroll");
+  await expect(main.getByTestId("chat-ended")).toHaveCount(0);
+});
+
 test("[TC-PDCOORD-325] the address of a session its host does not run says so, and offers no box for a note", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 820 });
   const server = await open(page, `${CHATS}?session=${HOST}%2Ftmux%2F%249999`);

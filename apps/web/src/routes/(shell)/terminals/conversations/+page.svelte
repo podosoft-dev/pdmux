@@ -63,6 +63,7 @@
     if (own > 0) return;
     connecting = false;
     list.became = null;
+    leavePast();
   });
 
   function select(ref: SessionAddress): void {
@@ -70,6 +71,7 @@
     missing = null;
     // The row that is pressed wins over the end of the session that was open.
     list.became = null;
+    leavePast();
     open(sessionQuery(ref), !stacked.current);
   }
 
@@ -103,12 +105,17 @@
   const row = $derived(key ? list.rows.find((one) => chatKey(one) === key) : undefined);
   /** The open session as last known: the list's row, else its own read. A filter or search may drop the row. */
   let known = $state.raw<{ key: string; target: ChatTarget } | null>(null);
+  /**
+   * The open session is over and its id is another's by now, but something is left in its box. ⚠ NOTHING ELSE LEADS TO
+   * THAT: with no note and no AI chat it has no row and no address of its own. It stays until the person goes elsewhere.
+   */
+  const past = $derived(known?.key === key && known?.target.life !== undefined);
   $effect(() => {
     list.keep = key;
     list.became = null;
   });
   $effect(() => {
-    if (row && key && list.became?.from !== key) known = { key, target: targetOf(row) };
+    if (row && key && list.became?.from !== key && !past) known = { key, target: targetOf(row) };
   });
   // The open session ended: its address names the end from then on. ⚠ ONCE, AS IT ENDS: later the id may be another
   // session's, and an address without the end is then that one's.
@@ -138,15 +145,23 @@
       if (!another || unread) opened = now;
       if (!another || !address || !at || unread) return;
       const ref = address;
-      known = null;
+      const before = { ...known!.target, life: opened };
+      known = shell.chat.boxOf(before).left ? { key: at, target: before } : null;
       // The list says what became of the session that was read here; without that, it is the one that has the id now.
       void list.refresh().then(() => {
-        if (key !== at || list.became?.from === at) return;
+        if (key !== at || list.became?.from === at || past) return;
         opened = life.now;
         if (!known) void readOne(ref, at);
       });
     });
   });
+  /** To the session that has the id now, which has the same address. */
+  function leavePast(): void {
+    if (!past || !address || !key) return;
+    known = null;
+    opened = life.now;
+    if (!row) void readOne(address, key);
+  }
   $effect(() => {
     const [ref, at] = [address, key];
     if (!ref || !at || untrack(() => row || known?.key === at)) return;
@@ -253,7 +268,7 @@
     <ChatListColumn
       {list}
       now={shell.feed.now}
-      selected={list.became && list.became.from === key ? list.became.key : key}
+      selected={list.became && list.became.from === key ? list.became.key : past ? null : key}
       phone={stacked.current}
       hidden={stacked.current && mainOpen}
       asOf={shell.inbox.asOf}
@@ -281,7 +296,7 @@
         {@render bar(copy.searchNotes)}
         <NoteHistoryView />
       {:else if target}
-        <ChatView source={shell} {target} {lead} onTerminal={target.endedAt || target.chat ? undefined : terminal} />
+        <ChatView source={shell} {target} {lead} onTerminal={target.endedAt || target.chat || past ? undefined : terminal} />
       {:else}
         {#if !columnShown}<div class="p-1">{@render lead()}</div>{/if}
         <div class="text-muted-foreground m-auto grid max-w-sm justify-items-center gap-2 p-4 text-center text-sm">

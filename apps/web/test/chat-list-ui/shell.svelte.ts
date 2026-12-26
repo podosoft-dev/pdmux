@@ -13,9 +13,9 @@ const on = (set: Set<() => void>) => (listener: () => void) => {
 };
 const session = (tmuxId: string, name: string, createdAt: number) => ({ backend: "tmux", tmuxId, name, createdAt, activity: { state: "idle", profile: "claude" } });
 /** What a test sets before the page loads: how the host is known then, and the session that only the next read of the hosts has. */
-const first = (window as unknown as { hostAtFirst?: { online?: boolean; stale?: boolean; next?: [tmuxId: string, name: string] } }).hostAtFirst ?? {};
+const first = (window as unknown as { hostAtFirst?: { online?: boolean; stale?: boolean; sessions?: [tmuxId: string, name: string][]; next?: [tmuxId: string, name: string] } }).hostAtFirst ?? {};
 const online = first.online !== false;
-let sessions = $state.raw([session("$1", "issues", 1)]);
+let sessions = $state.raw([session("$1", "issues", 1), ...(first.sessions ?? []).map(([tmuxId, name]) => session(tmuxId, name, 1))]);
 const hosts = $derived([{ id: HOST, label: "build-01", enabled: true, online, connected: online, sharing: null, sessions }]);
 const feed = {
   onNotesChanged: on(listeners.notes),
