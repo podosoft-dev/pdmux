@@ -40,6 +40,8 @@ export interface PdmuxConversationGateway {
   connect(target: ConversationTarget): Promise<unknown>;
   disconnectPlan(conversationId: string): Promise<DestroyPlan>;
   disconnect(conversationId: string): Promise<unknown>;
+  withdrawPlan(conversationId: string, outgoingId: string): Promise<DestroyPlan>;
+  withdraw(conversationId: string, outgoingId: string): Promise<unknown>;
   /** `requestId` goes into `retryWith`, so a confirmed call that is repeated types nothing twice. */
   sendPlan(conversationId: string, text: string, requestId: string): Promise<DestroyPlan>;
   send(conversationId: string, text: string, requestId: string): Promise<unknown>;
@@ -59,6 +61,7 @@ export const CONVERSATION_OPERATE_TOOLS = [
   "conversation_send",
   "conversation_answer",
   "conversation_start",
+  "conversation_message_withdraw",
 ] as const;
 
 export const CONVERSATION_ADMIN_TOOLS = ["conversation_retention_set"] as const;
@@ -152,6 +155,15 @@ export function registerConversationTools(server: McpServer, gateway: () => Pdmu
     },
     ({ requestId = crypto.randomUUID(), confirm, ...input }) =>
       guard(() => destructive("conversation_start", { confirm }, () => gateway().startPlan(input, requestId), () => gateway().start(input, requestId))),
+  );
+  server.registerTool(
+    "conversation_message_withdraw",
+    {
+      description: describe(`Take back a message this person sent that still waits for the CLI, or clear one that failed or is uncertain (outgoing of conversation_get). One that has already left cannot be withdrawn (OUTGOING_ALREADY_SENT, or OUTGOING_SENDING while it is being handed over): say so to the person. OUTGOING_NOT_FOUND: it is no longer listed and may have left; read conversation_get. ${CONFIRM}`),
+      inputSchema: { conversationId: CONVERSATION_ID, outgoingId: z.string().min(1).max(64).describe("The message's id under outgoing in conversation_get"), confirm: z.boolean().optional() },
+    },
+    ({ conversationId, outgoingId, confirm }) =>
+      guard(() => destructive("conversation_message_withdraw", { confirm }, () => gateway().withdrawPlan(conversationId, outgoingId), () => gateway().withdraw(conversationId, outgoingId))),
   );
   if (!admin) return;
 

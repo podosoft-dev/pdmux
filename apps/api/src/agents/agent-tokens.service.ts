@@ -168,6 +168,11 @@ export class AgentTokensService {
     return minted;
   }
 
+  /** One token of a host in this scope, revoked or not. */
+  async one(organizationId: string, hostId: string, id: string): Promise<AgentTokenView> {
+    return toView(await this.getScoped(organizationId, hostId, id));
+  }
+
   async revoke(organizationId: string, hostId: string, id: string): Promise<AgentTokenView> {
     const existing = await this.getScoped(organizationId, hostId, id);
     // Revoking twice must not move the timestamp — the first revocation is the fact.

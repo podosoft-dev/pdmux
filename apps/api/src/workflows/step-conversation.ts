@@ -218,6 +218,15 @@ export class StepConversations {
   }
 }
 
+const readers = new WeakMap<object, StepConversations>();
+
+/** The one reader over these files, for the route and the MCP tool alike: a reader's questions count together. */
+export function stepConversationsOf(files: Pick<AgentFilesService, "list" | "transfer">): StepConversations {
+  const reader = readers.get(files) ?? new StepConversations(files);
+  readers.set(files, reader);
+  return reader;
+}
+
 /** What a request for a conversation may hold beside the run and the step. ⚠ ANYTHING ELSE IS REFUSED: above all, the name of a file. */
 export function conversationQuery(query: Readonly<Record<string, unknown>>): { attempt: number | null; since: string | undefined; before: number | null } {
   const other = Object.keys(query).find((key) => key !== "attempt" && key !== "since" && key !== "before");

@@ -19,6 +19,7 @@ const PERSON_ORG = none("person-only", "Organization membership and team manager
 const PERSON_SECRET = none("person-only", "It takes a secret from the person who was asked, on the page the request links to.");
 const PERSON_NOTICE = none("person-only", "A linked Telegram account and a notice's button answer as the person.");
 const PERSON_CHAT = none("person-only", "It is about what a person has seen, and the route refuses every API key.");
+const PERSON_PICTURE = none("person-only", "It changes the person's own sign-in record, which no API key can: the route fails for every key.");
 const PERSON_MINT = none("person-only", "It mints a credential, which no tool does (docs/MCP.md, section 1).");
 const OAUTH = none("machine", "A client reads this OAuth discovery address of the sign-in library before it signs in.");
 const DESKTOP = none("screen-only", "Only the desktop app calls it, for its own link to a server.");
@@ -62,8 +63,8 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "PUT /account/auth-config": none("person-only", "How people sign in is changed by a person; the route refuses every key."),
   "GET /account/locale": tool("preferences_get"),
   "PUT /account/locale": tool("language_set"),
-  "POST /account/profile-image": none("missing", "No tool sets the person's profile picture."),
-  "DELETE /account/profile-image": none("missing", "No tool removes the person's profile picture."),
+  "POST /account/profile-image": PERSON_PICTURE,
+  "DELETE /account/profile-image": PERSON_PICTURE,
   "GET /profile-images/:fileName": none("screen-only", "The pages show a profile picture from here."),
   "GET /account/sessions": none("person-only", "It lists the person's own sign-ins and asks for a recent one."),
   "DELETE /account/sessions/:id": PERSON_END,
@@ -193,13 +194,13 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "GET /hosts/:hostId/enrollments/current": tool("host_enrollment_status"),
   "POST /hosts/:hostId/enrollments": tool("host_install_command"),
   "DELETE /hosts/:hostId/enrollments/:id": tool("host_enrollment_revoke"),
-  "GET /hosts/:hostId/tokens": none("missing", "No tool lists a host's agent tokens."),
+  "GET /hosts/:hostId/tokens": tool("host_tokens_list"),
   "POST /hosts/:hostId/tokens": PERSON_MINT,
   "POST /hosts/:hostId/tokens/:id/rotate": PERSON_MINT,
-  "DELETE /hosts/:hostId/tokens/:id": none("missing", "No tool revokes a host's agent token."),
-  "GET /hosts/:hostId/mcp-keys": none("missing", "No tool lists a host's MCP keys."),
+  "DELETE /hosts/:hostId/tokens/:id": tool("host_token_revoke"),
+  "GET /hosts/:hostId/mcp-keys": tool("host_mcp_keys_list"),
   "POST /hosts/:hostId/mcp-keys": PERSON_MINT,
-  "DELETE /hosts/:hostId/mcp-keys/:id": none("missing", "No tool revokes a host's MCP key."),
+  "DELETE /hosts/:hostId/mcp-keys/:id": tool("host_mcp_key_revoke"),
   "POST /hosts/:hostId/sign-ins": tool("host_ai_sign_in_start"),
   "GET /hosts/:hostId/sign-ins/:id": tool("host_ai_sign_in_get"),
   "DELETE /hosts/:hostId/sign-ins/:id": tool("host_ai_sign_in_cancel"),
@@ -254,9 +255,9 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "GET /vm/providers": tool("vm_status"),
   "GET /vm/providers/:providerId/catalog": tool("vm_provider_catalog"),
   "POST /vm/providers": tool("secret_request"),
-  "PATCH /vm/providers/:providerId": none("missing", "No tool changes a VM provider."),
-  "DELETE /vm/providers/:providerId": none("missing", "No tool deletes a VM provider."),
-  "POST /vm/providers/:providerId/test": none("missing", "No tool tests the connection to a VM provider."),
+  "PATCH /vm/providers/:providerId": tool("vm_provider_update"),
+  "DELETE /vm/providers/:providerId": tool("vm_provider_delete"),
+  "POST /vm/providers/:providerId/test": tool("vm_provider_test"),
 
   // Fleet, connections and credentials
   "GET /fleet/events": none("live", "It is the dashboard's event stream."),
@@ -267,10 +268,10 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "POST /http-connections": tool("http_connection_create", "secret_request"),
   "PUT /http-connections/:id": tool("http_connection_update", "secret_request"),
   "DELETE /http-connections/:id": tool("http_connection_delete"),
-  "GET /http-connections/:id/stage-values": none("missing", "No tool reads the stage names a tracker offers."),
-  "GET /integrations/cloudflare": none("missing", "No tool reads the Cloudflare connection, its domain or policy."),
+  "GET /http-connections/:id/stage-values": tool("http_connection_stages"),
+  "GET /integrations/cloudflare": tool("cloudflare_get"),
   "PUT /integrations/cloudflare": tool("secret_request"),
-  "DELETE /integrations/cloudflare": none("missing", "No tool disconnects the Cloudflare account."),
+  "DELETE /integrations/cloudflare": tool("cloudflare_disconnect"),
   "POST /integrations/cloudflare/discover": none("person-only", "It takes a Cloudflare token, and no tool takes a secret."),
   "GET /host-credentials": tool("credentials_list"),
   "POST /host-credentials": tool("secret_request"),
@@ -294,7 +295,7 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "PUT /ais/:key": tool("ai_update"),
   "DELETE /ais/:key": tool("ai_delete"),
   "POST /ais/:key/rested": tool("ai_rested"),
-  "GET /ais/:key/uses": none("missing", "No read-only tool says which workflow steps use an AI."),
+  "GET /ais/:key/uses": tool("ai_uses"),
 
   // Claims, notes and chats
   "GET /claims": tool("claims_list"),
@@ -323,7 +324,7 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "POST /conversations/:id/answer": tool("conversation_answer"),
   "POST /conversations/:id/disconnect": tool("conversation_disconnect"),
   "PUT /conversations/retention": tool("conversation_retention_set"),
-  "DELETE /conversations/:id/outgoing/:outgoingId": none("missing", "No tool takes back or clears a waiting chat message."),
+  "DELETE /conversations/:id/outgoing/:outgoingId": tool("conversation_message_withdraw"),
 
   // Terminals and sessions
   "WS /terminal/ws": none("live", "It is the terminal's own socket."),
@@ -340,7 +341,7 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "POST /terminal/leases/:leaseId/renew": tool("session_lease_renew"),
   "DELETE /terminal/leases/:leaseId": tool("session_release"),
   "GET /terminal/dispatches/:dispatchId": tool("session_dispatch_status"),
-  "POST /terminal/:hostId/sessions/picture": none("missing", "No tool puts a picture on a session's host for its CLI to read."),
+  "POST /terminal/:hostId/sessions/picture": tool("session_picture_put"),
 
   // Workflows
   "GET /workflows": tool("workflow_list"),
@@ -356,7 +357,7 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "POST /workflows/:workflowId/webhook": tool("secret_request"),
   "POST /workflows/hooks/:token": none("machine", "Another system's webhook starts a run here."),
   "GET /workflows/:workflowId/issues": tool("workflow_issues_list"),
-  "GET /workflows/:workflowId/issues/moves": none("missing", "No tool reads the recorded moves of an issue."),
+  "GET /workflows/:workflowId/issues/moves": tool("workflow_issue_moves"),
   "POST /workflows/:workflowId/issues/forget": tool("workflow_issue_forget"),
   "POST /workflows/:workflowId/runs": tool("workflow_run_start"),
   "POST /workflows/:workflowId/node-runs": tool("workflow_node_run"),
@@ -369,7 +370,7 @@ export const ROUTE_TOOLS: Record<string, Entry> = {
   "GET /workflows/runs": tool("workflow_runs_list"),
   "GET /workflows/runs/:runId": tool("workflow_run_get"),
   "GET /workflows/runs/:runId/steps/:stepId/output": tool("workflow_step_output"),
-  "GET /workflows/runs/:runId/steps/:stepId/conversation": none("missing", "No tool reads the conversation a step's AI had."),
+  "GET /workflows/runs/:runId/steps/:stepId/conversation": tool("workflow_step_conversation"),
   "POST /workflows/runs/:runId/cancel": tool("workflow_run_cancel"),
   "POST /workflows/runs/:runId/continue": tool("workflow_run_continue"),
   "POST /workflows/runs/:runId/edits": tool("workflow_run_edit"),

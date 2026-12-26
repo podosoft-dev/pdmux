@@ -12,24 +12,7 @@ import { CATEGORIES, ROUTE_TOOLS, type Entry } from "./route-tools.fixture";
 
 /** The routes with no tool and no good reason. Closing one, or finding one, changes this list. */
 const MISSING = [
-  "DELETE /account/profile-image",
-  "DELETE /conversations/:id/outgoing/:outgoingId",
-  "DELETE /hosts/:hostId/mcp-keys/:id",
-  "DELETE /hosts/:hostId/tokens/:id",
-  "DELETE /integrations/cloudflare",
-  "DELETE /vm/providers/:providerId",
-  "GET /ais/:key/uses",
-  "GET /hosts/:hostId/mcp-keys",
-  "GET /hosts/:hostId/tokens",
-  "GET /http-connections/:id/stage-values",
-  "GET /integrations/cloudflare",
-  "GET /workflows/:workflowId/issues/moves",
-  "GET /workflows/runs/:runId/steps/:stepId/conversation",
-  "PATCH /vm/providers/:providerId",
-  "POST /account/profile-image",
   "POST /hosts/:hostId/move",
-  "POST /terminal/:hostId/sessions/picture",
-  "POST /vm/providers/:providerId/test",
 ];
 
 /** Routes the server has that the table does not name. */

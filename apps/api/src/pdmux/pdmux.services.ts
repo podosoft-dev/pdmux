@@ -3,6 +3,8 @@ import { ConversationService } from "../conversations/conversations.service";
 import { registerConversationOperations } from "../conversations/conversations-local";
 import { In, type DataSource } from "typeorm";
 import { AccessService, accessDependencies } from "../fleet/access";
+import { ROUTE_LEVELS } from "../fleet/access-levels";
+import { RATE_LIMITER } from "../rate-limit/rate-limit.module";
 import { teamSharingEnabled } from "../fleet/team-sharing-enabled";
 import { MEMBERSHIPS } from "../auth/memberships";
 import { CLAIMS_SWEEP_JOB, ClaimsService } from "../claims/claims.service";
@@ -121,6 +123,7 @@ import { HostMcpKey } from "../mcp/host-mcp-key.entity";
 import { HostMcpKeysService } from "../mcp/host-mcp-keys.service";
 import { AgentKitController } from "../mcp/agent-kit.controller";
 import { McpController } from "../mcp/mcp.controller";
+import { routeBudget } from "../mcp/route-budget";
 import { McpAuthService } from "../mcp/mcp-auth.service";
 import { PodokitKeyIdentities } from "../mcp/podokit-key-identity";
 import { McpAuthorityService } from "../mcp/mcp-authority.service";
@@ -461,11 +464,18 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   mcp.setAiHostTools(deviceSignIns && aiCliReadiness ? { installs: aiCliInstalls, signIns: deviceSignIns, readiness: aiCliReadiness } : null);
   mcp.setCredentialTools(isDesktopRuntime() ? null : hostCredentials);
   mcp.setSessionTools(sessionDispatch, aiPrograms);
+  const limiter = services.tryResolve(RATE_LIMITER);
+  mcp.setPictureTools(
+    { service: sessionPictures, scopeFor: async (session, hostId, sessionKey) => (await access.session(session, hostId, sessionKey, ROUTE_LEVELS["POST /terminal/:hostId/sessions/picture"]!.need)).homeScope },
+    limiter && ((asked) => routeBudget(limiter, asked)),
+  );
   mcp.setHostSetupTools({
     gitRoots: hostGitRoots,
     cloudflare,
     collect: (hostId, what) => collectNow({ agentRegistry, agentAck }, hostId, what),
   });
+  mcp.setConnectionTools(cloudflare);
+  mcp.setHostKeyTools({ tokens: agentTokens, mcpKeys: hostMcpKeys, agents: agentRegistry });
   mcp.setFileTools({ files: agentFiles, connected: (hostId) => agentRegistry.isConnected(hostId) });
   // As `actorOf` names a signed-in person: the name, else the email. Read only.
   const personName = async (userId: string): Promise<string | null> => {

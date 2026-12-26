@@ -338,11 +338,17 @@ export class VmProvidersService {
     return this.get(organizationId, row.id);
   }
 
-  async remove(organizationId: string, id: string): Promise<{ id: string; name: string }> {
+  /** The provider `remove` would delete now; refuses what it refuses, and changes nothing. */
+  async removable(organizationId: string, id: string): Promise<VmProvider> {
     const row = await this.row(organizationId, id);
     if (await this.machines.count({ where: { providerId: row.id } }) > 0) {
       throw new AppException("VM_PROVIDER_IN_USE", "Machines are still linked to this provider", 409);
     }
+    return row;
+  }
+
+  async remove(organizationId: string, id: string): Promise<{ id: string; name: string }> {
+    const row = await this.removable(organizationId, id);
     await this.providers.delete({ id: row.id });
     return { id: row.id, name: row.name };
   }

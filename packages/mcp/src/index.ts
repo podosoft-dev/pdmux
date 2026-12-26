@@ -2,6 +2,10 @@ export { createPdmuxMcpServer, PDMUX_TOOL_NAMES, PDMUX_FLEET_TOOL_NAMES } from "
 export { CREDENTIAL_PLAN_CHANGED, destructive, destructiveAsShown, needsInput } from "./confirm.js";
 export type { ToolResult, NeedsField } from "./confirm.js";
 export type * from "./gateway.js";
+export type * from "./connections.js";
+export { CONNECTION_ADMIN_TOOLS, CONNECTION_READ_TOOLS } from "./connections.js";
+export type * from "./host-keys.js";
+export { HOST_KEY_ADMIN_TOOLS, HOST_KEY_READ_TOOLS } from "./host-keys.js";
 export type * from "./host-setup.js";
 export { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS } from "./host-setup.js";
 export type * from "./conversation-tools.js";
@@ -22,3 +26,5 @@ export type * from "./server-admin.js";
 export { PDMUX_SERVER_ADMIN_TOOL_NAMES } from "./server-admin.js";
 export type * from "./repo-files.js";
 export { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS } from "./repo-files.js";
+export { MCP_PICTURE_MAX_BYTES, RECORD_OPERATE_TOOLS, RECORD_READ_TOOLS } from "./record-tools.js";
+export type { PdmuxRecordGateway, SessionPictureInput, StepConversationQuestion } from "./record-tools.js";

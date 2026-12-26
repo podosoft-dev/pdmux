@@ -22,7 +22,7 @@ import { permissionAudit, type HeldPermission, type KeyPermissionsService } from
 import { audit, fileSessionFor, hostAccess, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { liveStepView } from "./live-step";
-import { conversationQuery, StepConversations } from "./step-conversation";
+import { conversationQuery, stepConversationsOf } from "./step-conversation";
 import { WorkflowIssueForgetDto, WorkflowDecisionDto, WorkflowDrainDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowRunSkipDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, subjectGiven, traceGivenOf } from "./trace-input";
@@ -157,7 +157,6 @@ async function boundedText(request: Request): Promise<string> {
 export const workflowHttpPlugin: AppPlugin = (context) => {
   const pdmux = context.services.resolve(PDMUX);
   const { service, drain, enabled, isServerAdmin } = context.services.resolve(WORKFLOWS);
-  const conversations = new StepConversations(pdmux.agentFiles);
   /** Runs `act`, which may go past an approval; a refusal for that leaves an audit row under `action`. */
   const heldToGate = async <T>(request: Request, session: AuthSession, action: string, target: { type: string; id?: string; metadata?: Record<string, unknown> }, act: () => Promise<T>): Promise<T> => {
     try {
@@ -273,7 +272,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const step = await service.stepOfRun(reach.scope, params.runId, params.stepId);
       if (step.hostId === null) throw new AppException("CONVERSATION_NONE", "This step does not say where a conversation is kept", 404);
       const { homeScope } = await hostAccess(pdmux, session, step.hostId, "GET /hosts/:hostId/files/content");
-      const conversation = await conversations.read({ reader: session.user.id, step, attempt, host: { scope: homeScope, id: step.hostId }, since, before },
+      const conversation = await stepConversationsOf(pdmux.agentFiles).read({ reader: session.user.id, step, attempt, host: { scope: homeScope, id: step.hostId }, since, before },
         // Who, which run, which step and where an earlier part ends: never a word of it, nor where it is kept.
         () => pdmux.audit.recordRequest("workflow.run.conversation", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: step.id, ...(before === null ? {} : { before }) } }));
       return { conversation };

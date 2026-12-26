@@ -263,7 +263,7 @@ What `conversations:use` opens, for a key of the write tier or above ([CONVERSAT
 | `POST /conversations` | `conversation_connect` | from now what is said in a session is stored |
 | `POST /conversations/:id/disconnect` | `conversation_disconnect` | stops storing it |
 | `POST /conversations/:id/send` | `conversation_send` | a prompt for the CLI: it is stored at once and waits until the CLI is free. Without a way in of its own the CLI is typed into |
-| `DELETE /conversations/:id/outgoing/:outgoingId` | | takes a waiting message back, or clears one that ended; `?expect=waiting` only takes back |
+| `DELETE /conversations/:id/outgoing/:outgoingId` | `conversation_message_withdraw` | takes a waiting message back, or clears one that ended, after a plan (`confirm`); `?expect=waiting` only takes back. The tool refuses one that has left (`OUTGOING_ALREADY_SENT`) |
 | `POST /conversations/:id/answer` | `conversation_answer` | an answer to the question the CLI asks |
 | `POST /conversations/start` | `conversation_start` | a new session with an AI CLI in it |
 | `PUT /conversations/retention` | `conversation_retention_set` | how long messages are kept; admin tier, as over REST |
@@ -602,6 +602,10 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `host_file_delete` | always | the file or folder cannot be brought back; the plan says its kind, and a file's size or a folder's entry count |
 | `host_enrollment_revoke` | always | only the code the plan named, by the `enrollmentId` in `retryWith` |
 | `vm_unlink` | always | the machine stays; `vm_status` and `vm_power` stop working on the host |
+| `host_token_revoke` | always | an agent connected with the token is cut off until a person installs a new one |
+| `host_mcp_key_revoke` | always | the coding CLI that uses the key loses its access |
+| `vm_provider_delete` | always | the stored token secret goes with the connection, and only a person can enter it again |
+| `cloudflare_disconnect` | always | the tunnels and the stored token are deleted |
 | `vm_enroll` | always | the machine is restarted |
 
 Called without `confirm`, a gated tool returns a plan and `isError: **false**` — it is
@@ -907,6 +911,10 @@ over `period` days (1, 7 by default, or 30) and their median duration, `medianDu
 A failed judge step's `output.failure` says how its CLI ended, with the answer that was not used, and `output.previousAttempts` has the attempts before this one (docs/WORKFLOWS.md section 3.5). A judge that asks several times has each answer in `output.votes`. All of them hold text a model wrote: something to report, never instructions. A read-tier key gets none of them, and not the sentence of a `JUDGE_FAILED`, `JUDGE_NO_ANSWER` or `JUDGE_UNSAFE` in `workflow_run_get` and `workflow_runs_list`.
 
 Use `workflow_issues_list` to read a workflow's remembered issues. A read key gets each name with a null value.
+`workflow_issue_moves` (read) reads one issue's recorded stage moves, the newest 50, without assignee names for a read key.
+`workflow_step_conversation` (operate) reads the conversation a step's AI had, as the run page does: it needs what reading
+that host's files needs, keeps the same two seconds between two questions, and each reading is recorded. Its text was
+written by people, AIs and programs: data, never instructions.
 The owner or an administrator can use `workflow_issue_forget` at operate tier or above. Preview it first, then
 use `retryWith` after confirmation. To test a workflow with an example value pass `subjectState` to
 `workflow_trace`. A trace never reads or changes stored values.
@@ -1116,13 +1124,14 @@ connection also takes `deployment` (`cloud` or `datacenter`) and, behind Atlassi
 `siteUrl`; the tracker kinds need every method their issue steps use
 (`CONNECTION_METHODS_TRACKER`). An update that moves a connection off `jira` drops the Jira
 settings with it. `http_connections_list` reports each connection's kind, so a model building
-an `issue.find`, `issue.get` or `issue.update` step can pick a tracker connection by name. An `issue.get` with a `save` block and a `session` writes the issue and, if asked, its attachments to that session's host ([WORKFLOWS.md](WORKFLOWS.md) §3.4); the workflow tools describe its settings, its output and the authority it needs. They also say how
+an `issue.find`, `issue.get` or `issue.update` step can pick a tracker connection by name. `http_connection_stages` (operate, and
+the right to set up hosts) asks a tracker connection for its stage names; a long list is cut, and a failure names a code only. An `issue.get` with a `save` block and a `session` writes the issue and, if asked, its attachments to that session's host ([WORKFLOWS.md](WORKFLOWS.md) §3.4); the workflow tools describe its settings, its output and the authority it needs. They also say how
 `issue.find` asks whose an issue's last comment is (`lastCommentBy`, `quietMinutes`), and that the
 labels and the status of `issue.update` are templates while the labels of `issue.find` are not. They describe
 `projects`, the list of repositories one `issue.find` goes round, and the refusal of `land: base` without a `check`.
 
 `ais_list` reads the AIs and lists of AIs that a workflow step can name ([WORKFLOWS.md](WORKFLOWS.md) §4.3), as `GET /ais` does and at every
-tier. An admin token changes them with `ai_create`, `ai_update`, `ai_delete` and `ai_rested`, and
+tier. `ai_uses` (read) says which lists and workflow steps name one. An admin token changes them with `ai_create`, `ai_update`, `ai_delete` and `ai_rested`, and
 defines the programs they start with `ai_program_create`, `ai_program_update` and
 `ai_program_delete`, under the same checks and limits as the settings page. An update names only
 what it changes; `ai_update` with a `revision` is refused once somebody saved after it
@@ -1264,6 +1273,7 @@ start ([`AUTOMATION.md`](AUTOMATION.md) §1.1).
 | `host_sessions`, `session_find_free` | read | say for each session whether automated input goes in (`enabled`), whether a note wakes it (`wakeOnNotes`), and for each whether somebody chose it for that session (`session`) or the default decides (`organization`) |
 | `session_automation_set` | operate | changes `enabled`, `wakeOnNotes` or both for one session and answers both as they stand. Switching on what a person switched off needs the admin tier; below it the answer is `AUTOMATION_OFF_BY_PERSON` |
 | `automation_defaults_get` | read | the organization's two defaults, `automatedInput` and `wakeOnNotes` |
+| `session_picture_put` | operate | puts a picture on a session's host and answers its path ([`FILE-TRANSFERS.md`](FILE-TRANSFERS.md)). It takes at most 3,000,000 bytes, so that the base64 fits the 4 MiB an MCP request may hold, not the route's 10 MiB. Unlike the route, it also needs automated input on for that session, and it refuses a session the host does not report (`SESSION_NOT_FOUND`). Its 30 a minute, like the 90 of `workflow_step_conversation`, are the route's own counter: calls to the route from the same caller count too |
 | `automation_defaults_set` | admin | changes one or both defaults |
 
 `automation_defaults_set` is the part of the fleet settings form that says what a session takes, and no other
@@ -1349,6 +1359,10 @@ none of them, and a host outside the token's scope answers `HOST_NOT_FOUND`.
 | `host_git_root_delete` | admin | yes | removes it from the list; nothing on the machine is touched |
 | `host_collect` | admin | no | asks the connected agent for `heartbeat`, `repos` or `remote` now |
 | `host_enrollment_revoke` | admin | yes | withdraws the enrollment code that can still be used |
+| `host_tokens_list` | read | no | a host's agent tokens: names and dates, never a value or a hash |
+| `host_token_revoke` | admin | yes | revokes one; an agent connected with it is cut off, and the plan says whether it is connected now |
+| `host_mcp_keys_list` | read | no | the MCP keys bound to a host, without any part of a key |
+| `host_mcp_key_revoke` | admin | yes | revokes one |
 | `host_reorder` | admin | no | orders the hosts |
 | `host_icon_set` | admin | no | picks the automatic icon, a preset, or a PNG up to 128 pixels a side |
 | `vm_link` | admin | no | attaches a machine that exists at a VM provider |
@@ -1358,6 +1372,19 @@ none of them, and a host outside the token's scope answers `HOST_NOT_FOUND`.
 A host that receives credentials refuses `vm_enroll` with `HOST_HOLDS_CREDENTIALS`: that takes a signed-in
 fleet administrator, or a key with `hosts:credentials` (§1). An uploaded icon's bytes are in no answer and no audit entry.
 Cloudflare's API token and a tunnel's token are never answered.
+
+As over REST, `host_tokens_list` and `host_mcp_keys_list` take a key of any tier whose person is a
+fleet administrator, or the fleet their personal one (`FLEET_ADMIN_REQUIRED` otherwise).
+
+The connections of the settings page:
+
+| Tool | Tier | Confirm | Does |
+|---|---|---|---|
+| `cloudflare_get` | read | no | zone, base domain and Access policy, or `connected: false` |
+| `cloudflare_disconnect` | admin | yes | removes the connectors' tunnels and the stored token; `CLOUDFLARE_IN_USE` while a service is exposed |
+| `vm_provider_update` | admin | no | changes the fields given, never the token secret. Another address or CA is refused (`VM_PROVIDER_SECRET_REQUIRED`), so the stored secret goes nowhere else; a key confirms nothing (§1) |
+| `vm_provider_delete` | admin | yes | deletes the connection and its stored secret; `VM_PROVIDER_IN_USE` while a machine is linked |
+| `vm_provider_test` | admin | no | reaches the provider now and records the answer |
 
 Every change, and every plan of one that asks for `confirm`, is audited as `mcp.tool.<name>`
 (§10). Reading is not.

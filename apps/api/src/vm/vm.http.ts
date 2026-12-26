@@ -41,7 +41,7 @@ export function providerInput(input: VmProviderDto): VmProviderInput {
   };
 }
 
-function providerPatch(input: UpdateVmProviderDto): Partial<VmProviderInput> {
+export function providerPatch(input: UpdateVmProviderDto): Partial<VmProviderInput> {
   const patch: Partial<VmProviderInput> = {};
   if (input.name !== undefined) patch.name = input.name;
   if (input.baseUrl !== undefined) patch.baseUrl = input.baseUrl.replace(/\/+$/, "");

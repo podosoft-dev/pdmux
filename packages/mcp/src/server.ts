@@ -17,8 +17,11 @@ import { CONVERSATION_ADMIN_TOOLS, CONVERSATION_OPERATE_TOOLS, registerConversat
 import { CREDENTIAL_ADMIN_TOOLS, registerCredentialTools, SHOWN } from "./credential-tools.js";
 import { PEOPLE_TOOL_NAMES, registerPeopleTools } from "./people-tools.js";
 import { registerShareTools, SHARE_OPERATE_TOOLS } from "./share-tools.js";
+import { RECORD_OPERATE_TOOLS, RECORD_READ_TOOLS, registerRecordTools } from "./record-tools.js";
 import { registerSecretRequestTools, SECRET_REQUEST_ADMIN_TOOLS, SECRET_REQUEST_READ_TOOLS } from "./secret-requests.js";
 import { registerTeamTools, TEAM_ADMIN_TOOLS } from "./team-tools.js";
+import { CONNECTION_ADMIN_TOOLS, CONNECTION_READ_TOOLS, registerConnectionTools } from "./connections.js";
+import { HOST_KEY_ADMIN_TOOLS, HOST_KEY_READ_TOOLS, registerHostKeyTools } from "./host-keys.js";
 import { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS, registerHostSetupTools } from "./host-setup.js";
 import { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS, registerRepoFileTools } from "./repo-files.js";
 import { PDMUX_SERVER_ADMIN_TOOL_NAMES, registerServerAdminTools } from "./server-admin.js";
@@ -501,6 +504,9 @@ function registerFleetTools(
   registerClaimTools(server, gateway, tier);
   registerNoteTools(server, gateway, tier);
   registerHostSetupTools(server, () => gateway.hostSetup, allows(tier, "admin"), { call, guard });
+  registerHostKeyTools(server, () => gateway.hostKeys, allows(tier, "admin"), { call, guard });
+  registerConnectionTools(server, () => gateway.connections, allows(tier, "admin"), { call, guard });
+  registerRecordTools(server, () => gateway.records, allows(tier, "operate"), { call, guard });
   registerRepoFileTools(server, () => gateway.repoFiles, allows(tier, "operate"), { call, guard });
   registerAccountTools(server, gateway, tier);
   registerSecretRequestTools(server, () => gateway.secretRequests, allows(tier, "admin"), { call, guard });
@@ -2491,8 +2497,11 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...WORKFLOW_READ_TOOLS,
     ...CLAIM_READ_TOOLS,
     ...HOST_SETUP_READ_TOOLS,
+    ...HOST_KEY_READ_TOOLS,
+    ...CONNECTION_READ_TOOLS,
     ...SECRET_REQUEST_READ_TOOLS,
     ...REPO_FILE_READ_TOOLS,
+    ...RECORD_READ_TOOLS,
   ],
   operate: [
     "pdmux_whoami",
@@ -2527,6 +2536,8 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...WORKFLOW_OPERATE_TOOLS,
     ...CLAIM_READ_TOOLS,
     ...HOST_SETUP_READ_TOOLS,
+    ...HOST_KEY_READ_TOOLS,
+    ...CONNECTION_READ_TOOLS,
     ...SECRET_REQUEST_READ_TOOLS,
     ...CLAIM_OPERATE_TOOLS,
     ...NOTE_OPERATE_TOOLS,
@@ -2534,6 +2545,8 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...REPO_FILE_OPERATE_TOOLS,
     ...CONVERSATION_OPERATE_TOOLS,
     ...SHARE_OPERATE_TOOLS,
+    ...RECORD_READ_TOOLS,
+    ...RECORD_OPERATE_TOOLS,
   ],
   admin: [
     "pdmux_whoami",
@@ -2570,6 +2583,8 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...WORKFLOW_OPERATE_TOOLS,
     ...CLAIM_READ_TOOLS,
     ...HOST_SETUP_READ_TOOLS,
+    ...HOST_KEY_READ_TOOLS,
+    ...CONNECTION_READ_TOOLS,
     ...SECRET_REQUEST_READ_TOOLS,
     ...CLAIM_OPERATE_TOOLS,
     ...NOTE_OPERATE_TOOLS,
@@ -2577,6 +2592,8 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...ACCOUNT_OPERATE_TOOLS,
     ...ADMIN_TOOLS,
     ...HOST_SETUP_ADMIN_TOOLS,
+    ...HOST_KEY_ADMIN_TOOLS,
+    ...CONNECTION_ADMIN_TOOLS,
     ...REPO_FILE_READ_TOOLS,
     ...REPO_FILE_OPERATE_TOOLS,
     ...CONVERSATION_OPERATE_TOOLS,
@@ -2586,5 +2603,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...SECRET_REQUEST_ADMIN_TOOLS,
     ...CONVERSATION_ADMIN_TOOLS,
     ...PEOPLE_TOOL_NAMES,
+    ...RECORD_READ_TOOLS,
+    ...RECORD_OPERATE_TOOLS,
   ],
 };

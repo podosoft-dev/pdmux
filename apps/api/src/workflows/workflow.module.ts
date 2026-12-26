@@ -21,11 +21,13 @@ import { createEgressSender } from "../http-connections/http-egress";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
+import { hostAccess } from "../pdmux/pdmux.http";
 import { DrainSwitch } from "./drain-switch";
 import { registerFlowJobs } from "./flow-jobs";
 import { nodeRunKeyRefusal } from "./node-run-key";
 import { createPatternEvaluator } from "./pattern-evaluator";
 import { runSessions } from "./run-sessions";
+import { stepConversationsOf } from "./step-conversation";
 import { WorkflowDrain } from "./workflow-drain";
 import { FLOW_SWEEP_JOB, SWEEP_MS, WorkflowEngine } from "./workflow-engine";
 import { WORKFLOW_CONTINUE_BUDGET, WORKFLOW_CONVERSATION_BUDGET, WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_LIVE_OUTPUT_BUDGET, WORKFLOW_NODE_RUN_BUDGET, WORKFLOW_RUN_BUDGET, WORKFLOW_TRACE_BUDGET } from "./workflow.contract";
@@ -183,6 +185,10 @@ export const workflowModule: PodokitModule = {
       installs: isDesktopRuntime() ? null : pdmux.aiCliInstalls,
       connections: pdmux.httpConnections,
       ais,
+      conversations: {
+        reader: stepConversationsOf(pdmux.agentFiles),
+        hostScope: async (session, hostId) => (await hostAccess(pdmux, session, hostId, "GET /hosts/:hostId/files/content")).homeScope,
+      },
       liveOutput: { live: pdmux.agentExec.live, registry: pdmux.agentRegistry },
       // As `actorOf` names a signed-in person: the name, else the email. Read only.
       nameOf: async (userId) => {

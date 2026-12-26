@@ -596,6 +596,6 @@ describe("[TC-PDMCP-558] every way over a connection passes the hiding", () => {
     expect(having(/\bconnection\.headers\b/)).toEqual(["issue-trackers/comment-author.ts"]);
     expect(having(/\bsendOver\(/)).toEqual(["http-connections/connection-send.ts", "issue-trackers/issue-save.ts", "issue-trackers/tracker.ts", "workflows/workflow-engine.ts"]);
     // Who reads the values at all: a further one belongs in this list only when it sends over a connection as these do.
-    expect(having(/\b(?:connections\??|httpConnections)\.(?:resolve|resolveById)\(/)).toEqual(["pdmux/pdmux.http.ts", "workflows/workflow-engine.ts"]);
+    expect(having(/\b(?:connections\??|httpConnections)\.(?:resolve|resolveById)\(/)).toEqual(["mcp/record-tools.ts", "pdmux/pdmux.http.ts", "workflows/workflow-engine.ts"]);
   });
 });

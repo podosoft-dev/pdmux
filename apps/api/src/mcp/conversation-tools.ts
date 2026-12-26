@@ -113,6 +113,48 @@ export class ApiConversationTools implements PdmuxConversationGateway {
     return done;
   }
 
+  /** The message as the chat lists it. ⚠ ONE THAT HAS LEFT IS SAID TO HAVE LEFT: the service would only clear it from the list. */
+  private async outgoing(asking: Asking, conversationId: string, outgoingId: string) {
+    const { conversation, outgoing } = await asking.tools.service.detail(asking.session, conversationId);
+    const message = outgoing.find((one) => one.id === outgoingId);
+    if (message?.state === "delivered") {
+      throw new AppException("OUTGOING_ALREADY_SENT", "This message has already left: the AI has it, so it cannot be withdrawn", 409);
+    }
+    return { conversation, message };
+  }
+
+  async withdrawPlan(conversationId: string, outgoingId: string): Promise<DestroyPlan> {
+    const asking = await this.asking();
+    const { conversation, message } = await this.outgoing(asking, conversationId, outgoingId);
+    if (!message) throw new AppException("OUTGOING_NOT_FOUND", "This message is not listed as waiting any more: it may have left already", 404);
+    if (!message.mine) throw new AppException("OUTGOING_NOT_YOURS", "Only the person who wrote a message can take it back", 403);
+    this.planned("conversation_message_withdraw", { type: "conversation", id: conversation.id }, asking.used, { dispatchId: outgoingId });
+    const { text, truncated } = cutText(message.text, 500);
+    const what = message.state === "waiting"
+      // A message being handed over is listed as waiting too.
+      ? "the waiting message is taken back and never sent; if it is being handed to the AI at this moment it is too late (OUTGOING_SENDING) and the AI gets it"
+      : `the notice of a message that ${message.state === "uncertain" ? "may or may not have arrived" : "was not delivered"} is cleared`;
+    return {
+      willDestroy: [{
+        type: "conversation-message", id: message.id, label: `${conversation.name} on ${conversation.hostLabel}`,
+        note: `${what} (its text: ${JSON.stringify(text)}${truncated ? ", cut" : ""})`,
+      }],
+      reversible: false,
+      retryWith: { conversationId, outgoingId, confirm: true },
+    };
+  }
+
+  async withdraw(conversationId: string, outgoingId: string): Promise<unknown> {
+    const asking = await this.asking();
+    const { message } = await this.outgoing(asking, conversationId, outgoingId);
+    // `waiting` for what waits or is not listed, so that a message that left meanwhile is refused and not just cleared.
+    const state = message?.state ?? "waiting";
+    await asking.tools.service.removeOutgoing(asking.session, conversationId, outgoingId, state === "waiting" ? "waiting" : undefined);
+    this.done("conversation_message_withdraw", { type: "conversation", id: conversationId }, asking.used, { dispatchId: outgoingId });
+    if (state === "waiting") return { withdrawn: true };
+    return { cleared: true, was: state, ...(state === "uncertain" ? { note: "It may have reached the AI: look at the terminal before you send it again." } : {}) };
+  }
+
   async sendPlan(conversationId: string, text: string, requestId: string): Promise<DestroyPlan> {
     const asking = await this.asking();
     const { current, payload } = await asking.tools.actions.planSend(asking.session, conversationId, { text }, this.caller(asking));

@@ -53,9 +53,9 @@ export function keyDoors(api: LiveApi, owner: Who) {
       return audits(action);
     },
     /** A tool as a coding CLI calls it: what it answered, or its refusal. */
-    tool: async (key: Key, name: string, args: Json): Promise<Said> => {
+    tool: async (key: Key, name: string, args: Json, headers: Record<string, string> = {}): Promise<Said> => {
       const client = new Client({ name: "live", version: "1" });
-      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${api.port}/mcp`), { requestInit: { headers: { authorization: `Bearer ${key.text}` } } }));
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${api.port}/mcp`), { requestInit: { headers: { ...headers, authorization: `Bearer ${key.text}` } } }));
       try {
         const { content, isError } = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
         const text = content[0]?.text ?? "";

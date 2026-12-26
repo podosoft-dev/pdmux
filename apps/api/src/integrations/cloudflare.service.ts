@@ -186,12 +186,17 @@ export class CloudflareService {
     }
   }
 
-  async removeConnection(organizationId: string): Promise<{ disconnected: true }> {
+  /** What `removeConnection` would delete now; refuses what it refuses, and changes nothing. */
+  async disconnectable(organizationId: string): Promise<{ row: IntegrationConnection; connectors: HostConnector[] }> {
     const row = await this.requiredConnection(organizationId);
     if (await this.exposures.count({ where: { integrationId: row.id } }) > 0) {
       throw new AppException("CLOUDFLARE_IN_USE", "Remove active service exposures first", 409);
     }
-    const connectors = await this.connectors.find({ where: { integrationId: row.id } });
+    return { row, connectors: await this.connectors.find({ where: { integrationId: row.id } }) };
+  }
+
+  async removeConnection(organizationId: string): Promise<{ disconnected: true }> {
+    const { row, connectors } = await this.disconnectable(organizationId);
     const client = this.client(row);
     for (const connector of connectors) await client.deleteTunnel(row.config.accountId, connector.externalId);
     await this.connectors.delete({ integrationId: row.id });

@@ -4,7 +4,9 @@ import type { KeyTeamsService } from "../people/key-teams.service";
 import type { SecretRequestsService } from "../secret-requests/secret-requests.service";
 import type { SharesService } from "../shares/shares.service";
 import type { PeopleService } from "../people/people.service";
+import type { FleetCloudflareTools, FleetVmProviderTools } from "./connection-tools";
 import type { FleetCredentialTools } from "./credential-tools";
+import type { FleetHostKeyDeps } from "./host-key-tools";
 import type { FleetConversationTools } from "./conversation-tools";
 import { createPdmuxMcpServer } from "@pdmux/mcp";
 import { AppException } from "@podosoft/podokit-contracts";
@@ -37,6 +39,7 @@ import { clientAddressOf } from "../core/client-address";
 import type { KeyPermissionsService, PermissionKey } from "../key-permissions/key-permissions.service";
 import type { FleetHostSetupDeps } from "./host-setup-tools";
 import type { FleetRepoFileDeps } from "./repo-file-tools";
+import type { FleetPictureTools, ToolBudget } from "./record-tools";
 import type { McpIdentity } from "./host-mcp-keys.service";
 import { McpAuthService } from "./mcp-auth.service";
 import { withPublicToolErrors } from "./tool-errors";
@@ -207,6 +210,15 @@ export class McpController {
     this.secretRequestTools = requests;
   }
 
+  private pictureTools: FleetPictureTools | null = null;
+  private budget: ((asked: Request) => ToolBudget) | undefined;
+
+  /** The pictures put into sessions, and the rate limits tools share with their routes. Set once by the composition root. */
+  setPictureTools(pictures: FleetPictureTools, budget?: (asked: Request) => ToolBudget): void {
+    this.pictureTools = pictures;
+    this.budget = budget;
+  }
+
   private noteTools: FleetNoteTools | null = null;
 
   /** The session notes service, for the note tools. Set once by the composition root. */
@@ -239,6 +251,27 @@ export class McpController {
   /** The stored host credentials, for the credential_* tools. Set once by the composition root; none in the desktop app. */
   setCredentialTools(tools: FleetCredentialTools | null): void {
     this.credentialTools = tools;
+  }
+
+  private hostKeyTools: FleetHostKeyDeps | null = null;
+
+  /** The tokens and MCP keys of hosts, for the host_token* and host_mcp_key* tools. Set once by the composition root. */
+  setHostKeyTools(tools: FleetHostKeyDeps): void {
+    this.hostKeyTools = tools;
+  }
+
+  private connectionTools: FleetCloudflareTools | null = null;
+
+  /** The Cloudflare connection, for the cloudflare_* tools. Set once by the composition root. */
+  setConnectionTools(cloudflare: FleetCloudflareTools): void {
+    this.connectionTools = cloudflare;
+  }
+
+  private vmProviderTools: FleetVmProviderTools | null = null;
+
+  /** The VM provider connections, for the vm_provider_* tools. Set once by the VM module. */
+  setVmProviderTools(tools: FleetVmProviderTools): void {
+    this.vmProviderTools = tools;
   }
 
   private adminTools: FleetAdminTools | null = null;
@@ -374,6 +407,8 @@ export class McpController {
             claims: this.claimTools,
             notes: this.noteTools,
             conversations: this.conversationTools,
+            pictures: this.pictureTools,
+            budget: this.budget?.(request),
             shares: this.shareTools,
             people: this.people,
             teams: this.teamTools,
@@ -381,6 +416,9 @@ export class McpController {
             invitations: this.invitationTools,
             aiHosts: this.aiHostTools,
             credentials: this.credentialTools,
+            hostKeys: this.hostKeyTools,
+            cloudflareConnection: this.connectionTools,
+            vmProviders: this.vmProviderTools,
             holds: async (permission) => (await this.extraPermissions(identity).catch(() => [])).some(({ name }) => name === permission),
             ...(permissions ? { allowed: (permission, refusal) => permissions.require(permissionKeyOf(identity), permission, refusal) } : {}),
             account: this.accountTools,

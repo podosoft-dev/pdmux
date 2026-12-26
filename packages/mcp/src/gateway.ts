@@ -27,12 +27,15 @@
  * future endpoint out of reach by default.
  */
 
+import type { PdmuxRecordGateway } from "./record-tools.js";
 import type { PdmuxConversationGateway } from "./conversation-tools.js";
 import type { PdmuxCredentialGateway } from "./credential-tools.js";
 import type { PdmuxPeopleGateway } from "./people-tools.js";
 import type { PdmuxShareGateway } from "./share-tools.js";
 import type { PdmuxSecretRequestGateway } from "./secret-requests.js";
 import type { PdmuxTeamGateway } from "./team-tools.js";
+import type { PdmuxConnectionGateway } from "./connections.js";
+import type { PdmuxHostKeyGateway } from "./host-keys.js";
 import type { PdmuxHostSetupGateway } from "./host-setup.js";
 import type { PdmuxRepoFileGateway } from "./repo-files.js";
 import type { PdmuxServerAdminGateway } from "./server-admin.js";
@@ -740,6 +743,8 @@ export interface AiSignInInput {
 export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
   readonly hostSetup: PdmuxHostSetupGateway;
+  readonly hostKeys: PdmuxHostKeyGateway;
+  readonly connections: PdmuxConnectionGateway;
   /** The AI chats, behind the extra permission conversations:use (`conversation-tools.ts`). */
   readonly conversations: PdmuxConversationGateway;
   /** Sharing with teams, behind the extra permission teams:share (`share-tools.ts`). */
@@ -754,6 +759,8 @@ export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
   readonly credentials: PdmuxCredentialGateway;
   /** The repositories and the files of a host (`repo-files.ts`). */
   readonly repoFiles: PdmuxRepoFileGateway;
+  /** What workflows recorded and use, and a picture for a session (`record-tools.ts`). */
+  readonly records: PdmuxRecordGateway;
 
   listHosts(filter: { onlineOnly?: boolean; tag?: string; query?: string }): Promise<HostBrief[]>;
 

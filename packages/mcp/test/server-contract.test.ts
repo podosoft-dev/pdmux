@@ -530,6 +530,9 @@ describe("[TC-PDMCP-072] a failure is returned to the model, not thrown at the t
  * reviewer reads here, under the tier that gets it.
  */
 const FLEET_READ_TOOLS = [
+  "host_tokens_list",
+  "host_mcp_keys_list",
+  "cloudflare_get",
   "secret_request_status",
   "pdmux_whoami",
   "hosts_list",
@@ -569,6 +572,8 @@ const FLEET_READ_TOOLS = [
   "preferences_get",
 
   "workflow_groups_list",
+  "workflow_issue_moves",
+  "ai_uses",
 ];
 const FLEET_OPERATE_ADDS = [
   "host_repo_commit",
@@ -645,10 +650,20 @@ const FLEET_OPERATE_ADDS = [
   "share_create",
   "share_update",
   "share_revoke",
+  "conversation_message_withdraw",
+  "workflow_step_conversation",
+  "http_connection_stages",
+  "session_picture_put",
 ];
 /** A drain with two runs under way, as the server answers it. */
 const DRAIN = { state: "draining" as const, since: "2026-12-19T00:00:00.000Z", by: "Dana", running: 2, cleanups: 0, waitingForPerson: 1, queued: 3, standing: 0, workflowsOff: false };
 const FLEET_ADMIN_ADDS = [
+  "host_token_revoke",
+  "host_mcp_key_revoke",
+  "vm_provider_update",
+  "vm_provider_delete",
+  "vm_provider_test",
+  "cloudflare_disconnect",
   "automation_defaults_set",
   "fleet_agent_update",
   "host_delete",
@@ -731,6 +746,8 @@ const FLEET_ADMIN_ADDS = [
   "ai_rested",
   "conversation_retention_set",
 ];
+// They list and revoke what a host was given; none makes one or answers one.
+const HOST_KEYS = ["host_tokens_list", "host_token_revoke", "host_mcp_keys_list", "host_mcp_key_revoke"];
 const CREDENTIALS_ASSIGNED = ["credentials_list", "host_credentials", "credential_preview", "credential_update", "credential_delete", "credential_apply"];
 const FLEET_SURFACE: Record<PdmuxTier, string[]> = {
   read: FLEET_READ_TOOLS,
@@ -779,7 +796,7 @@ describe("[TC-PDMCP-070] the fleet surface grows with the tier and nothing else"
     for (const client of surfaces) {
       // Six assign a stored credential to hosts, or withdraw it; none makes one or takes a value.
       // Two ask a person for a value, and neither takes nor answers one (`secret-requests-contract.test.ts`).
-      const names = (await client.listTools()).tools.map((tool) => tool.name).filter((name) => ![...CREDENTIALS_ASSIGNED, "secret_request", "secret_request_status"].includes(name));
+      const names = (await client.listTools()).tools.map((tool) => tool.name).filter((name) => ![...CREDENTIALS_ASSIGNED, ...HOST_KEYS, "secret_request", "secret_request_status"].includes(name));
       expect(names.join(" ")).not.toMatch(/mcp[_-]?key|token|credential|secret/i);
     }
   });
@@ -1771,7 +1788,7 @@ it("[TC-PDAUTO-809] a read key lists the AIs a step can name, and changes none o
   expect(JSON.parse(textOf(await client.callTool({ name: "ais_list", arguments: {} })))).toEqual({ ais: [{ key: "hard", kind: "list" }] });
   expect(gateway.calls).toEqual(["ais"]);
   const names = (await (await connectFleet("operate")).client.listTools()).tools.map(({ name }) => name);
-  expect(names.filter((name) => /^ais?_/.test(name))).toEqual(["ai_programs_list", "ais_list"]);
+  expect(names.filter((name) => /^ais?_/.test(name))).toEqual(["ai_programs_list", "ais_list", "ai_uses"]);
 });
 
 describe("[TC-PDMCP-107] programs and connections are read, and no secret crosses", () => {
@@ -1792,24 +1809,32 @@ describe("[TC-PDMCP-107] programs and connections are read, and no secret crosse
    */
   it("[TC-PDMCP-107] has no argument, at any depth, that carries a header value, secret, token or password", async () => {
     const tools = (await (await connectFleet("admin")).client.listTools()).tools;
-    const names: string[] = [];
+    const names: { tool: string; key: string }[] = [];
+    let tool = "";
     const walk = (schema: unknown): void => {
       if (Array.isArray(schema)) return schema.forEach(walk);
       if (!schema || typeof schema !== "object") return;
       const node = schema as Record<string, unknown>;
       if (node.properties && typeof node.properties === "object") {
         for (const [key, child] of Object.entries(node.properties as Record<string, unknown>)) {
-          names.push(key);
+          names.push({ tool, key });
           walk(child);
         }
       }
       for (const key of ["items", "additionalProperties", "anyOf", "oneOf", "allOf"]) walk(node[key]);
     };
-    for (const tool of tools) walk(tool.inputSchema);
-    expect(names).toContain("headerNames");
+    for (const each of tools) {
+      tool = each.name;
+      walk(each.inputSchema);
+    }
+    expect(names.map(({ key }) => key)).toContain("headerNames");
     // `mcpUserTokens` is the settings page's switch for tokens, a boolean the server refuses; it carries no token.
-    const carrying = names.filter((name) => name !== "mcpUserTokens");
-    expect(carrying.filter((name) => /^headers?$|header_?values?|^values?$|secret|token|password|api_?key/i.test(name))).toEqual([]);
+    // `tokenId` names a token by its id: the agent token to revoke, and the VM provider's `user@realm!token`. In any other tool it is judged like the rest.
+    const namesAToken = ["host_token_revoke", "vm_provider_update"];
+    const carries = ({ tool, key }: { tool: string; key: string }): boolean => key !== "mcpUserTokens" && !(key === "tokenId" && namesAToken.includes(tool))
+      && /^headers?$|header_?values?|^values?$|secret|token|password|api_?key/i.test(key);
+    expect(names.filter(carries)).toEqual([]);
+    expect(carries({ tool: "session_send", key: "tokenId" })).toBe(true);
   });
 });
 

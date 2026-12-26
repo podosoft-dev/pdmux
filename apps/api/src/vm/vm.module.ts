@@ -10,6 +10,7 @@ import { HostVm } from "./host-vm.entity";
 import { HostVmsService } from "./host-vms.service";
 import { VmProvider } from "./vm-provider.entity";
 import { VmLifecycleService, type VmEnrollment } from "./vm-lifecycle.service";
+import { VmProviderTools } from "./vm-provider-mcp";
 import { VmFleetTools } from "./vm-mcp";
 import { VmOperationsService } from "./vm-operations.service";
 import { VmProvidersService } from "./vm-providers.service";
@@ -64,6 +65,7 @@ export const vmModule: PodokitModule = {
     );
     services.register(VM, { providers, machines, operations, lifecycle });
     pdmux.hostCredentials.setMachineGuard((organizationId, hostIds) => lifecycle.assertConfirmedMachines(organizationId, hostIds));
+    pdmux.mcp.setVmProviderTools(new VmProviderTools(providers));
     pdmux.mcp.setVmTools(new VmFleetTools({ providers, machines, operations, lifecycle }, pdmux.hosts));
     services.register(VM_OPERATIONS, operations, () => operations.stop());
     services.onStart(() => {

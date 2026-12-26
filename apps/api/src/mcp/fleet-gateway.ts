@@ -35,6 +35,8 @@ import type {
   NotifyTargetInput,
   PdmuxFleetGateway,
   PdmuxHostSetupGateway,
+  PdmuxHostKeyGateway,
+  PdmuxConnectionGateway,
   PdmuxRepoFileGateway,
   PdmuxTier,
   ServerDrain,
@@ -52,6 +54,7 @@ import type {
   AiCliInstallInput,
   AiSignInInput,
   PdmuxConversationGateway,
+  PdmuxRecordGateway,
   PdmuxCredentialGateway,
   PdmuxShareGateway,
   PdmuxPeopleGateway,
@@ -95,6 +98,7 @@ import {
   sendNotifierTest,
   testNotifyTarget,
 } from "./server-admin-tools";
+import { ApiRecordTools, type FleetPictureTools, type StepConversationTools, type ToolBudget } from "./record-tools";
 import { cutText, historyText, isTimeZone, parseAnsiLines, startAsksNothing, storeSchedule, textLength, withoutPositions } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
@@ -148,6 +152,8 @@ import type { PeopleService } from "../people/people.service";
 import { ApiCredentialTools, credentialItems, effectsAudit, expecting, type FleetCredentialTools, listening } from "./credential-tools";
 import { keySession } from "./key-session";
 import { ProductLogger } from "../logging/product-logger";
+import { ApiConnectionTools, type FleetCloudflareTools, type FleetVmProviderTools } from "./connection-tools";
+import { ApiHostKeyTools, type FleetHostKeyDeps } from "./host-key-tools";
 import { ApiShareTools } from "./share-tools";
 import { ApiSecretRequestTools } from "./secret-request-tools";
 import { ApiTeamTools } from "./team-tools";
@@ -184,7 +190,7 @@ export interface FleetTerminalTools {
  * service its REST route calls.
  */
 export interface FleetAdminTools {
-  connections: Pick<HttpConnectionsService, "list" | "create" | "update" | "remove">;
+  connections: Pick<HttpConnectionsService, "list" | "create" | "update" | "remove" | "resolveById">;
   /** Whether a person is a server administrator now: the role the server-wide routes ask for. */
   isServerAdmin: (userId: string) => Promise<boolean>;
   /** Refuses whoever may not save the fleet settings form (`PUT /fleet/settings`), by that route's own guard. */
@@ -315,7 +321,7 @@ export interface FleetWorkflowTools {
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
     | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "listRunsPage" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
-    | "decide" | "issues" | "forgetIssue" | "startNow" | "acknowledgeLease" | "overridePreview" | "lockGroups" | "stepOfRun" | "stopCleanup" | "runNode" | "nodeRunPreview"
+    | "decide" | "issues" | "issueMoves" | "forgetIssue" | "startNow" | "acknowledgeLease" | "overridePreview" | "lockGroups" | "stepOfRun" | "stopCleanup" | "runNode" | "nodeRunPreview"
   >;
   /** What a running command has printed, as the run page reads it; absent where nothing relays it. */
   liveOutput?: { live: Pick<LiveOutputs, "read">; registry: Pick<AgentRegistryService, "isConnected" | "commandAbility"> };
@@ -329,6 +335,8 @@ export interface FleetWorkflowTools {
   connections: Pick<HttpConnectionsService, "list">;
   /** The AIs of a scope; absent where nothing manages them. */
   ais?: Pick<WorkflowAisService, "list" | "uses" | "create" | "update" | "remove" | "rested">;
+  /** The reader of a step's conversation that the route uses, with its floor between two questions, and its door to the host. */
+  conversations?: StepConversationTools;
   /** A person's name as the dashboard shows it (name, else email); null when there is no such person. */
   nameOf: (userId: string) => Promise<string | null>;
 }
@@ -434,6 +442,9 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       allowed?: WorkflowActor["allowed"];
       /** `null` until the composition root provides it; the conversation tools then answer CONVERSATION_UNSUPPORTED. */
       conversations?: FleetConversationTools | null;
+      pictures?: FleetPictureTools | null;
+      /** The rate limit of a REST route, counted for a tool that does what the route does. */
+      budget?: ToolBudget | undefined;
       shares?: SharesService | null;
       /** What a key may do about people, for user_approve; null in the desktop app. */
       people?: PeopleService | null;
@@ -444,6 +455,9 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       invitations?: KeyInvitationsService | null;
       /** `null` in the desktop app, which keeps no credentials. */
       credentials?: FleetCredentialTools | null;
+      hostKeys?: FleetHostKeyDeps | null;
+      cloudflareConnection?: FleetCloudflareTools | null;
+      vmProviders?: FleetVmProviderTools | null;
       /** Whether this credential has an extra permission now, asked without leaving a trace of a refusal. */
       holds?: (permission: KeyPermission) => Promise<boolean>;
       /** `null` until the composition root provides it; the note tools then answer NOTES_UNAVAILABLE. */
@@ -811,6 +825,29 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     if (rank.indexOf(this.tier) < rank.indexOf(needs)) {
       throw Object.assign(new Error(`This token cannot ${what}`), { code: "MCP_TIER_INSUFFICIENT" });
     }
+  }
+
+  /** Wrapped like `hostSetup`. */
+  get hostKeys(): PdmuxHostKeyGateway {
+    return withPublicToolErrors(new ApiHostKeyTools({
+      scope: this.scope,
+      hosts: this.deps.hosts,
+      keys: this.deps.hostKeys ?? null,
+      mayRead: () => this.admin.assertMayReadFleetSetup(this.identity.userId, this.scope),
+      administer: (tool) => this.assertFleetAdmin(tool, "revoke a host's token or key"),
+      audit: this.deps.audit,
+    }));
+  }
+
+  /** Wrapped like `hostSetup`. */
+  get connections(): PdmuxConnectionGateway {
+    return withPublicToolErrors(new ApiConnectionTools({
+      scope: this.scope,
+      providers: this.deps.vmProviders ?? null,
+      cloudflareConnection: this.deps.cloudflareConnection ?? null,
+      administer: (tool) => this.assertFleetAdmin(tool, "change a connection"),
+      audit: this.deps.audit,
+    }));
   }
 
   /** Wrapped like `hostSetup`, for the same reason. */
@@ -1223,9 +1260,9 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   /** The session as its host last listed it. One made a moment ago is in no report yet, so the host is asked once. */
-  private async listedSession(hostId: string, target: { backend: "native" | "tmux"; sessionKey: string }): Promise<MuxSession> {
+  private async listedSession(hostId: string, target: { backend: "native" | "tmux"; sessionKey: string }, scope = this.scope): Promise<MuxSession> {
     const listed = async (): Promise<MuxSession | undefined> => {
-      const row = (await this.deps.hosts.list(this.scope)).find((candidate) => candidate.id === hostId);
+      const row = (await this.deps.hosts.list(scope)).find((candidate) => candidate.id === hostId);
       return row?.sessions.find((session) => sessionKeyOf(session, target.backend) === target.sessionKey);
     };
     const found = (await listed()) ?? ((await this.terminal.report(hostId)) ? await listed() : undefined);
@@ -2053,6 +2090,20 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       hosts: this.deps.hosts,
       granter: () => this.granter(),
       permitted: (permission, refusal) => this.permitted(permission, refusal),
+      audit: this.deps.audit,
+    }));
+  }
+
+  /** Wrapped like `hostSetup`. */
+  get records(): PdmuxRecordGateway {
+    return withPublicToolErrors(new ApiRecordTools(this.identity, {
+      tier: this.tier,
+      workflows: () => this.workflows,
+      admin: () => this.admin,
+      pictures: this.deps.pictures ?? null,
+      typable: (scope, hostId, target) => this.dispatcher.assertTypable(scope, hostId, target),
+      budget: this.deps.budget,
+      listed: (scope, hostId, target) => this.listedSession(hostId, target, scope),
       audit: this.deps.audit,
     }));
   }

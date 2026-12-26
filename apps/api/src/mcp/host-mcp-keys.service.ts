@@ -110,10 +110,20 @@ export class HostMcpKeysService {
     return { ...view(row), key: minted.key };
   }
 
-  async revoke(organizationId: string, hostId: string, id: string): Promise<McpKeyView> {
+  private async getScoped(organizationId: string, hostId: string, id: string): Promise<HostMcpKey> {
     const host = await this.hosts.get(organizationId, hostId);
     const row = await this.keys.findOne({ where: { id, hostId: host.id } });
     if (!row) throw new AppException("MCP_KEY_NOT_FOUND", "MCP key not found", 404);
+    return row;
+  }
+
+  /** One key of a host in this scope, revoked or not. */
+  async one(organizationId: string, hostId: string, id: string): Promise<McpKeyView> {
+    return view(await this.getScoped(organizationId, hostId, id));
+  }
+
+  async revoke(organizationId: string, hostId: string, id: string): Promise<McpKeyView> {
+    const row = await this.getScoped(organizationId, hostId, id);
     // Idempotent on the timestamp: revoking twice must not move the evidence of
     // when access actually ended.
     if (!row.revokedAt) {
