@@ -479,6 +479,10 @@ reach by default.
 
 That argument is **stronger** since fleet tokens exist, not weaker.
 
+A new REST route gets a line in `apps/api/src/mcp/route-tools.fixture.ts`: the tools that do what it does, or a
+category and a sentence why none does. `route-tools.spec.ts` fails until it has one, and also when a line names a
+route or a tool that is gone.
+
 ---
 
 ## 3. ⚠ What changed shape: `hostId` became a parameter
