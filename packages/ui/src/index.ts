@@ -47,6 +47,7 @@ export type { PaneSizeOffer } from './pane-size.js';
 export { createXtermSurface } from './adapters/terminal-surface.js';
 export { terminalPalette } from './adapters/terminal-surface.js';
 export { fitPaneHead, fitPaneTags } from './pane-tags.js';
+export { paneOutputOpen, watchPaneOutput } from './pane-output.js';
 export { HostNames } from './host-names.js';
 export type { PaneHeadFit, PaneHeadMeasure, PaneTagFit, SizeControlForm } from './pane-tags.js';
 /**

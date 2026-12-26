@@ -54,11 +54,6 @@ export function delivery(item: Dispatch): "pending" | "done" | "uncertain" | "re
   return "uncertain";
 }
 
-export function stateLabel(item: Summary, labels: Record<string, string>): string {
-  if (!item.connected) return labels.disconnected!;
-  return Object.hasOwn(labels, item.state) ? labels[item.state]! : labels.unknown!;
-}
-
 /** Keep the terminal's short-command prefixes and control sequences out of a prompt. */
 export function validPrompt(text: string): boolean {
   return !!text.trim() && !/^[\/!]/.test(text.trimStart())

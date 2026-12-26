@@ -42,6 +42,13 @@ export interface TerminalPaneActionContext {
 	 * out, and the pane's menu offers it instead; a phone has no pane head and draws its own.
 	 */
 	sizeInHead?: boolean;
+	/**
+	 * The head is too short for the app button marked `data-pdmux-yields` (the output button) beside the
+	 * name at its floor, the chip and "+N": the app leaves it out and offers it in the pane's menu.
+	 */
+	yielded?: boolean;
+	/** Nor does the one marked `data-pdmux-yields-last` (zoom) beside the name: the pane's menu offers it. */
+	yieldedLast?: boolean;
 	takeSize?: () => void;
 	/**
 	 * Choose pictures and put them into the session. Absent where none can go in: a pane to view, a temporary

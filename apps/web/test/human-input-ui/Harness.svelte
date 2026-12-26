@@ -3,8 +3,8 @@
   import { parseWorkflow, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
   import type { TerminalPaneActionContext } from "@pdmux/ui";
   import TerminalPaneActions from "../../src/lib/dashboard/components/terminal-pane-actions.svelte";
-  import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
-  import { NotePanel } from "../../src/lib/notes/note-panel.svelte";
+  import { ChatInbox } from "../../src/lib/chat/chat-inbox.svelte";
+  import { ChatPanel } from "../../src/lib/chat/chat-panel.svelte";
   import type { HostView } from "../../src/lib/dashboard/types";
   import { workflowsApi } from "../../src/lib/workflows/api";
   import RunPage from "../../src/routes/(shell)/workflows/runs/[runId]/+page.svelte";
@@ -30,11 +30,11 @@
   const lease = { leaseId: "l1", expiresAt: "2026-12-16T02:00:00Z", intervenedAt: "2026-12-16T00:04:05Z", intervenedBy: { source: "keys" }, ...(query.get("by") === "tool" ? {} : { run: { runId: "run-1", label: "OPS-1204", subject: true, tags: [] } }) };
   const host = { id: "h1", label: "build-1", sessions: [{ name: "w1", tmuxId: "$1", backend: "tmux", automation: { enabled: true, pending: null, lease } }] } as unknown as HostView;
   const actions = { slot: { id: "s1", kind: "tmux", hostId: "h1", tmuxId: "$1" }, index: 0, zoomed: false, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
-  const noteSource = { notes: new NoteCounts(), notePanel: new NotePanel() };
+  const source = { inbox: new ChatInbox(), chat: new ChatPanel() };
 </script>
 <Toaster />
 {#if query.get("part") === "pane"}
-  <main class="bg-background text-foreground flex min-w-0 justify-end p-4" data-testid="part"><Tooltip.Provider><TerminalPaneActions {noteSource} {actions} {host} compact={innerWidth < 900} /></Tooltip.Provider></main>
+  <main class="bg-background text-foreground flex min-w-0 justify-end p-4" data-testid="part"><Tooltip.Provider><TerminalPaneActions {source} {actions} {host} compact={innerWidth < 900} /></Tooltip.Provider></main>
 {:else}
   {#await data() then loaded}
     <div class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><RunPage data={loaded} params={{ runId: "run-1" }} form={null} /></div>

@@ -25,6 +25,8 @@
     SHELL_OVERLAY_QUERY,
     SHELL_STACKED_QUERY,
     setFilesTarget,
+    setChatOpen,
+    setChatPin,
   } from "@pdmux/core";
   import ImpersonationBanner from "#lib/components/impersonation-banner.svelte";
   import { toast } from "svelte-sonner";
@@ -35,8 +37,9 @@
   import { provideHostEditor } from "#lib/hosts/host-editor.svelte.js";
   import ShellSessionList from "#lib/dashboard/components/shell-session-list.svelte";
   import { revealChat } from "#lib/conversations/reveal.js";
-  import ConversationNotices from "#lib/conversations/ConversationNotices.svelte";
-  import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
+  import type { PanelPlace } from "#lib/chat/chat-panel.svelte.js";
+  import ChatArrivals from "#lib/chat/components/chat-arrivals.svelte";
+  import ChatPanelView from "#lib/chat/components/chat-panel.svelte";
   import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
   import { rememberShell } from "#lib/dashboard/shell-cookie.js";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
@@ -158,6 +161,8 @@
     parts.pop();
     const directory = parts.join("/");
     if (page.url.pathname !== TERMINALS_PATH) void goto(TERMINALS_PATH);
+    // The chat lies over the files, and a phone's sheet over their view.
+    shell.chat.close();
     if (stacked.current) selectView(shell, "files");
     else if (!shell.layout.filesOpen) shell.apply({ ...shell.layout, filesOpen: true });
     void (async () => {
@@ -190,16 +195,6 @@
   }));
 
   const layout = $derived(shell.layout);
-  /**
-   * `data-dock` follows the dashboard's dock rather than the preference alone: the last
-   * two grid tracks are filled by the dashboard page only, so leaving them open on
-   * `/hosts` would reserve an empty ~420px column beside the host list.
-   *
-   * ⚠ EITHER PANEL OPENS THE TRACK. The column holds the commit graph and the file
-   * explorer, and reading only `dockOpen` would give the explorer a zero-width column
-   * whenever the graph was closed — visible as "the toggle does nothing".
-   */
-  const dockOpen = $derived(page.url.pathname === TERMINALS_PATH && (layout.dockOpen || layout.filesOpen));
 
   const fresh = $derived(freshMetrics(metricsFeed(shell.feed.hosts, shell.feed.now), shell.feed.now));
   const freshById = $derived(new Map((fresh ?? []).map((row) => [row.id, row])));
@@ -296,6 +291,39 @@
   const view = $derived(onTerminals ? shell.view : "page");
   /** Same breakpoint as the dashboard page: below it one region is shown at a time. */
   const stacked = new MediaQuery(SHELL_STACKED_QUERY, untrack(() => data.shellHint));
+  /**
+   * `data-dock` follows the dashboard's dock rather than the preference alone: the last
+   * two grid tracks are filled by the dashboard page only, so leaving them open on
+   * `/hosts` would reserve an empty ~420px column beside the host list.
+   *
+   * ⚠ ANY PANEL OPENS THE TRACK. The column holds the commit graph and the file
+   * explorer, with the chat over them, and reading only `dockOpen` would give the explorer a zero-width column
+   * whenever the graph was closed — visible as "the toggle does nothing".
+   */
+  const dockOpen = $derived(
+    page.url.pathname === TERMINALS_PATH
+      ? layout.dockOpen || layout.filesOpen || layout.chatOpen
+      : !stacked.current && shell.chat.open && page.url.pathname !== CONVERSATIONS_PATH,
+  );
+  /**
+   * The chat panel's state is the layout's beside the terminals only (`ChatPanel.place`). A phone's sheet
+   * and a panel opened beside another page belong to that visit: moving on closes them.
+   */
+  const chatPlace: PanelPlace = {
+    get open() { return shell.layout.chatOpen; },
+    get pin() { return shell.layout.chatPin; },
+    setOpen: (open) => shell.apply(setChatOpen(shell.layout, open)),
+    setPin: (pin) => shell.apply(setChatPin(shell.layout, pin)),
+  };
+  $effect.pre(() => {
+    shell.chat.place = !stacked.current && page.url.pathname === TERMINALS_PATH ? chatPlace : null;
+  });
+  // By the path alone: `page.url` is set again for a change of query or history state, which leaves no page.
+  const pathname = $derived(page.url.pathname);
+  $effect.pre(() => {
+    void pathname;
+    untrack(() => shell.chat.leave());
+  });
   // The server's next first paint starts from what this device measured (`SHELL_COOKIE`).
   $effect(() => rememberShell(stacked.current));
   /**
@@ -312,7 +340,7 @@
    * The list is the terminal page's: at desktop widths the other places have no column (Home and
    * Hosts list their own things; Workflows draws its own list). A phone keeps its servers view.
    */
-  const listShown = $derived((onTerminals || onNotes) && shell.listOpen);
+  const listShown = $derived((onTerminals || onNotes) && page.url.pathname !== CONVERSATIONS_PATH && shell.listOpen);
   /** A floating list closes on Escape and on a press outside it and its button. */
   function closeFloating(event: PointerEvent | KeyboardEvent): void {
     if (!shell.listFloating) return;
@@ -432,12 +460,9 @@
    */
   const hostEditor = provideHostEditor();
   // An open settings dialog or edit panel keeps the toasts above its footer (`toast-offset.ts`).
-  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode) || shell.notePanel.open || shell.notePanel.chatOpen, shell.keyRowHeight, keyboard.keyboard));
-  /**
-   * The edit panel takes its 480px beside the page from 1200px. Over the terminals a session's notes
-   * cover instead: narrowing the panes would resize the sessions in them.
-   */
-  const panelBeside = $derived(Boolean(hostEditor.mode) || (onNotes && shell.notePanel.open));
+  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode) || shell.chat.open, shell.keyRowHeight, keyboard.keyboard));
+  /** The edit panel takes its 480px beside the page from 1200px. */
+  const panelBeside = $derived(Boolean(hostEditor.mode));
 
 
   /**
@@ -494,7 +519,9 @@
   {#if !stacked.current}
     <ShellRail user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} workflows={workflowsShown} waiting={needsYou} />
     <!-- At desktop widths the column lists the sessions (2026-12 redesign, B). A phone has no
-         column: the session sheet picks and manages sessions, and the hosts tab is `/hosts`. -->
+         column: the session sheet picks and manages sessions, and the hosts tab is `/hosts`. The
+         page of every chat draws its list of chats there instead, so no session is listed twice. -->
+  {#if page.url.pathname !== CONVERSATIONS_PATH}
   <ShellSessionList
     rows={cards}
     connection={shell.feed.connection.state}
@@ -507,8 +534,12 @@
     onMove={(from: number, to: number) => shell.moveCard(from, to)}
   />
   {/if}
+  {/if}
 
   {@render children()}
+
+  <!-- Over the dock's column, so the commit dock and the files stay as they are under it. -->
+  <ChatPanelView source={shell} onTerminal={onTerminals ? undefined : (target) => revealChat(shell, target, i18n.t.conversationNav.gone)} />
 
   <!-- Last in DOM order and pinned to row 2 by CSS, so what a route renders cannot
        displace it. Hidden entirely at desktop widths. -->
@@ -534,9 +565,7 @@
      menu all open it through `HostEditor`. A host deleted from its own page leaves that page. -->
 <HostEditPanel editor={hostEditor} onDeleted={(id) => { if (page.url.pathname === `/hosts/${id}`) void goto("/hosts"); }} />
 
-<!-- The one panel of a session's notes: the session menus and the page of every exchange open it. -->
-<SessionNotesPanel onTerminal={(target) => revealChat(shell, target, i18n.t.conversationNav.gone)} />
-<ConversationNotices />
+<ChatArrivals />
 
 <FileViewer viewer={fileLinks.viewer} {t} onShowInFiles={showInFiles} />
 

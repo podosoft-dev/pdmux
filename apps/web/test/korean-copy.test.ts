@@ -150,7 +150,7 @@ describe("[TC-PDCOORD-140] a note left for a session has one Korean name", () =>
     expect(readme().filter((line) => /메모(?!리)/.test(line))).toEqual([]);
     const notes = entries.filter(([key]) => key.startsWith("notes."));
     expect(notes.length).toBeGreaterThan(60);
-    for (const key of ["notes.menu", "notes.title", "notes.write"]) expect(new Map(notes).get(key), key).toContain("쪽지");
+    for (const key of ["notes.send", "notes.accepting", "notes.find"]) expect(new Map(notes).get(key), key).toContain("쪽지");
   });
 
   it("flags the old word and lets memory through", () => {

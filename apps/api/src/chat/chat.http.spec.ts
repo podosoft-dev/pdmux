@@ -118,6 +118,28 @@ describe("[TC-PDCOORD-286] an API key reads and moves nothing", () => {
     expect(r.seen).toEqual(["pat"]);
   });
 
+  it("[TC-PDCOORD-314] takes one time for all of a session, or the notes' and the answers' own", async () => {
+    const { r, ask } = await app();
+    await r.message(await r.chat({ created: 100 }), "assistant", "an answer");
+    await r.note({ createdSession: 100 });
+    const marks = async () => (await r.h.db.getRepository(ChatSeen).find()).map(({ notesAt, answersAt }) => [notesAt?.toISOString() ?? null, answersAt?.toISOString() ?? null]);
+    const [one, two, three] = ["2026-12-14T00:00:01.000Z", "2026-12-14T00:00:02.000Z", "2026-12-14T00:00:03.000Z"];
+    r.h.clock.now = Date.parse(three);
+    for (const times of [{}, { at: one, notesAt: one }, { at: one, answersAt: one }, { at: one, notesAt: one, answersAt: one }, { notesAt: "yesterday" }, { answersAt: null }, { at: null, notesAt: one }]) {
+      const answer = await ask("/chat/seen", "PUT", { ...key, ...times });
+      expect([times, answer.status, answer.json.error?.code]).toEqual([times, 400, "VALIDATION_ERROR"]);
+    }
+    expect(await marks()).toEqual([]);
+    expect((await ask("/chat/seen", "PUT", { ...key, notesAt: two })).status).toBe(200);
+    expect(await marks()).toEqual([[two, null]]);
+    expect((await ask("/chat/seen", "PUT", { ...key, answersAt: one })).json).toMatchObject({ seenAt: one });
+    expect(await marks()).toEqual([[two, one]]);
+    expect((await ask("/chat/seen", "PUT", { ...key, notesAt: three, answersAt: two })).json).toMatchObject({ seenAt: two });
+    expect(await marks()).toEqual([[three, two]]);
+    expect((await ask("/chat/seen", "PUT", { ...key, at: three })).json).toMatchObject({ seenAt: three });
+    expect(await marks()).toEqual([[three, three]]);
+  });
+
   it("[TC-PDCOORD-305] takes one way of naming a session, and only one", async () => {
     const { r, ask } = await app();
     const chat = await r.chat({ created: 100 });
@@ -136,5 +158,21 @@ describe("[TC-PDCOORD-286] an API key reads and moves nothing", () => {
     expect((await ask("/chat/sessions?show=everything")).status).toBe(400);
     const missing = await ask("/chat/seen", "PUT", { ...key, hostId: "33333333-3333-4333-8333-333333333333", at: AT });
     expect([missing.status, missing.json.error?.code]).toEqual([404, "CHAT_SESSION_NOT_FOUND"]);
+  });
+});
+
+describe("[TC-PDCOORD-318] whose note the last one is", () => {
+  it("[TC-PDCOORD-318] the list and one session's row mark the note of the person who reads, and of nobody else", async () => {
+    const { r, ask } = await app();
+    await r.note({ from: { person: "pat" }, text: "please rebase first" });
+    const one = `/chat/session?hostId=${HOST_A}&backend=tmux&sessionKey=%243`;
+    type Answer = { last: { text: string; from: Record<string, unknown> } | null };
+    const ends = async (as: unknown): Promise<unknown[]> => {
+      const list = (await ask("/chat/sessions", "GET", undefined, as)).json.sessions as Answer[];
+      const row = (await ask(one, "GET", undefined, as)).json.session as Answer;
+      return [list[0]?.last?.from.mine, row.last?.from.mine];
+    };
+    expect(await ends(person())).toEqual([true, true]);
+    expect(await ends(person("somebody"))).toEqual([undefined, undefined]);
   });
 });

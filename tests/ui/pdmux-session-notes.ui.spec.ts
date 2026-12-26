@@ -9,11 +9,11 @@ import { mockHost, type MockHost } from "../helpers/fleet";
 import { openSidebar } from "../helpers/shell";
 
 /**
- * Session notes as a person meets them (docs/SESSION-NOTES.md): the session's row says how many
- * wait, quietly; its menu opens the notes in the edit panel; a person reads them, leaves one,
- * marks them read and turns the session's notes off, all without anything typed into the
- * terminal; and one page has every exchange. Against the real API and this worker's own session on
- * the e2e host. What a thread shows for each kind of note is `apps/web/test/session-notes-ui/`.
+ * Session notes as a person meets them (docs/SESSION-NOTES.md): the session's menu opens its
+ * chat beside the terminals; a person reads the notes there, leaves one, marks them read and turns
+ * the session's notes off, all without anything typed into the terminal; and one page has every
+ * session's chat. Against the real API and this worker's own session on the e2e host. What a thread
+ * shows for each kind of note is `apps/web/test/chat-ui/`, and the counts `apps/web/test/chat-notice-ui/`.
  *
  * Notes are kept for days and the e2e data is reset before a run, so a note left here is not
  * cleaned up, and a test reads its own by their text; the session's notes switch is put back in a
@@ -81,6 +81,17 @@ async function sidebarRow(page: Page): Promise<Locator> {
   return page.locator("[data-pdmux-sidebar]").locator(`[data-pdmux-session='${workerSession()}']`).locator("xpath=..");
 }
 
+/** This worker's session's menu, down to its chat. */
+async function openChat(page: Page): Promise<Locator> {
+  const row = await sidebarRow(page);
+  await row.hover();
+  await row.locator("[data-pdmux-session-menu]").click();
+  await page.getByTestId("session-menu").getByTestId("session-menu-chat").click();
+  const panel = page.getByTestId("chat-panel");
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
 async function rect(locator: Locator): Promise<{ left: number; right: number; top: number; bottom: number; width: number; height: number }> {
   return locator.evaluate((element) => {
     const r = element.getBoundingClientRect();
@@ -89,7 +100,7 @@ async function rect(locator: Locator): Promise<{ left: number; right: number; to
 }
 
 test.describe("[TC-PDWEB-254] a person reads and leaves a session's notes from its menu", () => {
-  test("[TC-PDWEB-254] the row's quiet count, the panel, a note left, read, and notes turned off", async ({ page, request }) => {
+  test("[TC-PDWEB-254] the chat beside the terminals, a note left, read, and notes turned off", async ({ page, request }) => {
     // Making this worker's session and waiting for the host to list it takes up to 45 s.
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -101,85 +112,61 @@ test.describe("[TC-PDWEB-254] a person reads and leaves a session's notes from i
       const left = `rebasing src/api first ${Date.now()} \u{1f600}\nthen ${"x".repeat(180)}`;
       expect((await request.post("/api/notes", { data: { ...ref, text: left } })).status()).toBe(200);
       await ready(page, "/terminals");
-      const row = await sidebarRow(page);
-      const mark = row.locator("[data-pdmux-notes]");
-      await expect(mark).toHaveAttribute("data-pdmux-notes", "1");
-      // Quiet: the muted colour of the row's other marks, or the name's while nothing goes on
-      // there (the note then waits for somebody). Never a status colour, and not a row in the
-      // needs-you group.
-      const colours = await row.evaluate((element) => {
-        const notes = element.querySelector("[data-pdmux-notes]")!;
-        const quiet = document.createElement("span");
-        quiet.className = notes.getAttribute("data-pdmux-notes-waiting") === "true" ? "text-foreground" : "text-muted-foreground";
-        element.append(quiet);
-        const pair = [getComputedStyle(notes).color, getComputedStyle(quiet).color];
-        quiet.remove();
-        return pair;
-      });
-      expect(colours[0], "the count is not quiet").toBe(colours[1]);
-      await expect(mark).not.toHaveClass(/text-status-/);
-      await expect(page.getByTestId("session-list-attention").locator(`[data-pdmux-session='${workerSession()}']`)).toHaveCount(0);
-
-      await row.hover();
-      await row.locator("[data-pdmux-session-menu]").click();
-      const item = page.getByTestId("session-menu").getByTestId("session-menu-notes");
-      await expect(item).toHaveText(text("en", "notes.menuCount", { n: 1 }));
-      await item.click();
-      const panel = page.getByTestId("session-notes-panel");
-      await expect(panel).toBeVisible();
-      // The edit panel, on the right: 480px, full height, and nothing opened over it.
+      const panel = await openChat(page);
+      // On the right, and nothing opened over the page.
       const box = await rect(panel);
-      expect(Math.round(box.width)).toBe(480);
       expect(Math.round(box.right)).toBe(1440);
-      expect(Math.round(box.height)).toBe(900);
-      await expect(page.locator("[data-pdmux-popup]")).toHaveCount(1);
-      const notes = panel.getByTestId("session-note");
+      expect(box.width).toBeGreaterThanOrEqual(320);
+      await expect(page.locator("[data-pdmux-popup]")).toHaveCount(0);
+      const notes = panel.getByTestId("chat-note");
       const theirs = notes.last();
-      await expect(theirs.locator("[data-pdmux-note-text]")).toHaveText(left, { useInnerText: true });
-      await expect(theirs).toHaveAttribute("data-pdmux-note-way", "received");
-      await expect(theirs.locator("[data-pdmux-note-chip]")).toHaveText(text("en", "notes.kindPerson"));
-      await expect(theirs.locator("[data-pdmux-note-read]")).toHaveText(text("en", "notes.notReadYet"));
+      await expect(theirs.getByTestId("chat-note-text")).toHaveText(left, { useInnerText: true });
+      await expect(theirs).toHaveAttribute("data-side", "mine");
+      await expect(theirs).toHaveAttribute("data-fate", "waiting");
+      await expect(theirs.getByTestId("chat-note-status")).toContainText(text("en", "notes.notReadYet"));
       // The thread opens at its newest note.
       await expect(theirs).toBeInViewport();
-      // The long word wraps inside the card instead of widening the panel.
-      const fits = await theirs.locator("[data-pdmux-note-text]").evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
+      // The long word wraps inside the bubble instead of widening the panel.
+      const fits = await theirs.getByTestId("chat-note-text").evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
       expect(fits, "the note's text is cut or overflows").toBe(true);
       // Opening is not reading: the count is what the session has not read.
       expect(await unread(request, ref)).toBe(1);
       await page.screenshot({ path: test.info().outputPath("panel-1440.png") });
 
-      // Leave one: the list and the row's count follow without a reload.
+      // Leave one: the thread follows without a reload.
       const mine = `from the panel ${Date.now()}`;
-      await panel.getByTestId("session-notes-text").fill(mine);
-      await expect(panel.getByTestId("session-notes-length")).toHaveText(`${mine.length}/1000`);
-      await panel.getByTestId("session-notes-send").click();
-      await expect(notes.last().locator("[data-pdmux-note-text]")).toHaveText(mine);
-      await expect(panel.getByTestId("session-notes-text")).toHaveValue("");
-      await expect(mark).toHaveAttribute("data-pdmux-notes", "2");
+      const draft = panel.getByTestId("chat-composer").getByRole("textbox");
+      const send = panel.getByTestId("chat-composer").getByRole("button", { name: text("en", "notes.send"), exact: true });
+      await draft.fill(mine);
+      await send.click();
+      await expect(notes.last().getByTestId("chat-note-text")).toHaveText(mine);
+      await expect(draft).toHaveValue("");
 
-      // Mark all read: the count goes from the row, the button with it, and the notes say it was a person.
-      await panel.getByTestId("session-notes-mark-read").click();
-      await expect(panel.locator("[data-pdmux-note-fate='waiting']")).toHaveCount(0);
-      await expect(notes.last()).toHaveAttribute("data-pdmux-note-fate", "marked");
-      await expect(mark).toHaveCount(0);
-      await expect(panel.getByTestId("session-notes-mark-read")).toHaveCount(0);
+      // Mark all read: the notes say it was a person, and the menu item goes.
+      await panel.getByTestId("chat-menu").click();
+      await page.getByTestId("chat-mark-read").click();
+      await expect(panel.locator("[data-testid='chat-note'][data-fate='waiting']")).toHaveCount(0);
+      await expect(notes.last()).toHaveAttribute("data-fate", "marked");
       expect(await unread(request, ref)).toBe(0);
+      await panel.getByTestId("chat-menu").click();
+      await expect(page.getByTestId("chat-mark-read")).toHaveCount(0);
 
-      // Off: the form says so and the server refuses a note, until it is on again.
-      await panel.getByTestId("session-notes-accepting").click();
-      await expect(panel.locator("[data-pdmux-notes-state='off']")).toHaveText(text("en", "notes.acceptingOff"));
-      await expect(panel.getByTestId("session-notes-text")).toBeDisabled();
-      await expect(panel.getByTestId("session-notes-send")).toBeDisabled();
+      // Off: the box says so and the server refuses a note, until it is on again.
+      await page.getByTestId("chat-accepting").click();
+      await expect(panel.getByTestId("chat-composer-line")).toContainText(text("en", "notes.acceptingOff"));
+      await draft.fill("while off");
+      await expect(send).toBeDisabled();
       const refused = await request.post("/api/notes", { data: { ...ref, text: "while off" } });
       expect(refused.status()).toBe(409);
       expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("NOTE_TARGET_OFF");
       await page.screenshot({ path: test.info().outputPath("panel-off-1440.png") });
-      await panel.getByTestId("session-notes-accepting").click();
-      await expect(panel.getByTestId("session-notes-text")).toBeEnabled();
+      await panel.getByTestId("chat-menu").click();
+      await page.getByTestId("chat-accepting").click();
+      await expect(send).toBeEnabled();
     });
   });
 
-  test("[TC-PDWEB-255] past the sender's limit the panel says so in the person's words", async ({ page, request }) => {
+  test("[TC-PDWEB-255] past the sender's limit the box says so in the person's words", async ({ page, request }) => {
     // Making this worker's session and waiting for the host to list it takes up to 45 s.
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -203,48 +190,44 @@ test.describe("[TC-PDWEB-254] a person reads and leaves a session's notes from i
       });
     });
     await ready(page, "/terminals");
-    const row = await sidebarRow(page);
-    await row.hover();
-    await row.locator("[data-pdmux-session-menu]").click();
-    await page.getByTestId("session-menu").getByTestId("session-menu-notes").click();
-    const panel = page.getByTestId("session-notes-panel");
-    await panel.getByTestId("session-notes-text").fill("one more");
-    await panel.getByTestId("session-notes-send").click();
-    await expect(panel.getByTestId("session-notes-error")).toHaveText(text("en", "notes.rateLimited"));
+    const panel = await openChat(page);
+    const composer = panel.getByTestId("chat-composer");
+    const draft = composer.getByRole("textbox");
+    const send = composer.getByRole("button", { name: text("en", "notes.send"), exact: true });
+    const line = panel.getByTestId("chat-composer-line");
+    await draft.fill("one more");
+    await send.click();
+    await expect(line).toContainText(text("en", "notes.rateLimited"));
     // The draft stays, to send later.
-    await expect(panel.getByTestId("session-notes-text")).toHaveValue("one more");
-    await panel.getByTestId("session-notes-send").click();
-    const full = panel.getByTestId("session-notes-error");
-    await expect(full).toHaveText(text("en", "notes.peopleFull", { max: 10 }));
+    await expect(draft).toHaveValue("one more");
+    await send.click();
+    await expect(line).toContainText(text("en", "notes.peopleFull", { max: 10 }));
     // The longest refusal wraps inside the panel and is not cut.
-    const fullBox = await rect(full);
+    const fullBox = await rect(line);
     const panelBox = await rect(panel);
     expect(fullBox.left, "the refusal starts outside the panel").toBeGreaterThanOrEqual(panelBox.left - 0.5);
     expect(fullBox.right, "the refusal ends outside the panel").toBeLessThanOrEqual(panelBox.right + 0.5);
-    expect(await full.evaluate((node) => node.scrollWidth - node.clientWidth), "the refusal is cut on the right").toBeLessThanOrEqual(1);
+    expect(await line.evaluate((node) => node.scrollWidth - node.clientWidth), "the refusal is cut on the right").toBeLessThanOrEqual(1);
     await page.screenshot({ path: test.info().outputPath("people-full-1440.png") });
-    await expect(panel.getByTestId("session-notes-text")).toHaveValue("one more");
+    await expect(draft).toHaveValue("one more");
     // A draft past the length is stopped before the server, with the rule in words.
-    await panel.getByTestId("session-notes-text").fill("\u{1f600}".repeat(1001));
-    await expect(panel.getByTestId("session-notes-error")).toHaveText(text("en", "notes.tooLong", { max: 1000 }));
-    await expect(panel.getByTestId("session-notes-length")).toHaveText("1001/1000");
-    await expect(panel.getByTestId("session-notes-send")).toBeDisabled();
-    // The field stops growing and scrolls inside, so the rule stays beside it and above the footer.
-    const field = await rect(panel.getByTestId("session-notes-text"));
-    expect(field.height, "the draft field grew with its text").toBeLessThanOrEqual(160.5);
-    await panel.getByTestId("session-notes-length").scrollIntoViewIfNeeded();
-    const rule = await rect(panel.getByTestId("session-notes-error"));
-    const footer = await rect(panel.locator("[data-pdmux-popup-footer]"));
-    expect(rule.bottom, "the rule is under the footer").toBeLessThanOrEqual(footer.top + 0.5);
-    expect(rule.top - field.bottom, "the rule is far from its field").toBeLessThanOrEqual(16);
+    await draft.fill("\u{1f600}".repeat(1001));
+    await expect(line).toContainText(text("en", "notes.tooLong", { max: 1000 }));
+    await expect(send).toBeDisabled();
+    // The field stops growing and scrolls inside, and the rule stays under it on the screen.
+    const field = await rect(draft);
+    expect(field.height, "the draft field grew with its text").toBeLessThanOrEqual(144.5);
+    const rule = await rect(line);
+    expect(rule.bottom, "the rule is off the screen").toBeLessThanOrEqual(900.5);
+    expect(rule.top, "the rule is above its field").toBeGreaterThanOrEqual(field.bottom - 0.5);
   });
 });
 
 /** This worker's pair of the signed-in person and its session, on the page of every exchange. */
-const ownPair = (page: Page): Locator => page.getByTestId("notes-pair").filter({ hasText: workerSession() });
+const ownRow = (page: Page): Locator => page.getByTestId("chat-row").filter({ hasText: workerSession() });
 
-test.describe("[TC-PDCOORD-141] every exchange has one page under the terminals", () => {
-  test("[TC-PDCOORD-141] the row under the session list opens it, the list stays, and nothing is marked read", async ({ page, request }) => {
+test.describe("[TC-PDCOORD-141] every session's chat has one page under the terminals", () => {
+  test("[TC-PDCOORD-141] the row under the session list opens it, the chat list takes its place, and nothing is marked read", async ({ page, request }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await ensureWorkerSession(page, request, host!);
@@ -259,35 +242,31 @@ test.describe("[TC-PDCOORD-141] every exchange has one page under the terminals"
       await expect(entry).toHaveText(text("en", "conversationNav.title"));
       await expect(entry).toBeInViewport({ ratio: 1 });
       await entry.click();
-      await expect(page).toHaveURL(/\/terminals\/notes$/);
-      await expect(page.getByTestId("notes-page")).toBeVisible();
-      // The session list is still there, its row says where the person is, and no session looks open.
-      await expect(page.getByTestId("shell-hosts")).toBeVisible();
-      await expect(entry).toHaveAttribute("aria-current", "page");
-      await expect(page.getByTestId("shell-hosts").locator("[aria-current='true']")).toHaveCount(0);
+      await expect(page).toHaveURL(/\/terminals\/conversations$/);
+      await expect(page.getByTestId("chat-page")).toBeVisible();
+      // The list of chats is where the session list was: the same sessions are not listed twice.
+      await expect(page.getByTestId("chat-list-column")).toBeVisible();
+      await expect(page.getByTestId("shell-hosts")).toHaveCount(0);
       // The terminals are where a person is: the page has no place of its own in the rail.
       const here = page.getByTestId("shell-nav").locator("[aria-current='page']");
       await expect(here).toHaveCount(1);
       await expect(here).toHaveAttribute("data-testid", "shell-nav-terminals");
 
-      await page.getByTestId("notes-find").fill(words);
-      await expect(ownPair(page)).toHaveCount(1);
-      await ownPair(page).click();
-      await expect(page.getByTestId("session-note").last()).toContainText(words);
+      await page.getByTestId("chat-list-search").fill(words);
+      await expect(ownRow(page)).toHaveCount(1);
+      await ownRow(page).click();
+      await expect(page.getByTestId("chat-view")).toContainText(words);
       expect(await unread(request, ref), "looking marked a note read").toBeGreaterThan(0);
       // Another note comes without opening the page again.
       const next = `${words} again`;
       expect((await request.post("/api/notes", { data: { ...ref, text: next } })).status()).toBe(200);
-      await expect(page.getByTestId("session-note").last()).toContainText(next);
-      await page.screenshot({ path: test.info().outputPath("exchanges-1440.png") });
-
-      await page.getByTestId("notes-write").first().click();
-      await expect(page.getByTestId("session-notes-panel").getByTestId("session-notes-session")).toContainText(workerSession());
+      await expect(page.getByTestId("chat-view")).toContainText(next);
+      await page.screenshot({ path: test.info().outputPath("chats-1440.png") });
     });
   });
 });
 
-test.describe("[TC-PDWEB-257] a session the notes routes cannot name has no notes item", () => {
+test.describe("[TC-PDWEB-257] a session the notes routes cannot name has no chat item", () => {
   test("[TC-PDWEB-257] a tmux session the host reported without its id: no item, no count", async ({ page, request }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     // An agent from before tmux ids reports a session by name only; a note is never addressed by a
@@ -302,25 +281,24 @@ test.describe("[TC-PDWEB-257] a session the notes routes cannot name has no note
     await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { ...(saved?.payload ?? {}), mode: "split4", page: 0, zoomId: null, sidebarOpen: true, slots: [], focusId: null } });
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [OLD] satisfies MockHost[] }) : route.fallback()));
     await page.route("**/api/prefs/layouts/**", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ json: {} })));
-    await page.route((url) => url.pathname === "/api/notes", (route) =>
-      route.request().method() === "GET" ? route.fulfill({ json: { sessions: [{ hostId: OLD.id, backend: "tmux", sessionKey: "$41", unread: 3, muted: false }] } }) : route.fallback(),
-    );
+    const counted = { hostId: OLD.id, backend: "tmux", sessionKey: "$41", hostLabel: "notes-old-agent", name: "with-id", ended: false, endedAt: null, chat: null, notes: 3, answers: 0, waiting: null, last: null };
+    await page.route((url) => url.pathname === "/api/chat/unseen", (route) => route.fulfill({ json: { sessions: [counted], asOf: new Date().toISOString() } }));
     await ready(page, "/terminals");
     await openSidebar(page);
     await expand(page, OLD.id as string);
     const list = page.locator("[data-pdmux-sidebar]");
     const withId = list.locator("[data-pdmux-session='with-id']").locator("xpath=..");
-    await expect(withId.locator("[data-pdmux-notes]")).toHaveAttribute("data-pdmux-notes", "3");
+    await expect(withId.locator("[data-pdmux-chat-unread]")).toHaveAttribute("data-pdmux-chat-unread", "3");
     const named = list.locator("[data-pdmux-session='named-only']").locator("xpath=..");
-    await expect(named.locator("[data-pdmux-notes]")).toHaveCount(0);
+    await expect(named.locator("[data-pdmux-chat-unread]")).toHaveCount(0);
     await named.hover();
     await named.locator("[data-pdmux-session-menu]").click();
     await expect(page.getByTestId("session-menu").getByTestId("session-menu-output")).toBeVisible();
-    await expect(page.getByTestId("session-menu").getByTestId("session-menu-notes")).toHaveCount(0);
+    await expect(page.getByTestId("session-menu").getByTestId("session-menu-chat")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await withId.hover();
     await withId.locator("[data-pdmux-session-menu]").click();
-    await expect(page.getByTestId("session-menu").getByTestId("session-menu-notes")).toHaveText(text("en", "notes.menuCount", { n: 3 }));
+    await expect(page.getByTestId("session-menu").getByTestId("session-menu-chat")).toContainText(text("en", "chatNotice.chat"));
   });
 });
 
@@ -328,7 +306,7 @@ test.describe("[TC-PDWEB-256] on a phone the notes are a fingertip away in the s
   const iphone = devices["iPhone 13"];
   test.use({ viewport: iphone.viewport, userAgent: iphone.userAgent, deviceScaleFactor: iphone.deviceScaleFactor, isMobile: true, hasTouch: true, locale: "ko-KR" });
 
-  test("[TC-PDWEB-256] the sheet row's count, a 44px menu item, and the panel as a sheet", async ({ page, request, baseURL }) => {
+  test("[TC-PDWEB-256] a 44px menu item, and the chat over the whole width", async ({ page, request, baseURL }) => {
     // Making this worker's session and waiting for the host to list it takes up to 45 s.
     test.setTimeout(120_000);
     // The browser's language does not choose the app's: the `locale` cookie does, unless the
@@ -344,37 +322,31 @@ test.describe("[TC-PDWEB-256] on a phone the notes are a fingertip away in the s
       await page.getByTestId("phone-session-button").click();
       const sheet = page.getByTestId("phone-session-sheet");
       const row = sheet.locator("li").filter({ has: page.locator("[aria-current='true']") });
-      await expect(row.locator("[data-pdmux-notes]")).toHaveAttribute("data-pdmux-notes", "1");
       await row.locator(`[data-pdmux-session-menu='${workerSession()}']`).click();
-      const item = page.getByTestId("session-menu").getByTestId("session-menu-notes");
-      await expect(item).toHaveText(text("ko", "notes.menuCount", { n: 1 }));
-      expect((await item.boundingBox())!.height, "the notes item is under 44px").toBeGreaterThanOrEqual(44);
+      const item = page.getByTestId("session-menu").getByTestId("session-menu-chat");
+      await expect(item).toContainText(text("ko", "chatNotice.chat"));
+      expect((await item.boundingBox())!.height, "the chat item is under 44px").toBeGreaterThanOrEqual(44);
       await item.click();
-      // The sheet closed first: one popup on screen.
+      // The sheet closed first.
       await expect(sheet).toHaveCount(0);
-      const panel = page.getByTestId("session-notes-panel");
+      const panel = page.getByTestId("chat-panel");
       await expect(panel).toBeVisible();
-      await expect(page.locator("[data-pdmux-popup]")).toHaveCount(1);
+      // It slides in from below, and is measured where it ends up.
+      await panel.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)).then(() => undefined));
       const box = await rect(panel);
       const width = page.viewportSize()!.width;
       expect(Math.round(box.left)).toBe(0);
       expect(Math.round(box.width)).toBe(width);
-      await expect(panel.getByTestId("session-notes-session")).toContainText(workerSession());
-      // Every control is a fingertip wide, and the footer is on screen.
-      for (const id of ["session-notes-send", "session-notes-mark-read"]) {
-        expect((await panel.getByTestId(id).boundingBox())!.height, `${id} is under 44px`).toBeGreaterThanOrEqual(44);
-      }
-      // The switch is drawn small; its pressable area reaches 22px out from its centre.
-      const reach = await panel.getByTestId("session-notes-accepting").evaluate((element) => {
-        const r = element.getBoundingClientRect();
-        const x = r.left + r.width / 2;
-        const y = r.top + r.height / 2;
-        return [y - 21, y + 21].map((at) => document.elementFromPoint(x, at) === element);
-      });
-      expect(reach, "the switch is not a 44px target").toEqual([true, true]);
-      const footer = await rect(panel.locator("[data-pdmux-popup-footer]"));
-      expect(footer.bottom).toBeLessThanOrEqual(page.viewportSize()!.height + 0.5);
+      // Every control is a fingertip high, and the box is on screen.
+      const send = panel.getByTestId("chat-composer").getByRole("button", { name: text("ko", "notes.send"), exact: true });
+      expect((await send.boundingBox())!.height, "the send button is under 44px").toBeGreaterThanOrEqual(44);
+      const composer = await rect(panel.getByTestId("chat-composer"));
+      expect(composer.bottom).toBeLessThanOrEqual(page.viewportSize()!.height + 0.5);
       await page.screenshot({ path: test.info().outputPath("panel-390-ko.png") });
+      await panel.getByTestId("chat-menu").click();
+      for (const id of ["chat-accepting", "chat-mark-read"]) {
+        expect((await page.getByTestId(id).boundingBox())!.height, `${id} is under 44px`).toBeGreaterThanOrEqual(44);
+      }
     });
   });
 
@@ -398,16 +370,16 @@ test.describe("[TC-PDWEB-256] on a phone the notes are a fingertip away in the s
       expect(row.height).toBeGreaterThanOrEqual(44);
       expect(row.top).toBeGreaterThanOrEqual((await rect(sheet.getByTestId("phone-session-scroll"))).bottom - 0.5);
       await entry.click();
-      await expect(page).toHaveURL(/\/terminals\/notes$/);
+      await expect(page).toHaveURL(/\/terminals\/conversations$/);
       await expect(sheet).toHaveCount(0);
       await expect(page.locator("[data-pdmux-tab][aria-current='page']")).toHaveAttribute("data-pdmux-tab", "terminal");
-      await ownPair(page).first().click();
-      await expect(page.getByTestId("session-note").last()).toContainText(words);
+      await ownRow(page).first().click();
+      await expect(page.getByTestId("chat-view")).toContainText(words);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: test.info().outputPath("exchange-390-ko.png") });
+      await page.screenshot({ path: test.info().outputPath("chat-390-ko.png") });
       await page.goBack();
-      await expect(page.getByTestId("notes-pairs")).toBeVisible();
-      await page.getByTestId("notes-back").click();
+      await expect(ownRow(page).first()).toBeVisible();
+      await page.getByTestId("chat-list-head").getByRole("link").click();
       await expect(page).toHaveURL(/\/terminals$/);
     });
   });

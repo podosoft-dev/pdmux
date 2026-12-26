@@ -409,7 +409,9 @@
 		grid-column: 5;
 	}
 
-	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='dock'] {
+	/* The chat lies in the dock's column, over it. */
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='dock'],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='chat'] {
 		grid-column: 6;
 	}
 
@@ -530,6 +532,158 @@
 
 	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-handle] {
 		display: none;
+	}
+
+	/* The chat lies over the terminals the same way, above the dock. */
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='chat'] {
+		position: absolute;
+		grid-column: 1 / -1;
+		top: var(--pdmux-dock-top, 0px);
+		right: 0;
+		bottom: 0;
+		width: min(var(--pdmux-right, 420px), calc(100% - var(--pdmux-rail, 0px) - 120px));
+		box-shadow: var(--pdmux-shadow-lg);
+		animation: pdmux-chat-in 150ms ease-out;
+	}
+
+	/* A page that is not the terminals has no toolbar to stay under. */
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-view='page'] > [data-pdmux-region='chat'] {
+		top: 0;
+	}
+}
+
+/* --- shell: the chat panel ------------------------------------------------- */
+
+/*
+ * One region, placed three ways. A wide window: in the dock's column, over the dock, which stays
+ * mounted under it. The overlay range: over the terminals like the dock, under the toolbar. A phone
+ * (markup that says `stacked`): a sheet from the bottom, over the tabs and the key row, under the
+ * terminal header, with no scrim. It takes width from the terminals only as the dock's column does.
+ */
+.pdmux-chat {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--pdmux-bg);
+}
+
+.pdmux-shell > [data-pdmux-region='chat'] {
+	z-index: 31;
+	border-left: 1px solid var(--pdmux-line);
+}
+
+.pdmux-shell[data-pdmux-shell='stacked'] {
+	position: relative;
+}
+
+.pdmux-shell[data-pdmux-shell='stacked'] > [data-pdmux-region='chat'] {
+	position: absolute;
+	grid-area: 2 / 1 / 4 / 2;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	/* On a short screen 62% would leave the head and the draft, and hardly a line to read. */
+	height: min(max(62dvh, 440px), 100%);
+	z-index: 40;
+	border: 0;
+	border-top: 1px solid var(--pdmux-line);
+	border-radius: 16px 16px 0 0;
+	box-shadow: var(--pdmux-shadow-lg);
+	animation: pdmux-chat-up 150ms ease-out;
+}
+
+.pdmux-chat-handle {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 24px;
+	border: 0;
+	background: transparent;
+	cursor: grab;
+	/* The drag is the handle's: the thread under it scrolls as usual. */
+	touch-action: none;
+}
+
+.pdmux-chat-handle::before {
+	content: '';
+	width: 40px;
+	height: 4px;
+	border-radius: 2px;
+	background: var(--pdmux-line);
+}
+
+@media (pointer: coarse) {
+	.pdmux-chat-handle {
+		height: 44px;
+	}
+}
+
+/* A terminal window of its own: beside the terminal from 900px, else by the same two rules. */
+.pdmux-chat-window {
+	container: pdmux-chat-window / inline-size;
+	position: relative;
+	display: flex;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.pdmux-chat-window > .pdmux-panel {
+	flex: 1;
+}
+
+.pdmux-chat-window > [data-pdmux-region='chat'] {
+	flex: none;
+	width: min(420px, 50%);
+	border-left: 1px solid var(--pdmux-line);
+}
+
+@container pdmux-chat-window (max-width: 899px) {
+	.pdmux-chat-window > [data-pdmux-region='chat'] {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: min(420px, calc(100% - 120px));
+		z-index: 31;
+		box-shadow: var(--pdmux-shadow-lg);
+		animation: pdmux-chat-in 150ms ease-out;
+	}
+}
+
+@media (max-width: 599px), (max-width: 899px) and (max-height: 480px) {
+	.pdmux-chat-window > [data-pdmux-region='chat'] {
+		top: auto;
+		left: 0;
+		width: auto;
+		height: min(max(62dvh, 440px), 100%);
+		border: 0;
+		border-top: 1px solid var(--pdmux-line);
+		border-radius: 16px 16px 0 0;
+		animation-name: pdmux-chat-up;
+	}
+}
+
+@keyframes pdmux-chat-in {
+	from {
+		opacity: 0;
+		transform: translateX(16px);
+	}
+}
+
+@keyframes pdmux-chat-up {
+	from {
+		opacity: 0;
+		transform: translateY(24px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.pdmux-shell > [data-pdmux-region='chat'],
+	.pdmux-chat-window > [data-pdmux-region='chat'] {
+		animation: none !important;
 	}
 }
 
@@ -2628,6 +2782,16 @@ button.pdmux-card-pane:focus-visible {
 	min-width: 0;
 }
 
+/* A head with no room for the focus mark: out of the line, still read out (`fitPaneHead`). */
+.pdmux-pane-heading[data-pdmux-unmarked] > .pdmux-pane-state[data-pdmux-pane-state='focused'] {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
 .pdmux-pane-label {
 	display: flex;
 	align-items: center;
@@ -3329,6 +3493,16 @@ button.pdmux-card-pane:focus-visible {
    body's own gestures stay where they were. Only the controls the app puts in it do. */
 .pdmux-unreachable.pdmux-veiled .pdmux-pane-body::after {
 	content: none;
+}
+
+/* The app's card over the top of a pane. THE BOX TAKES NO POINTER: a press, a drag or a selection beside
+   the card goes to the terminal; only the card's own controls (`auto`, set by the app) take it. */
+.pdmux-pane-notice {
+	position: absolute;
+	inset: 0;
+	z-index: 4;
+	overflow: hidden;
+	pointer-events: none;
 }
 
 .pdmux-pane-veil {

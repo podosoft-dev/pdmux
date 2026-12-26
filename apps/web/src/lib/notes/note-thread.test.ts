@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { NoteExchanges } from "./note-exchanges.svelte";
 import { NoteThread } from "./note-thread.svelte";
 import { ReadQueue } from "./read-queue";
-import { at, exchange, note, pager, session } from "./testing";
-import type { ExchangePage, NotePage, SessionNote } from "./types";
+import { at, note, pager, session } from "./testing";
+import type { NotePage, SessionNote } from "./types";
 
 const API = session("api");
 const CART = session("web-cart", { sessionKey: "$2" });
@@ -109,45 +108,6 @@ describe("a thread of notes", () => {
     const thread = new NoteThread({ read, keep: (one) => one.from === CART, known: [all[2]!], total: { notes: 2, asOf: all[2]!.createdAt } });
     await thread.refresh();
     expect([ids(thread), state.reads, thread.hasOlder]).toEqual([["002"], 10, true]);
-  });
-});
-
-describe("the list of pairs", () => {
-  const nth = (n: number) => exchange(note(String(n).padStart(3, "0"), session(`s${n}`, { sessionKey: `$${n + 10}` }), API, { createdAt: at(n) }));
-  function pairs(count: number, size = 30) {
-    const state = { all: Array.from({ length: count }, (_, i) => nth(i + 1)), fail: false };
-    const cut = pager(() => state.all.map((one) => ({ ...one, id: one.last.id })), size);
-    const read = vi.fn(async (_words: string, cursor?: string): Promise<ExchangePage> => {
-      if (state.fail) throw new Error("offline");
-      const { page, next } = cut(cursor);
-      return { exchanges: page, next, retentionDays: 30 };
-    });
-    return { state, read };
-  }
-
-  it("[TC-PDCOORD-131] reads thirty pairs and then the next, and reads all it shows again when something changed", async () => {
-    const { read, state } = pairs(50);
-    const list = new NoteExchanges("", read);
-    await list.refresh();
-    expect([list.pairs.length, list.hasMore]).toEqual([30, true]);
-    await list.more();
-    expect([list.pairs.length, list.hasMore]).toEqual([50, false]);
-    state.all.push(nth(51));
-    await list.refresh();
-    expect([list.pairs.length, list.pairs[0]?.last.id]).toEqual([51, "051"]);
-    expect(read.mock.calls.every(([words]) => words === "")).toBe(true);
-  });
-
-  it("[TC-PDCOORD-131] says it could not read, not that there is nothing", async () => {
-    const { read, state } = pairs(0);
-    state.fail = true;
-    const list = new NoteExchanges("words", read);
-    await list.refresh();
-    expect(list.status).toBe("failed");
-    state.fail = false;
-    await list.retry();
-    expect([list.status, list.pairs.length, list.retentionDays]).toEqual(["ready", 0, 30]);
-    expect(read).toHaveBeenLastCalledWith("words");
   });
 });
 

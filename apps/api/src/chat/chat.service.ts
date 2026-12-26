@@ -8,7 +8,7 @@ import { askIdentity, type ConversationService, type Last, reported, type Summar
 import { resolveScopeId } from "../fleet/session-scope";
 import { Host } from "../hosts/host.entity";
 import type { NoticeLocale } from "../notifications/notice-copy";
-import { type ExchangeEnd, load, type Reading } from "../notes/note-exchange";
+import { type ExchangeEnd, load, readerOf, type Reading } from "../notes/note-exchange";
 import { SessionNote } from "../notes/session-note.entity";
 import { ChatSeen, instanceOf, instanceSql, NO_INSTANCE } from "./chat-seen.entity";
 import {
@@ -129,6 +129,12 @@ interface Seen {
   asOf: Date;
 }
 
+/** How far a person saw a session's notes and its AI's answers. */
+export interface SeenTimes {
+  notesAt?: Date;
+  answersAt?: Date;
+}
+
 /** When counting began, by organization. */
 interface Since {
   notes: Map<string, Date>;
@@ -213,8 +219,8 @@ export class ChatService {
     return this.db.getRepository(SessionNote);
   }
 
-  private async reading(scope: string, asOf: Date, locale?: NoticeLocale): Promise<Reading> {
-    return { organizationId: scope, now: asOf.getTime(), retentionDays: await this.noteDays(scope), locale };
+  private async reading(session: AuthSession, scope: string, asOf: Date, locale?: NoticeLocale): Promise<Reading> {
+    return { organizationId: scope, now: asOf.getTime(), retentionDays: await this.noteDays(scope), locale, reader: readerOf(session) };
   }
 
   /** The organizations the caller's lists count: the ones read whole, and whose hosts are shared to them. */
@@ -471,7 +477,7 @@ export class ChatService {
   /** The sessions with something unseen or that wait; `more` where there are more ended ones than are given. */
   async unseen(session: AuthSession, sharedHosts: string[] = [], locale?: NoticeLocale): Promise<{ sessions: UnseenRow[]; more: boolean; asOf: string }> {
     const seen = await this.look(session, sharedHosts, undefined, await this.candidates(session, sharedHosts));
-    const reading = await this.reading(seen.scope, seen.asOf, locale);
+    const reading = await this.reading(session, seen.scope, seen.asOf, locale);
     let ended = 0;
     const newest = (row: Row): { at: number; key: string } => ({ at: row.unseen?.at.getTime() ?? 0, key: row.key });
     const rows = (await this.rows(session, seen, reading, false))
@@ -494,7 +500,7 @@ export class ChatService {
     const q = options.q?.trim() || undefined;
     const show = options.show ?? "all";
     const seen = await this.look(session, sharedHosts);
-    const reading = await this.reading(seen.scope, seen.asOf, options.locale);
+    const reading = await this.reading(session, seen.scope, seen.asOf, options.locale);
     const typed = q?.toLowerCase();
     const listed = (await this.rows(session, seen, reading, true, q)).filter((row) => {
       if (show === "new" && row.notes + row.answers === 0 && row.waiting === null) return false;
@@ -543,7 +549,7 @@ export class ChatService {
       if (!readable) throw missing;
     }
     const seen = await this.look(session, sharedHosts, ref);
-    const reading = await this.reading(seen.scope, seen.asOf, locale);
+    const reading = await this.reading(session, seen.scope, seen.asOf, locale);
     let endedAt = "chat" in name ? null : name.endedAt ?? null;
     if ("chat" in name) {
       const chat = seen.chats.find(({ row }) => row.id === name.chat);
@@ -596,31 +602,43 @@ export class ChatService {
   }
 
   /**
-   * The person saw a session up to `at`. ⚠ ONLY WHAT THE LIST SHOWS THEM IS MARKED: the row is found as the list
-   * makes it, so the notes' time moves for the sessions whose notes are in it (none under another organization) and the
-   * answers' time for those of its chats. Nothing there with a message: nothing is written.
+   * The person saw a session's notes and answers, each up to its own time; one time is about both. ⚠ ONLY WHAT THE LIST
+   * SHOWS THEM IS MARKED: the row is found as the list makes it, so the notes' time moves for the sessions whose notes
+   * are in it (none under another organization) and the answers' time for those of its chats. Nothing there with a
+   * message: nothing is written.
    *
-   * `seenAt` is how far the whole row is seen: a later time than `at` where all that was marked had one already.
+   * `seenAt` is how far the whole row is seen, notes and answers: later than what was given where all of it had a later
+   * time already, and earlier where the kind that was not given is behind.
    */
-  async see(session: AuthSession, sharedHosts: string[], name: SessionName, at: Date): Promise<{ seenAt: string }> {
+  async see(session: AuthSession, sharedHosts: string[], name: SessionName, upTo: Date | SeenTimes): Promise<{ seenAt: string }> {
     assertOwnEyes(session);
-    const { row } = await this.one(session, sharedHosts, name);
+    const { row, seen } = await this.one(session, sharedHosts, name);
     const userId = session.user.id;
-    const moment = this.moment(at);
+    const given = upTo instanceof Date ? { notesAt: upTo, answersAt: upTo } : upTo;
     const answered = new Set(row?.chats.filter((chat) => chat.last).map((chat) => instanceOfChat(chat.row)));
     const marks = [
       ...[...row?.noteInstances ?? []].map((instance) => ({ instance, column: "notesAt" as const })),
       ...[...answered].map((instance) => ({ instance, column: "answersAt" as const })),
     ];
     let moved = false;
-    for (const { instance, column } of marks) moved = await this.mark(userId, row!, instance, column, moment) || moved;
+    for (const { instance, column } of marks) {
+      const at = given[column];
+      if (at) moved = await this.mark(userId, row!, instance, column, this.moment(at)) || moved;
+    }
     if (moved) this.events.publishChatSeen(userId);
-    if (moved || !row || marks.length === 0) return { seenAt: moment.toISOString() };
+    if (!row || marks.length === 0) {
+      const times = [given.notesAt, given.answersAt].flatMap((at) => (at ? [this.moment(at).getTime()] : []));
+      return { seenAt: new Date(Math.min(...times)).toISOString() };
+    }
     const stored = new Map((await this.db.getRepository(ChatSeen).findBy({
       userId, hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey, instance: In(marks.map(({ instance }) => instance)),
     })).map((mark) => [mark.instance, mark]));
-    // A row the cleanup removed in between is not missed.
-    const times = marks.map(({ instance, column }) => stored.get(instance)?.[column]?.getTime() ?? moment.getTime());
+    // Without a mark, or with one the cleanup removed in between, all is seen up to where counting began.
+    const began = {
+      notesAt: seen.since.notes.get(seen.scope)!,
+      answersAt: new Date(Math.min(...[...seen.since.answers.values()].map((at) => at.getTime()))),
+    };
+    const times = marks.map(({ instance, column }) => (stored.get(instance)?.[column] ?? began[column]).getTime());
     return { seenAt: new Date(Math.min(...times)).toISOString() };
   }
 

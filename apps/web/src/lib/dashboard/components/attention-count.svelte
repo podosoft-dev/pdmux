@@ -9,15 +9,16 @@
    */
   import type { HTMLAttributes } from "svelte/elements";
   import { Badge } from "#lib/components/ui/badge/index.js";
+  import { figure } from "#lib/chat/model.js";
   import { cn } from "#lib/utils.js";
   import { ATTENTION_FILL } from "../attention";
 
   let { count, label, class: className, ...rest }: { count: number; label?: string; class?: string } & HTMLAttributes<HTMLSpanElement> = $props();
-  const figure = $derived(count > 99 ? "99+" : String(count));
+  const drawn = $derived(figure(count));
 </script>
 
 <!-- px-1, not the Badge's px-2: one 11px digit plus padding stays inside min-w-5, so it is a
      circle, not an egg. -->
 <Badge class={cn("h-5 min-w-5 gap-0 px-1 text-2xs leading-none font-semibold tabular-nums", ATTENTION_FILL, className)} data-attention-count={count} {...rest}>
-  {#if label}<span aria-hidden="true">{figure}</span><span class="sr-only">{label}</span>{:else}{figure}{/if}
+  {#if label}<span aria-hidden="true">{drawn}</span><span class="sr-only">{label}</span>{:else}{drawn}{/if}
 </Badge>

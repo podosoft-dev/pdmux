@@ -1,13 +1,10 @@
 import type { MuxSession } from "@pdmux/protocol";
-import { noteKey, noteRef } from "./notes-model";
+import { noteKey, noteRef, SESSIONS_MAX } from "./notes-model";
 import { NoteThread } from "./note-thread.svelte";
 import type { NotePage, NoteSessionRef } from "./types";
 
-/** The longest list a report carries: one this long may leave sessions out. */
-const SESSIONS_MAX = 256;
-
 /** A session as its host's report lists it. */
-type Listed = Pick<MuxSession, "backend" | "sessionId" | "tmuxId">;
+type Listed = Pick<MuxSession, "backend" | "sessionId" | "tmuxId" | "createdAt">;
 
 /**
  * The notes of the session a person opened, also after it ended.
@@ -21,8 +18,12 @@ export class SessionThread {
   private endedAt = $state<string | null>(null);
   /** A report of its host named it, and a later one did not: all there is to know of a session without notes. */
   private listed = false;
+  /** When it was created, by the first report that said so: another time under its id is another session. */
+  private born: number | undefined;
   private gone = $state(false);
   readonly ended = $derived(this.gone || this.endedAt !== null);
+  /** When it ended, once an answer said; null while it runs, and while no note says. */
+  readonly endedMoment = $derived(this.endedAt);
 
   constructor(
     readonly ref: NoteSessionRef,
@@ -40,8 +41,21 @@ export class SessionThread {
   reported(sessions: readonly Listed[] | undefined): void {
     if (!sessions || sessions.length >= SESSIONS_MAX) return;
     const refs = sessions.flatMap((session) => noteRef({ ...session, hostId: this.ref.hostId }) ?? []);
-    if (refs.some((ref) => noteKey(ref) === noteKey(this.ref))) this.listed = true;
+    const named = sessions.find((session) => {
+      const ref = noteRef({ ...session, hostId: this.ref.hostId });
+      return ref !== null && noteKey(ref) === noteKey(this.ref);
+    });
+    if (named) {
+      this.listed = true;
+      this.born ??= named.createdAt;
+      if (named.createdAt !== undefined && named.createdAt !== this.born) this.gone = true;
+    }
     else if (this.listed && (this.ref.backend === "tmux" || refs.some((ref) => ref.backend === "native"))) this.gone = true;
+  }
+
+  /** The opener knows that it ended, which the reports heard here may not have said. */
+  over(): void {
+    this.gone = true;
   }
 
   private async page(cursor?: string): Promise<NotePage> {

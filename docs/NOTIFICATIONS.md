@@ -153,7 +153,7 @@ it reads the feed after its cursor and decides for each item (`decideNotice`, a 
 2. the device's switches: notifications on this device, the item's kind, the bell;
 3. when this window is focused and visible and the item's session has a pane on screen, it is
    not shown: the person is already looking at it. Otherwise it is shown. A pane shows no notes, so
-   for `note.waiting` it is the session's open note panel that counts, and not its pane.
+   for `note.waiting` it is the session's open chat panel that counts, and not its pane.
 
 It also closes what it showed for each id in `withdrawn`. Only the page that put up a browser
 notification can close it, so one from before a reload stays until the person dismisses it; the same
@@ -170,7 +170,7 @@ Where it shows:
   that show the same id replace each other through the tag.
 
 A click opens the notice's session the way the home screen's waiting list does
-(`revealSession`), or the run's page for an approval. `note.waiting` opens the session's note panel
+(`revealSession`), or the run's page for an approval. `note.waiting` opens the session's chat
 ([SESSION-NOTES.md](SESSION-NOTES.md) §2). In the desktop app a server's host has its notes on the server,
 so there the click opens the session instead.
 

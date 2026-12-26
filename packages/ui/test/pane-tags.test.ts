@@ -278,3 +278,50 @@ describe('[TC-PDUI-335] "+N" takes its tight form before it is dropped', () => {
 		expect(fit).toMatchObject({ more: true, tight: true, shown: 0 });
 	});
 });
+
+describe('[TC-PDCOORD-273] the output button gives way first in a short head', () => {
+	// Four panes on 1024px touch: chat, output, zoom and menu leave the caption little room.
+	const short: PaneHeadMeasure = { room: 100, gap: 6, labelGap: 4, fixed: 20, fixedCount: 1, name: 90, original: 0, host: 40, chips: [60, 48, 70], more: 28, moreTight: 20, tagGap: 4, activity: null, spare: [], yields: 44 };
+
+	it('keeps it where the name at its floor and "+N" fit beside it', () => {
+		expect(fitPaneHead({ ...short, room: 400 })).toMatchObject({ yielded: false });
+	});
+
+	it('leaves it out where they do not, and keeps the name and "+N"', () => {
+		const fit = fitPaneHead(short);
+		expect(fit).toMatchObject({ yielded: true, more: true });
+		expect(fit.nameMax).toBeGreaterThanOrEqual(64);
+		expect(fitPaneHead({ ...short, yields: undefined }).yielded).toBeUndefined();
+	});
+});
+
+describe('[TC-PDCOORD-273] the zoom button gives way only for the name', () => {
+	// Four panes beside the list and the open panel on a touch screen: chat, zoom and menu leave 30px.
+	const narrow: PaneHeadMeasure = { room: 30, gap: 6, labelGap: 4, fixed: 20, fixedCount: 1, name: 90, original: 0, host: 0, chips: [], more: 28, tagGap: 4, activity: null, spare: [], yields: 44, yieldsLast: 44 };
+
+	it('goes where the name at its floor does not fit without the first', () => {
+		const fit = fitPaneHead(narrow);
+		expect(fit).toMatchObject({ yielded: true, yieldedLast: true });
+		expect(fit.nameMax).toBeGreaterThanOrEqual(64);
+	});
+
+	it('stays where the first is room enough', () => {
+		expect(fitPaneHead({ ...narrow, room: 60 }).yieldedLast).toBeUndefined();
+		expect(fitPaneHead({ ...narrow, room: 60 }).yielded).toBe(true);
+	});
+});
+
+describe('[TC-PDCOORD-273] a pane too narrow for the focus mark', () => {
+	const narrow = { room: 60, gap: 6, labelGap: 4, fixed: 24, fixedCount: 2, name: 80, original: 0, host: 0, chips: [40, 40], more: 24, tagGap: 4, activity: null, mark: 24 };
+
+	it('the mark goes before the name falls under its floor or "+N" goes', () => {
+		const fit = fitPaneHead({ ...narrow, room: 110 });
+		expect(fit.unmarked).toBe(true);
+		expect(fit.more).toBe(true);
+		expect(fit.nameMax).toBeGreaterThanOrEqual(64);
+	});
+
+	it('a line with room keeps the mark', () => {
+		expect(fitPaneHead({ ...narrow, room: 300 }).unmarked).toBeUndefined();
+	});
+});

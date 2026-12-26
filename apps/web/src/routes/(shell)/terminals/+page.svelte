@@ -28,6 +28,7 @@
     type GridMode,
     type HistoryLine,
     type TerminalSlot,
+    type TerminalLayout,
     clampedPage,
     clearSlot,
     cycleMode,
@@ -63,6 +64,8 @@
   import FilesDockPanel from "#lib/dashboard/components/files-dock.svelte";
   import { FilesDock } from "#lib/dashboard/files-dock.svelte.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
+  import { focusTerminal } from "#lib/chat/focus-terminal.js";
+  import { followedSlot, paneTarget } from "#lib/chat/pane-target.js";
   import TerminalToolbar from "#lib/dashboard/components/terminal-toolbar.svelte";
   import LayoutPresetMenu from "#lib/dashboard/components/layout-preset-menu.svelte";
   import PhoneTerminalHead from "#lib/dashboard/components/phone-terminal-head.svelte";
@@ -73,6 +76,7 @@
   import { revealSession } from "#lib/dashboard/reveal-session.js";
   import { selectView } from "#lib/dashboard/mobile-view.svelte.js";
   import SessionTerminateDialog from "#lib/dashboard/components/session-terminate-dialog.svelte";
+  import PanePreview from "#lib/chat/components/pane-preview.svelte";
   import TerminalPaneActions from "#lib/dashboard/components/terminal-pane-actions.svelte";
   import TerminalPaneWarning from "#lib/dashboard/components/terminal-pane-warning.svelte";
   import SessionRenameDialog from "#lib/dashboard/components/session-rename-dialog.svelte";
@@ -190,6 +194,14 @@
   const phoneSlotId = $derived(stacked.current ? (layout.slots[soloAt]?.id ?? null) : null);
   /** The pane a phone shows: its display name and tags go in the header. */
   const phoneSlot = $derived(stacked.current ? (layout.slots[soloAt] ?? null) : null);
+  // The chat panel shows the session of the pane in focus; a phone's is the pane on screen.
+  const chatSlot = $derived(stacked.current ? phoneSlot : followedSlot(layout.slots, layout.focusId));
+  $effect(() => {
+    const host = chatSlot ? hostById.get(chatSlot.hostId) : undefined;
+    const target = paneTarget(chatSlot, host?.label ?? null, i18n.t.pdmux.pane.shell, host?.sessions);
+    const focused = chatSlot !== null;
+    untrack(() => shell.chat.follow(target, focused));
+  });
   /** The pane on screen when the session list has no row for it (a session shared on its own): named, not "no terminal". */
   const phoneHostNames = new HostNames();
   const phoneHostName = $derived(phoneHostNames.read(grid));
@@ -390,6 +402,22 @@
     shell.apply(next);
   }
 
+  function toggleChat(): void {
+    if (!shell.chat.open) return shell.chat.openHere();
+    shell.chat.close();
+    focusTerminal();
+  }
+
+  /**
+   * The Git and Files buttons. While the chat lies over the column, a press asks to see that panel: the chat closes, and a
+   * panel that is open already stays open instead of being switched off unseen.
+   */
+  function showUnderChat(open: boolean, toggle: (current: TerminalLayout) => TerminalLayout): void {
+    const covered = shell.chat.open;
+    if (covered) shell.chat.close();
+    if (!covered || !open) shell.apply(toggle(shell.layout));
+  }
+
   /**
    * The dock column's own split, measured as a SHARE.
    *
@@ -548,7 +576,7 @@
 {#snippet paneActionButtons(actions: TerminalPaneActionContext)}
   <TerminalPaneActions
     {actions}
-    noteSource={shell}
+    source={shell}
     compact={stacked.current}
     slim
     host={hostById.get(actions.slot.hostId)}
@@ -558,6 +586,11 @@
     onRenameSession={(slot) => { renaming = slot; renameOpen = true; }}
     onEditPresentation={(slot) => { editingSlotId = slot.id; presentationOpen = true; }}
   />
+{/snippet}
+
+<!-- A message that came for the pane's session, over the top of it. -->
+{#snippet paneNotice(actions: TerminalPaneActionContext)}
+  <PanePreview source={shell} paneSlot={actions.slot} />
 {/snippet}
 
 {#snippet paneVeil(actions: TerminalPaneActionContext)}
@@ -591,8 +624,11 @@
     onPage={paged}
     listOpen={shell.listOpen}
     onToggleSidebar={() => shell.toggleList()}
-    onToggleDock={() => shell.apply(toggleDock(layout))}
-    onToggleFiles={() => shell.apply(toggleFiles(layout))}
+    onToggleDock={() => showUnderChat(layout.dockOpen, toggleDock)}
+    onToggleFiles={() => showUnderChat(layout.filesOpen, toggleFiles)}
+    chatOpen={shell.chat.open}
+    chatCount={shell.inbox.sessions}
+    onToggleChat={toggleChat}
     onAdd={(element: HTMLElement) => openPicker(null, element)}
     compact={stacked.current}
     trailing={inboxTool}
@@ -614,6 +650,7 @@
     {paneActions}
     {paneWarning}
     {paneVeil}
+    {paneNotice}
     onAssign={openPicker}
     onClose={askClose}
     onRemove={(index: number) => shell.apply(removeSlot(layout, index))}
@@ -662,6 +699,7 @@
 <div
   class="pdmux pdmux-dock-column"
   data-pdmux-region="dock"
+  inert={!stacked.current && shell.chat.open}
   data-pdmux-split={!stacked.current && commitsMounted && filesMounted ? "both" : "single"}
   bind:this={dockColumn}
 >

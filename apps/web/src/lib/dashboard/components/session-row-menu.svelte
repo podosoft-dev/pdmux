@@ -13,13 +13,14 @@
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import SquarePlusIcon from "@lucide/svelte/icons/square-plus";
   import MessageSquareIcon from "@lucide/svelte/icons/message-square";
-  import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import XIcon from "@lucide/svelte/icons/x";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { ListedSession } from "../session-list.js";
   import { canRename } from "../session-rename.js";
+  import ChatCount from "#lib/chat/components/chat-count.svelte";
+  import { chatButtonName } from "#lib/chat/notice-words.js";
   import { terminalWindowUrl } from "../terminal-window.js";
   import type { SessionRowActions } from "./session-row-actions.svelte.js";
 
@@ -43,7 +44,7 @@
   const copy = $derived(i18n.t.shellNav.list);
   const renamable = $derived(canRename(session.slot));
   const notable = $derived(actions.noteRef(session) !== null);
-  const unread = $derived(actions.unreadNotes(session));
+  const mark = $derived(actions.chatMark(session));
   const act = (kind: "rename" | "open" | "output" | "notes" | "terminate", run: () => void): void => {
     onBeforeAction?.(kind);
     run();
@@ -84,11 +85,10 @@
       <ScrollTextIcon aria-hidden="true" />{i18n.t.pdmux.pane.history}
     </DropdownMenu.Item>
     {#if notable}
-      <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => act("notes", () => actions.openChat(session))} data-testid="session-menu-chat">
-        <MessageSquareIcon class="size-4" aria-hidden="true" />{i18n.t.conversationNav.ai}
-      </DropdownMenu.Item>
-      <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => act("notes", () => actions.openNotes(session))} data-testid="session-menu-notes" data-pdmux-notes-unread={unread}>
-        <StickyNoteIcon aria-hidden="true" />{unread > 0 ? fmt(i18n.t.notes.menuCount, { n: unread }) : i18n.t.notes.menu}
+      <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => act("notes", () => actions.openChat(session))} data-testid="session-menu-chat" data-pdmux-chat-unread={mark.count}>
+        <MessageSquareIcon class="size-4" aria-hidden="true" />{i18n.t.chatNotice.chat}
+        <ChatCount count={mark.count} waiting={mark.waiting} class="ms-auto" />
+        {#if mark.count > 0}<span class="sr-only">{chatButtonName(mark, actions.unseen(session), i18n.t.chatNotice)}</span>{/if}
       </DropdownMenu.Item>
     {/if}
     {#if !phone}

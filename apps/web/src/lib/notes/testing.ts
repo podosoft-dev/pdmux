@@ -1,6 +1,6 @@
-import type { Note, NoteEnd, NoteExchange, SessionNote } from "./types";
+import type { Note, NoteEnd, SessionNote } from "./types";
 
-/** Ends and notes for the specs, in the shape `GET /notes/session` and `GET /notes/exchanges` answer. */
+/** Ends and notes for the specs, in the shape `GET /notes/session` answers. */
 export const HOST_A = "11111111-1111-4111-8111-111111111111";
 export const HOST_B = "22222222-2222-4222-8222-222222222222";
 
@@ -23,11 +23,6 @@ export function at(minute: number): string {
 
 export function note(id: string, from: NoteEnd, to: NoteEnd, more: Partial<SessionNote> = {}): SessionNote {
   return { id, from, to, kind: "text", text: `note ${id}`, createdAt: at(0), readAt: null, readBy: null, deliverable: true, direction: "received", ...more };
-}
-
-/** A row of every exchange; `notes` is how many it counts. */
-export function exchange(last: Note, notes = 1, unread = 0, foundInLast = true): NoteExchange {
-  return { last, notes, unread, foundInLast };
 }
 
 /** The pages a reader of `notes` (oldest first) gets, `size` at a time, the way the server cuts them. */

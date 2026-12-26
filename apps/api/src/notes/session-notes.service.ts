@@ -444,11 +444,11 @@ export class SessionNotesService {
    * session that runs under the id now, the earlier one that ended at `endedAt`, or the one that had
    * the id at `at`, which may have ended since: what a reader asks who opened it while it ran.
    */
-  async exchange(organizationId: string, ref: NoteSessionRef, options: { endedAt?: Date; at?: Date; cursor?: string; locale?: NoticeLocale } = {}): Promise<ExchangePage> {
+  async exchange(organizationId: string, ref: NoteSessionRef, options: { endedAt?: Date; at?: Date; cursor?: string; locale?: NoticeLocale; reader?: string } = {}): Promise<ExchangePage> {
     await this.hosts.get(organizationId, ref.hostId);
     const now = this.now();
     const endedAt = options.endedAt ?? (options.at ? await endedSince(this.notes, organizationId, ref, options.at) : null);
-    return readExchange(this.notes, { organizationId, now, retentionDays: await this.retentionDays(organizationId), locale: options.locale }, { ...ref, endedAt }, options.cursor);
+    return readExchange(this.notes, { organizationId, now, retentionDays: await this.retentionDays(organizationId), locale: options.locale, reader: options.reader }, { ...ref, endedAt }, options.cursor);
   }
 
   /**
@@ -475,13 +475,13 @@ export class SessionNotesService {
   }
 
   /** The organization's exchanges for people, one entry for each pair of ends, the latest first. */
-  async exchanges(organizationId: string, options: { q?: string; cursor?: string; locale?: NoticeLocale } = {}): Promise<ExchangesPage> {
-    return readExchanges(this.notes, { organizationId, now: this.now(), retentionDays: await this.retentionDays(organizationId), locale: options.locale }, options);
+  async exchanges(organizationId: string, options: { q?: string; cursor?: string; locale?: NoticeLocale; reader?: string } = {}): Promise<ExchangesPage> {
+    return readExchanges(this.notes, { organizationId, now: this.now(), retentionDays: await this.retentionDays(organizationId), locale: options.locale, reader: options.reader }, options);
   }
 
   /** Individual notes, newest first. Reading the history does not acknowledge a delivery. */
-  async history(organizationId: string, options: HistoryOptions = {}): Promise<HistoryPage> {
-    return readHistory(this.notes, { organizationId, now: this.now(), retentionDays: await this.retentionDays(organizationId), locale: options.locale }, options);
+  async history(organizationId: string, options: HistoryOptions & { reader?: string } = {}): Promise<HistoryPage> {
+    return readHistory(this.notes, { organizationId, now: this.now(), retentionDays: await this.retentionDays(organizationId), locale: options.locale, reader: options.reader }, options);
   }
 
   /**

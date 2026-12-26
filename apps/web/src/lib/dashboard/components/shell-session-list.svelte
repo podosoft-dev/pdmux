@@ -38,7 +38,9 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PencilLineIcon from "@lucide/svelte/icons/pencil-line";
-  import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
+  import ChatCount from "#lib/chat/components/chat-count.svelte";
+  import { chatMark } from "#lib/chat/notice-model.js";
+  import { chatButtonName } from "#lib/chat/notice-words.js";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { joinIsolated, sessionRun, type RelativeAge, type SessionRun } from "@pdmux/core";
@@ -253,9 +255,13 @@
 
 <SessionTerminateDialog bind:open={rowActions.terminateOpen} slot={rowActions.terminating?.slot ?? null} hostName={rowActions.terminating?.hostName} onTerminated={(slot) => shell.sessionTerminated(slot)} />
 
-{#snippet statusMark(session: ListedSession)}
+{#snippet statusMark(session: ListedSession, saysWaiting: boolean)}
   {@const activity = session.activity}
-  {@const notes = shell.notes.unread(session.slot)}
+  {@const row = shell.inbox.of(session.slot)}
+  {@const unseen = row ? row.notes + row.answers : 0}
+  <!-- The number is mine, the same as at the pane's head; a row under "needs you" says the waiting already. -->
+  {@const mark = saysWaiting ? { count: unseen, waiting: false } : chatMark(row)}
+  {@const name = chatButtonName(chatMark(row), unseen, i18n.t.chatNotice)}
   {#if activity && activity.tone !== "free"}
     <span class="text-muted-foreground flex shrink-0 items-center gap-1 text-2xs tabular-nums" data-tone={activity.tone}>
       {#if activity.tone === "working"}
@@ -268,14 +274,13 @@
       {/if}
       <span class="sr-only" data-pdmux-phase-word>{i18n.t.pdmux.pane.phase[sessionPhase(activity)]}</span>
       <!-- Under a finger the actions keep their place at the row's end: beside unread notes the time gives way to the name. -->
-      <span class={{ "pointer-coarse:hidden": session.online && notes > 0 }}>{age(activity.age)}</span>
+      <span class={{ "pointer-coarse:hidden": session.online && mark.count > 0 }}>{age(activity.age)}</span>
     </span>
   {/if}
-  {#if notes > 0}
-    <!-- Muted: a note is information, not a person being asked for something (not in the needs-you count).
-         In the name's colour while nothing goes on there, since it then waits until somebody types. -->
-    <span class={["flex shrink-0 items-center gap-0.5 text-2xs tabular-nums", session.resting ? "text-foreground" : "text-muted-foreground"]} title={notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })} data-pdmux-notes={notes} data-pdmux-notes-waiting={session.resting}>
-      <StickyNoteIcon class="size-3" aria-hidden="true" /><span aria-hidden="true">{notes}</span><span class="sr-only">{notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })}</span>
+  {#if mark.count > 0}
+    <span class="text-foreground flex shrink-0 items-center" title={name} data-pdmux-chat-unread={mark.count}>
+      <ChatCount count={mark.count} waiting={mark.waiting} />
+      <span class="sr-only">{name}</span>
     </span>
   {/if}
   {#if session.pane}
@@ -334,7 +339,7 @@
           {/if}
         </span>
         <!-- A row that waits for a person says so under its name; its notes and its pane are said here. -->
-        {@render statusMark(waiting ? { ...session, activity: null } : session)}
+        {@render statusMark(waiting ? { ...session, activity: null } : session, waiting)}
       </button>
       {#if session.online}
         <!-- Over the row's end, on the row's own background, so the marks it covers while shown

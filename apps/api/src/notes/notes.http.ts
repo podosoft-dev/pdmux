@@ -15,13 +15,14 @@ import { noticeLocale } from "../notifications/notice-copy";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { NoteAcceptingDto, NoteAckDto, NoteExchangeDto, NoteExchangesDto, NoteHistoryDto, NoteSendDto, NoteSessionDto } from "./dto/note.dto";
+import { personSenderKey, readerOf } from "./note-exchange";
 import type { NoteSender } from "./session-notes.service";
 
 /** A person sends as themselves; the rate limit counts by their account. */
 function personOf(session: AuthSession): NoteSender {
   const user = session.user;
   const name = typeof user.name === "string" && user.name.length > 0 ? user.name : String(user.email ?? user.id);
-  return { kind: "person", key: `person:${user.id}`, name };
+  return { kind: "person", key: personSenderKey(user.id), name };
 }
 
 /** ⚠ ISO 8601 HAS FORMS THAT ARE NO `Date` HERE (an hour without minutes, a week, `+09`), and the database fails on one. */
@@ -69,6 +70,7 @@ export const notesHttpPlugin: AppPlugin = (context) => {
       assertReadsNotes(session);
       const input = dto(NoteExchangeDto, query);
       return pdmux.notes.exchange(resolveScopeId(session), claimSessionOf(input), {
+        reader: readerOf(session),
         ...(input.endedAt !== undefined ? { endedAt: momentOf(input.endedAt) } : {}),
         ...(input.at !== undefined ? { at: momentOf(input.at) } : {}),
         ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
@@ -80,6 +82,7 @@ export const notesHttpPlugin: AppPlugin = (context) => {
       assertReadsNotes(session);
       const input = dto(NoteExchangesDto, query);
       return pdmux.notes.exchanges(resolveScopeId(session), {
+        reader: readerOf(session),
         ...(input.q !== undefined ? { q: input.q } : {}),
         ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
         ...(input.locale !== undefined ? { locale: noticeLocale(input.locale) } : {}),
@@ -89,7 +92,7 @@ export const notesHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       assertReadsNotes(session);
       const { locale, ...input } = dto(NoteHistoryDto, query);
-      return pdmux.notes.history(resolveScopeId(session), { ...input, ...(locale !== undefined ? { locale: noticeLocale(locale) } : {}) });
+      return pdmux.notes.history(resolveScopeId(session), { ...input, reader: readerOf(session), ...(locale !== undefined ? { locale: noticeLocale(locale) } : {}) });
     })
     .post("/notes/read", async ({ request, body }) => {
       const session = await sessionFor(pdmux, request);

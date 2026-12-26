@@ -277,10 +277,11 @@ test.describe("pdmux terminal", () => {
     await expect(target).toHaveAttribute("data-pdmux-focused", "true");
     await expect(target).toHaveAttribute("data-pdmux-zoomed", "false");
     await expect(panes.nth(0)).toHaveAttribute("data-pdmux-focused", "false");
-    await expect(target.locator("[data-pdmux-history]")).toBeVisible();
     await expect(target.locator("[data-pdmux-zoom]")).toBeVisible();
     await target.locator("[data-pdmux-pane-more]").click();
-    // The head keeps output, zoom and the menu; changing the target is in the menu.
+    // The head keeps zoom and the menu, and output while it has room: a head too short for it gives it to the menu.
+    // Changing the target is in the menu.
+    await expect(target.locator("[data-pdmux-history]").or(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-history]"))).toHaveCount(1);
     await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-retarget]")).toBeVisible();
     await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-detach]")).toBeVisible();
     await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-close]")).toBeVisible();

@@ -9,6 +9,7 @@
   import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
+  import MessageSquareIcon from "@lucide/svelte/icons/message-square";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
@@ -19,6 +20,7 @@
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
+  import { figure } from "#lib/chat/model.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { Snippet } from "svelte";
   import NoteHistoryLink from "./note-history-link.svelte";
@@ -37,6 +39,9 @@
     listOpen,
     onToggleDock,
     onToggleFiles,
+    chatOpen = false,
+    chatCount = 0,
+    onToggleChat,
     onAdd,
     layoutMenu,
     trailing,
@@ -55,6 +60,11 @@
     listOpen: boolean;
     onToggleDock: () => void;
     onToggleFiles: () => void;
+    chatOpen?: boolean;
+    /** Sessions with something I have not seen. Shown only while the chat is closed. */
+    chatCount?: number;
+    /** The chat panel's button; without it there is none. */
+    onToggleChat?: () => void;
     onAdd: (anchor: HTMLElement) => void;
     /** The saved-layout menu (`LayoutPresetMenu`), after the add button. Full toolbar only. */
     layoutMenu?: Snippet;
@@ -74,6 +84,10 @@
     return layout.mode;
   }
 
+  /** Whether a column beside the terminals takes width from this row (`data-dock`). */
+  const tight = $derived(Boolean(onToggleChat) && (chatOpen || layout.dockOpen || layout.filesOpen));
+  const counted = $derived(chatOpen ? 0 : chatCount);
+  const chatName = $derived(counted > 0 ? fmt(i18n.t.chatPane.unseen, { count: figure(counted) }) : i18n.t.chatPane.toggle);
   const modeIcon = { tab: SquareIcon, split2: ColumnsIcon, split4: Grid2Icon, split9: Grid3Icon } as const;
   const CurrentModeIcon = $derived(modeIcon[layout.mode] ?? SquareIcon);
 
@@ -157,7 +171,11 @@
   <div
     class={compact
       ? "flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 text-xs"
-      : "@container/toolbar border-line-soft flex h-10 min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden border-b px-2 text-xs pointer-coarse:h-12 pointer-coarse:max-[750px]:gap-0 pointer-coarse:max-[750px]:px-0"}
+      : [
+          "@container/toolbar border-line-soft flex h-10 min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden border-b px-2 text-xs pointer-coarse:h-12 pointer-coarse:max-[750px]:gap-0 pointer-coarse:max-[750px]:px-0",
+          // With a column open a 1200px window leaves the row under 500px: a finger's controls then touch.
+          tight && "pointer-coarse:gap-0 pointer-coarse:px-0",
+        ]}
     data-testid="terminal-toolbar"
     bind:this={row}
   >
@@ -268,8 +286,13 @@
         </Tooltip.Trigger>
         <Tooltip.Content>{i18n.t.dash.prevPage}</Tooltip.Content>
       </Tooltip.Root>
-      <span class={["text-muted-foreground text-center tabular-nums", compact ? "min-w-14" : "min-w-8"]} data-testid="page-indicator">
-        {fmt(i18n.t.dash.page, { page: page + 1, total: pages })}
+      <span class={["text-muted-foreground text-center tabular-nums", compact ? "min-w-14" : "min-w-8 pointer-coarse:@max-[560px]/toolbar:min-w-6"]} data-testid="page-indicator">
+        {#if compact}
+          {fmt(i18n.t.dash.page, { page: page + 1, total: pages })}
+        {:else}
+          <!-- A finger's row under 560px has no room for the word once the relay's icon joins it. -->
+          <span class={tight ? "pointer-coarse:hidden" : "pointer-coarse:@max-[560px]/toolbar:hidden"}>{fmt(i18n.t.dash.page, { page: page + 1, total: pages })}</span><span class={["hidden", tight ? "pointer-coarse:inline" : "pointer-coarse:@max-[560px]/toolbar:inline"]}>{page + 1}/{pages}</span>
+        {/if}
       </span>
       <Tooltip.Root>
         <Tooltip.Trigger>
@@ -332,7 +355,9 @@
     {#if relayStatus === "reconnecting"}{@render status(i18n.t.dash.terminal.reconnecting, "relay-status", UnplugIcon)}{/if}
 
     {#if !compact}
-      <NoteHistoryLink />
+      <!-- Its word is the chat button's own, so beside that button it is its icon. A finger's row under 560px has no
+           room for it at all, and the list on screen has its own entry. -->
+      <span class={["contents", onToggleChat && listOpen && "pointer-coarse:@max-[560px]/toolbar:hidden"]}><NoteHistoryLink iconOnly={Boolean(onToggleChat)} /></span>
       <Tooltip.Root>
         <Tooltip.Trigger>
           {#snippet child({ props })}
@@ -373,6 +398,32 @@
         </Tooltip.Trigger>
         <Tooltip.Content>{i18n.t.dash.files.toggle}</Tooltip.Content>
       </Tooltip.Root>
+      {#if onToggleChat}
+        <Tooltip.Root>
+          <Tooltip.Trigger>
+            {#snippet child({ props })}
+              <Button
+                {...props}
+                variant={chatOpen ? "secondary" : "ghost"}
+                size="sm"
+                class="relative h-8 shrink-0 gap-1.5 px-2 pointer-coarse:h-11 pointer-coarse:min-w-11"
+                aria-label={chatName}
+                aria-pressed={chatOpen}
+                data-testid="toggle-chat"
+                onclick={onToggleChat}
+              >
+                <MessageSquareIcon class="size-4" />
+                <span class="hidden @min-[43rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.chatPane.button}</span>
+                {#if counted > 0}
+                  <!-- Over the icon where the words are folded away: the number takes no width from a narrow row. -->
+                  <span class="bg-muted text-foreground absolute top-0 right-0 min-w-4 rounded-full px-1 text-center text-2xs leading-4 tabular-nums @min-[43rem]/toolbar:static @min-[43rem]/toolbar:min-w-5 @min-[43rem]/toolbar:leading-5" aria-hidden="true" data-testid="chat-count">{figure(counted)}</span>
+                {/if}
+              </Button>
+            {/snippet}
+          </Tooltip.Trigger>
+          <Tooltip.Content>{chatName}</Tooltip.Content>
+        </Tooltip.Root>
+      {/if}
       {#if trailing}
         <!-- A rule and a gap set the account tools apart from the panel toggles, and the
              trailing margin keeps the profile off the window edge. -->

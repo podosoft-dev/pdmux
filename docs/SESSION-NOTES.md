@@ -91,33 +91,46 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
 
 ## 2. What a person sees
 
-- **The session's row** in the session list and in the phone's session sheet shows the unread
-  count beside a note icon, in the muted colour. While nothing goes on in the session (§9) the count
-  has the normal text colour, because the notes then wait until somebody types. A note is
-  information, not a request for a person: it is in neither the needs-you group nor its count.
-- **Notes** appears in the session list menu and in the upper-right menu of each terminal pane,
-  including on phones and in detached windows. The count is the number still unread by that session.
-  Once the pane has a stable session ID, choose *Notes* to open the session's notes in the edit panel
-  as one thread: what it received and what it sent, oldest first, opened at the newest. The two voices
-  differ by a tint, and each note says which way it went, who the other end is and on which host, when
-  it was left, and what became of it. The panel also has the switch that turns the session's notes off,
-  *Mark all read*, which marks every unread note of the session, *Ask it to read its notes* (§9) while
-  some are unread, and a form to leave a note, fixed under the thread. When the session ends while its
-  panel is open, the panel keeps that session's notes and says it ended; nothing can be left there any
-  more, and the next session with its tmux id does not take its place.
-- **Recent notes** (`/terminals/notes?view=history`) is the *Session notes* tab of **Chat**. The
-  *Chat* button above the terminals, on desktop and phone, opens [AI chat](CONVERSATIONS.md), and
-  the tab is beside it. Every card shows who sent it, who received it, the text, time and read
-  status. Choose Filters to narrow either side by host and session. Combine these with a search
-  by name or text and a read status. Unread covers notes still waiting for a session. All includes
-  notes that expired or can no longer be delivered. The terminal button beside an online session
-  checks that the same session is still running before opening it. Choose Pairs to read a conversation.
-- **Pairs** (`/terminals/notes`) lists every pair of ends that exchanged notes, the last to write
-  first, and shows the thread of the one that is open. It is a page of the terminals: the *Chat*
-  row under the session list opens it, and so does the last row of the phone's session sheet. The
-  row has no count. Choose Recent to switch to individual notes. A search finds a pair by a
-  name or by what any of its notes says; when the row's last note is not the one found, the row says
-  so. *Leave a note* beside a running session opens that session's panel.
+- **The session's row** in the session list and in the phone's session sheet, and the head of its
+  pane, show one number: the messages this person has not seen, notes and AI answers together. It is
+  neutral, and in the attention colour only while the session's AI waits for an answer. How many
+  notes the session itself has not read is said in its chat. A note is information, not a request
+  for a person: it is in neither the needs-you group nor its count.
+- **A session's chat** holds its notes and its AI messages ([AI chat](CONVERSATIONS.md)) in one
+  order, oldest first, opened at the newest. It is a panel beside the terminals, a sheet on a phone,
+  and it follows the pane in focus unless it is pinned: a pinned chat stays after its session ended,
+  until it is unpinned, closed or another is opened. Each note says which way it went, who the
+  other end is and on which host, when it was left, and what became of it. Its menu turns the
+  session's notes off and has *Mark all read*, which marks every unread note of the session; *Ask it
+  to read its notes* (§9) stands under the newest note that waits. The box at the bottom writes to
+  the AI or leaves a note. When the session ends while its chat is open, the chat keeps that
+  session's messages and says it ended; nothing can be left there any more, and the next session with
+  its tmux id does not take its place.
+- **Every session's chat** (`/terminals/conversations`) is one page: the *Chat* button above the
+  terminals, the *Chat* row under the session list and the last row of the phone's session sheet open
+  it. On a wide screen its list stands where the session list was, with the chosen session's chat
+  beside it; on a phone the list and the chat are one screen each, and Back returns to the same row.
+  A row shows the session's name, its host, the newest message (with who left a note), when it came
+  and how many messages this person has not seen. Sessions whose AI waits for an answer are first.
+  The list is searched by session name, host or message text, with the found words marked, and
+  filtered to all, new, AI or notes. Its menu has *Mark all as seen*, *Search all notes* and, for who
+  can manage the organization, how long AI chats are kept.
+- **Search all notes** (`?view=history` of that page) shows every note as a card with its sender,
+  receiver, text, time and read status. Choose Filters to narrow either side by host and session.
+  Combine these with a search by name or text and a read status. Unread covers notes still waiting
+  for a session. All includes notes that expired or can no longer be delivered. The terminal button
+  beside an online session checks that the same session is still running before opening it.
+  `/terminals/notes` and `/terminals/notes?view=history` are older addresses of these two places.
+- **What is counted.** A person's number is the notes a session received and the AI answers it gave
+  since that person last saw it. Notes the person left and texts they sent are not counted. Each
+  person has their own, kept on the server, so seeing a chat on one device clears it on the others.
+  A chat is seen when its end is on screen in a window the person looks at; *Mark all as seen* does
+  the same for every session listed. **Seen says nothing about the session**: it does not mark a note
+  read, and the session's own unread count stays.
+- **A new message is told once**, over the pane that shows its session, else as a notice. It is not
+  told while the end of that chat, or the session's row in the list of chats, is on screen. What came
+  while the window was hidden is told when it is seen again, once for each session, however long that
+  took. After a lost connection, a message older than a minute is counted and not told.
 - **What became of a note** is one line under it. *Read* with its time is the session's own reading,
   *Marked read by a person* is a person's mark, and a note read before that was kept says *Read* and
   no more. A note a session can no longer receive is not said to wait: it says that the session
@@ -129,14 +142,14 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
   shown in the words it was written in.
 - **Who left it** shows as a chip: a person, a run, pdmux's overlap notice, or a session that has
   ended. The text is shown as it was written, never as markup or a link.
-- **Looking marks nothing read**, in the panel or on the page. The count says what the *session* has
-  not read. A person reading a note is not the session reading it. *Mark all read* is the person's
-  choice.
+- **Looking marks nothing read**, in the chat or on the page. A session's unread count says what the
+  *session* has not read. A person reading a note is not the session reading it. *Mark all read* is
+  the person's choice.
 - **A new note shows without opening again.** At the end of a thread it comes into view; while a
   person reads above, nothing moves and a button says how many are new. A thread reads 50 notes at a
   time and the older ones when asked. A read that failed says so, and is never shown as *no notes*.
 
-**What sessions exchanged.** Both screens read the notes that are kept (§1) in one of two ways.
+**What sessions exchanged.** The routes read the notes that are kept (§1) in one of two ways.
 Neither marks anything read, and a session has neither:
 
 - **One session's exchange**: the notes it received and the ones it sent in one order, each with its
@@ -154,7 +167,7 @@ host listed it is marked as ended only after a report did list it: one that star
 ended between two reports never is. pdmux's overlap note comes from pdmux: it does not
 say here which session it is about, only in its words.
 
-**Who sees them** is who sees the notes in the panel: the people of the organization the session's
+**Who sees them** is who sees the notes in the chat: the people of the organization the session's
 host belongs to. A team share of a host opens no notes. A note is shown when at least one of its two
 sessions is on a host of the reader's organization. If the other is on a host that now belongs to
 another organization, it is shown as a session one cannot see: no name, no host and no id, and no
@@ -434,7 +447,7 @@ last two, it exits 3. Ctrl-C ends it without a word.
 | `POST /notes/read` | a session's newest 20 notes in the order they came (`hostId`, `backend`, `sessionId` or `tmuxId`), how many older ones there are (`more`), whether it takes new ones; marks nothing read |
 | `GET /notes/session` | a session's exchange, newest first, 50 a page (`hostId`, `backend`, `sessionId` or `tmuxId`; `endedAt` for a session that ended, as an end of a note gives it; `at` for the one that ran then, also when it ended since; `cursor`); marks nothing read |
 | `GET /notes/history` | individual notes, newest first, 50 per page. Combine `fromHost` and `toHost` (host IDs), `fromSession` and `toSession` (end keys), `q`, `locale`, `read` (`read` or `unread`) and `cursor`. The first page includes `fromSessions` and `toSessions` across the visible retention period. Marks nothing read |
-| `GET /notes/exchanges` | the organization's exchanges, the latest first, 30 a page (`q` to search, `cursor`); marks nothing read |
+| `GET /notes/exchanges` | the organization's exchanges, the latest first, 30 a page (`q` to search, `cursor`); marks nothing read. pdmux's own screens no longer call it |
 | `POST /notes` | leaves a note from the signed-in person (`text`); answers the note |
 | `POST /notes/ack` | marks notes read: `ids` (at most 20), or `all: true` for every unread note of the session |
 | `PUT /notes/accepting` | turns the session's notes on or off (`accepting`) |
@@ -445,12 +458,25 @@ end, and `retentionDays`, the organization's setting. An API key needs the write
 (`API_KEY_FORBIDDEN`), and a cursor they did not give is refused (`INVALID_CURSOR`).
 
 Each end of a note has a `key`, the same on every note of that end and for no other: it says nothing
-else, and an end one cannot see has none. `GET /notes/session` also answers `endedAt`, when the session
+else, and an end one cannot see has none. It is no id to compare with: the sender of a note the person
+signed in left themselves has `mine: true`, here and in the chat routes, and an API key is told of none.
+`GET /notes/session` also answers `endedAt`, when the session
 it is about ended (null while it runs), and `asOf`, the time of the answer. Given back as `at`, `asOf`
 keeps a reader with the session they opened. An entry of `GET /notes/exchanges` says with `foundInLast`
 whether its last note is one the search found.
 
-The same two take `locale`, the screen's language as a tag (`ko`, `en`): the `text` of pdmux's own
+**The chat routes** are for people signed in through the browser; an API key of any tier has none of
+them, reads included, because what somebody has seen is about their own eyes.
+
+| Route | Does |
+|---|---|
+| `GET /chat/unseen` | the sessions with something the person has not seen, or whose AI waits |
+| `GET /chat/sessions` | the sessions' chats, waiting first and then the newest, 40 a page (`q`, `show`, `cursor`) |
+| `GET /chat/session` | one session's row, by `chat` or by `hostId`, `backend`, `sessionKey` and `endedAt` |
+| `PUT /chat/seen` | the person has seen one session's notes up to `notesAt` and its AI answers up to `answersAt`, either or both; `at` alone is one time for both, and is refused beside them. A time only moves forward, and never past the server's clock. Answers `seenAt`, how far all of the session is seen |
+| `PUT /chat/seen-all` | the person has seen everything listed up to `at` |
+
+`GET /notes/session`, `GET /notes/exchanges`, `GET /notes/history` and the three `GET /chat` routes take `locale`, the screen's language as a tag (`ko`, `en`): the `text` of pdmux's own
 overlap notice is in that language, and `q` looks through it as well as through the stored one. Without
 it, or with a language pdmux has no words for, the text is the stored one, which is what
 `POST /notes/read`, the MCP tools and the agent always give.
@@ -507,7 +533,7 @@ session whose notes are off, or for one whose agent does not report what it is d
 
 Each device has a switch for this notice (Settings → Notifications). A click opens the session's notes. It
 is shown also while the session's pane is on screen, since a pane does not show notes, and not while the
-session's note panel is open in front. A notice that was taken back is closed, by the page or the desktop app
+session's chat is open in front. A notice that was taken back is closed, by the page or the desktop app
 that put it up.
 
 **A person asks the session to read them** with `POST /notes/nudge`. pdmux then types one fixed sentence
@@ -535,7 +561,7 @@ pdmux: this session has unread notes (2). Read them with `pdmux-agent note list`
   what had, but is not answered yet, comes with status 202 and is read with
   `GET /terminal/dispatches/:dispatchId`. A server that restarts in between sends it no later either.
 
-The button is *Ask it to read its notes*, under the newest note in the session's note panel, while notes are
+The button is *Ask it to read its notes*, under the newest note in the session's chat, while notes are
 unread there and the person may operate the session. It can be pressed while the AI CLI is idle by its
 host's last report; otherwise it is off, and the reason stands beside it. After a press the panel says that
 it waits, and then one of three things:

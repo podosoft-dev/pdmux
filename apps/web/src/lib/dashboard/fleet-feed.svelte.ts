@@ -75,6 +75,8 @@ export class FleetFeed {
   private readonly noticeListeners = new Set<() => void>();
   private readonly claimListeners = new Set<() => void>();
   private readonly noteListeners = new Set<() => void>();
+  private readonly conversationListeners = new Set<() => void>();
+  private readonly chatSeenListeners = new Set<() => void>();
   private readonly credentialListeners = new Set<() => void>();
   /** Whether the stream stays open while the page is hidden; the notice presenter sets it. */
   keepStreamWhileHidden: () => boolean = () => false;
@@ -96,6 +98,12 @@ export class FleetFeed {
       },
       notes: () => {
         for (const listener of this.noteListeners) listener();
+      },
+      conversations: () => {
+        for (const listener of this.conversationListeners) listener();
+      },
+      chatSeen: () => {
+        for (const listener of this.chatSeenListeners) listener();
       },
       credentials: () => {
         for (const listener of this.credentialListeners) listener();
@@ -153,6 +161,22 @@ export class FleetFeed {
     this.noteListeners.add(listener);
     return () => {
       this.noteListeners.delete(listener);
+    };
+  }
+
+  /** Hear `conversations.changed` (and `ready`/`resync`) on the same stream. Returns the way to stop listening. */
+  onConversationsChanged(listener: () => void): () => void {
+    this.conversationListeners.add(listener);
+    return () => {
+      this.conversationListeners.delete(listener);
+    };
+  }
+
+  /** Hear `chat.seen` (and `ready`/`resync`): this person saw messages on another screen. Returns the way to stop listening. */
+  onChatSeen(listener: () => void): () => void {
+    this.chatSeenListeners.add(listener);
+    return () => {
+      this.chatSeenListeners.delete(listener);
     };
   }
 

@@ -91,6 +91,7 @@ export * from './workflow-ais.js';
 export * from './skip-approvals.js';
 export * from './work-claims.js';
 export * from './session-notes.js';
+export * from './note-line.js';
 export * from './unsafe-text.js';
 export * from './ai-conversation.js';
 export * from './conversation-pages.js';

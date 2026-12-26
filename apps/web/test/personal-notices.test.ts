@@ -124,15 +124,20 @@ describe("[TC-PDCOORD-182] the notice of a note that waits for an idle session",
     expect(decideNotice(notice(), context({ settings: off })).show).toBe(true);
   });
 
-  it("opens that session's notes on a click, under the name it has now", () => {
-    const ref = { hostId: "h1", backend: "tmux", tmuxId: "$3" };
-    expect(noticeTarget(waits(), [{ hostId: "h1", slot }])).toEqual({ kind: "notes", panel: { ref, name: "w1-renamed", host: "build-1", at: waits().at } });
-    expect(noticeTarget(waits(), [])).toEqual({ kind: "notes", panel: { ref, name: "w1", host: "build-1", at: waits().at } });
+  it("[TC-PDCOORD-276] opens that session's chat on a click, under the name it has now", () => {
+    const target = { hostId: "h1", backend: "tmux", sessionKey: "$3" };
+    expect(noticeTarget(waits(), [{ hostId: "h1", slot }])).toEqual({ kind: "chat", target: { ...target, name: "w1-renamed", host: "build-1" } });
+    expect(noticeTarget(waits(), [])).toEqual({ kind: "chat", target: { ...target, name: "w1", host: "build-1" } });
   });
 
-  it("never opens the notes of another session that has the name now", () => {
+  it("[TC-PDCOORD-276] does not tell a note the chat showed this window already", () => {
+    expect(decideNotice(waits(), context({ told: () => true }))).toEqual({ show: false, reason: "told" });
+    expect(decideNotice(waits(), context({ told: () => false })).show).toBe(true);
+  });
+
+  it("never opens the chat of another session that has the name now", () => {
     const other = { ...slot, id: "h1:tmux:$9", tmuxId: "$9", session: "w1" };
-    expect(noticeTarget(waits(), [{ hostId: "h1", slot: other }])).toMatchObject({ kind: "notes", panel: { ref: { tmuxId: "$3" } } });
+    expect(noticeTarget(waits(), [{ hostId: "h1", slot: other }])).toMatchObject({ kind: "chat", target: { sessionKey: "$3" } });
   });
 
   it("opens the session itself where its notes are on another server, or it has no id", () => {

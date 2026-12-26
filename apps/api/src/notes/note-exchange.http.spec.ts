@@ -346,3 +346,29 @@ describe("Session note history", () => {
     expect((await ask(url)).json).toMatchObject({ notes: [], fromSessions: [], toSessions: [] });
   });
 });
+
+describe("[TC-PDCOORD-318] whose note it is", () => {
+  it("[TC-PDCOORD-318] every read marks the notes of the person signed in, and nobody else's, a namesake's or a session's", async () => {
+    const { ask } = await app();
+    const other = { ...who(ORG), user: { ...who(ORG).user, id: "u-other" } };
+    const target = { hostId: HOST_A, backend: "tmux", tmuxId: "$3" };
+    expect((await ask("/notes", who(ORG), "POST", { ...target, text: "from me" })).status).toBe(200);
+    expect((await ask("/notes", other, "POST", { ...target, text: "from my namesake" })).status).toBe(200);
+    type Sent = { text: string; from: { key: string; mine?: boolean } };
+    const reads: [string, (json: Record<string, unknown>) => Sent[]][] = [
+      [`/notes/session?${QUERY}`, (json) => json.notes as Sent[]],
+      ["/notes/history", (json) => json.notes as Sent[]],
+      ["/notes/exchanges", (json) => (json.exchanges as { last: Sent }[]).map(({ last }) => last)],
+    ];
+    const marked = async (path: string, notes: (json: Record<string, unknown>) => Sent[], as: ReturnType<typeof who>): Promise<string[][]> =>
+      notes((await ask(path, as)).json).map(({ text, from }) => [text, "mine" in from ? String(from.mine) : "-"]).sort();
+    for (const [path, notes] of reads) {
+      expect([path, await marked(path, notes, who(ORG))]).toEqual([path, [["from me", "true"], ["from my namesake", "-"], [SECRET, "-"]]]);
+      expect([path, await marked(path, notes, other)]).toEqual([path, [["from me", "-"], ["from my namesake", "true"], [SECRET, "-"]]]);
+      // A key acts for its person and sits at no screen.
+      expect([path, await marked(path, notes, who(ORG, "write"))]).toEqual([path, [["from me", "-"], ["from my namesake", "-"], [SECRET, "-"]]]);
+      // The key of an end still names nobody.
+      expect((await ask(path)).raw).not.toContain("u-member");
+    }
+  });
+});

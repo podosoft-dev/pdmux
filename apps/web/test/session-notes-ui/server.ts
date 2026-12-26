@@ -1,5 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { FLEET_SETTING_FALLBACK } from "../../src/lib/dashboard/fleet-settings";
+import { seenRefusal } from "../chat-seen-refusal";
 import type { HostState } from "./shell.svelte";
 
 /**
@@ -74,7 +75,7 @@ export function everyKind(): FixtureNote[] {
 }
 
 const key = (end: End): string => ("key" in end ? end.key : "hidden");
-const PAGE = { notes: 50, pairs: 30 };
+const PAGE = { notes: 50 };
 
 /**
  * The session `API` as the server finds it when it is asked to read its notes, which a page may not know yet.
@@ -134,6 +135,8 @@ export interface Server {
   session: Found;
   /** Holds the answer to the request until the spec lets it go. */
   hold: Promise<void> | null;
+  /** Holds the reads of a session's notes until the spec lets them go: its chat is still being read. */
+  reading: Promise<void> | null;
   /** The session's two switches as stored or by default; a wake shows as off while automated input is (`shownAutomation`). */
   automation: Switches;
   /** Each change of the organization's settings. */
@@ -152,7 +155,7 @@ export interface Server {
 }
 
 export async function serve(page: Page, notes: FixtureNote[], given: Partial<Server> = {}): Promise<Server> {
-  const server: Server = { notes, retentionDays: 30, now: moment("02:10"), muted: false, broken: false, writes: [], reads: [], session: idle(), hold: null, automation: { enabled: false, enabledFrom: "organization", wakeOnNotes: false, wakeOnNotesFrom: "organization" }, fleet: { ...FLEET_SETTING_FALLBACK }, feed: [], ...given };
+  const server: Server = { notes, retentionDays: 30, now: moment("02:10"), muted: false, broken: false, writes: [], reads: [], session: idle(), hold: null, reading: null, automation: { enabled: false, enabledFrom: "organization", wakeOnNotes: false, wakeOnNotesFrom: "organization" }, fleet: { ...FLEET_SETTING_FALLBACK }, feed: [], ...given };
   const unreadNow = (): number => server.notes.filter((note) => key(note.to) === key(API) && note.deliverable && !note.readAt).length;
   const newest = (): FixtureNote[] => [...server.notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cut = <T>(rows: T[], id: (row: T) => string, cursor: string | null, size: number) => {
@@ -164,6 +167,12 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/api/, "");
+    // What I have seen is its own record: not one of the writes that change a note or a session.
+    if (path === "/chat/seen") {
+      const body = request.postDataJSON() as { at?: string };
+      const refused = seenRefusal(body, [HOST_A, HOST_B]);
+      return refused ? route.fulfill({ status: refused.status, json: { success: false, error: { code: refused.code, message: refused.code } } }) : route.fulfill({ json: { seenAt: body.at } });
+    }
     if (request.method() !== "GET") {
       const body = request.postDataJSON() as { text?: string; accepting?: boolean };
       server.writes.push({ method: request.method(), path, body });
@@ -204,6 +213,30 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
       const withdrawn = unseen.flatMap((entry) => entry.withdrawn ?? []);
       return route.fulfill({ json: { items: unseen.flatMap((entry) => entry.items), cursor: `e.${server.feed.length}`, ...(withdrawn.length > 0 ? { withdrawn } : {}) } });
     }
+    // `GET /chat/unseen` (`chat.service.ts`): what I have not seen, which here is what the sessions have not read.
+    if (path === "/chat/unseen") {
+      const by = new Map<string, FixtureNote[]>();
+      for (const note of server.notes) {
+        if (note.to.kind !== "session" || note.to.hidden || !note.deliverable || note.readAt) continue;
+        by.set(note.to.key, [...(by.get(note.to.key) ?? []), note]);
+      }
+      const sessions = [...by.values()].map((notes) => {
+        const to = notes[0]!.to as Extract<End, { hidden: false }>;
+        const newest = notes.reduce((one, two) => (two.createdAt > one.createdAt ? two : one));
+        return {
+          hostId: to.hostId, backend: "tmux", sessionKey: to.sessionKey, hostLabel: to.hostLabel, name: to.name, ended: to.ended, endedAt: to.endedAt, chat: null,
+          notes: notes.length, answers: 0, waiting: null,
+          last: { id: newest.id, kind: "note", at: newest.createdAt, text: newest.text, direction: "received", from: newest.from, to: newest.to },
+        };
+      });
+      return route.fulfill({ json: { sessions, asOf: moment("02:10") } });
+    }
+    // `GET /chat/session`: a session of the fixture, with no AI chat connected to it.
+    if (path === "/chat/session") {
+      const session = { hostId: url.searchParams.get("hostId"), backend: "tmux", sessionKey: url.searchParams.get("sessionKey"), hostLabel: "build-01", name: "checkout-api", ended: false, endedAt: null, chat: null, waiting: null, last: null, notes: 0, answers: 0, conversations: [] };
+      return route.fulfill({ json: { session, asOf: moment("02:10") } });
+    }
+    if (path === "/conversations") return route.fulfill({ json: { conversations: [], retentionDays: server.retentionDays, canManage: true } });
     const korean = url.searchParams.get("locale") === "ko";
     const answered = ({ textKo, ...note }: FixtureNote): Omit<FixtureNote, "textKo"> => ({ ...note, text: (korean && textKo) || note.text });
     if (path === "/notes") {
@@ -212,6 +245,7 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
     }
     if (server.broken) return route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "down" } } });
     if (path === "/notes/session") {
+      if (server.reading) await server.reading;
       // An end's key, as `session` above makes it: the id, then when it ended.
       const id = `${url.searchParams.get("hostId")}/${url.searchParams.get("tmuxId")}/`;
       const at = url.searchParams.get("at");
@@ -250,19 +284,6 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
       const json = { notes: slice.map(answered), next, retentionDays: server.retentionDays, fromSessions: cursor ? [] : ends("from"), toSessions: cursor ? [] : ends("to") };
       if (server.hold) await server.hold;
       return route.fulfill({ json });
-    }
-    if (path === "/notes/exchanges") {
-      const words = (url.searchParams.get("q") ?? "").toLowerCase();
-      const pairs = new Map<string, FixtureNote[]>();
-      for (const note of newest()) {
-        const pair = [key(note.from), key(note.to)].sort().join(" > ");
-        pairs.set(pair, [...(pairs.get(pair) ?? []), note]);
-      }
-      const named = (end: End): string => ("name" in end ? end.name : "");
-      const found = (note: FixtureNote): boolean => [note.text, answered(note).text, named(note.from), named(note.to)].some((text) => text.toLowerCase().includes(words));
-      const rows = [...pairs.values()].filter((pair) => pair.some(found));
-      const { slice, next } = cut(rows, (pair) => pair[0]!.id, url.searchParams.get("cursor"), PAGE.pairs);
-      return route.fulfill({ json: { exchanges: slice.map((pair) => ({ last: answered(pair[0]!), notes: pair.length, unread: pair.filter((note) => note.deliverable && !note.readAt).length, foundInLast: found(pair[0]!) })), next, retentionDays: server.retentionDays } });
     }
     return route.fulfill({ status: 404, json: {} });
   });

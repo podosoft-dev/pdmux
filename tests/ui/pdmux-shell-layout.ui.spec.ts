@@ -414,7 +414,7 @@ test.describe("[TC-PDUI-266] a pane's actions show on hover, keyboard focus or i
     await expect(other.locator("[data-testid='pane-actions']"), "an idle pane draws its buttons").toBeHidden();
     await other.locator(".pdmux-pane-head").hover();
     const shown = await other.locator("[data-testid='pane-actions'] button").evaluateAll((buttons) =>
-      buttons.filter((button) => button.getClientRects().length > 0).map((button) => Object.keys((button as HTMLElement).dataset).find((key) => key.startsWith("pdmux")) ?? ""),
+      buttons.filter((button) => button.getClientRects().length > 0).map((button) => Object.keys((button as HTMLElement).dataset).find((key) => key.startsWith("pdmux") && !key.startsWith("pdmuxYields")) ?? ""),
     );
     expect(shown).toEqual(["pdmuxHistory", "pdmuxZoom", "pdmuxPaneMore"]);
     await other.locator("[data-pdmux-pane-more]").click();

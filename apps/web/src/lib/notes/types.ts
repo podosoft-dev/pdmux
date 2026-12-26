@@ -38,7 +38,8 @@ export type NoteEnd =
     }
   /** A session on a host this person cannot see. It has no key: how many there are is not told. */
   | { kind: "session"; hidden: true }
-  | { kind: "person" | "run" | "pdmux"; key: string; name: string };
+  /** `mine`: the person signed in left it, which only the server can say: `key` is a hash and no id. */
+  | { kind: "person" | "run" | "pdmux"; key: string; name: string; mine?: true };
 
 export interface Note {
   id: string;
@@ -71,22 +72,6 @@ export interface NotePage {
   endedAt: string | null;
   /** The server's time of this answer: `at` of a later read that stays with this session. */
   asOf: string;
-}
-
-/** The notes between two ends: the last one, how many, and how many wait unread. */
-export interface NoteExchange {
-  last: Note;
-  notes: number;
-  unread: number;
-  /** Whether the last note is one the search found; an older one is when not. */
-  foundInLast: boolean;
-}
-
-/** A page of exchanges, the one whose last note is newest first. */
-export interface ExchangePage {
-  exchanges: NoteExchange[];
-  next: string | null;
-  retentionDays: number;
 }
 
 export type HistorySession = Extract<NoteEnd, { kind: "session"; hidden: false }>;

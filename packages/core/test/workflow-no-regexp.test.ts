@@ -48,6 +48,9 @@ describe('core builds no regular expression from a pattern it was given', () => 
 			'workflow-exec.ts:when.match': 'reads the outcome field named match',
 			'workflow-runtime.ts:when.match': 'reads the outcome field named match, to see whether one is given',
 			'workflow-trace.ts:outcome.when.match': 'reads the outcome field named match, to see whether one is given',
+			// Split by a fixed part of pdmux's own sentence to the sessions (note-line.ts).
+			'note-line.ts:rest.split(AFTER_COMMAND, 1)': 'fixed constant',
+			'note-line.ts:text.slice(BEFORE_COUNT.length).split(BEFORE_COMMAND, 2)': 'fixed constant',
 			// Built from constants, not from an author.
 			'workflow-definition.ts:new RegExp(`^(?:${WORKFLOW_ANSWER_KEYS.join(\'|\')})$`)': 'alternation of fixed key names',
 			'workflow-definition.ts:new RegExp(`^(?:${LOOK_UNCLEAR.join(\'|\')})$`)': 'alternation of fixed reasons',

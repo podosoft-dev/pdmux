@@ -19,9 +19,11 @@
   import SquareIcon from "@lucide/svelte/icons/square";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import MessageSquareIcon from "@lucide/svelte/icons/message-square";
-  import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
-  import { noteRef } from "#lib/notes/notes-model.js";
-  import type { NoteSource } from "#lib/notes/note-panel.svelte.js";
+  import type { ChatSource } from "#lib/chat/chat-source.js";
+  import { chatRef } from "#lib/chat/model.js";
+  import { chatMark } from "#lib/chat/notice-model.js";
+  import { chatButtonName } from "#lib/chat/notice-words.js";
+  import ChatCount from "#lib/chat/components/chat-count.svelte";
   import TagsIcon from "@lucide/svelte/icons/tags";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import BellRingIcon from "@lucide/svelte/icons/bell-ring";
@@ -48,7 +50,7 @@
 
   let {
     actions,
-    noteSource,
+    source,
     compact = false,
     slim = false,
     host,
@@ -60,7 +62,7 @@
     onRenameSession,
   }: {
     actions: TerminalPaneActionContext;
-    noteSource: Pick<NoteSource, "notes" | "notePanel">;
+    source: Pick<ChatSource, "inbox" | "chat">;
     compact?: boolean;
     /**
      * The desktop slab's head: output, zoom and the menu only. Change target and scroll mode
@@ -90,13 +92,15 @@
   // Only a session pdmux can name — a native UUID or a tmux id — can be allowed.
   const nameable = $derived(Boolean(actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell");
   const reported = $derived(reportedSession(host, actions.slot));
-  const target = $derived(nameable ? noteRef(actions.slot) : null);
-  const noteCount = $derived(noteSource.notes.unread(actions.slot));
-
-  function openNotes(): void {
-    if (!target) return;
-    noteSource.notePanel.show({ ref: target, name: reported?.name ?? actions.slot.session ?? "", host: host?.label ?? null });
-  }
+  /** The session's chat, for a session with a stable id. */
+  const chatTarget = $derived.by(() => {
+    const ref = nameable ? chatRef(actions.slot) : null;
+    return ref ? { ...ref, name: reported?.name ?? actions.slot.session ?? "", host: host?.label ?? null } : null;
+  });
+  const row = $derived(source.inbox.of(actions.slot));
+  /** The same number the session's row shows. */
+  const mark = $derived(chatMark(row));
+  const chatName = $derived(chatButtonName(mark, row ? row.notes + row.answers : 0, i18n.t.chatNotice));
 
   const automation = $derived(reported?.automation);
   /** The switch's own value while the request runs; the next host read replaces it. */
@@ -201,7 +205,37 @@
   }
 </script>
 
+<!-- Always there for a session with an id, with the number only when there is one. -->
+{#snippet chatButton()}
+  {#if chatTarget}
+    <Tooltip.Root>
+      <Tooltip.Trigger>
+        {#snippet child({ props })}
+          <Button
+            {...props}
+            variant="ghost"
+            size="icon-sm"
+            class={[buttonClass, "relative", compact ? "" : "w-auto min-w-7 gap-1 px-1.5 pointer-coarse:w-auto pointer-coarse:min-w-11 pointer-coarse:@max-[300px]:px-0", "aria-pressed:bg-[color-mix(in_srgb,currentColor_14%,transparent)]"]}
+            aria-label={chatName}
+            aria-pressed={source.chat.showing(chatTarget)}
+            data-pdmux-chat
+            onclick={() => chatTarget && source.chat.toggle(chatTarget)}
+          >
+            <MessageSquareIcon class="size-4" />
+            <!-- On a narrow touch pane the number sits on the icon, so the name and "+N" keep their room. -->
+            <ChatCount count={mark.count} waiting={mark.waiting} class={compact ? "absolute end-0 top-0.5" : "pointer-coarse:@max-[300px]:absolute pointer-coarse:@max-[300px]:end-0 pointer-coarse:@max-[300px]:top-0.5"} />
+          </Button>
+        {/snippet}
+      </Tooltip.Trigger>
+      <Tooltip.Content side="bottom">{chatName}</Tooltip.Content>
+    </Tooltip.Root>
+  {/if}
+{/snippet}
+
 <Tooltip.Provider delayDuration={300}>
+  <!-- Outside the actions that show only under a pointer or on the focused pane: a message is
+       noticed on every pane. -->
+  {#if !compact}{@render chatButton()}{/if}
   <span class="pdmux-pane-acts" data-testid="pane-actions">
     {#if host?.vm}
       <VmPowerMenu host={{ ...host, vm: host.vm }} {canManage} {now} {buttonClass} />
@@ -274,7 +308,7 @@
 
     <!-- On a phone the output is a menu item: the header's width goes to the session's name first
          (2026-12 review, a). -->
-    {#if !compact}
+    {#if !compact && !actions.yielded}
     <Tooltip.Root>
       <Tooltip.Trigger>
         {#snippet child({ props })}
@@ -284,6 +318,7 @@
             size="icon-sm"
             class={buttonClass}
             aria-label={i18n.t.pdmux.pane.history}
+            data-pdmux-yields
             data-pdmux-history
             onclick={actions.showOutput}
           >
@@ -295,7 +330,7 @@
     </Tooltip.Root>
     {/if}
 
-    {#if !compact && !standalone}
+    {#if !compact && !standalone && !actions.yieldedLast}
       <Tooltip.Root>
         <Tooltip.Trigger>
           {#snippet child({ props })}
@@ -306,6 +341,7 @@
               class={buttonClass}
               aria-label={actions.zoomed ? i18n.t.pdmux.pane.zoomOut : i18n.t.pdmux.pane.zoomIn}
               data-pdmux-zoom
+              data-pdmux-yields-last
               onclick={actions.toggleZoom}
             >
               {#if actions.zoomed}
@@ -339,7 +375,8 @@
     {:else if sizePlace}
       <span class="{buttonClass} shrink-0" aria-hidden="true" data-testid="phone-size-place"></span>
     {/if}
-    {#if target || compact || !standalone || sizeInMenu || actions.addPicture || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
+    {#if compact}{@render chatButton()}{/if}
+    {#if chatTarget || compact || !standalone || sizeInMenu || actions.addPicture || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
@@ -379,9 +416,14 @@
             <ChevronsUpDownIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.scrollback}
           </DropdownMenu.CheckboxItem>
         {/if}
-        {#if compact}
+        {#if compact || actions.yielded}
           <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={actions.showOutput} data-pdmux-history>
             <ScrollTextIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.history}
+          </DropdownMenu.Item>
+        {/if}
+        {#if actions.yieldedLast && !standalone}
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={actions.toggleZoom} data-pdmux-zoom>
+            {#if actions.zoomed}<MinimizeIcon class="mr-2 size-4" />{:else}<MaximizeIcon class="mr-2 size-4" />{/if}{actions.zoomed ? i18n.t.pdmux.pane.zoomOut : i18n.t.pdmux.pane.zoomIn}
           </DropdownMenu.Item>
         {/if}
         {#if actions.addPicture}
@@ -390,15 +432,14 @@
             <ImagePlusIcon class="mr-2 size-4" />{i18n.t.pdmux.picture.add}
           </DropdownMenu.Item>
         {/if}
-        {#if (slim && (!standalone || actions.canScrollback)) || actions.addPicture}
+        {#if (slim && (!standalone || actions.canScrollback)) || actions.addPicture || actions.yielded || actions.yieldedLast}
           <DropdownMenu.Separator />
         {/if}
-        {#if target}
-          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => target && noteSource.notePanel.showChat(target)} data-testid="pane-menu-chat">
-            <MessageSquareIcon class="size-4" aria-hidden="true" />{i18n.t.conversationNav.ai}
-          </DropdownMenu.Item>
-          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={openNotes} data-testid="pane-menu-notes" data-pdmux-notes-unread={noteCount}>
-            <StickyNoteIcon class="mr-2 size-4" aria-hidden="true" />{noteCount > 0 ? fmt(i18n.t.notes.menuCount, { n: noteCount }) : i18n.t.notes.menu}
+        {#if chatTarget}
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => chatTarget && source.chat.show(chatTarget)} data-testid="pane-menu-chat" data-pdmux-chat-unread={mark.count}>
+            <MessageSquareIcon class="mr-2 size-4" aria-hidden="true" />{i18n.t.chatNotice.chat}
+            <ChatCount count={mark.count} waiting={mark.waiting} class="ms-auto" />
+            {#if mark.count > 0}<span class="sr-only">{chatName}</span>{/if}
           </DropdownMenu.Item>
         {/if}
         {#if onRenameSession && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}

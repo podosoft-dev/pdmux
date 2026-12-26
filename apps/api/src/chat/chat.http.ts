@@ -11,7 +11,7 @@ import { noticeLocale } from "../notifications/notice-copy";
 import { sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { sharesFor } from "../shares/shares.http";
-import { ChatService, type SessionName } from "./chat.service";
+import { ChatService, type SeenTimes, type SessionName } from "./chat.service";
 import { ChatSeenAllDto, ChatSeenDto, ChatSessionDto, type ChatSessionNameDto, ChatSessionsDto, ChatUnseenDto } from "./dto/chat.dto";
 
 function momentOf(given: string): Date {
@@ -28,6 +28,14 @@ function sessionName({ chat, hostId, backend, sessionKey, endedAt }: ChatSession
   }
   if (chat !== undefined) return { chat: chat.toLowerCase() };
   return { hostId: hostId!.toLowerCase(), backend: backend!, sessionKey: sessionKey!, ...(endedAt !== undefined ? { endedAt: momentOf(endedAt) } : {}) };
+}
+
+/** One time for notes and answers, or a time for either or each. */
+function seenTimes({ at, notesAt, answersAt }: ChatSeenDto): Date | SeenTimes {
+  const own = notesAt !== undefined || answersAt !== undefined;
+  if (at !== undefined ? own : !own) throw new AppException("VALIDATION_ERROR", "Give either at, or one or both of notesAt and answersAt", 400);
+  if (at !== undefined) return momentOf(at);
+  return { ...(notesAt !== undefined ? { notesAt: momentOf(notesAt) } : {}), ...(answersAt !== undefined ? { answersAt: momentOf(answersAt) } : {}) };
 }
 
 /**
@@ -73,7 +81,7 @@ export const chatPlugin: AppPlugin = (context) => {
       const given = dto(ChatSeenDto, body);
       // The hook above reads the query; a body's text goes into a query too.
       assertStorable({ ...given });
-      return service.see(session, hosts, sessionName(given), momentOf(given.at));
+      return service.see(session, hosts, sessionName(given), seenTimes(given));
     })
     .put("/chat/seen-all", async ({ request, body }) => {
       const { session, hosts } = await person(request);

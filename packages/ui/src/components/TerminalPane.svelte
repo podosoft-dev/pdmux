@@ -147,6 +147,12 @@
 		clickAction?: ClickAction;
 		/** App-owned header controls. Absent keeps the package's compatible fallback actions. */
 		actions?: Snippet<[TerminalPaneActionContext]>;
+		/**
+		 * App-owned card over the top of the pane's body (a message that came for its session). It is never
+		 * in the layout: the terminal keeps its size, rows and scroll, and what is under it keeps its pointer
+		 * events outside the card. A pane under 200px wide or 120px high draws none.
+		 */
+		notice?: Snippet<[TerminalPaneActionContext]>;
 		/** App-owned explanation for a temporary shell; absent keeps a native title. */
 		warning?: Snippet;
 		/**
@@ -305,6 +311,7 @@
 		dropTarget = false,
 		clickAction = 'zoom',
 		actions,
+		notice,
 		warning,
 		veil,
 		t,
@@ -370,6 +377,13 @@
 	let headFit = $state<PaneHeadFit | null>(null);
 	/** The label's marks the fit gave up (`icon`, `number`), for the stylesheet. */
 	let sparedMarks = $state<string | undefined>(undefined);
+	/** The yielding button's width with its gap, as last drawn: it is not in the DOM while yielded. */
+	let yieldWidth = 0;
+	let yieldLastWidth = 0;
+	/** The focus mark's width with its gap, as last drawn whole. */
+	let markWidth = 0;
+	let noticeWidth = $state(0);
+	let noticeHeight = $state(0);
 	const TAG_GAP = 4;
 	const visibleTags = $derived(headFit ? headChips.slice(0, headFit.shown) : headChips);
 	const hiddenTagCount = $derived(headChips.length - visibleTags.length);
@@ -452,8 +466,19 @@
 			}
 			const pill = heading.querySelector<HTMLElement>('.pdmux-pane-state');
 			const gap = css(heading, 'columnGap');
+			const yielding = heading.parentElement?.querySelector<HTMLElement>('[data-pdmux-yields]');
+			if (yielding && yielding.getClientRects().length > 0) yieldWidth = yielding.getBoundingClientRect().width + (yielding.parentElement ? css(yielding.parentElement, 'columnGap') : 0);
+			const last = heading.parentElement?.querySelector<HTMLElement>('[data-pdmux-yields-last]');
+			if (last && last.getClientRects().length > 0) yieldLastWidth = last.getBoundingClientRect().width + (last.parentElement ? css(last.parentElement, 'columnGap') : 0);
+			const hidden = (headFit?.yielded ? yieldWidth : 0) + (headFit?.yieldedLast ? yieldLastWidth : 0);
+			const focusMark = pill?.getAttribute('data-pdmux-pane-state') === 'focused';
+			if (!pill) markWidth = 0;
+			else if (headFit?.unmarked !== true) markWidth = pill.getBoundingClientRect().width + gap;
 			const next = fitPaneHead({
-				room: heading.clientWidth - (pill ? pill.getBoundingClientRect().width + gap : 0),
+				room: heading.clientWidth - (pill ? markWidth : 0) - hidden,
+				yields: yieldWidth,
+				yieldsLast: yieldLastWidth,
+				mark: focusMark ? markWidth : 0,
 				gap,
 				labelGap: css(label, 'columnGap'),
 				fixed,
@@ -472,7 +497,7 @@
 			});
 			const marks = spareItems.slice(0, next.spared).map((item) => item.mark).join(' ') || undefined;
 			if (marks !== sparedMarks) sparedMarks = marks;
-			const same = headFit && headFit.spared === next.spared && headFit.form === next.form && headFit.control === next.control && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && headFit.tight === next.tight && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
+			const same = headFit && headFit.spared === next.spared && headFit.form === next.form && headFit.control === next.control && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && headFit.tight === next.tight && headFit.yielded === next.yielded && headFit.yieldedLast === next.yieldedLast && headFit.unmarked === next.unmarked && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
 			if (!same) headFit = next;
 		};
 		// A surface resize can change the size offer in the same delivery. Refit the
@@ -1286,6 +1311,8 @@
 		...((resolvedSlot.sessionId || resolvedSlot.tmuxId) && onTerminateSession ? { terminate: () => onTerminateSession?.(resolvedSlot) } : {}),
 		sizeOffer: sizeControl,
 		sizeInHead: sizeControl !== null && (headFit === null || headFit.control !== null),
+		yielded: headFit?.yielded === true,
+		yieldedLast: headFit?.yieldedLast === true,
 		takeSize,
 		slot: resolvedSlot,
 		index,
@@ -1350,7 +1377,7 @@
 			: tr('pdmux.pane.unreachable', 'This host is not reachable')) + [slot.label ? `\n${identityLabel}` : '', tagsText ? `\n${tagsText}` : ''].join('')}
 		onpointerdown={headerDown}
 	>
-		<span class="pdmux-pane-heading" bind:this={headingBox}>
+		<span class="pdmux-pane-heading" data-pdmux-unmarked={headFit?.unmarked ? 'true' : undefined} bind:this={headingBox}>
 			<span class="pdmux-pane-caption">
 			<span class="pdmux-pane-label" title={identityLabel} data-pdmux-spared={sparedMarks}>
 				{#if slab}
@@ -1625,6 +1652,12 @@
 			></button>
 		{/if}
 		<div class="pdmux-pane-surface" bind:this={surfaceHost} data-pdmux-surface></div>
+		{#if notice}
+			<!-- A box over the body that takes no pointer: only the card in it does. -->
+			<div class="pdmux-pane-notice" bind:clientWidth={noticeWidth} bind:clientHeight={noticeHeight}>
+				{#if noticeWidth >= 200 && noticeHeight >= 120}{@render notice(actionContext)}{/if}
+			</div>
+		{/if}
 		{#if !reachable && veil && !cutOff && !updating && !shareEnded}
 			<div class="pdmux-pane-veil" data-pdmux-veil>{@render veil(actionContext)}</div>
 		{/if}

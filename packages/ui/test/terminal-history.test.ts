@@ -1,8 +1,9 @@
-import { fireEvent, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { HISTORY_FOLD_CHARS } from '@pdmux/core';
 import TerminalHistory from '../src/components/TerminalHistory.svelte';
+import { paneOutputOpen, watchPaneOutput } from '../src/pane-output.js';
 
 /**
  * ⚠ THE POINT OF THIS SUITE IS THE HONESTY RULE.
@@ -199,5 +200,25 @@ describe('[TC-PDUI-218] the sheet shows the colours the pane was drawn in', () =
 		});
 		fireEvent.click(container.querySelector('[data-testid="terminal-history-copy"]') as HTMLElement);
 		expect(onCopy).toHaveBeenCalledWith('red tail\nplain');
+	});
+});
+
+describe('[TC-PDCOORD-291] the output window says that it lies over the page', () => {
+	it('is told when it opens and when it closes, and not after the watching ended', () => {
+		// The windows the tests above left open.
+		cleanup();
+		expect(paneOutputOpen()).toBe(false);
+		const heard: boolean[] = [];
+		const stop = watchPaneOutput(() => heard.push(paneOutputOpen()));
+		const first = render(TerminalHistory, { props: { lines: ['a'] } });
+		const second = render(TerminalHistory, { props: { lines: ['b'] } });
+		first.unmount();
+		expect(paneOutputOpen(), 'one of two is still open').toBe(true);
+		second.unmount();
+		expect(heard).toEqual([true, true, true, false]);
+		stop();
+		render(TerminalHistory, { props: { lines: ['c'] } }).unmount();
+		expect(heard).toHaveLength(4);
+		expect(paneOutputOpen()).toBe(false);
 	});
 });

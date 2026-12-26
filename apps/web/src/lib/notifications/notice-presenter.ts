@@ -16,6 +16,8 @@ export interface NoticePresenterDeps {
   locale(): string;
   inFront(): boolean;
   onScreen(item: PersonalNotice): boolean;
+  /** The chat told this window of it already (`NoticeContext.told`). */
+  told?(item: PersonalNotice): boolean;
   show(item: PersonalNotice, decision: Extract<NoticeDecision, { show: true }>): void | Promise<void>;
   /** Closes what `show` put up for this id, if it is still there. */
   close(id: string): void | Promise<void>;
@@ -86,6 +88,7 @@ export class NoticePresenter {
         locale: this.deps.locale(),
         inFront: this.deps.inFront(),
         onScreen: (candidate) => this.deps.onScreen(candidate),
+        told: (candidate) => this.deps.told?.(candidate) ?? false,
         seen: this.seen,
       });
       this.remember(item);

@@ -124,6 +124,16 @@ export type GridCell = TerminalSlot | null;
 export type ClickAction = 'zoom' | 'focus';
 
 /** Which repository the read-only commit dock shows. */
+/** One session, named by its stable id, with the name it had when it was pinned. */
+export interface ChatPin {
+	hostId: string;
+	backend: 'native' | 'tmux';
+	sessionKey: string;
+	name: string;
+	/** When the session was created, in epoch seconds: a tmux id names another session later. Absent in an old pin. */
+	createdAt?: number;
+}
+
 /** Where the file explorer was last looking, so reopening it lands there. */
 export interface FilesTarget {
 	hostId: string;
@@ -190,6 +200,13 @@ export interface TerminalLayout {
 	 * gone would mark a row that no longer exists.
 	 */
 	filesTarget: FilesTarget | null;
+	/**
+	 * The chat panel, which lies over the dock column while it is open. The commit dock and the
+	 * file explorer keep their own flags under it, so closing it shows what was there before.
+	 */
+	chatOpen: boolean;
+	/** The session the chat panel holds on to; null while it follows the pane in focus. */
+	chatPin: ChatPin | null;
 	/** Whether the dock shows the repository's refs panel beside the graph. */
 	/**
 	 * The refs panel is part of the graph, so it is **shown** unless the user hides
@@ -380,6 +397,8 @@ export const defaultLayout = (): TerminalLayout => ({
 	filesOpen: false,
 	filesShare: 50,
 	filesTarget: null,
+	chatOpen: false,
+	chatPin: null,
 	dockRefsHidden: false,
 	dockDetailHeight: null,
 	dockTarget: null,
@@ -943,6 +962,32 @@ export function setFilesTarget(layout: TerminalLayout, hostId: string | null, pa
 	return { ...layout, filesTarget: hostId ? { hostId, path } : null };
 }
 
+export function setChatOpen(layout: TerminalLayout, open: boolean): TerminalLayout {
+	return layout.chatOpen === open ? layout : { ...layout, chatOpen: open };
+}
+
+export function setChatPin(layout: TerminalLayout, pin: ChatPin | null): TerminalLayout {
+	return { ...layout, chatPin: pin };
+}
+
+const CHAT_PIN_KEY_MAX = 64;
+const CHAT_PIN_NAME_MAX = 200;
+
+/** A stored pin, or null when it does not name a session the way the routes do. */
+function readChatPin(value: unknown): ChatPin | null {
+	if (typeof value !== 'object' || value === null) return null;
+	const { hostId, backend, sessionKey, name, createdAt } = value as Record<string, unknown>;
+	if (typeof hostId !== 'string' || !hostId || (backend !== 'native' && backend !== 'tmux')) return null;
+	if (typeof sessionKey !== 'string' || !sessionKey || sessionKey.length > CHAT_PIN_KEY_MAX) return null;
+	return {
+		hostId,
+		backend,
+		sessionKey,
+		name: typeof name === 'string' ? Array.from(name).slice(0, CHAT_PIN_NAME_MAX).join('') : '',
+		...(typeof createdAt === 'number' && Number.isFinite(createdAt) ? { createdAt } : {}),
+	};
+}
+
 export function toggleDock(layout: TerminalLayout): TerminalLayout {
 	return { ...layout, dockOpen: !layout.dockOpen };
 }
@@ -1190,6 +1235,8 @@ export function normalizeLayout(
 			: base.dockWidth,
 		dockTarget: null,
 		filesTarget: null,
+		chatOpen: typeof input.chatOpen === 'boolean' ? input.chatOpen : base.chatOpen,
+		chatPin: readChatPin(input.chatPin),
 		cards: sanitizeCardPrefs(input.cards),
 	};
 	const target = input.dockTarget as { hostId?: unknown; repo?: unknown } | null;

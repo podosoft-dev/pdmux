@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from "class-validator";
+import { IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from "class-validator";
 
 export class ChatUnseenDto {
   @IsOptional()
@@ -25,6 +25,7 @@ export class ChatSessionsDto extends ChatUnseenDto {
 
 /** A time as an answer gave it. */
 const MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+const given = (_: object, value: unknown): boolean => value !== undefined;
 
 export class ChatSeenAllDto {
   @IsString()
@@ -64,7 +65,17 @@ export class ChatSessionDto extends ChatSessionNameDto {
   locale?: string;
 }
 
+/** `at` for both, or the notes' and the answers' own times (`seenTimes`). Null is no time. */
 export class ChatSeenDto extends ChatSessionNameDto {
+  @ValidateIf(given)
   @Matches(MOMENT)
-  at!: string;
+  at?: string;
+
+  @ValidateIf(given)
+  @Matches(MOMENT)
+  notesAt?: string;
+
+  @ValidateIf(given)
+  @Matches(MOMENT)
+  answersAt?: string;
 }

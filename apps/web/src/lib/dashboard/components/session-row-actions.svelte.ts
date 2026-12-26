@@ -6,6 +6,8 @@ import { revealSession, sessionCell } from "../reveal-session.js";
 import type { ListedSession } from "../session-list.js";
 import { renameCopy, renameSession } from "../session-rename.js";
 import type { ShellState } from "../shell-state.svelte.js";
+import { chatRef, unseenOf } from "#lib/chat/model.js";
+import { chatMark } from "#lib/chat/notice-model.js";
 import { noteRef } from "#lib/notes/notes-model.js";
 import type { NoteSessionRef } from "#lib/notes/types.js";
 
@@ -81,18 +83,19 @@ export class SessionRowActions {
     return noteRef(session.slot);
   }
 
-  unreadNotes(session: ListedSession): number {
-    return this.shell.notes.unread(session.slot);
+  /** The number at the session's row: what I have not seen, the same as at its pane's head. */
+  chatMark(session: ListedSession): { count: number; waiting: boolean } {
+    return chatMark(this.shell.inbox.of(session.slot));
+  }
+
+  /** The messages of it this person has not seen; 0 when its AI only waits. */
+  unseen(session: ListedSession): number {
+    return unseenOf(this.shell.inbox.of(session.slot));
   }
 
   openChat(session: ListedSession): void {
-    const ref = this.noteRef(session);
-    if (ref) this.shell.notePanel.showChat(ref);
-  }
-
-  openNotes(session: ListedSession): void {
-    const ref = this.noteRef(session);
-    if (ref) this.shell.notePanel.show({ ref, name: session.name, host: session.hostName });
+    const ref = chatRef(session.slot);
+    if (ref) this.shell.chat.show({ ...ref, name: session.name, host: session.hostName });
   }
 
   terminate(session: ListedSession): void {

@@ -37,6 +37,17 @@ export interface FleetEventsOptions {
    */
   notes?: () => void;
   /**
+   * `conversations.changed`: an AI chat this person can read was connected or ended, has a new
+   * message, or its AI began or stopped waiting for an answer. The notice names nothing, so the
+   * listener reads what it shows. Also called on `ready` and `resync`.
+   */
+  conversations?: () => void;
+  /**
+   * `chat.seen`: this person has seen messages on another screen. It goes to the same person
+   * only. Also called on `ready` and `resync`.
+   */
+  chatSeen?: () => void;
+  /**
    * `credentials.changed`: a host credential stands differently on a host of this organization.
    * The notice names neither, so the listener reads `GET /host-credentials`. Also called on
    * `ready` and `resync`.
@@ -166,6 +177,8 @@ export class FleetEvents {
       if (data.type === "notifications.changed" || data.type === "ready" || data.type === "resync") this.options.notifications?.();
       if (data.type === "claims.changed" || data.type === "ready" || data.type === "resync") this.options.claims?.();
       if (data.type === "notes.changed" || data.type === "ready" || data.type === "resync") this.options.notes?.();
+      if (data.type === "conversations.changed" || data.type === "ready" || data.type === "resync") this.options.conversations?.();
+      if (data.type === "chat.seen" || data.type === "ready" || data.type === "resync") this.options.chatSeen?.();
       if (data.type === "credentials.changed" || data.type === "ready" || data.type === "resync") this.options.credentials?.();
       if (data.type === "layout.changed") this.options.layouts?.(layoutNotice(data));
       else if (data.type === "ready" || data.type === "resync") this.options.layouts?.(null);

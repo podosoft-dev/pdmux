@@ -46,3 +46,6 @@ export function noteSendFailure(cause: unknown, copy: Pick<Messages["notes"], "a
   if (code === "NOTE_TOO_MANY_LINES") return fmt(copy.tooManyLines, { max: NOTE_LIMITS.lines });
   return copy.sendFailed;
 }
+
+/** The longest list of sessions a report carries: one this long may leave some out, so it says nothing about one it does not name. */
+export const SESSIONS_MAX = 256;

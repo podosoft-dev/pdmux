@@ -11,7 +11,7 @@ const letters = () => [
   left("01:26", PAT, NIGHTLY, "Earlier", { deliverable: false }),
 ];
 
-test("[TC-PDCOORD-216] newest notes across pairs, older pages, live changes, and the existing conversations", async ({ page }) => {
+test("[TC-PDCOORD-216] newest notes across pairs, older pages and live changes", async ({ page }) => {
   const data = Array.from({ length: 51 }, (_, i) => left("01:" + String(i).padStart(2, "0"), API, CART, "Step " + i));
   const server = await serve(page, data);
   await page.goto(recent);
@@ -23,8 +23,6 @@ test("[TC-PDCOORD-216] newest notes across pairs, older pages, live changes, and
   await announce(page);
   await expect(rows(page)).toHaveCount(52);
   await expect(rows(page).first()).toHaveText("Update");
-  await page.getByTestId("notes-by-pair").click();
-  await expect(page.getByTestId("notes-pairs")).toBeVisible();
   expect(server.writes).toEqual([]);
 });
 
@@ -78,11 +76,11 @@ for (const [lang, width] of [["ko", 320], ["en", 390], ["ko", 1440], ["en", 1280
       await expect(rows(page)).toHaveCount(5);
       await page.getByTestId("history-filters").click();
       await expect(page.getByTestId("history-toSession")).toBeVisible();
-      const bad = await page.locator('[data-testid="notes-page"], [data-testid="notes-page"] :is(button, li, p, ul, header)').evaluateAll((els) =>
+      const bad = await page.locator('[data-testid="part"], [data-testid="part"] :is(button, li, p, ul, header)').evaluateAll((els) =>
         els.filter((el) => el.clientWidth && (el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth + 1)).map((el) => el.outerHTML.slice(0, 100)));
       expect(bad).toEqual([]);
       if (width < 500) {
-        const small = await page.locator('[data-testid="notes-page"] :is(button, a, input)').evaluateAll((els) =>
+        const small = await page.locator('[data-testid="part"] :is(button, a, input)').evaluateAll((els) =>
           els.filter((el) => el.clientWidth && (el.getBoundingClientRect().width < 44 || el.getBoundingClientRect().height < 44)).map((el) => el.getAttribute("data-testid")));
         expect(small).toEqual([]);
       }
@@ -96,21 +94,27 @@ const sentence = (page: Page) => page.getByText(SENTENCE);
 const colour = (found: Locator) =>
   found.evaluate((node) => getComputedStyle(node).color);
 
-test("[TC-PDCOORD-238] a failed read is said in the danger colour, as by pair, light and dark", async ({ page }) => {
+test("[TC-PDCOORD-238] a failed read is said in the danger colour, light and dark", async ({ page }) => {
   await serve(page, [], { broken: true });
   const seen: string[] = [];
   for (const theme of ["", "&dark"]) {
-    await page.goto("/?part=page" + theme);
-    const danger = await colour(sentence(page));
     for (const width of [320, 1440]) {
       await page.setViewportSize({ width, height: 820 });
       await page.goto(recent + theme);
       await expect(sentence(page)).toBeVisible();
+      // The theme's own danger colour, read off an element that has nothing but its class.
+      const danger = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement("span"));
+        probe.className = "text-status-danger";
+        const found = getComputedStyle(probe).color;
+        probe.remove();
+        return found;
+      });
       expect(await colour(sentence(page))).toBe(danger);
       expect(danger).not.toBe(await colour(page.locator("body")));
+      if (width === 1440) seen.push(danger);
       if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `history-failed-${width}${theme.slice(1)}.png`) });
     }
-    seen.push(danger);
   }
   expect(seen[0]).not.toBe(seen[1]);
 });
@@ -139,6 +143,8 @@ test("[TC-PDCOORD-240] a failed reread keeps the list, under the same danger col
   await expect(rows(page)).toHaveCount(4);
   const said = await colour(sentence(page));
   expect((await sentence(page).boundingBox())!.y).toBeLessThan((await rows(page).first().boundingBox())!.y);
-  await page.goto("/?part=page");
+  server.notes = [];
+  await page.reload();
+  await expect(sentence(page)).toBeVisible();
   expect(said).toBe(await colour(sentence(page)));
 });

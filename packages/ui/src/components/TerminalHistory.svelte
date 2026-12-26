@@ -3,6 +3,7 @@
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import XIcon from '@lucide/svelte/icons/x';
+	import { onMount } from 'svelte';
 	/**
 	 * A pane's output, as plain selectable text.
 	 *
@@ -23,6 +24,7 @@
 	import { type HistoryLine, type HistorySpan, historyFoldable, historyPlain, xterm256 } from '@pdmux/core';
 	import { TERMINAL_THEME } from '../adapters/terminal-surface.js';
 	import { type Translate, translator } from '../i18n.js';
+	import { holdPaneOutput } from '../pane-output.js';
 
 	let {
 		lines = [],
@@ -58,6 +60,9 @@
 		onClose?: () => void;
 		onCopy?: (text: string) => void;
 	} = $props();
+
+	// It lies over the whole page from inside its pane, and says so for as long as it is there.
+	onMount(holdPaneOutput);
 
 	const tr = $derived(translator(t));
 	/** What a copy gets: the plain text, never the markup and never the escapes. */

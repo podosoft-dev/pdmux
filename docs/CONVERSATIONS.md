@@ -1,8 +1,8 @@
 # Chat with a terminal's AI
 
-In **Terminals → Chat**, choose **AI chat** to work with a CLI. **Session notes** opens the existing note history. A note stays in the mailbox. Its body is never pasted into a terminal. The optional wake-up still uses the fixed reminder described in [Session notes](SESSION-NOTES.md).
+**Chat** holds a session's AI messages and its notes in one place: a panel beside its terminal, and one page listing every session's chat ([Session notes](SESSION-NOTES.md) §2). A note stays in the mailbox. Its body is never pasted into a terminal. The optional wake-up still uses the fixed reminder described in [Session notes](SESSION-NOTES.md).
 
-Open **AI chat** from a session's menu or a pane's top-right menu for that terminal. To create a terminal, start from the Chat page and choose a host, an installed program and optionally a session name, model and working directory. A new terminal is a native session. The host must support native sessions and automated input. Starting a CLI can leave a session waiting for sign-in or folder trust. Open its terminal to finish setup.
+Open a session's chat with the chat button of its pane, or from the Chat page's list. To connect a running AI or to start one, use the new-conversation button at the head of that list (in its menu on a phone) and choose a host, an installed program and optionally a session name, model and working directory. A new terminal is a native session. The host must support native sessions and automated input. Starting a CLI can leave a session waiting for sign-in or folder trust. Open its terminal to finish setup.
 
 ## Before connecting
 
@@ -12,7 +12,7 @@ Open **AI chat** from a session's menu or a pane's top-right menu for that termi
 
 ## How messages travel
 
-The CLI's hooks identify submitted prompts and final assistant text. Claude Code and Codex need versions that report the prompt and the last assistant message. OpenCode reports messages through its plugin. Tool output and terminal escape sequences are never scraped to infer replies. Progress comes from the session's activity report. The web app refreshes while visible. Search within a thread covers loaded messages.
+The CLI's hooks identify submitted prompts and final assistant text. Claude Code and Codex need versions that report the prompt and the last assistant message. OpenCode reports messages through its plugin. Tool output and terminal escape sequences are never scraped to infer replies. Progress comes from the session's activity report. The web app refreshes while visible. Search within a thread covers loaded messages; the list's search covers the messages kept.
 
 For each event the agent first checks for an active connection without sending the body. A short-lived grant allows that event to be recorded for that session. The server rechecks the host, session creation time, program and CLI conversation identifier. A hook can miss a message if it times out, the host is offline or the CLI omits the text. Events are not queued for later replay. Long bodies are limited to 65,536 UTF-16 units.
 
@@ -20,6 +20,6 @@ Chat uses the audited terminal dispatch path. A receipt describes delivery. Only
 
 ## Retention and access
 
-Signed-in operators can read, send, answer and disconnect. An API key can only with the extra permission `conversations:use` ([MCP.md](MCP.md) §1), over REST and MCP, and then only in the organization it was made in, or without one on its person's own machines. Disconnect stops capture without terminating the terminal. Reconnecting starts a separate history. The server stores message bodies in plain text in its database. Fleet administrators can set retention from 1 to 365 days, initially 30. The policy of the host's owning scope applies. Shortening it can immediately delete older messages. Database backups and the CLI's local files have separate lifetimes.
+Signed-in operators can read, send, answer and disconnect. An API key can only with the extra permission `conversations:use` ([MCP.md](MCP.md) §1), over REST and MCP, and then only in the organization it was made in, or without one on its person's own machines. Disconnect stops capture without terminating the terminal. It is in the chat's menu. Reconnecting starts a separate history. The server stores message bodies in plain text in its database. Fleet administrators can set retention from 1 to 365 days, initially 30, in the menu of the Chat page's list. The policy of the host's owning scope applies. Shortening it can immediately delete older messages. Database backups and the CLI's local files have separate lifetimes.
 
 In-app notices announce new replies, questions, approvals and disconnections without quoting a message. Open the conversation to inspect it. A terminal remains the place to resolve unsupported prompts, recover from uncertain delivery or diagnose a hook that is not reporting.

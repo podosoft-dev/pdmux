@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import en from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
 import { announce, API, CART, everyKind, hostSays, idle, left, notify, read, serve, shownAutomation, type Found, type Server } from "./server";
 import type { HostState } from "./shell.svelte";
 
 /**
- * What the dashboard does about a note that waits in an idle session: the panel's button that has the session read
+ * What the dashboard does about a note that waits in an idle session: the chat's button that has the session read
  * them, the switch that lets a note wake it, its row and the notice. The routes refuse what the real ones refuse.
  */
 const HOST = "11111111-1111-4111-8111-111111111111";
@@ -14,8 +15,10 @@ const IDLE: HostState = { session: { activity: { state: "idle", profile: "claude
 const says = (state: string, more: object = {}): HostState => ({ session: { activity: { state, profile: "claude" }, ...more } }) as HostState;
 const query = (host: HostState): string => `&host=${encodeURIComponent(JSON.stringify(host))}`;
 
-const panel = (page: Page): Locator => page.getByTestId("session-notes-panel");
-const ask = (page: Page): Locator => page.getByTestId("session-notes-nudge-ask");
+const panel = (page: Page): Locator => page.getByTestId("chat-panel");
+const thread = (page: Page): Locator => page.getByTestId("chat-thread");
+const ask = (page: Page): Locator => page.getByTestId("chat-nudge-ask");
+const draftSend = (page: Page): Locator => page.getByTestId("chat-composer").getByRole("button", { name: en.notes.send, exact: true });
 const answer = (page: Page): Locator => page.locator("[data-pdmux-nudge]");
 const reason = (page: Page): Locator => page.locator("[data-pdmux-nudge-hold]");
 
@@ -27,7 +30,7 @@ async function shot(page: Page, name: string): Promise<void> {
 
 async function openPanel(page: Page, host: HostState = IDLE, more = ""): Promise<void> {
   await page.goto(`/?part=panel${query(host)}${more}`);
-  await expect(page.getByTestId("session-notes-thread")).toHaveAttribute("data-pdmux-notes-state", "shown");
+  await expect(thread(page)).toHaveAttribute("data-chat-state", "shown");
 }
 
 /** Nothing in `root` is cut, sticks out of the window, or lies on its neighbour. */
@@ -54,7 +57,7 @@ async function faults(page: Page, root: string): Promise<string[]> {
     return out;
   }, root);
 }
-const NUDGE = "[data-testid='session-notes-nudge']";
+const NUDGE = "[data-testid='chat-nudge']";
 /** What the circled i of "Wake it when a note arrives" says, and more while automated input is off. */
 const WAKE = {
   en: { name: "Help: Wake it when a note arrives", what: "Other sessions can then make this one work, at most 3 times until somebody types here.", needs: "Allow automated input first." },
@@ -65,7 +68,7 @@ const WAKE = {
 const wakeHelp = (page: Page, lang: "en" | "ko" = "en"): Locator => page.getByRole("menuitem", { name: WAKE[lang].name, exact: true });
 const KOREAN = (JSON.parse(readFileSync(new URL("../../src/lib/i18n/catalogs/app/ko.json", import.meta.url), "utf8")) as { notes: { nudge: { read: string; said: Record<string, string> } } }).notes.nudge;
 
-test("[TC-PDCOORD-183] an idle session is asked with one press, and the panel says that it reads them", async ({ page }) => {
+test("[TC-PDCOORD-183] an idle session is asked with one press, and the chat says that it reads them", async ({ page }) => {
   await page.setViewportSize(SIZES.wide);
   const server = await serve(page, everyKind());
   await openPanel(page);
@@ -91,7 +94,7 @@ test("[TC-PDCOORD-183] an idle session is asked with one press, and the panel sa
 });
 
 for (const lang of ["en", "ko"] as const) {
-  test(`[TC-PDCOORD-206] once the notes are read the panel says so, not that it started (${lang})`, async ({ page }) => {
+  test(`[TC-PDCOORD-206] once the notes are read the chat says so, not that it started (${lang})`, async ({ page }) => {
     const { read: done, said } = lang === "ko" ? KOREAN : { read: "The session read its notes.", said: { reading: "The session started to read its notes." } };
     const server = await serve(page, everyKind());
     await openPanel(page, IDLE, `&lang=${lang}`);
@@ -109,7 +112,7 @@ for (const lang of ["en", "ko"] as const) {
 test("[TC-PDCOORD-183] with nothing unread there is nothing to ask for", async ({ page }) => {
   await serve(page, everyKind().map((note) => ({ ...note, ...read("02:05") })));
   await openPanel(page);
-  await expect(page.getByTestId("session-notes-nudge")).toHaveCount(0);
+  await expect(page.getByTestId("chat-nudge")).toHaveCount(0);
 });
 
 test("[TC-PDCOORD-186] a session that cannot be asked now has the button off and the reason beside it, in words", async ({ page }) => {
@@ -129,7 +132,8 @@ test("[TC-PDCOORD-186] a session that cannot be asked now has the button off and
     await hostSays(page, state);
     await expect(reason(page)).toHaveText(words);
     await expect(ask(page)).toBeDisabled();
-    expect((await reason(page).boundingBox())!.x).toBeGreaterThan((await ask(page).boundingBox())!.x);
+    const [said, button] = await Promise.all([reason(page), ask(page)].map((one) => one.boundingBox()));
+    expect(said!.y, "the reason stands under its button").toBeGreaterThanOrEqual(button!.y + button!.height - 0.5);
   }
   await hostSays(page, IDLE);
   await expect(ask(page)).toBeEnabled();
@@ -141,8 +145,10 @@ test("[TC-PDCOORD-186] who may only look at a team's session is offered no butto
   await serve(page, everyKind());
   const share = (level: string): HostState => ({ ...IDLE, sharing: { origin: "team", share: { teamId: "t1", teamName: "Core", level } } });
   await openPanel(page, share("view"));
-  await expect(page.getByTestId("session-notes-mark-read")).toBeVisible();
-  await expect(page.getByTestId("session-notes-nudge")).toHaveCount(0);
+  await page.getByTestId("chat-menu").click();
+  await expect(page.getByTestId("chat-mark-read")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("chat-nudge")).toHaveCount(0);
   await hostSays(page, share("operate"));
   await expect(ask(page)).toBeEnabled();
 });
@@ -168,7 +174,7 @@ for (const [name, found, kind, english, key] of OUTCOMES) {
       await ask(page).click();
       await expect(answer(page)).toHaveAttribute("data-pdmux-nudge", kind);
       await expect(answer(page)).toHaveText(words);
-      const [said, plain] = await Promise.all([answer(page), page.getByTestId("session-notes-session")].map((one) => one.evaluate((element) => getComputedStyle(element).color)));
+      const [said, plain] = await Promise.all([answer(page), page.getByTestId("chat-note-text").first()].map((one) => one.evaluate((element) => getComputedStyle(element).color)));
       expect(said).not.toBe(plain);
       await expect(ask(page)).toBeEnabled();
     }
@@ -189,6 +195,23 @@ test("[TC-PDCOORD-190] one nobody has heard of yet says that it went out, and th
   await ask(page).click();
   await expect(answer(page)).toHaveText("Nobody can tell whether it arrived. Look at the terminal before you ask again.");
 });
+
+/**
+ * Presses the button where it is, as a finger does, and says whether the thread stayed where it was. `click()` may scroll
+ * the thread first; on a small screen the button can be above what is in view, and then a person scrolls to it too.
+ */
+async function pressInPlace(page: Page, finger: boolean): Promise<boolean> {
+  await expect(ask(page)).toBeEnabled();
+  await page.evaluate(() => Promise.all(document.getAnimations().map((one) => one.finished)));
+  const [button, view] = await Promise.all([ask(page), thread(page)].map((one) => one.boundingBox()));
+  if (button!.y < view!.y) {
+    await ask(page).click();
+    return false;
+  }
+  const at = [button!.x + button!.width / 2, button!.y + button!.height / 2] as const;
+  await (finger ? page.touchscreen.tap(...at) : page.mouse.click(...at));
+  return true;
+}
 
 /** Every state of the button, with the page's host and the server's as they are then. */
 const STATES: [string, HostState, Partial<Found> | null, string?][] = [
@@ -213,22 +236,25 @@ for (const [size, viewport] of Object.entries({ ...SIZES, small: { width: 320, h
       for (const [name, host, found] of STATES) {
         server.session = idle(found ?? {});
         await openPanel(page, host, `&lang=${lang}`);
+        let still = true;
         if (found) {
-          await ask(page).click();
+          still = await pressInPlace(page, finger);
           await expect(answer(page)).toHaveAttribute("data-pdmux-nudge", { waiting: "sent", done: "reading", unknown: "unsure" }[name] ?? "refused");
         }
         expect(await faults(page, NUDGE), `${name} ${size} ${lang}`).toEqual([]);
-        // One left edge: the button starts where the notes, the session's name and the switch do.
-        const [button, name_] = await Promise.all([ask(page), page.getByTestId("session-notes-session")].map((one) => one.boundingBox()));
-        expect(Math.abs(button!.x - name_!.x)).toBeLessThan(1);
-        if (finger) expect(button!.height).toBeGreaterThanOrEqual(44);
+        // It stands under a note, on that note's side: one edge for both.
+        const note = page.locator("li").filter({ has: page.getByTestId("chat-nudge") }).getByTestId("chat-note");
+        const [button, under] = await Promise.all([ask(page), note].map((one) => one.boundingBox()));
+        const right = (await note.getAttribute("data-side")) === "mine";
+        expect(Math.abs(right ? button!.x + button!.width - under!.x - under!.width : button!.x - under!.x), `${name} ${size} ${lang}`).toBeLessThan(1);
+        if (finger) expect(button!.height).toBeGreaterThanOrEqual(43.5);
         // Under the newest note, at the end the thread opened at and stays at as the answer grows.
-        await expect.poll(() => page.getByTestId("session-notes-thread").evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight)).toBeLessThan(2);
+        if (still) await expect.poll(() => thread(page).evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight), { message: `${name} ${size} ${lang}: not at the end` }).toBeLessThan(2);
         await shot(page, `nudge-${name}-${size}-${lang}`);
       }
-      // Who may not operate the session sees the panel without it.
+      // Who may not operate the session sees the chat without it.
       await openPanel(page, { ...IDLE, sharing: { origin: "team", share: { teamId: "t1", teamName: "Core", level: "view" } } }, `&lang=${lang}`);
-      await expect(page.getByTestId("session-notes-nudge")).toHaveCount(0);
+      await expect(page.getByTestId("chat-nudge")).toHaveCount(0);
       await shot(page, `nudge-no-permission-${size}-${lang}`);
       await context.close();
     });
@@ -240,11 +266,9 @@ test("[TC-PDCOORD-190] the panel has one filled button, and reads the same in th
   for (const [size, viewport] of Object.entries(SIZES)) {
     await page.setViewportSize(viewport);
     await openPanel(page, IDLE, "&dark");
-    const filled = await panel(page).getByRole("button").evaluateAll((buttons) => {
-      const primary = getComputedStyle(document.querySelector("[data-testid='session-notes-send']")!).backgroundColor;
-      return buttons.filter((button) => getComputedStyle(button).backgroundColor === primary).map((button) => (button as HTMLElement).dataset.testid);
-    });
-    expect(filled).toEqual(["session-notes-send"]);
+    const primary = await draftSend(page).evaluate((button) => getComputedStyle(button).backgroundColor);
+    const filled = await panel(page).getByRole("button").evaluateAll((buttons, colour) => buttons.filter((button) => getComputedStyle(button).backgroundColor === colour).map((button) => button.textContent!.trim()), primary);
+    expect(filled).toEqual([en.notes.send]);
     await ask(page).click();
     await expect(answer(page)).toHaveAttribute("data-pdmux-nudge", "refused");
     expect(await faults(page, NUDGE)).toEqual([]);
@@ -256,22 +280,21 @@ test("[TC-PDCOORD-190] what comes under the notes shows, also when it comes befo
   await page.setViewportSize(SIZES.wide);
   await serve(page, everyKind());
   await page.goto(`/?part=panel${query(says("idle"))}`);
-  await expect(page.getByTestId("session-notes-nudge-ask")).toBeEnabled();
-  const thread = page.getByTestId("session-notes-thread");
-  const below = (): Promise<number> => thread.evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight);
+  await expect(ask(page)).toBeEnabled();
+  const below = (): Promise<number> => thread(page).evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight);
   await expect.poll(below).toBeLessThan(2);
-  const grow = (px: number): Promise<void> => page.getByTestId("session-notes-nudge").evaluate((block, height) => {
+  const grow = (px: number): Promise<void> => page.getByTestId("chat-nudge").evaluate((block, height) => {
     block.style.paddingBottom = `${height}px`;
-    block.closest("[data-testid='session-notes-thread']")!.dispatchEvent(new Event("scroll"));
+    block.closest("[data-testid='chat-thread']")!.dispatchEvent(new Event("scroll"));
   }, px);
   await grow(80);
   await expect.poll(below).toBeLessThan(2);
   // A person who scrolled away is left where they are.
-  await thread.evaluate((box) => box.scrollTo({ top: 0 }));
+  await thread(page).evaluate((box) => box.scrollTo({ top: 0 }));
   await page.waitForTimeout(100);
   await grow(160);
   await page.waitForTimeout(100);
-  expect(await thread.evaluate((box) => box.scrollTop)).toBe(0);
+  expect(await thread(page).evaluate((box) => box.scrollTop)).toBe(0);
 });
 
 test("[TC-PDCOORD-198] the switch that lets a note wake the session says what it allows, and waits for automated input", async ({ page }) => {
@@ -428,21 +451,19 @@ test("[TC-PDWEB-501] a pane's menu names each thing it does once, on a phone and
   }
 });
 
-test("[TC-PDCOORD-181] a row's note count is in the text's colour while the session rests, and calls nobody", async ({ page }) => {
+test("[TC-PDCOORD-181] a row's number is neutral, whatever the session does, and calls nobody", async ({ page }) => {
   await serve(page, everyKind());
-  const count = page.locator("[data-pdmux-notes]");
-  const color = (one: Locator): Promise<string> => one.evaluate((element) => getComputedStyle(element).color);
+  const count = page.locator("[data-pdmux-chat-unread]");
   for (const [part, viewport] of [["list", SIZES.wide], ["head", SIZES.phone]] as const) {
     await page.setViewportSize(viewport);
     await page.goto(`/?part=${part}${query(says("busy"))}`);
     if (part === "head") await page.getByTestId("phone-session-button").click();
-    await expect(count).toHaveAttribute("data-pdmux-notes", "2");
-    const name = part === "head" ? page.getByTestId("phone-session-list").getByText("checkout-api", { exact: true }) : page.locator("[data-pdmux-session-name]", { hasText: "checkout-api" });
-    const quiet = await color(count);
-    expect(quiet).not.toBe(await color(name));
+    await expect(count).toHaveAttribute("data-pdmux-chat-unread", "2");
+    await expect(count.locator("[data-pdmux-chat-count='unseen']")).toHaveText("2");
+    await expect(count.locator("[data-attention-count]")).toHaveCount(0);
     await shot(page, `row-busy-${part}`);
     await hostSays(page, IDLE);
-    await expect.poll(() => color(count)).toBe(await color(name));
+    await expect(count.locator("[data-attention-count]")).toHaveCount(0);
     await shot(page, `row-idle-${part}`);
     // Not among the sessions that need a person.
     await expect(page.getByTestId("session-list-attention")).toHaveCount(0);
@@ -504,13 +525,20 @@ test("[TC-PDCOORD-182] the notice of a waiting note has its switch, opens the se
   await expect(panel(page)).toHaveCount(0);
   await page.evaluate(() => (window as unknown as Made).made[0]!.press());
   await expect(panel(page)).toBeVisible();
-  await expect(page.getByTestId("session-notes-session")).toContainText("checkout-api");
+  await expect(page.getByTestId("chat-head").getByRole("heading")).toHaveText("checkout-api");
   await expect(ask(page)).toBeEnabled();
 
   // Looking at those notes: nothing new to call for. Closed again, the next one is shown, and goes when it was read.
   await tell({ items: [waits("n2")] });
-  await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await page.getByTestId("chat-close").click();
   await expect(panel(page)).toHaveCount(0);
+  // What the chat showed is not told again: the next notice is about a note that came since.
+  server.notes = [...server.notes, left("02:10", CART, API, "One more.")];
+  const counted = (): number => server.reads.filter((read) => read.startsWith("/chat/unseen")).length;
+  const before = counted();
+  await announce(page);
+  await expect.poll(counted).toBeGreaterThan(before);
+  await page.waitForTimeout(200);
   await tell({ items: [waits("n3")] });
   await expect.poll(made).toEqual([["n1", false], ["n3", true]]);
   await tell({ items: [], withdrawn: ["n3"] });
@@ -548,12 +576,31 @@ test("[TC-PDCOORD-205] a note being written stays when a notice is pressed, for 
   await tell("n4");
   await expect(draft).toHaveValue("Half a thought about the tota");
   // What was left is gone from here, and does not come back.
-  await panel(page).getByTestId("session-notes-send").click();
+  await draftSend(page).click();
   await expect(draft).toHaveValue("");
   await tell("n5", "$7");
   await expect(draft).toHaveValue("For the other one");
   await tell("n6");
   await expect(draft).toHaveValue("");
+});
+
+test("[TC-PDCOORD-205] a note begun before the chat was read is still a note, though an AI runs in the session", async ({ page }) => {
+  const made = await browserNotices(page);
+  const server = await serve(page, everyKind());
+  await page.goto(`/?part=notices${query(IDLE)}`);
+  await page.getByTestId("notice-device").click();
+  let go = (): void => {};
+  server.reading = new Promise((resolve) => (go = resolve));
+  server.feed.push({ items: [waits("n1")] });
+  await notify(page);
+  await expect.poll(async () => (await made()).at(-1)?.[0]).toBe("n1");
+  await press(page);
+  await expect(thread(page)).toHaveAttribute("data-chat-state", "reading");
+  await panel(page).getByRole("textbox").fill("Half a thought");
+  go();
+  await expect(thread(page)).toHaveAttribute("data-chat-state", "shown");
+  await draftSend(page).click();
+  await expect.poll(() => server.writes.map((write) => write.path)).toEqual(["/notes"]);
 });
 
 test("[TC-PDCOORD-190] closing the panel takes no request back, and the key that asked goes on from the answer", async ({ page }) => {
@@ -577,9 +624,11 @@ test("[TC-PDCOORD-190] closing the panel takes no request back, and the key that
   await expect(ask(page)).toBeDisabled();
   await expect(ask(page)).toBeFocused();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await page.getByTestId("chat-close").click();
   await expect(panel(page)).toHaveCount(0);
-  await open("n2");
+  // The same notice, pressed again: a new one for a note the chat already showed would not be made.
+  await press(page);
+  await expect(ask(page)).toBeVisible();
   await expect(answer(page)).toHaveText("Waiting for the session to answer…");
   go();
   await expect(answer(page)).toHaveText("The session started to read its notes.");
@@ -620,7 +669,7 @@ test("[TC-PDCOORD-182] a notice of a session that ended since opens that session
   await notify(page);
   await expect.poll(made).toEqual([["n1", true]]);
   await press(page);
-  await expect(page.getByTestId("session-notes-ended")).toBeVisible();
-  await expect(page.getByTestId("session-notes-thread")).toContainText("Of then.");
-  await expect(page.getByTestId("session-notes-thread")).not.toContainText("One commit, please.");
+  await expect(page.getByTestId("chat-composer-ended")).toBeVisible();
+  await expect(thread(page)).toContainText("Of then.");
+  await expect(thread(page)).not.toContainText("One commit, please.");
 });

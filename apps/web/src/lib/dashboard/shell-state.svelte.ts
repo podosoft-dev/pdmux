@@ -43,8 +43,9 @@ import { type UnsavedStorage, forgetUnsavedLayout, keepUnsavedLayout, markUnsave
  *  route rendered, so `/hosts` and `/account` need no tab of their own. */
 export type ShellView = "terminal" | "git" | "files" | "page";
 import { FleetFeed } from "./fleet-feed.svelte";
+import { ChatInbox } from "#lib/chat/chat-inbox.svelte.js";
+import { ChatPanel } from "#lib/chat/chat-panel.svelte.js";
 import { NoteCounts } from "#lib/notes/notes-counts.svelte.js";
-import { NotePanel } from "#lib/notes/note-panel.svelte.js";
 import { FilesDock } from "./files-dock.svelte";
 import { GitDock } from "./git-dock.svelte";
 import { gridHosts } from "./map";
@@ -194,9 +195,12 @@ export class ShellState {
   }
   /** Unread session notes, for the session rows and menus (`docs/SESSION-NOTES.md`). */
   readonly notes = new NoteCounts();
-  /** Whose notes the shell's one panel shows. */
-  readonly notePanel = new NotePanel();
   private stopNotes: (() => void) | null = null;
+  /** What this person has not seen of the sessions' messages (`docs/SESSION-NOTES.md`). */
+  readonly inbox = new ChatInbox();
+  /** The chat panel beside the terminals. */
+  readonly chat = new ChatPanel();
+  private stopInbox: (() => void) | null = null;
   readonly dock = new GitDock();
   readonly files = new FilesDock();
   readonly relay: TerminalRelay;
@@ -683,6 +687,7 @@ export class ShellState {
 
   start(): void {
     this.stopNotes = this.notes.listen(this.feed);
+    this.stopInbox = this.inbox.listen(this.feed);
     this.feed.start();
     this.stopLayoutEvents = this.feed.onLayoutChanged(this.layoutChanged);
     // Back after a loss: what other screens saved meanwhile is read before this one saves anything.
@@ -716,6 +721,8 @@ export class ShellState {
     this.layoutRetry.cancel();
     this.stopNotes?.();
     this.stopNotes = null;
+    this.stopInbox?.();
+    this.stopInbox = null;
     this.feed.stop();
     if (browser) {
       window.removeEventListener("pageshow", this.wake);

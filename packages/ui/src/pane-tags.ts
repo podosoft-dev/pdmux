@@ -108,11 +108,32 @@ export interface PaneHeadMeasure {
 	leadSpare?: number;
 	/** The width of "+N" in its tight form (less padding), tried when the line has no room for the usual one. */
 	moreTight?: number;
+	/**
+	 * The width (with its gap) of one of the app's buttons that gives way first, when the line is short: the
+	 * output button, which the pane's menu offers then. `room` is the line's room WITH that button drawn.
+	 */
+	yields?: number;
+	/**
+	 * The same for the button that gives way last (zoom, which the menu offers then): only where the name
+	 * at its floor does not fit with the first one gone and the focus mark out of the line.
+	 */
+	yieldsLast?: number;
+	/**
+	 * The width (with its gap) of the focus mark beside the caption, already taken out of `room`. It goes
+	 * when the name at its floor and "+N" do not fit beside it: the head's tone says the same.
+	 */
+	mark?: number;
 }
 
 export interface PaneHeadFit {
 	/** "+N" is drawn in its tight form. */
 	tight?: boolean;
+	/** The app's `yields` button is not drawn. */
+	yielded?: boolean;
+	/** Nor is its `yieldsLast` button: a pane always names its session. */
+	yieldedLast?: boolean;
+	/** The focus mark is not drawn; its words stay for a screen reader. */
+	unmarked?: boolean;
 	form: ActivityForm | null;
 	/**
 	 * The size control's form, or null when it is not drawn: not offered, or a line too short for the
@@ -155,6 +176,39 @@ export interface PaneHeadFit {
  * 390px pane on touch with six tags kept the control and lost "+6" before this order.
  */
 export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
+	const fit = fitMarked(m);
+	if (!m.yieldsLast || fit.keepsName) return fit.result;
+	const without = fitMarked({ ...m, room: m.room + (m.yields ?? 0) + m.yieldsLast, yields: undefined });
+	return { ...without.result, ...(m.yields ? { yielded: true } : {}), yieldedLast: true };
+}
+
+interface Fit {
+	result: PaneHeadFit;
+	/** The name at its floor and, with tags, "+N" or a chip fit. */
+	keeps: boolean;
+	/** The name at its floor fits. */
+	keepsName: boolean;
+}
+
+function fitMarked(m: PaneHeadMeasure): Fit {
+	const first = fitButtons(m);
+	if (!m.mark || first.keeps) return first;
+	const roomier = fitButtons({ ...m, room: m.room + m.mark });
+	return { ...roomier, result: { ...roomier.result, unmarked: true } };
+}
+
+/** The line with the app's button that gives way first: drawn while nothing else has to give way for it. */
+function fitButtons(m: PaneHeadMeasure): Fit {
+	const named = (fit: Fit): boolean => fit.keeps && fit.result.nameMax >= Math.min(m.name, PANE_NAME_FLOOR) - 0.5;
+	const whole = fitWhole(m);
+	if (!m.yields) return { ...whole, keeps: named(whole) };
+	const { result } = whole;
+	if (named(whole) && result.spared === 0 && (!m.control || result.control !== null)) return { ...whole, result: { ...result, yielded: false }, keeps: true };
+	const without = fitWhole({ ...m, room: m.room + m.yields });
+	return { ...without, result: { ...without.result, yielded: true }, keeps: named(without) };
+}
+
+function fitWhole(m: PaneHeadMeasure): Fit {
 	const once = (measure: PaneHeadMeasure): ReturnType<typeof fitHead> => {
 		const fit = fitHead(measure);
 		return measure.control && !fit.keeps ? fitHead({ ...measure, control: null }) : fit;
@@ -165,12 +219,12 @@ export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
 	// its tight form, with less padding, before it is dropped: a head that hides tags says how many.
 	if (!wide.keeps && m.chips.length > 0 && m.moreTight !== undefined && m.moreTight < m.more) {
 		const tight = once({ ...m, more: m.moreTight });
-		if (tight.keeps) return { ...tight.result, tight: true };
+		if (tight.keeps) return { result: { ...tight.result, tight: true }, keeps: true, keepsName: true };
 	}
-	return wide.result;
+	return wide;
 }
 
-function fitHead(m: PaneHeadMeasure): { result: PaneHeadFit; keeps: boolean } {
+function fitHead(m: PaneHeadMeasure): Fit {
 	const spare = m.spare ?? [];
 	// The size control first takes its icon's room; the chip chooses its form in what is left, and the
 	// control's words come back only when the caption keeps its share beside the chip's form.
@@ -187,7 +241,7 @@ function fitHead(m: PaneHeadMeasure): { result: PaneHeadFit; keeps: boolean } {
 	if (m.lead && m.chipBeforeSpares && m.leadSpare !== undefined && !tries.some((fit) => fit.keepsChip)) {
 		const fixed = m.fixed - spare.reduce((sum, width) => sum + width, 0) - m.leadSpare;
 		const fit = fitLine({ ...m, room: lineRoom, fixed, fixedCount: m.fixedCount - spare.length - 1 }, form);
-		if (fit.keepsChip) return { result: { ...fit.result, control, spared: spare.length, leadSpared: true }, keeps: fit.keeps };
+		if (fit.keepsChip) return { result: { ...fit.result, control, spared: spare.length, leadSpared: true }, keeps: fit.keeps, keepsName: true };
 	}
 	// The fewest spares gone that keeps the name's floor and "+N"; failing that, the name's floor alone.
 	// ⚠ ON A PHONE A RUN'S CHIP OUTRANKS THE MARKS TOO (2026-12-15, 390px): "+N" alone kept the line, so the
@@ -203,7 +257,7 @@ function fitHead(m: PaneHeadMeasure): { result: PaneHeadFit; keeps: boolean } {
 		const whole = tries.slice(tries.indexOf(chosen) + 1).find(({ result }) => result.nameMax >= m.name - 0.5 && result.shown >= kept.shown && result.more === kept.more);
 		if (whole) chosen = whole;
 	}
-	return { result: chosen.result, keeps: chosen.keeps };
+	return { result: chosen.result, keeps: chosen.keeps, keepsName: chosen.keepsName };
 }
 
 /** The label's width: its fixed items, the parts that are there, and the gaps between them. */

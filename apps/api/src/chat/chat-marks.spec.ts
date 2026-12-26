@@ -50,6 +50,33 @@ const shareRow = (hostId: string, level: "view" | "operate", sessionKey: string 
   grantedBy: "owner", ownerTeamMemberId: "m1", level,
 });
 
+describe("[TC-PDCOORD-314] notes and answers are seen each for themselves", () => {
+  it("[TC-PDCOORD-314] a time of one moves nothing of the other, only forward, and not past the server's clock", async () => {
+    const r = await rig();
+    const began = r.h.clock.now - 1000;
+    const chat = await r.chat({ created: 100, name: "billing" });
+    await r.message(chat, "assistant", "not on the screen yet");
+    const answered = r.h.clock.now;
+    r.h.clock.now += 1000;
+    await r.note({ name: "billing", createdSession: 100 });
+    const noted = r.h.clock.now;
+    expect(await rows(r)).toEqual([["billing", false, 1, 1]]);
+
+    // The whole of it is seen only to where counting began: no answer was.
+    expect((await r.service.see(pat, [], A3, { notesAt: new Date(noted) })).seenAt).toBe(new Date(began).toISOString());
+    expect(await rows(r)).toEqual([["billing", false, 0, 1]]);
+    expect(r.seen).toEqual(["pat"]);
+
+    expect((await r.service.see(pat, [], A3, { answersAt: new Date(answered) })).seenAt).toBe(new Date(answered).toISOString());
+    expect(await rows(r)).toEqual([]);
+    await r.service.see(pat, [], A3, { notesAt: new Date(noted - 500), answersAt: new Date(answered - 500) });
+    await r.service.see(pat, [], A3, { answersAt: new Date(noted + DAY) });
+    expect((await r.h.db.getRepository(ChatSeen).find()).map((mark) => [mark.notesAt!.getTime(), mark.answersAt!.getTime()])).toEqual([[noted, noted]]);
+    // One for each move, none for the times that were behind.
+    expect(r.seen).toEqual(["pat", "pat", "pat"]);
+  });
+});
+
 describe("[TC-PDCOORD-287] a mark belongs to one session, not to an id", () => {
   async function reused(): Promise<Rig> {
     const r = await rig();

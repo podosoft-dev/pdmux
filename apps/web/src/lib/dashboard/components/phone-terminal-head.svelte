@@ -13,7 +13,9 @@
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
-  import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
+  import ChatCount from "#lib/chat/components/chat-count.svelte";
+  import { chatMark } from "#lib/chat/notice-model.js";
+  import { chatButtonName } from "#lib/chat/notice-words.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -26,7 +28,6 @@
   import SessionRowMenu from "./session-row-menu.svelte";
   import NeverConnectedFold from "./never-connected-fold.svelte";
   import { standing } from "#lib/hosts/host-filters.js";
-  import NoteHistoryLink from "./note-history-link.svelte";
   import PhoneHeadLabel from "./phone-head-label.svelte";
   import { joinIsolated, sessionRun, type TerminalTag } from "@pdmux/core";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
@@ -100,7 +101,7 @@
     <Button
       variant="ghost"
       size="icon"
-      class={["size-11 shrink-0", where === "head" && (id === "files" ? (detailed ? "@max-[248px]/phonebar:hidden" : "@max-[220px]/phonebar:hidden") : "@max-[204px]/phonebar:hidden"), view === id ? "bg-state-selected text-foreground" : "text-muted-foreground"]}
+      class={["size-11 shrink-0", where === "head" && (id === "files" ? (detailed ? "@max-[204px]/phonebar:hidden" : "@max-[176px]/phonebar:hidden") : "@max-[160px]/phonebar:hidden"), view === id ? "bg-state-selected text-foreground" : "text-muted-foreground"]}
       aria-label={label}
       aria-pressed={view === id}
       data-testid={`phone-toggle-${id}${where === "sheet" ? "-sheet" : ""}`}
@@ -127,7 +128,7 @@
        button came. A padding that moves also has the line measured, and its chips folded, half way. -->
   <Button
     variant="ghost"
-    class={["h-11 min-w-0 flex-1 justify-start gap-2 font-normal transition-colors", detailed ? "px-0" : "px-2 @max-[360px]/phonebar:px-1"]}
+    class={["h-11 min-w-0 flex-1 justify-start gap-2 font-normal transition-colors", detailed ? "px-0" : "px-2 @max-[316px]/phonebar:px-1"]}
     aria-label={current
       ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", heldRun ? fmt(heldRun.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: joinIsolated([heldRun.label], "") }) : "", heldRun?.tags.length ? fmt(i18n.t.pdmux.pane.runTags, { tags: joinIsolated(heldRun.tags, ", ") }) : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", notice ?? (phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : ""), copy.phone.sessions].filter(Boolean).join(" — ")
       : [pane ? fmt(copy.phone.current, { session: pane.name, host: pane.host }) : "", notice ?? "", copy.phone.sessions].filter(Boolean).join(" — ")}
@@ -135,7 +136,7 @@
     data-testid="phone-session-button"
     onclick={() => (open = true)}
   >
-    <span class="inline-flex size-4 shrink-0 @max-[376px]/phonebar:hidden" data-testid="phone-session-kind"><IdentityIcon icon={current?.icon ?? "terminal"} class="text-muted-foreground size-4" /></span>
+    <span class="inline-flex size-4 shrink-0 @max-[332px]/phonebar:hidden" data-testid="phone-session-kind"><IdentityIcon icon={current?.icon ?? "terminal"} class="text-muted-foreground size-4" /></span>
     {#if detailed}
       <!-- With tags, a run or a notice the fit function shares the line: the name keeps its floor, the chips
            are whole or "+N", the notice steps down to a word or its icon, and the state icon gives way to the
@@ -145,13 +146,12 @@
     {:else}
       <span class="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden" data-testid="phone-session-label">
         <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || pane?.name || copy.phone.noSession}</span>
-        {#if current || pane}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{#if current?.identity}<IdentityIcon {...current.identity} class="me-1 size-3 @max-[407px]/phonebar:hidden" />{/if}{current?.hostName ?? pane?.host}</span>{/if}
+        {#if current || pane}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{#if current?.identity}<IdentityIcon {...current.identity} class="me-1 size-3 @max-[363px]/phonebar:hidden" />{/if}{current?.hostName ?? pane?.host}</span>{/if}
       </span>
-      <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 @max-[248px]/phonebar:hidden" aria-hidden="true" />
+      <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 @max-[204px]/phonebar:hidden" aria-hidden="true" />
       {#if mark}<SessionPhaseMark phase={mark} iconOnly class="ms-auto" />{/if}
     {/if}
   </Button>
-  <NoteHistoryLink phone iconOnly={detailed} />
   {@render toggles("head")}
   </div>
   <!-- The shown pane's own buttons (output, keys, its menu) land here: `terminals/+page.svelte`. -->
@@ -186,7 +186,8 @@
     <ul class="py-1" data-testid="phone-session-list">
       {#each sessions as session (session.key)}
         {@const rowPhase = sessionPhase(session.activity)}
-        {@const notes = shell.notes.unread(session.slot)}
+        {@const row = shell.inbox.of(session.slot)}
+        {@const mark = chatMark(row)}
         <li class={["flex min-w-0 items-center pe-1", session.selected ? "bg-state-selected" : ""]}>
           {#if rowActions.renaming === session.key}
             <div class="min-w-0 flex-1">
@@ -209,9 +210,10 @@
                 <span class="text-muted-foreground truncate text-xs">{#if session.identity}<IdentityIcon {...session.identity} class="me-1 size-3" />{/if}{session.hostName}{session.pane ? ` · ${fmt(copy.list.pane, { n: session.pane })}` : ""}</span>
               </span>
               {#if rowPhase !== "idle"}<SessionPhaseMark phase={rowPhase} age={session.activity?.age} />{/if}
-              {#if notes > 0}
-                <span class={["flex shrink-0 items-center gap-0.5 text-xs tabular-nums", session.resting ? "text-foreground" : "text-muted-foreground"]} data-pdmux-notes={notes} data-pdmux-notes-waiting={session.resting}>
-                  <StickyNoteIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{notes}</span><span class="sr-only">{notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })}</span>
+              {#if mark.count > 0}
+                <span class="text-foreground flex shrink-0 items-center" data-pdmux-chat-unread={mark.count}>
+                  <ChatCount count={mark.count} waiting={mark.waiting} />
+                  <span class="sr-only">{chatButtonName(mark, row ? row.notes + row.answers : 0, i18n.t.chatNotice)}</span>
                 </span>
               {/if}
             </button>

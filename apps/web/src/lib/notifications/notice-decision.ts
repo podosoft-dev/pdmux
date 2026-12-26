@@ -3,8 +3,8 @@
  * whether to show it (`decideNotice`) and where a click goes (`noticeTarget`).
  */
 import type { PersonalNotice, PersonalNoticeLocale, PersonalNoticeSession, TerminalSlot } from "@pdmux/core";
-import { noteRef } from "#lib/notes/notes-model.js";
-import type { NotePanelTarget } from "#lib/notes/note-panel.svelte.js";
+import type { ChatTarget } from "#lib/chat/types.js";
+import { chatRef } from "#lib/chat/model.js";
 import { settingKind, type NoticeSettings } from "./notice-settings";
 
 export interface NoticeContext {
@@ -12,14 +12,16 @@ export interface NoticeContext {
   locale: string;
   /** This window has the focus and its page is visible. */
   inFront: boolean;
-  /** This window shows what the item is about: its session's pane, or the session's notes for a note that waits. */
+  /** This window shows what the item is about: its session's pane, or the session's chat for a note that waits. */
   onScreen: (item: PersonalNotice) => boolean;
+  /** The chat told this window of it already (a preview, a notice, the thread): it is not told again. */
+  told?: (item: PersonalNotice) => boolean;
   /** Ids this window already handled. */
   seen: ReadonlySet<string>;
 }
 
 export type NoticeDecision =
-  | { show: false; reason: "seen" | "off" | "kind" | "bell" | "in-front" }
+  | { show: false; reason: "seen" | "off" | "kind" | "bell" | "in-front" | "told" }
   | { show: true; title: string; body: string; path: string };
 
 /** The item's words in `locale`, English for a language the feed does not carry. */
@@ -32,7 +34,8 @@ export function noticeWords(item: PersonalNotice, locale: string): { title: stri
  * Show unless the device turned it off, or the person is already looking at it: this window in
  * front with that session's pane on screen. An approval has no pane, so it always shows (when
  * allowed): reading the terminals is not reading the approval. A note that waits is not in the
- * pane either, so only that session's open note panel keeps it quiet (`onScreen`).
+ * pane either, so only that session's open chat keeps it quiet (`onScreen`), or that the chat showed it
+ * here already (`told`).
  */
 export function decideNotice(item: PersonalNotice, context: NoticeContext): NoticeDecision {
   if (context.seen.has(item.id)) return { show: false, reason: "seen" };
@@ -40,6 +43,7 @@ export function decideNotice(item: PersonalNotice, context: NoticeContext): Noti
   if (!context.settings.kinds[settingKind(item.kind)]) return { show: false, reason: "kind" };
   if (item.kind === "session.notification" && item.source === "bell" && !context.settings.bell) return { show: false, reason: "bell" };
   if (context.inFront && item.session && context.onScreen(item)) return { show: false, reason: "in-front" };
+  if (context.told?.(item)) return { show: false, reason: "told" };
   const words = noticeWords(item, context.locale);
   return { show: true, title: words.title, body: words.body, path: item.url };
 }
@@ -52,11 +56,11 @@ export interface KnownSession {
   notesElsewhere?: boolean;
 }
 
-export type NoticeTarget = { kind: "session"; slot: TerminalSlot } | { kind: "notes"; panel: NotePanelTarget } | { kind: "path"; path: string };
+export type NoticeTarget = { kind: "session"; slot: TerminalSlot } | { kind: "chat"; target: ChatTarget } | { kind: "path"; path: string };
 
 /**
  * Where a click on `item` goes: its session, opened the way the home screen's waiting list
- * opens one (`revealSession`), the session's notes for a note that waits there, or its page
+ * opens one (`revealSession`), the session's chat for a note that waits there, or its page
  * (an approval's run).
  *
  * The session is looked up among the ones the shell lists, by engine id first and name second;
@@ -70,8 +74,8 @@ export function noticeTarget(item: PersonalNotice, sessions: readonly KnownSessi
   if (item.kind === "note.waiting" && !onHost.some((known) => known.notesElsewhere)) {
     // ⚠ BY ITS ID ONLY: another session of that name has other notes. One without an id is opened itself.
     const slot = byId?.slot ?? keySlot(hostId, session);
-    const ref = noteRef(slot);
-    if (ref) return { kind: "notes", panel: { ref, name: slot.session ?? session.name, host: item.hostName, at: item.at } };
+    const ref = chatRef(slot);
+    if (ref) return { kind: "chat", target: { ...ref, name: slot.session ?? session.name, host: item.hostName } };
   }
   const byName = onHost.find((known) => known.slot.session === session.name);
   return { kind: "session", slot: (byId ?? byName)?.slot ?? keySlot(hostId, session) };

@@ -87,6 +87,8 @@
 		paneWarning?: Snippet;
 		/** App-owned content for an unreachable pane; see `TerminalPane`'s `veil`. */
 		paneVeil?: Snippet<[TerminalPaneActionContext]>;
+		/** App-owned card over a pane's body; see `TerminalPane`'s `notice`. */
+		paneNotice?: Snippet<[TerminalPaneActionContext]>;
 		onSwap?: (from: number, to: number) => void;
 		onExit?: (slotId: string, code: number | null) => void;
 		onSessionResolved?: (slotId: string, sessionId: string) => void;
@@ -151,6 +153,7 @@
 		paneActions,
 		paneWarning,
 		paneVeil,
+		paneNotice,
 		onSwap,
 		onExit,
 		onSessionResolved,
@@ -340,6 +343,7 @@
 			actions={paneActions}
 			warning={paneWarning}
 			veil={paneVeil}
+			notice={paneNotice}
 			{onAssign}
 			{onZoom}
 			{onFocus}

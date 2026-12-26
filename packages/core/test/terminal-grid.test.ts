@@ -59,6 +59,8 @@ import {
 	starterCells,
 	swapSlots,
 	toProtocolTarget,
+	setChatOpen,
+	setChatPin,
 	toggleDock,
 	toggleFiles,
 	toggleDockRefs,
@@ -745,6 +747,29 @@ describe('[TC-PDCORE-099] the dock column is shared by the graph and the file ex
 			hostId: 'h1',
 			path: '',
 		});
+	});
+});
+
+describe('the chat panel over the dock', () => {
+	const pin = { hostId: 'h1', backend: 'tmux' as const, sessionKey: '$3', name: 'work' };
+
+	it('[TC-PDCOORD-267] is closed in a layout saved before it, and keeps its state in one saved after', () => {
+		const { chatOpen: _open, chatPin: _pin, ...old } = defaultLayout();
+		expect(normalizeLayout(JSON.parse(JSON.stringify(old)), [])).toMatchObject({ chatOpen: false, chatPin: null });
+		const kept = setChatPin(setChatOpen(toggleDock(defaultLayout()), true), pin);
+		expect(normalizeLayout(JSON.parse(JSON.stringify(kept)), [])).toMatchObject({ chatOpen: true, chatPin: pin, dockOpen: true });
+	});
+
+	it('[TC-PDCOORD-267] drops a value it does not know', () => {
+		const read = (chatPin: unknown) => normalizeLayout({ chatOpen: 'yes', chatPin }, []);
+		expect(read(null).chatOpen).toBe(false);
+		for (const bad of ['h1', 3, {}, { ...pin, backend: 'screen' }, { ...pin, sessionKey: '' }, { ...pin, sessionKey: 'x'.repeat(65) }, { ...pin, hostId: 1 }]) {
+			expect(read(bad).chatPin).toBeNull();
+		}
+		expect(read({ ...pin, createdAt: 100 }).chatPin).toEqual({ ...pin, createdAt: 100 });
+		expect(read({ ...pin, createdAt: 'then' }).chatPin).toEqual(pin);
+		const long = read({ ...pin, name: `${'a'.repeat(199)}\u{1F600}\u{1F600}`, extra: 1 }).chatPin;
+		expect(long).toEqual({ ...pin, name: `${'a'.repeat(199)}\u{1F600}` });
 	});
 });
 

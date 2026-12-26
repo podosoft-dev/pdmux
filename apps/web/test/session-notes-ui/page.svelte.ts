@@ -7,7 +7,7 @@ import korean from "../../src/lib/i18n/catalogs/app/ko.json";
 const words = (locale: "en" | "ko") => {
   const [base, app] = locale === "ko" ? [adminKorean, korean] : [admin, english];
   // The app catalog adds keys inside module namespaces, as the message loader merges them.
-  return { locale, messages: { ...base, ...app, settings: { ...base.settings, ...app.settings } } };
+  return { user: { id: "u1", name: "Haneul" }, locale, messages: { ...base, ...app, settings: { ...base.settings, ...app.settings } } };
 };
 let data = $state.raw(words(new URLSearchParams(location.search).get("lang") === "ko" ? "ko" : "en"));
 let state = $state.raw<Record<string, unknown>>({});

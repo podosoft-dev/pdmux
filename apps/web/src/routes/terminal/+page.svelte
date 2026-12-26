@@ -15,9 +15,17 @@
   import { replaceState } from "$app/navigation";
   import type { InputGates } from "#lib/dashboard/session-automation.js";
   import type { TerminalPaneActionContext } from "@pdmux/ui";
-  import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
-  import { NotePanel, type NoteSource } from "#lib/notes/note-panel.svelte.js";
+  import ChatPanelView from "#lib/chat/components/chat-panel.svelte";
+  import { ChatInbox } from "#lib/chat/chat-inbox.svelte.js";
+  import { ChatPanel } from "#lib/chat/chat-panel.svelte.js";
+  import type { ChatSource } from "#lib/chat/chat-source.js";
+  import { paneTarget } from "#lib/chat/pane-target.js";
   import { NoteCounts } from "#lib/notes/notes-counts.svelte.js";
+  import PanePreview from "#lib/chat/components/pane-preview.svelte";
+  import { chatKey, chatRef } from "#lib/chat/model.js";
+  import { previewsOf } from "#lib/chat/pane-previews.svelte.js";
+  import { chatToast } from "#lib/chat/chat-toast.js";
+  import { tellArrivals, windowInFront } from "#lib/chat/tell-arrivals.js";
   import TerminalPaneActions from "#lib/dashboard/components/terminal-pane-actions.svelte";
   import TerminalPaneWarning from "#lib/dashboard/components/terminal-pane-warning.svelte";
   import SessionTerminateDialog from "#lib/dashboard/components/session-terminate-dialog.svelte";
@@ -163,24 +171,42 @@
   }
   // Reuse the window's existing event stream for note changes and reconnects.
   const noteListeners = new Set<() => void>();
-  const noteSource: NoteSource = {
-    notePanel: new NotePanel(),
-    notes: new NoteCounts(),
+  const notes = new NoteCounts();
+  /** This window's own chat: the dashboard's button, preview and panel for its one session, kept nowhere. */
+  const conversationListeners = new Set<() => void>();
+  const seenListeners = new Set<() => void>();
+  const hear = (listeners: Set<() => void>) => (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+  const chatSource: ChatSource = {
+    notes,
+    inbox: new ChatInbox(),
+    chat: new ChatPanel(),
     feed: {
       get hosts() { return host ? [host] : []; },
       get now() { return now; },
-      onNotesChanged(listener) {
-        noteListeners.add(listener);
-        return () => { noteListeners.delete(listener); };
-      },
+      onNotesChanged: hear(noteListeners),
+      onConversationsChanged: hear(conversationListeners),
+      onChatSeen: hear(seenListeners),
     },
+  };
+  $effect(() => {
+    const target = paneTarget(layout.slots[0], host?.label ?? data.hostLabel, i18n.t.pdmux.pane.shell, host?.sessions);
+    untrack(() => chatSource.chat.follow(target));
+  });
+  const paneKey = (): string => {
+    const ref = layout.slots[0] ? chatRef(layout.slots[0]) : null;
+    return ref ? chatKey(ref) : "";
   };
   const events = new FleetEvents(readHost, readHost, {
     connection,
     notes: () => {
-      void noteSource.notes.refresh();
+      void notes.refresh();
       for (const listener of noteListeners) listener();
     },
+    conversations: () => { for (const listener of conversationListeners) listener(); },
+    chatSeen: () => { for (const listener of seenListeners) listener(); },
   });
   connection.onRecover(() => void readHost());
 
@@ -195,10 +221,26 @@
   }));
   let poll: ReturnType<typeof setInterval> | null = null;
   onMount(() => {
+    const stopInbox = chatSource.inbox.listen(chatSource.feed);
+    // Other sessions are the dashboard's to tell; this window shows one.
+    const stopArrivals = chatSource.inbox.onArrivals((arrivals) =>
+      tellArrivals(arrivals.filter((arrival) => arrival.key === paneKey()), {
+        source: chatSource,
+        previews: previewsOf(chatSource.inbox),
+        place: () => ({ paneShows: () => true, listed: () => false }),
+        inFront: windowInFront,
+        notify: (key, preview, open) => chatToast(key, preview, open, chatSource.feed.hosts, i18n.t.chatNotice),
+      }),
+    );
+    void chatSource.inbox.refresh();
     events.start();
-    void noteSource.notes.refresh();
+    void notes.refresh();
     void readHost();
     poll = setInterval(() => void readHost(), 5_000);
+    return () => {
+      stopArrivals();
+      stopInbox();
+    };
   });
 
   onDestroy(() => {
@@ -212,7 +254,8 @@
 
 {#snippet paneWarning()}<TerminalPaneWarning />{/snippet}
 
-{#snippet paneActions(actions: TerminalPaneActionContext)}<TerminalPaneActions {actions} {noteSource} standalone host={host ?? undefined} {canManage} gates={data.gates} {now} onRenameSession={(slot) => { renaming = slot; renameOpen = true; }} onEditPresentation={() => presentationOpen = true} />{/snippet}
+{#snippet paneActions(actions: TerminalPaneActionContext)}<TerminalPaneActions {actions} source={chatSource} standalone host={host ?? undefined} {canManage} gates={data.gates} {now} onRenameSession={(slot) => { renaming = slot; renameOpen = true; }} onEditPresentation={() => presentationOpen = true} />{/snippet}
+{#snippet paneNotice(actions: TerminalPaneActionContext)}<PanePreview source={chatSource} paneSlot={actions.slot} />{/snippet}
 {#snippet paneVeil(_actions: TerminalPaneActionContext)}<VmPaneVeil host={host ?? undefined} {canManage} {now} />{/snippet}
 <SessionTerminateDialog bind:open={terminateOpen} slot={terminating} />
 <SessionRenameDialog bind:open={renameOpen} slot={renaming} onRenamed={(renamed) => { renamedHere(renamed); return readHost(); }} />
@@ -229,7 +272,8 @@
 
 <svelte:head><title>{layout.slots[0] ? slotLabel(layout.slots[0], data.hostLabel, i18n.t.pdmux.pane.shell) : data.hostLabel} · PDMux</title></svelte:head>
 
-<div class="pdmux pdmux-panel" style={keyboard.open ? `height:${keyboard.height}px` : "height:100dvh"} data-testid="detached-terminal" data-keyboard={keyboard.open ? "open" : "closed"}>
+<div class="pdmux pdmux-chat-window" style={keyboard.open ? `height:${keyboard.height}px` : "height:100dvh"}>
+<div class="pdmux pdmux-panel" data-testid="detached-terminal" data-keyboard={keyboard.open ? "open" : "closed"}>
   {#if !data.hostId}
     <p class="pdmux-meta">{i18n.t.dash.terminal.missingTarget}</p>
   {:else}
@@ -243,6 +287,7 @@
       adapter={relay}
       {paneActions}
       {paneWarning}
+      {paneNotice}
       {paneVeil}
       keyboard={keyboard.open}
       onReadHistory={readTerminalHistory}
@@ -270,5 +315,5 @@
     />
   {/if}
 </div>
-
-<SessionNotesPanel shell={noteSource} />
+<ChatPanelView source={chatSource} list={false} />
+</div>

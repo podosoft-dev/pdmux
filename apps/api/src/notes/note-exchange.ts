@@ -2,6 +2,7 @@ import type { NoteKind, NoteSenderKind } from "@pdmux/core";
 import { createHash } from "node:crypto";
 import { In, MoreThanOrEqual, type Repository } from "typeorm";
 
+import type { AuthSession } from "../auth/auth.service";
 import { AppException } from "../common/app-exception";
 import { Host } from "../hosts/host.entity";
 import type { NoticeLocale } from "../notifications/notice-copy";
@@ -46,7 +47,8 @@ export type ExchangeEnd =
     }
   /** A session the reader cannot see. ⚠ IT HAS NO `key`: one would tell how many there are, and which note is whose. */
   | { kind: "session"; hidden: true }
-  | { kind: Exclude<NoteSenderKind, "session">; key: string; name: string };
+  /** `mine`: the person who reads left it. Only a person signed in is told so; `key` is no id to compare with. */
+  | { kind: Exclude<NoteSenderKind, "session">; key: string; name: string; mine?: true };
 
 export interface ExchangeNote {
   id: string;
@@ -92,6 +94,18 @@ export interface Reading {
   retentionDays: number;
   /** The language of the reader's screen; without one a note reads as it is stored. */
   locale?: NoticeLocale;
+  /** The person signed in who reads (`readerOf`): their own notes are marked `mine`. */
+  reader?: string;
+}
+
+/** What a person's notes are filed under: their id, never their name. */
+export function personSenderKey(userId: string): string {
+  return `person:${userId}`;
+}
+
+/** Who reads, as their notes are filed; undefined for an API key, which is nobody at a screen. */
+export function readerOf(session: Pick<AuthSession, "user" | "apiKey">): string | undefined {
+  return session.apiKey ? undefined : personSenderKey(session.user.id);
 }
 
 /** Where a note has pdmux's words in a language beside `text`, which is English. */
@@ -305,7 +319,7 @@ async function choices(notes: Repository<SessionNote>, reading: Reading, side: "
     .orderBy("entry.createdAt", "DESC").addOrderBy("entry.id", "DESC").getMany();
   const hosts = await hostsOf(notes, reading, rows);
   return rows.flatMap((row) => {
-    const end = sender ? senderOf(row, hosts) : recipientOf(row, hosts);
+    const end = sender ? senderOf(row, hosts, reading) : recipientOf(row, hosts);
     return end.kind === "session" && !end.hidden ? [{ end, senderKey: row.senderKey }] : [];
   });
 }
@@ -406,7 +420,7 @@ type Hosts = ReadonlyMap<string, string | null>;
 function noteOf(row: SessionNote, hosts: Hosts, reading: Reading): ExchangeNote {
   return {
     id: row.id,
-    from: senderOf(row, hosts),
+    from: senderOf(row, hosts, reading),
     to: recipientOf(row, hosts),
     kind: row.kind,
     text: textFor(row, reading.locale),
@@ -432,9 +446,12 @@ function recipientOf(row: SessionNote, hosts: Hosts): ExchangeEnd {
   return sessionEnd(hosts, row, endKey(row, sessionSenderKey(row), row.sessionEndedAt), row.sessionName ?? row.sessionKey, row.sessionEndedAt);
 }
 
-function senderOf(row: SessionNote, hosts: Hosts): ExchangeEnd {
+function senderOf(row: SessionNote, hosts: Hosts, reading: Reading): ExchangeEnd {
   const key = endKey(row, row.senderKey ?? row.senderKind, row.senderEndedAt);
-  if (row.senderKind !== "session") return { kind: row.senderKind, key, name: row.senderName };
+  if (row.senderKind !== "session") {
+    const mine = row.senderKind === "person" && reading.reader !== undefined && row.senderKey === reading.reader;
+    return { kind: row.senderKind, key, name: row.senderName, ...(mine ? { mine } : {}) };
+  }
   return sessionEnd(hosts, sessionOfSenderKey(row.senderKey), key, row.senderSessionName ?? withoutHost(row.senderName), row.senderEndedAt);
 }
 

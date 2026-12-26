@@ -12,10 +12,11 @@
   import ClockIcon from "@lucide/svelte/icons/clock";
   import UserCheckIcon from "@lucide/svelte/icons/user-check";
   import type { Snippet } from "svelte";
-  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { getI18n } from "#lib/i18n/index.js";
+  import { fateWords } from "../fate-words";
   import { endIcon } from "../note-icons";
   import type { NoteTimes } from "../note-times";
-  import { noteFate, type NoteFate } from "../thread-model";
+  import { noteFate } from "../thread-model";
   import type { Note } from "../types";
   import NoteParty from "./note-party.svelte";
 
@@ -44,14 +45,6 @@
   const KindIcon = $derived(endIcon(other));
   const fate = $derived(noteFate(note, now));
 
-  function readAt(at: string): string {
-    return times.day(at) === times.day(note.createdAt) ? times.clock(at) : `${times.date(at)} ${times.clock(at)}`;
-  }
-  function fateWords(what: NoteFate): string {
-    if (what.kind === "read") return fmt(copy.readAt, { time: readAt(what.at) });
-    if (what.kind === "marked") return fmt(copy.markedAt, { time: readAt(what.at) });
-    return { waiting: copy.notReadYet, ended: copy.endedUnread, expired: copy.expiredUnread, pushed: copy.pushedUnread, unread: copy.unread }[what.kind];
-  }
   const FateIcon = $derived(
     fate.kind === "read" ? (note.readBy === "session" ? CheckCheckIcon : CheckIcon) : fate.kind === "marked" ? UserCheckIcon : fate.kind === "waiting" ? ClockIcon : CircleSlashIcon,
   );
@@ -87,7 +80,7 @@
   <!-- Plain text, as written: never markup, never a link. -->
   <p class="text-ui leading-5 wrap-anywhere whitespace-pre-wrap" data-pdmux-note-text>{note.text}</p>
   <p class={["flex items-center gap-1 text-xs leading-4 tabular-nums", fate.kind === "waiting" ? "font-medium" : "text-muted-foreground"]} data-pdmux-note-read>
-    <FateIcon class="size-3 shrink-0" aria-hidden="true" /><span class="min-w-0">{fateWords(fate)}</span>
+    <FateIcon class="size-3 shrink-0" aria-hidden="true" /><span class="min-w-0">{fateWords(fate, note.createdAt, copy, times)}</span>
     {#if parties}
       <time class="text-muted-foreground ms-auto shrink-0 ps-2" datetime={note.createdAt} title={times.full(note.createdAt)}>{times.clock(note.createdAt)}</time>
     {/if}

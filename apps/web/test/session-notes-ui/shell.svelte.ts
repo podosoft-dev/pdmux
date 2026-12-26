@@ -1,5 +1,6 @@
 import type { HostView } from "../../src/lib/dashboard/types";
-import { NotePanel } from "../../src/lib/notes/note-panel.svelte";
+import { ChatInbox } from "../../src/lib/chat/chat-inbox.svelte";
+import { ChatPanel } from "../../src/lib/chat/chat-panel.svelte";
 import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
 
 /** What a spec says about the panel's host and the fixture's first session on it; the rest stays as it was. */
@@ -10,6 +11,7 @@ export interface HostState {
   iconKey?: string;
   iconImageId?: string;
   connected?: boolean;
+  online?: boolean;
   sharing?: unknown;
   /** Another server's host in the desktop app. */
   origin?: unknown;
@@ -19,6 +21,12 @@ export interface HostState {
 /** The shell the notes' screens read, with no server behind it: its real counts and panel, and a change only when the test announces one. */
 const listeners = new Set<() => void>();
 const noticed = new Set<() => void>();
+const talked = new Set<() => void>();
+const seen = new Set<() => void>();
+const hear = (set: Set<() => void>) => (listener: () => void): (() => boolean) => {
+  set.add(listener);
+  return () => set.delete(listener);
+};
 const notes = new NoteCounts();
 /** `pane`: the first session's pane is in the grid. */
 const paned = new URLSearchParams(location.search).has("pane");
@@ -33,7 +41,7 @@ const hosts = $derived([
     label: "build-01",
     os: given.os, distributionId: given.distributionId, iconMode: given.iconMode, iconKey: given.iconKey, iconImageId: given.iconImageId,
     enabled: true,
-    online: true,
+    online: given.online ?? true,
     connected: given.connected ?? true,
     sharing: given.sharing,
     origin: given.origin,
@@ -51,6 +59,8 @@ const shell = {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    onConversationsChanged: hear(talked),
+    onChatSeen: hear(seen),
     onNotificationsChanged(listener: () => void): () => void {
       noticed.add(listener);
       return () => noticed.delete(listener);
@@ -61,7 +71,8 @@ const shell = {
   layout,
   listFloating: false,
   notes,
-  notePanel: new NotePanel(),
+  inbox: new ChatInbox(),
+  chat: new ChatPanel(),
   revealPane(index: number): void { document.documentElement.dataset.revealed = String(index); },
   toggleList(): void {
     layout.sidebarOpen = !layout.sidebarOpen;
@@ -69,8 +80,12 @@ const shell = {
 };
 notes.listen(shell.feed);
 void notes.refresh();
+void shell.inbox.refresh();
 export const useShellState = (): typeof shell => shell;
-addEventListener("notes-changed", () => listeners.forEach((listener) => listener()));
+addEventListener("notes-changed", () => {
+  listeners.forEach((listener) => listener());
+  void shell.inbox.refresh();
+});
 addEventListener("notifications-changed", () => noticed.forEach((listener) => listener()));
 addEventListener("host-reported", (event) => (tmuxIds = (event as CustomEvent<string[]>).detail));
 addEventListener("host-state", (event) => (given = (event as CustomEvent<HostState>).detail));
