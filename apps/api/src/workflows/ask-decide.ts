@@ -172,10 +172,16 @@ export function decideArgs(ask: MuxAsk, model: string | null): string[] {
  * goes on as an orphan, and the folder stays. So the script keeps a shorter limit of its own
  * (`judgeExec` sets it below the exec's timeout). Standard input goes to the CLI through fd 3,
  * because a command started with `&` in a script reads /dev/null.
+ *
+ * ⚠ THE LIMIT COUNTS SECONDS AND SETS NO TRAP. One long `sleep` has to be stopped by a trap, and a CLI
+ * that ends at once (one that is not signed in does) told it to stop before it knew the id of that
+ * `sleep`, which then went on until the limit. Noting the signal did not close the gap: the shell of
+ * macOS (bash 3.2) loses one that comes just before `wait`. Now at most the last second is slept to its
+ * end, and it holds none of the script's output, which the agent reads to its end.
  */
 export const JUDGE_FOLDER_SCRIPT =
   't=$1; shift; d=$(mktemp -d) || exit 125; cd "$d" || exit 125; exec 3<&0; "$@" <&3 3<&- & p=$!; exec 3<&-; ' +
-  '( trap \'kill "$z" 2>/dev/null; exit 0\' TERM; sleep "$t" & z=$!; wait "$z"; kill "$p" 2>/dev/null ) & w=$!; ' +
+  '( while [ "$t" -gt 0 ]; do sleep 1; t=$((t-1)); done; kill "$p" ) >/dev/null 2>&1 & w=$!; ' +
   'wait "$p"; s=$?; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; cd / && rm -rf -- "$d"; exit $s';
 
 /** Seconds the judge's own limit leaves before the exec's timeout, for the folder to go. */

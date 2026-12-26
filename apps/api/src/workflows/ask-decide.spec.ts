@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MuxAsk } from "@pdmux/protocol";
@@ -118,6 +118,38 @@ describe("[TC-PDFLOW-655] the judge sees only text: no tool, no MCP server, an e
       rmSync(out, { recursive: true, force: true });
     }
   }, 10_000);
+
+  it("[TC-PDAUTO-897] a CLI that ends at once leaves neither its time limit nor its folder, and its words and exit code come through", async () => {
+    const out = mkdtempSync(join(tmpdir(), "pdmux-judge-left-"));
+    // Named by this in the process list; what a failure leaves behind is gone in a quarter of an hour.
+    const limit = String(900 + Math.floor(Math.random() * 100));
+    const name = `pdmux-judge-${process.pid}-${limit}`;
+    const left = (): number => Bun.spawnSync(["ps", "-axo", "args"]).stdout.toString().split("\n").filter((line) => line.includes(`${name} ${limit}`)).length;
+    // A longer one can only be ended by a trap, which a shell can miss (see the script).
+    expect(JUDGE_FOLDER_SCRIPT.match(/\bsleep [^;]+/g)).toEqual(["sleep 1"]);
+    expect(JUDGE_FOLDER_SCRIPT).not.toContain("trap");
+    try {
+      const codes = new Set<number>();
+      const words = new Set<string>();
+      let slowest = 0;
+      // Eight at a time: one alone hit the gap about once in a thousand.
+      const lane = async (): Promise<void> => {
+        for (let run = 0; run < 40; run += 1) {
+          const started = Date.now();
+          const child = Bun.spawn(["sh", "-c", JUDGE_FOLDER_SCRIPT, name, limit, "sh", "-c", "echo no; exit 7"], { env: { ...process.env, TMPDIR: out }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+          // Read to its end, as the agent does.
+          words.add(await new Response(child.stdout).text());
+          codes.add(await child.exited);
+          slowest = Math.max(slowest, Date.now() - started);
+        }
+      };
+      await Promise.all(Array.from({ length: 8 }, lane));
+      expect([[...words], [...codes], left(), readdirSync(out)]).toEqual([["no\n"], [7], 0, []]);
+      expect(slowest).toBeLessThan(10_000);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("fails to a person with a sentence to update the CLI when it does not know a flag, and keeps a failed judge's cost", () => {
     const old = readDecision({ exitCode: 1, stdout: "", stderr: "error: unknown option '--safe-mode'" }, permission);
