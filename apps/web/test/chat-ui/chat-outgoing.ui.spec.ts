@@ -22,7 +22,7 @@ async function open(page: Page, waiting: Outgoing[] = [], query = "", size = { w
   const server = new Server();
   const newest = server.chats[0]!;
   Object.assign(newest.summary, { state: "busy", takesPrompts: true });
-  const held = { outgoing: waiting, removeStatus: 200, loseRemoval: false, loseAnswer: false, full: false, sends: 0, removed: [] as string[] };
+  const held = { outgoing: waiting, removeStatus: 200, loseRemoval: false, loseAnswer: false, full: false, refuse: "", sends: 0, removed: [] as string[] };
   await page.setViewportSize(size);
   await server.serve(page);
   await page.route(/\/api\/conversations\/chat-b(\/send|\/outgoing\/[^/]+)?(\?.*)?$/, async (route) => {
@@ -37,6 +37,7 @@ async function open(page: Page, waiting: Outgoing[] = [], query = "", size = { w
       return route.fulfill({ json: { ok: true } });
     }
     if (path.endsWith("/send") && held.full) return route.fulfill({ status: 409, json: { success: false, error: { code: "CONVERSATION_QUEUE_FULL", message: "no" } } });
+    if (path.endsWith("/send") && held.refuse) return route.fulfill({ status: 409, json: { success: false, error: { code: held.refuse, message: "no" } } });
     if (path.endsWith("/send")) {
       const asked = request.postDataJSON() as { text: string; requestId: string };
       const stored = one(`sent-${(held.sends += 1)}`, asked.text, { requestId: asked.requestId });
@@ -390,3 +391,101 @@ for (const [name, size] of [["panel", { width: 420, height: 900 }], ["phone", { 
     });
   }
 }
+
+const REASONS = [
+  ["SEND_MULTILINE_UNMARKED", "multiline"],
+  ["DISPATCH_DISABLED", "hostInputOff"],
+  ["HOST_DISPATCH_UNSUPPORTED", "oldAgent"],
+  ["DISPATCH_UNSUPPORTED", "oldAgent"],
+  ["SESSION_ENGINE_UPDATE_REQUIRED", "oldEngine"],
+  ["SESSION_ENGINE_NOT_RUNNING", "engineDown"],
+] as const;
+
+for (const [lang, catalog] of [["en", english], ["ko", korean]] as const) {
+  for (const [size, viewport] of [["phone", { width: 390, height: 844 }], ["wide", { width: 1280, height: 900 }]] as const) {
+    for (const theme of ["light", "dark"]) {
+      test(`[TC-PDCOORD-381] each rare failure says why, ${lang} ${size} ${theme}`, async ({ page }) => {
+        const failed = [...REASONS, ["SOMETHING_NEW", null] as const].map(([code], index) =>
+          one(`f${index}`, `Prompt ${index + 1}`, { state: "failed", code }));
+        await open(page, failed, `lang=${lang}${theme === "dark" ? "&dark" : ""}`, viewport);
+        for (const [index, [, key]] of REASONS.entries()) await expect(row(page, `Prompt ${index + 1}`)).toContainText(catalog.chat.outgoing[key]);
+        await expect(row(page, "Prompt 7")).not.toContainText("SOMETHING_NEW");
+        // Nothing of the column is wider than the thread.
+        expect(await page.getByTestId("chat-thread").evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+        const shots = process.env.PDMUX_SHOTS;
+        if (shots) {
+          await page.setViewportSize({ width: viewport.width, height: 1500 });
+          await page.screenshot({ path: `${shots}/reasons-${lang}-${size}-${theme}.png` });
+        }
+      });
+    }
+  }
+}
+
+for (const [lang, catalog] of [["en", english], ["ko", korean]] as const) {
+  for (const [size, viewport] of [["phone", { width: 390, height: 844 }], ["wide", { width: 1280, height: 900 }]] as const) {
+    for (const theme of ["light", "dark"]) {
+      const query = `lang=${lang}${theme === "dark" ? "&dark" : ""}`;
+      const shot = async (page: Page, name: string): Promise<void> => {
+        const shots = process.env.PDMUX_SHOTS;
+        if (shots) await page.screenshot({ path: `${shots}/${name}-${lang}-${size}-${theme}.png` });
+      };
+
+      test(`[TC-PDCOORD-382] a delivered message that may have gone to another conversation says so, ${lang} ${size} ${theme}`, async ({ page }) => {
+        await open(page, [one("m", "Deploy it", { state: "delivered", code: "CONVERSATION_MOVED" })], query, viewport);
+        await expect(row(page, "Deploy it")).toContainText(catalog.chat.outgoing.delivered);
+        await expect(row(page, "Deploy it")).toContainText(catalog.chat.outgoing.moved);
+        await row(page, "Deploy it").scrollIntoViewIfNeeded();
+        await shot(page, "moved");
+      });
+
+      test(`[TC-PDCOORD-381] a send that is refused at once says why under the box, ${lang} ${size} ${theme}`, async ({ page }) => {
+        const { held } = await open(page, [], query, viewport);
+        held.refuse = "DISPATCH_DISABLED";
+        await box(page).fill("Deploy it");
+        await button(page, catalog.chatComposer.sendAi).click();
+        await expect(page.getByTestId("chat-composer-line")).toContainText(catalog.chat.outgoing.hostInputOff);
+        await expect(box(page)).toHaveValue("Deploy it");
+        await shot(page, "refused");
+      });
+    }
+  }
+}
+
+/** The older chat ended before the newer one began, as after `/clear`; it is read once older messages are asked for. */
+async function twoChats(page: Page, conversations: [string, string], query: string, viewport: { width: number; height: number }): Promise<void> {
+  const server = new Server();
+  server.chats.forEach((chat, index) => Object.assign(chat.summary, { conversation: conversations[index] }));
+  server.chats[1]!.messages = server.chats[1]!.messages.slice(0, 30);
+  await page.setViewportSize(viewport);
+  await server.serve(page);
+  await page.goto(`/?${query}`);
+  await expect(page.getByTestId("chat-thread")).toHaveAttribute("data-chat-state", "shown");
+  const older = page.getByTestId("chat-older");
+  const first = page.getByText("prompt a0: fix the issue, please.");
+  await expect(async () => {
+    if (await older.isVisible()) await older.click();
+    await expect(first).toBeAttached({ timeout: 500 });
+  }).toPass();
+}
+
+for (const [lang, catalog] of [["en", english], ["ko", korean]] as const) {
+  for (const [size, viewport] of [["phone", { width: 390, height: 844 }], ["wide", { width: 1280, height: 900 }]] as const) {
+    for (const theme of ["light", "dark"]) {
+      test(`[TC-PDCOORD-382] one line where another conversation of the AI begins, ${lang} ${size} ${theme}`, async ({ page }) => {
+        await twoChats(page, ["new", "old"], `lang=${lang}${theme === "dark" ? "&dark" : ""}`, viewport);
+        const line = page.getByTestId("chat-other-conversation");
+        await expect(line).toHaveCount(1);
+        await expect(line).toHaveText(catalog.chat.otherConversation);
+        await line.evaluate((node) => node.scrollIntoView({ block: "center" }));
+        const shots = process.env.PDMUX_SHOTS;
+        if (shots) await page.screenshot({ path: `${shots}/conversation-${lang}-${size}-${theme}.png` });
+      });
+    }
+  }
+}
+
+test("[TC-PDCOORD-382] two chats of one conversation have no line between them", async ({ page }) => {
+  await twoChats(page, ["same", "same"], "", { width: 420, height: 820 });
+  await expect(page.getByTestId("chat-other-conversation")).toHaveCount(0);
+});

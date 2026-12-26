@@ -16,6 +16,13 @@ export function reported(host: Pick<Host, "lastHeartbeat">, target: Target): Mux
   return host.lastHeartbeat?.sessions.find((item) => sessionKeyOf(item, target.backend) === target.sessionKey);
 }
 
+/** Whether the session a chat is of runs on with the same program, in another conversation of it. */
+export function movedOn(row: Conversation, current: MuxSession | undefined): boolean {
+  const activity = current?.activity;
+  return current?.createdAt === row.sessionCreatedAt && (activity?.profile ?? activity?.program) === row.provider
+    && !!row.cliId && !!activity?.conversation && row.cliId !== activity.conversation.id;
+}
+
 /** Whether the session a host reports is still the one the chat is of, with the same program and conversation. */
 export function matches(row: Conversation, current: MuxSession | undefined): boolean {
   const activity = current?.activity;

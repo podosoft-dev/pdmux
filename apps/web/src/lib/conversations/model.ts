@@ -22,6 +22,8 @@ export type Summary = Candidate & {
   takesPrompts?: boolean;
   /** How many prompts its `outgoing` holds. */
   undelivered?: number;
+  /** The same for two chats of one conversation of the CLI. Absent from an older server, and while nothing has named it. */
+  conversation?: string;
 };
 export type OutgoingState = "waiting" | "delivered" | "failed" | "uncertain";
 /**

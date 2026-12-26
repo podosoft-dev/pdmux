@@ -85,6 +85,29 @@ describe("Conversations", () => {
   });
 });
 
+describe("Which conversation of the CLI a chat keeps", () => {
+  it("[TC-PDCOORD-382] is one mark for two chats of one conversation, another for another, and none while nothing has named it", async () => {
+    const service = await setup();
+    const chat = async (conversationId: string) => {
+      await h.report(HOST_A, reported(123).map((s) => ({ ...s, activity: { ...s.activity, conversation: { id: conversationId } } })));
+      const { id } = await service.connect(who, target);
+      const said = { ...event, conversationId, eventId: randomUUID() };
+      await service.probe(caller, said);
+      expect(await service.append(caller, { ...said, id, text })).toBe(true);
+      const { conversation } = (await service.detail(who, id)).conversation;
+      await service.disconnect(who, id);
+      return conversation;
+    };
+    const marks = [await chat("cli-1"), await chat("cli-1"), await chat("cli-2")];
+    expect(marks[0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(marks[1]).toBe(marks[0]!);
+    expect(marks[2]).not.toBe(marks[0]!);
+    await h.report(HOST_A, reported(123).map((s) => ({ ...s, activity: { state: "idle", profile: "claude", source: "hook" } })));
+    const { id } = await service.connect(who, target);
+    expect((await service.detail(who, id)).conversation.conversation).toBeUndefined();
+  });
+});
+
 describe("Conversation local operations", () => {
   it("[TC-PDCOORD-225] never sends prompt text back to the agent and lists only the current question's identity", async () => {
     const service = await setup();

@@ -20,6 +20,8 @@ export interface ComposerCalls {
 export interface AiOutcome {
   result: Result;
   after: string | undefined;
+  /** Why the server refused the request itself, where it said so. */
+  code?: string;
 }
 
 interface LostSend {
@@ -255,6 +257,7 @@ export class ComposerState {
     this.outcome = null;
     /** Null once the server has stored it: the thread says what becomes of it. */
     let result: Result | null = null;
+    let code: string | undefined;
     try {
       const reply = await call();
       if (reply.outgoing && prompt) prompt.stored(reply.outgoing);
@@ -262,12 +265,14 @@ export class ComposerState {
       else result = await receipt(reply.dispatch, () => true);
     } catch (cause) {
       result = failure(cause);
+      // A 5xx or no answer says nothing about why.
+      if (cause instanceof ApiError && result !== "uncertain") code = cause.code;
     }
     if (result === null || result === "done") {
       done();
       this.delivered += 1;
     }
-    this.outcome = result && { result, after };
+    this.outcome = result && { result, after, ...(code ? { code } : {}) };
     prompt?.over(this.outcome);
     this.busy = null;
     this.ended += 1;

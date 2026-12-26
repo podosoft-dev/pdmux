@@ -75,6 +75,12 @@ export interface OutgoingDeps {
   now?: () => number;
 }
 
+/**
+ * A delivered message that the record of an ended chat never got, after the session went on to another conversation of
+ * its CLI: it may have gone to that one. Nothing tells it from a prompt whose report was missed, so it is no more than may.
+ */
+export const MOVED = "CONVERSATION_MOVED";
+
 type Chat = Pick<Conversation, "id" | "organizationId" | "hostId">;
 type Shown = FindOptionsWhere<SessionDispatch>[];
 const WAITING: readonly DispatchStatus[] = ["queued", "sent"];
@@ -166,9 +172,17 @@ export class ConversationOutgoing implements OutgoingPort {
     ];
   }
 
-  async list(session: AuthSession, shown: Shown, manager: EntityManager = this.deps.db.manager): Promise<Outgoing[]> {
+  /** `movedFrom`: the chat, where it ended and its session is in another conversation now (`MOVED`). */
+  async list(session: AuthSession, shown: Shown, manager: EntityManager = this.deps.db.manager, movedFrom?: string): Promise<Outgoing[]> {
     const rows = await manager.getRepository(Dispatches).find({ where: shown, order: { createdAt: "ASC", id: "ASC" } });
-    return rows.map((row) => viewOf(row, session));
+    const newest = movedFrom
+      ? await manager.getRepository(ConversationMessage).findOne({ where: { conversationId: movedFrom }, select: { id: true, createdAt: true }, order: { sequence: "DESC" } })
+      : null;
+    return rows.map((row) => {
+      const view = viewOf(row, session);
+      // What the record got after it was handed over shows that the conversation went on with it.
+      return movedFrom && row.status === "done" && row.sentAt && !(newest && newest.createdAt >= row.sentAt) ? { ...view, code: MOVED } : view;
+    });
   }
 
   /** How many messages of each chat its list shows as not delivered; a chat with none is absent. ⚠ ONE READ FOR AN ORGANIZATION, NO TEXT: the list of chats is polled. */

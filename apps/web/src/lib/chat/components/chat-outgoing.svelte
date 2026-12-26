@@ -2,11 +2,11 @@
   /** The prompts on their way to an AI, at the end of the thread: the person's bubble and, under it, what became of it. */
   import { tick } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { disabled } from "#lib/conversations/dispatch.js";
   import { getI18n } from "#lib/i18n/index.js";
   import type { NoteTimes } from "#lib/notes/note-times.js";
   import type { Wait } from "../composer-model";
   import type { ComposerState } from "../composer-state.svelte";
+  import { failureSentence } from "../outgoing-reason";
   import type { OutgoingRow } from "../outgoing.svelte";
 
   let { rows, box, times, wait, ended, onGone }: {
@@ -45,13 +45,8 @@
       if (row === first?.id && wait) return { working: copy.working, asking: copy.asking, draft: i18n.t.chatComposer.queuedDraft }[wait];
       return code === "INLET_GONE" ? copy.notTaking : "";
     }
-    if (state !== "failed" || !code) return "";
-    if (code === "QUEUE_EXPIRED") return copy.expired;
-    if (code === "SESSION_GONE" || code === "CONVERSATION_INACTIVE") return copy.sessionEnded;
-    if (code === "CONVERSATION_ACCESS_LOST") return copy.accessLost;
-    if (code === "CONVERSATION_CHANGED") return copy.changed;
-    if (code === "SESSION_LEASED") return i18n.t.conversations.leased;
-    return disabled.has(code) ? copy.automationOff : "";
+    // A delivered one has a code only where it may have gone to another conversation.
+    return (state === "failed" || state === "delivered") && code ? failureSentence(code, i18n.t) : "";
   }
 
   function problem(row: OutgoingRow): string {

@@ -85,13 +85,13 @@ export function registerConversationTools(server: McpServer, gateway: () => Pdmu
   const describe = (what: string): string => `${what} ${NEEDS} ${OUTSIDE_TEXT}`;
   server.registerTool(
     "conversations_list",
-    { description: describe("The AI chats pdmux keeps for terminals: which host and program, the state, and whether a question waits. Read-only; reading is recorded once a day."), inputSchema: {} },
+    { description: describe("The AI chats pdmux keeps for terminals: which host and program, the state, and whether a question waits; chats with the same conversation value are of one conversation of the CLI. Read-only; reading is recorded once a day."), inputSchema: {} },
     () => call(() => gateway().list()),
   );
   server.registerTool(
     "conversation_get",
     {
-      description: describe("One chat with up to 100 messages, newest last, the question that waits, and under outgoing the messages sent that are not in it yet: state waiting (until says how long), delivered, failed or uncertain (it may have arrived: look at the terminal before you send it again). next, when not null, is the before that gives the older ones. Read-only."),
+      description: describe("One chat with up to 100 messages, newest last, the question that waits, and under outgoing the messages sent that are not in it yet: state waiting (until says how long), delivered (with code CONVERSATION_MOVED: it may have gone to the conversation the session moved to), failed or uncertain (it may have arrived: look at the terminal before you send it again). next, when not null, is the before that gives the older ones. Read-only."),
       inputSchema: { conversationId: CONVERSATION_ID, before: z.string().max(64).optional() },
     },
     ({ conversationId, before }) => call(() => gateway().get(conversationId, before)),

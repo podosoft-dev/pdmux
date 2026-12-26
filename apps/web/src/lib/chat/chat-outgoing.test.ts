@@ -1,11 +1,14 @@
 import { ApiError } from "@podosoft/podokit-api-client";
 import { describe, expect, it } from "vitest";
+import english from "#lib/i18n/catalogs/app/en.json" with { type: "json" };
+import korean from "#lib/i18n/catalogs/app/ko.json" with { type: "json" };
 import type { History } from "#lib/conversations/api.js";
 import type { Dispatch, Message, Outgoing, Summary } from "#lib/conversations/model.js";
 import type { HostView } from "#lib/dashboard/types.js";
 import { ChatThread, type ChatThreadApi } from "./chat-thread.svelte";
 import { aiHold, isTyped, stateNow, waitsFor } from "./composer-model";
 import { ComposerState, type ComposerCalls } from "./composer-state.svelte";
+import { failureSentence } from "./outgoing-reason";
 import { fakeFeed, TARGET } from "./testing";
 
 const at = (minute: number): string => new Date(Date.UTC(2026, 11, 26, 1, minute)).toISOString();
@@ -625,5 +628,56 @@ describe("the box without a way of the CLI's own", () => {
     it_.api.history = async (id) => ({ ...(await history(id)), outgoing: undefined });
     await it_.thread.refresh();
     expect(it_.thread.outgoing).toEqual([]);
+  });
+});
+
+const LINE = "The program takes each line on its own. Send one line at a time.";
+const LINE_KO = "프로그램이 줄마다 따로 받습니다. 한 줄씩 보내세요.";
+const OFF = "The host's agent settings turn automated input off. Change them on the host and restart the agent.";
+const OFF_KO = "호스트의 에이전트 설정에서 자동 입력이 꺼져 있습니다. 호스트에서 설정을 바꾸고 에이전트를 다시 시작하세요.";
+const OLD = "The host's agent is too old to take this. Update it on the hosts screen.";
+const OLD_KO = "호스트의 에이전트가 오래되어 받지 못합니다. 호스트 화면에서 업데이트하세요.";
+
+describe("why a prompt did not go", () => {
+  it.each([
+    ["SEND_MULTILINE_UNMARKED", LINE, LINE_KO],
+    ["DISPATCH_DISABLED", OFF, OFF_KO],
+    ["HOST_DISPATCH_UNSUPPORTED", OLD, OLD_KO],
+    ["DISPATCH_UNSUPPORTED", OLD, OLD_KO],
+    ["SESSION_ENGINE_UPDATE_REQUIRED",
+      "This session uses an older session engine that cannot take this. Use a new session, or type in the terminal.",
+      "이 세션은 이전 세션 엔진을 써서 받지 못합니다. 새 세션을 쓰거나 터미널에서 직접 입력하세요."],
+    ["SESSION_ENGINE_NOT_RUNNING",
+      "No session engine is running on the host, so this session is most likely gone. Open a new one.",
+      "호스트에 실행 중인 세션 엔진이 없어 이 세션은 끝났을 가능성이 큽니다. 세션을 새로 여세요."],
+  ])("[TC-PDCOORD-381] %s says why and what to do, in both languages", (code, en, ko) => {
+    expect([failureSentence(code, english as never), failureSentence(code, korean as never)]).toEqual([en, ko]);
+  });
+
+  it("[TC-PDCOORD-381] a code this page does not know has none", () => {
+    expect([failureSentence("SOMETHING_NEW", english as never), failureSentence("toString", english as never)]).toEqual(["", ""]);
+  });
+
+  it("[TC-PDCOORD-381] a send that is refused at once keeps the code, and one whose answer is lost has none", async () => {
+    const it_ = server();
+    await it_.thread.refresh();
+    const refused = new ComposerState(new Map(), "k", {
+      send: async () => {
+        throw new ApiError("DISPATCH_DISABLED", "no", 409);
+      },
+    } as unknown as ComposerCalls);
+    refused.write("deploy it", "ai");
+    await refused.sendAi("c1", undefined);
+    expect([refused.outcome?.result, refused.outcome?.code, refused.text]).toEqual(["refused", "DISPATCH_DISABLED", "deploy it"]);
+    it_.lose("before");
+    await it_.send("deploy it");
+    expect(it_.box.outcome).toEqual({ result: "uncertain", after: undefined });
+  });
+
+  it("[TC-PDCOORD-382] says where a message may have gone, and words the line between two conversations so that it always holds", () => {
+    expect([english, korean].map((words) => [failureSentence("CONVERSATION_MOVED", words as never), words.chat.otherConversation])).toEqual([
+      ["The session moved to another conversation of the AI, so this message may have gone there.", "The messages below are from another AI conversation."],
+      ["세션이 AI와의 다른 대화로 넘어가서, 이 글은 그 대화로 갔을 수 있습니다.", "아래는 AI와 나눈 다른 대화입니다."],
+    ]);
   });
 });
