@@ -354,6 +354,36 @@ test("[TC-PDCOORD-323] what was being written goes along to the ended address wh
   await expect(page.getByTestId("chat-composer-left")).toHaveCount(0);
 });
 
+test("[TC-PDCOORD-325] the address of a session its host does not run says so, and offers no box for a note", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 820 });
+  const server = await open(page, `${CHATS}?session=${HOST}%2Ftmux%2F%249999`);
+  await expect(page.getByTestId("chat-list-notice")).toHaveText(en.conversationNav.gone);
+  await expect(page).toHaveURL(/conversations$/);
+  await expect(page.getByTestId("chat-composer")).toHaveCount(0);
+  // One that ended with AI messages alone has no session under its id either: its row opens it still.
+  const { sessionKey } = server.rows.find((one) => one.name === "migrate")!;
+  await page.goto(`${CHATS}?session=${HOST}%2Ftmux%2F${encodeURIComponent(sessionKey)}`);
+  await expect(page.getByTestId("chat-list-notice")).toHaveText(en.conversationNav.gone);
+  await named(page, "migrate").click();
+  await expect(page.getByTestId("chat-main").getByTestId("chat-message")).toHaveCount(2);
+  await expect(page.getByTestId("chat-list-notice")).toHaveCount(0);
+});
+
+for (const [when, at, name] of [
+  ["its host is away", { online: false }, "$9999"],
+  ["the hosts cannot be read", { stale: true }, "$9999"],
+  ["only the next read of the hosts has it", { next: ["$9999", "fresh"] }, "fresh"],
+] as const) {
+  test(`[TC-PDCOORD-325] a session with nothing said is not called gone while ${when}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 820 });
+    await page.addInitScript((said) => void Object.assign(window, { hostAtFirst: said }), at);
+    await open(page, `${CHATS}?session=${HOST}%2Ftmux%2F%249999`);
+    await expect(page.getByTestId("chat-main").getByTestId("chat-head")).toContainText(name);
+    await expect(page.getByTestId("chat-composer")).toBeVisible();
+    await expect(page.getByTestId("chat-list-notice")).toHaveCount(0);
+  });
+}
+
 test("[TC-PDCOORD-256] [TC-PDCOORD-315] a session that ended with AI messages alone opens from its row, named by its chat", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 820 });
   const server = await open(page);

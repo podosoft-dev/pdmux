@@ -12,14 +12,24 @@ const on = (set: Set<() => void>) => (listener: () => void) => {
   return () => void set.delete(listener);
 };
 const session = (tmuxId: string, name: string, createdAt: number) => ({ backend: "tmux", tmuxId, name, createdAt, activity: { state: "idle", profile: "claude" } });
+/** What a test sets before the page loads: how the host is known then, and the session that only the next read of the hosts has. */
+const first = (window as unknown as { hostAtFirst?: { online?: boolean; stale?: boolean; next?: [tmuxId: string, name: string] } }).hostAtFirst ?? {};
+const online = first.online !== false;
 let sessions = $state.raw([session("$1", "issues", 1)]);
-const hosts = $derived([{ id: HOST, label: "build-01", enabled: true, online: true, connected: true, sharing: null, sessions }]);
+const hosts = $derived([{ id: HOST, label: "build-01", enabled: true, online, connected: online, sharing: null, sessions }]);
 const feed = {
   onNotesChanged: on(listeners.notes),
   onConversationsChanged: on(listeners.conversations),
   onChatSeen: on(listeners.seen),
   get hosts() {
     return hosts as never;
+  },
+  get stale() {
+    return first.stale === true;
+  },
+  async refresh(): Promise<void> {
+    await Promise.resolve();
+    if (first.next) sessions = [...sessions, session(first.next[0], first.next[1], 2)];
   },
   get now() {
     return Date.parse("2026-12-25T06:00:00Z");

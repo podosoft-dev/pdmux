@@ -1,4 +1,6 @@
 import type { ChatPin, TerminalSlot } from "@pdmux/core";
+import type { HostView } from "#lib/dashboard/types.js";
+import { SESSIONS_MAX } from "#lib/notes/notes-model.js";
 import type { NoteEnd, NoteSessionRef } from "#lib/notes/types.js";
 import type { ChatRef, ChatTarget, NamedSession, UnseenRow } from "./types";
 
@@ -8,6 +10,18 @@ type Named = Pick<TerminalSlot, "hostId" | "backend" | "sessionId" | "tmuxId">;
 export function chatRef(slot: Named): ChatRef | null {
   if (slot.backend === "native") return slot.sessionId ? { hostId: slot.hostId, backend: "native", sessionKey: slot.sessionId } : null;
   return slot.tmuxId ? { hostId: slot.hostId, backend: "tmux", sessionKey: slot.tmuxId } : null;
+}
+
+/**
+ * This session by its host's last report. Null: the host does not run it. Undefined: that is not known, as the host is
+ * away or not read yet, its report may be cut, or no native session is in it (their engine may not have answered).
+ */
+export function sessionAt(host: Pick<HostView, "online" | "sessions"> | undefined, ref: ChatRef): HostView["sessions"][number] | null | undefined {
+  if (!host?.sessions) return undefined;
+  const found = host.sessions.find((one) => (one.backend ?? "tmux") === ref.backend && (ref.backend === "native" ? one.sessionId : one.tmuxId) === ref.sessionKey);
+  if (found) return found;
+  if (!host.online || host.sessions.length >= SESSIONS_MAX) return undefined;
+  return ref.backend === "tmux" || host.sessions.some((one) => one.backend === "native") ? null : undefined;
 }
 
 /** The same session as the notes routes name it. */

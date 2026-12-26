@@ -19,7 +19,7 @@
   import ChatListColumn from "#lib/chat/components/chat-list.svelte";
   import ChatRetention from "#lib/chat/components/chat-retention.svelte";
   import ChatView from "#lib/chat/components/chat-view.svelte";
-  import { chatKey, targetOf } from "#lib/chat/model.js";
+  import { chatKey, sessionAt, targetOf } from "#lib/chat/model.js";
   import type { ChatTarget } from "#lib/chat/types.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { conversationsApi } from "#lib/conversations/api.js";
@@ -158,10 +158,17 @@
       if (key !== at) return;
       if (session) known = { key: at, target: targetOf(session) };
       else {
-        // A session with nothing said yet: what its host says of it.
-        const host = shell.feed.hosts.find((one) => one.id === ref.hostId);
-        const name = host?.sessions.find((one) => (one.backend ?? "tmux") === ref.backend && (ref.backend === "native" ? one.sessionId : one.tmuxId) === ref.sessionKey)?.name;
-        known = { key: at, target: { ...ref, name: name ?? ref.sessionKey, host: host?.label ?? null } };
+        // Nothing is said in it yet, or there is no such session: its host knows, by a report read after the question.
+        const hostOf = () => shell.feed.hosts.find((one) => one.id === ref.hostId);
+        if (!sessionAt(hostOf(), ref)) await shell.feed.refresh();
+        if (key !== at) return;
+        const host = hostOf();
+        const runs = sessionAt(host, ref);
+        if (runs === null && !shell.feed.stale) {
+          missing = "gone";
+          return open(new URLSearchParams(), true);
+        }
+        known = { key: at, target: { ...ref, name: runs?.name ?? ref.sessionKey, host: host?.label ?? null } };
       }
     } catch (cause) {
       if (key !== at) return;
