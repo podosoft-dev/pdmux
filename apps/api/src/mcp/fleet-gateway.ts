@@ -115,6 +115,7 @@ import { KEPT_AS_CHOICE } from "../automation/carried-choices";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
+import { sessionIdOf, sessionKeyFrom } from "../terminal/session-id";
 import type { AuthSession } from "../auth/auth.service";
 import type { TerminalMuxController } from "../terminal/terminal-mux.controller";
 import { chosenFirst, freeSessions } from "../automation/session-pool";
@@ -1065,7 +1066,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    *
    * ⚠ THE KEY COUNT IS AUDITED, NOT THE KEYS. Sixteen digits are enough to carry a code.
    */
-  async sessionSendKeys(hostId: string, sessionId: string, keys: SessionKey[]): Promise<SessionKeysSent> {
+  async sessionSendKeys(hostId: string, given: string, keys: SessionKey[]): Promise<SessionKeysSent> {
+    const sessionId = sessionIdOf(given);
     this.assertTier("operate", "press keys in a session");
     if (keys.length === 0 || keys.length > KEYS_PER_CALL) {
       throw new AppException("VALIDATION_FAILED", `Press 1-${KEYS_PER_CALL} keys per call`, 400);
@@ -2710,7 +2712,7 @@ function sessionTarget(ref: SessionRef): { backend: "native" | "tmux"; sessionKe
   if (!sessionKey) {
     throw new AppException("VALIDATION_FAILED", ref.backend === "native" ? "A native session is named by sessionId" : "A tmux session is named by tmuxId, such as $3", 400);
   }
-  return { backend: ref.backend, sessionKey };
+  return { backend: ref.backend, sessionKey: sessionKeyFrom(ref.backend, sessionKey) };
 }
 
 function outcomeOf(row: SessionDispatch): DispatchOutcome {

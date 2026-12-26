@@ -36,6 +36,7 @@ import {
 import { safeParse, terminalClientFrameSchema, type MuxSession } from "@pdmux/protocol";
 import { resolveScopeId } from "../fleet/session-scope";
 import { reachesTeamShares } from "../auth/session-client";
+import { withSessionId } from "../terminal/session-id";
 import { dropLostOrganization, type MemberCheck } from "../fleet/member-scope";
 import type { PdmuxServices } from "./pdmux.services";
 
@@ -400,15 +401,16 @@ export class PdmuxGateway {
   /** One frame of a terminal reached through a share: an `open` is decided first, the rest the relay gates by the pane's grant. */
   private async teamFrame(connectionId: string, hostId: string, team: TeamTerminal, raw: unknown): Promise<void> {
     const parsed = safeParse(terminalClientFrameSchema, raw);
-    if (!parsed.ok || parsed.data.type !== "open") {
+    const frame = parsed.ok ? withSessionId(parsed.data) : null;
+    if (frame?.type !== "open") {
       this.services.terminalRelay.handleClientFrame(connectionId, raw);
       return;
     }
     // Whether the agent keeps a viewer passive is asked at each open, of the agent connected now (`agentVersionNow`).
     const passiveKnown = knowsPassive(await this.agentVersionNow(hostId, team.reach.homeScope));
-    const decision = await decideOpen(this.team(), team.session, hostId, parsed.data, passiveKnown, () => this.reportedNow(hostId, team.reach.homeScope));
+    const decision = await decideOpen(this.team(), team.session, hostId, frame, passiveKnown, () => this.reportedNow(hostId, team.reach.homeScope));
     if (!decision.ok) {
-      this.refusePane(connectionId, parsed.data.termId, decision.message);
+      this.refusePane(connectionId, frame.termId, decision.message);
       return;
     }
     this.services.terminalRelay.handleClientFrame(connectionId, decision.frame, decision.grant);

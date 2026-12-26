@@ -11,6 +11,7 @@ import { noticeLocale } from "../notifications/notice-copy";
 import { sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { sharesFor } from "../shares/shares.http";
+import { sessionKeyFrom } from "../terminal/session-id";
 import { ChatService, type SeenTimes, type SessionName } from "./chat.service";
 import { ChatSeenAllDto, ChatSeenDto, ChatSessionDto, type ChatSessionNameDto, ChatSessionsDto, ChatUnseenDto } from "./dto/chat.dto";
 
@@ -27,7 +28,7 @@ function sessionName({ chat, hostId, backend, sessionKey, endedAt }: ChatSession
     throw new AppException("VALIDATION_ERROR", "Give either chat, or hostId, backend and sessionKey", 400);
   }
   if (chat !== undefined) return { chat: chat.toLowerCase() };
-  return { hostId: hostId!.toLowerCase(), backend: backend!, sessionKey: sessionKey!, ...(endedAt !== undefined ? { endedAt: momentOf(endedAt) } : {}) };
+  return { hostId: hostId!.toLowerCase(), backend: backend!, sessionKey: sessionKeyFrom(backend!, sessionKey!), ...(endedAt !== undefined ? { endedAt: momentOf(endedAt) } : {}) };
 }
 
 /** One time for notes and answers, or a time for either or each. */

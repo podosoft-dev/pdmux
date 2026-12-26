@@ -41,6 +41,12 @@ describe("sharing one's own personal resources", () => {
     ]);
   });
 
+  it("[TC-PDAUTO-898] a session shared twice, once in upper case, is one share under the id its host reports", async () => {
+    await share({ resourceType: "session", hostId: ownerHost, sessionKey: SESSION.toUpperCase(), teamId: "t1" });
+    await share({ resourceType: "session", hostId: ownerHost, sessionKey: SESSION, teamId: "t1" });
+    expect((await world.rows()).map((row) => row.sessionKey)).toEqual([SESSION]);
+  });
+
   it("[TC-PDTEAM-024] a session share names a native session by its UUID: a tmux id or a key with a NUL is 400 and saves nothing", async () => {
     for (const sessionKey of ["main", "%3", "00000000-0000-4000-8000-00000000a001\u0000", "\u{1F600}"]) {
       expect(await refusal(share({ resourceType: "session", hostId: ownerHost, sessionKey, teamId: "t1" }))).toMatchObject({ status: 400, code: "VALIDATION_ERROR" });

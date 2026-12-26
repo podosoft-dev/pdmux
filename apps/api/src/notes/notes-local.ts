@@ -4,6 +4,7 @@ import { LOCAL_NOTE_TARGETS_MAX, LOCAL_NOTES_SENT_MAX, type AgentLocalRequest, t
 import { AppException } from "../common/app-exception";
 import type { AgentLocalService, LocalAnswer, LocalCaller } from "../agents/agent-local.service";
 import type { AuditEntry } from "../audit/audit-events";
+import { sessionIdOf } from "../terminal/session-id";
 import type { SentNote } from "./note-sent";
 import type { NoteSessionRef, NoteTarget, NoteView, SessionNotesService } from "./session-notes.service";
 
@@ -68,7 +69,7 @@ async function targetOf(caller: LocalCaller, to: LocalNoteTarget, claims: NoteCl
     return notes.replyTarget(caller.organizationId, refOf(caller), to.noteId);
   }
   if (to.sessionId !== undefined && to.tmuxId === undefined && (to.backend ?? "native") === "native") {
-    return { hostId: to.hostId ?? caller.hostId, backend: "native", sessionKey: to.sessionId };
+    return { hostId: to.hostId ?? caller.hostId, backend: "native", sessionKey: sessionIdOf(to.sessionId) };
   }
   if (to.tmuxId !== undefined && to.sessionId === undefined && (to.backend ?? "tmux") === "tmux") {
     return { hostId: to.hostId ?? caller.hostId, backend: "tmux", sessionKey: to.tmuxId };

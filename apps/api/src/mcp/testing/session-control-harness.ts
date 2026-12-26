@@ -80,7 +80,8 @@ export async function controlHarness(tier: McpUserIdentity["effectiveTier"] = "o
 
   const hosts = {
     async get(organizationId: string, id: string): Promise<Host> {
-      const host = await rows.findOne({ where: { id, organizationId } });
+      // Postgres finds a uuid in any case; SQLite compares the text.
+      const host = await rows.findOne({ where: { id: id.toLowerCase(), organizationId } });
       if (!host) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
       return host;
     },

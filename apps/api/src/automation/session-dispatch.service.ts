@@ -475,12 +475,12 @@ export class SessionDispatchService {
   /** Turn automated input into one session on or off. Off also ends its lease. */
   async setEnabled(organizationId: string, hostId: string, target: DispatchTarget, enabled: boolean, caller: SwitchCaller): Promise<{ enabled: boolean }> {
     const host = await this.hosts.get(organizationId, hostId, target.backend === "native");
-    await this.switchStore.choose(organizationId, { ...target, hostId }, { enabled }, caller, chosenFor(host, target));
+    await this.switchStore.choose(organizationId, { ...target, hostId: host.id }, { enabled }, caller, chosenFor(host, target));
     if (!enabled) {
-      const lease = await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey));
+      const lease = await this.slots.holder(leaseResource(host.id, target.backend, target.sessionKey));
       if (lease) await this.slots.release(lease.holderId);
     }
-    this.changed(hostId);
+    this.changed(host.id);
     return { enabled };
   }
 

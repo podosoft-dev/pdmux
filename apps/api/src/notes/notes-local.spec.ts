@@ -65,6 +65,14 @@ describe("[TC-PDCOORD-073] a session sends, lists and marks notes through its ag
     expect(where).toEqual([`A/${NATIVE_1}:native, same host`, "B/$5:another host", "B/$5:to the claim's holder"]);
   });
 
+  it("[TC-PDAUTO-898] a native target or caller named in upper case is the session its host reports", async () => {
+    const { h, ask } = await harness();
+    const upper = NATIVE_1.toUpperCase();
+    expect((await ask(HOST_A, send({ sessionId: upper }, "hello"))).code).toBe("ok");
+    expect((await h.noteRows()).map((row) => row.sessionKey)).toEqual([NATIVE_1]);
+    expect((await ask(HOST_A, { op: "noteList", session: { backend: "native", sessionId: upper }, noteList: {} })).noteList?.unread).toBe(1);
+  });
+
   it("[TC-PDCOORD-073] refuses a target that names both or neither, another organization's host, and a claim nobody holds", async () => {
     const { h, ask } = await harness();
     const claim = await h.service.set(ORG, ref(HOST_B, "tmux", "$5"), { repo: "acme/app", paths: ["src/**"], stage: "implement" });

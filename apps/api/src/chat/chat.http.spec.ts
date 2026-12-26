@@ -3,7 +3,7 @@ import { Elysia } from "elysia";
 import "reflect-metadata";
 
 import { renderError } from "../app";
-import { HOST_A, ORG } from "../claims/testing/claims-harness";
+import { HOST_A, NATIVE_1, ORG } from "../claims/testing/claims-harness";
 import { AppException } from "../common/app-exception";
 import { ServiceRegistry, type AppContext } from "../core/services";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
@@ -12,7 +12,7 @@ import { chatPlugin } from "./chat.http";
 import { ResourceShare } from "../fleet/resource-share.entity";
 import { Host } from "../hosts/host.entity";
 import { ChatSeen } from "./chat-seen.entity";
-import { agentSession, chatRig, person, type Rig } from "./testing/chat-harness";
+import { agentSession, chatRig, nativeAgent, person, type Rig } from "./testing/chat-harness";
 
 /** The routes: who is let in, what comes back, and what is left behind by who is not. */
 
@@ -44,6 +44,15 @@ describe("[TC-PDCOORD-305] what the routes hand the reads", () => {
     const { r, ask } = await app();
     await r.note({ text: "older than the retention", at: r.h.clock.now - 31 * 24 * 60 * 60 * 1000 });
     expect((await ask("/chat/sessions")).json).toMatchObject({ sessions: [] });
+  });
+
+  it("[TC-PDAUTO-898] a native session named in upper case is the session its host reports", async () => {
+    const { r, ask } = await app();
+    await r.h.report(HOST_A, [nativeAgent(NATIVE_1, 700, "builder")]);
+    await r.message(await r.chat({ host: HOST_A, backend: "native", key: NATIVE_1, created: 700, name: "builder" }), "assistant", "built it");
+    const answer = await ask(`/chat/session?hostId=${HOST_A}&backend=native&sessionKey=${NATIVE_1.toUpperCase()}`);
+    expect(answer.status).toBe(200);
+    expect(JSON.stringify(answer.json)).toContain("built it");
   });
 
   it("[TC-PDCOORD-286] refuses text no database can store", async () => {

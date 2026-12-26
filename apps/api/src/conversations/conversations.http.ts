@@ -11,6 +11,7 @@ import { permissionAudit, type HeldPermission, type PermissionRefusal } from "..
 import { sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { sharesFor } from "../shares/shares.http";
+import { sessionKeyFrom } from "../terminal/session-id";
 import type { Provider } from "./conversation.entity";
 import { MAX_CONVERSATION_DAYS } from "./retention";
 
@@ -47,6 +48,11 @@ class TakeBackDto {
   @IsOptional()
   @IsIn(["waiting"])
   expect?: "waiting";
+}
+
+/** The session a caller names to connect, as it is kept: its host and its id in one spelling. */
+export function connectTarget<T extends Pick<ConnectDto, "hostId" | "backend" | "sessionKey">>(target: T): T {
+  return { ...target, hostId: target.hostId.toLowerCase(), sessionKey: sessionKeyFrom(target.backend, target.sessionKey) };
 }
 
 /** How a key without `conversations:use` is refused, over REST and MCP alike. */
@@ -107,7 +113,7 @@ export const conversationsPlugin: AppPlugin = (context) => {
     .post("/conversations", async ({ request, body }) => {
       const caller = await conversationCaller(pdmux, request);
       const target = dto(ConnectDto, body);
-      const conversation = await service.connect(caller.session, { ...target, hostId: target.hostId.toLowerCase() });
+      const conversation = await service.connect(caller.session, connectTarget(target));
       await keyChanged(pdmux, request, caller, "conversation.connect", { type: "conversation", id: conversation.id, metadata: { hostId: conversation.hostId } });
       return { conversation };
     })

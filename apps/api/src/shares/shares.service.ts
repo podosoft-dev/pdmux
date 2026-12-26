@@ -24,6 +24,7 @@ import { boundToMembership, teamMemberIds } from "../fleet/team-member-ids";
 import { Host } from "../hosts/host.entity";
 import { Workflow } from "../workflows/workflow.entity";
 import { ResourceShare } from "../fleet/resource-share.entity";
+import { sessionIdOf } from "../terminal/session-id";
 
 /**
  * Opening one's own resources to a team: create, list, change the level, revoke.
@@ -238,7 +239,7 @@ export class SharesService {
     const { userId, memberships, key } = await this.manage(session);
     const parsed = createShareInputSchema.safeParse(body);
     if (!parsed.success) throw invalid("Invalid share", { issues: parsed.error.issues.map((issue) => issue.message) });
-    const input = parsed.data;
+    const input = parsed.data.resourceType === "session" ? { ...parsed.data, sessionKey: sessionIdOf(parsed.data.sessionKey) } : parsed.data;
     // A native session's id; anything else names no session and must not reach a query.
     if (input.resourceType === "session" && !UUID.test(input.sessionKey)) throw invalid("Invalid share", { issues: ["sessionKey must be a native session id"] });
     const target = input.resourceType === "workflow"

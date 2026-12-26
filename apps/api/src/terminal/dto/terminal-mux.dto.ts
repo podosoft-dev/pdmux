@@ -1,5 +1,7 @@
 import { SESSION_NAME_PATTERN } from "@pdmux/protocol";
-import { IsIn, IsString, IsOptional, IsUUID, Matches, ValidateIf } from "class-validator";
+import { IsIn, IsString, IsOptional, Matches, ValidateIf } from "class-validator";
+
+import { IsSessionId } from "../session-id";
 
 /**
  * ⚠ THE NAME BECOMES `tmux -t <name>`. `exec` runs the binary directly with no shell,
@@ -21,7 +23,7 @@ export class MuxSessionDto {
   @IsIn(["native", "tmux"])
   backend!: "native" | "tmux";
   @ValidateIf((value: MuxSessionDto) => value.backend === "native" || value.sessionId !== undefined)
-  @IsUUID()
+  @IsSessionId()
   sessionId?: string;
   @ValidateIf((value: MuxSessionDto) => value.backend === "tmux" || value.tmuxId !== undefined)
   @IsString()
@@ -43,7 +45,7 @@ export class MuxHistoryDto {
 	@IsIn(["native", "tmux"])
 	backend?: "native" | "tmux";
 	@IsOptional()
-	@IsUUID()
+	@IsSessionId()
 	sessionId?: string;
   @IsString()
   @Matches(SESSION_NAME_PATTERN, { message: "session must be 1-32 word characters" })

@@ -181,6 +181,20 @@ describe("a pane of one session stays in that session", () => {
   });
 });
 
+describe("a shared session named in upper case", () => {
+  it("[TC-PDAUTO-898] is that session: the pane opens on it, controls it and reaches no other", async () => {
+    const s = setUp([sessionShare(S1, "operate")]);
+    const { send } = await s.connect();
+    await send(attach("a", S1.toUpperCase()));
+    const open = s.agent.terminal().find((frame) => frame.type === "open");
+    expect(open?.type === "open" && open.target).toMatchObject({ sessionId: S1, intent: "attach" });
+    for (const frame of otherSession("a")) await send(frame);
+    await send({ type: "session-control", termId: "a", action: "history", sessionId: S1.toUpperCase() });
+    expect(s.controls()).toEqual([`history:${S1}`]);
+    s.gateway.close();
+  });
+});
+
 describe("a view pane names only what the host reported", () => {
   it("[TC-PDTEAM-169] a tmux id the host did not report, or with another name, is refused and nothing reaches the agent", async () => {
     const s = setUp([hostShare("view")]);

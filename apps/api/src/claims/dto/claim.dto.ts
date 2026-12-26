@@ -2,6 +2,7 @@ import { CLAIM_LIMITS, CLAIM_STAGES, type ClaimStage } from "@pdmux/core";
 import { ArrayMaxSize, Equals, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from "class-validator";
 
 import { MuxSessionDto } from "../../terminal/dto/terminal-mux.dto";
+import { IsSessionId } from "../../terminal/session-id";
 
 /**
  * What a body may carry. The claim's own limits (`CLAIM_LIMITS`: 200 characters for a
@@ -76,7 +77,7 @@ export class ClaimCheckDto {
   backend?: "native" | "tmux";
 
   @ValidateIf((value: ClaimCheckDto) => value.backend === "native" || value.sessionId !== undefined)
-  @IsUUID()
+  @IsSessionId()
   sessionId?: string;
 
   @ValidateIf((value: ClaimCheckDto) => value.backend === "tmux" || value.tmuxId !== undefined)
@@ -103,7 +104,7 @@ export class ClaimReleaseDto {
   backend?: "native" | "tmux";
 
   @ValidateIf((value: ClaimReleaseDto) => value.force !== true && (value.backend === "native" || value.sessionId !== undefined))
-  @IsUUID()
+  @IsSessionId()
   sessionId?: string;
 
   @ValidateIf((value: ClaimReleaseDto) => value.force !== true && (value.backend === "tmux" || value.tmuxId !== undefined))

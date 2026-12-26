@@ -2,6 +2,7 @@ import type { AgentDownstream, AgentLocalRequest, AgentLocalResult } from "@pdmu
 
 import { AppException } from "../common/app-exception";
 import { ProductLogger } from "../logging/product-logger";
+import { sessionIdOf } from "../terminal/session-id";
 import { HostBudget } from "./host-budget";
 
 /**
@@ -99,7 +100,7 @@ class OwnBudget {
 /** The session a request names, as `ClaimSessionRef.sessionKey` keys it; null when the shape does not hold one. */
 export function localSessionKey(session: AgentLocalRequest["session"]): string | null {
   if (session.backend === "tmux") return session.tmuxId ?? null;
-  return session.sessionId ?? null;
+  return session.sessionId === undefined ? null : sessionIdOf(session.sessionId);
 }
 
 export class AgentLocalService {

@@ -5,7 +5,7 @@ import { webCaller } from "../automation/automation.http";
 import { AppException } from "../common/app-exception";
 import { cutText } from "../common/text-cut";
 import { sender, type ConversationActions, type Typed, type Typing } from "../conversations/actions";
-import { CONVERSATIONS_NEED_PERSON } from "../conversations/conversations.http";
+import { connectTarget, CONVERSATIONS_NEED_PERSON } from "../conversations/conversations.http";
 import type { ConversationService } from "../conversations/conversations.service";
 import { assertCanManageFleet } from "../fleet/session-scope";
 import { permissionAudit, type HeldPermission, type KeyPermission, type PermissionRefusal } from "../key-permissions/key-permissions.service";
@@ -76,7 +76,7 @@ export class ApiConversationTools implements PdmuxConversationGateway {
 
   async connectPlan(target: ConversationTarget): Promise<DestroyPlan> {
     const { tools, used, session } = await this.asking();
-    const { host, current, replaces } = await tools.service.judgeConnect(session, { ...target, hostId: target.hostId.toLowerCase() });
+    const { host, current, replaces } = await tools.service.judgeConnect(session, connectTarget(target));
     this.planned("conversation_connect", { type: "host", id: host.id, label: host.label }, used);
     return {
       willDestroy: [{
@@ -90,7 +90,7 @@ export class ApiConversationTools implements PdmuxConversationGateway {
 
   async connect(target: ConversationTarget): Promise<unknown> {
     const { tools, used, session } = await this.asking();
-    const conversation = await tools.service.connect(session, { ...target, hostId: target.hostId.toLowerCase() });
+    const conversation = await tools.service.connect(session, connectTarget(target));
     this.done("conversation_connect", { type: "conversation", id: conversation.id }, used, { hostId: conversation.hostId });
     return { conversation };
   }

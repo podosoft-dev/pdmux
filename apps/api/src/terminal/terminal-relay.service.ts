@@ -10,6 +10,7 @@ import {
 import type { TerminalAccessFrame } from "@pdmux/protocol/terminal";
 import { recordAudit } from "../common/audit-text";
 import { AgentRegistryService } from "../agents/agent-registry.service";
+import { withSessionId } from "./session-id";
 import type { TerminalPrincipal } from "./terminal-auth";
 import { knowsPassive, PANE_ACCESS_ENDED, VIEW_NEEDS_NEWER_AGENT, VIEW_RECONNECT, type PaneGrant } from "./team-terminal";
 
@@ -158,7 +159,7 @@ export class TerminalRelayService {
       this.send(connection, { type: "error", termId: "", message: `invalid frame: ${parsed.error}` });
       return;
     }
-    const frame = parsed.data;
+    const frame = withSessionId(parsed.data);
     if (!CLIENT_TERM_ID.test(frame.termId)) {
       this.send(connection, { type: "error", termId: frame.termId, message: "invalid termId" });
       return;
