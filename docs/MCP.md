@@ -93,6 +93,8 @@ These surfaces are not governed by the method, so each has its own rule:
   sent there. An admin key changes the rest of that request's settings.
 - **The site's icon** (`POST /site/favicon`): **no key**, whatever its tier. Every visitor is served the file; that
   answer, and the one with a profile image, lets nothing in the image run.
+- **A profile picture** (`POST` and `DELETE /account/profile-image`): **no key**, whatever its tier
+  (`API_KEY_FORBIDDEN`, reason `surface`). It is part of the person's own sign-in record.
 - **The switches and the site settings** (`PUT /account/settings`, `PUT /site/settings`): an admin key
   changes what the tools `app_flags_set` (§12) and `site_settings_set` (§17) change, and nothing else. A
   request that names an authentication switch, `teamSharing` or `mcpEnabled` is refused with

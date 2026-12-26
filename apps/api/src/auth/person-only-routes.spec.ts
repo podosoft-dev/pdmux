@@ -174,4 +174,14 @@ describe("what only a person does in an organization", () => {
       expect([path, asked("POST", path), asked("DELETE", path), asked("GET", path)]).toEqual([path, true, true, false]);
     }
   });
+
+  it("[TC-PDMCP-584] a key does not change a profile picture, however the path is written, and is served one", () => {
+    const asked = (method: string, path: string, headers: Record<string, string> = KEY): boolean =>
+      refusesKey(new Request(`http://localhost${path}`, { method, headers }));
+    for (const path of ["/account/profile-image", "/account/profile-image/", "//account//profile-image", "/Account/Profile-Image", "/account/%70rofile-image", "/account%2fprofile-image?x=1"]) {
+      expect([path, asked("POST", path), asked("DELETE", path)]).toEqual([path, true, true]);
+      expect([path, asked("POST", path, { cookie: "login=1" })]).toEqual([path, false]);
+    }
+    expect(asked("GET", "/profile-images/a.png")).toBe(false);
+  });
 });

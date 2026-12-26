@@ -50,6 +50,35 @@ describe("the site's icon", () => {
   });
 });
 
+describe("a person's picture", () => {
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const picture = (): FormData => {
+    const form = new FormData();
+    form.set("file", new File([PNG], "me.png", { type: "image/png" }));
+    return form;
+  };
+
+  it("[TC-PDMCP-584] [TC-PDMCP-585] is changed by the signed-in person and by no key, and is served to anybody", async () => {
+    const mine = (): string | null => {
+      const db = new Database(api.databaseFile, { readonly: true });
+      try { return db.query<{ image: string | null }, [string]>(`SELECT "image" FROM "user" WHERE "email" = ?`).get(LIVE_ADMIN)?.image ?? null; } finally { db.close(); }
+    };
+    const surface = { status: 403, code: "API_KEY_FORBIDDEN(surface)" };
+    const readOnly = { status: 403, code: "API_KEY_FORBIDDEN(read-only)" };
+    await doors.ok(owner, "POST", "/account/profile-image", picture());
+    const image = mine() ?? "";
+    expect(image).toContain("/profile-images/");
+    for (const [key, refused] of [[await doors.makeKey("write"), surface], [admin, surface], [await doors.makeKey("read"), readOnly]] as const) {
+      expect(await doors.rest(key, "POST", "/account/profile-image", picture())).toMatchObject(refused);
+      expect(await doors.rest(key, "DELETE", "/account/profile-image")).toMatchObject(refused);
+      expect((await get(image.replace(/^.*\/profile-images/, "/profile-images"), key.who)).status).toBe(200);
+    }
+    expect(mine()).toBe(image);
+    await doors.ok(owner, "DELETE", "/account/profile-image");
+    expect(mine()).toBeNull();
+  });
+});
+
 describe("the links of the public footer", () => {
   const shown = (): Promise<Json> => doors.ok({}, "GET", "/site/settings");
   const good = ["https://example.com/terms?a=b#c", "HTTP://example.com", "/terms", "/terms/../privacy?x=1", ""];
