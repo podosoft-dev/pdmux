@@ -138,6 +138,62 @@ func TestInletKeys(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDCOORD-390] a click closes nothing in Codex in tmux; in a native session, in opencode or mixed with keys it does", func(t *testing.T) {
+		const press, release, right, old = "\x1b[<0;3;4M", "\x1b[<0;3;4m", "\x1b[<2;3;4M", "\x1b[M #$"
+		for data, mouse := range map[string]bool{press: true, press + release: true, right: true, old: true, press + "\r": false, "\x18" + press: false} {
+			for _, session := range []string{"tmux:0", "native:x"} {
+				for _, cli := range []string{"codex", "opencode"} {
+					i := inlets{}
+					record := saidAt(cli, ago(1000))
+					open := func() bool { return i.untouched(session, "", none, &protocol.MuxActivity{}, record) }
+					if !open() {
+						t.Fatalf("%s %s: closed before", session, cli)
+					}
+					i.input(session, data, "")
+					if got, want := open(), mouse && cli == "codex" && session == "tmux:0"; got != want {
+						t.Errorf("%s %s %q: open %v, want %v", session, cli, data, got, want)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("[TC-PDCOORD-390] a click is judged for the CLI asked about, not for the one looked at before", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		codex, opencode := saidAt("codex", ago(2000)), saidAt("opencode", ago(1000))
+		for key, record := range map[string]*activity.HookRecord{"n-cx": &codex, "n-oc": &opencode} {
+			record.PID = 600
+			if err := store.Write(key, *record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		kept := filepath.Join(t.TempDir(), "inlet-tmux.json")
+		sight := tmuxSight{server: "1", sessions: map[string]*tmuxSeen{"0": {}}}
+		i := inlets{store: store, keptPath: kept}
+		open := func(i *inlets, key string, record activity.HookRecord) bool {
+			return i.untouched("tmux:0", key, none, &protocol.MuxActivity{}, record)
+		}
+		if !open(&i, "n-cx", codex) {
+			t.Fatal("closed before")
+		}
+		i.input("tmux:0", "\x1b[<0;3;4M", "")
+		if open(&i, "n-oc", opencode) {
+			t.Error("opencode open after a click")
+		}
+		if !open(&i, "n-cx", codex) {
+			t.Error("Codex closed after a click")
+		}
+		// The agent after this one knows the click too.
+		if err := i.keepTmux(sight); err != nil {
+			t.Fatal(err)
+		}
+		next := inlets{store: store, keptPath: kept}
+		next.recallTmux(sight)
+		if open(&next, "n-oc", opencode) || !open(&next, "n-cx", codex) {
+			t.Error("the click was not kept as a click")
+		}
+	})
+
 	t.Run("[TC-PDCOORD-343] a key that answers opencode's open dialog leaves the way in open, any other one does not", func(t *testing.T) {
 		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
 		key := activity.NativeKey(inletNative)

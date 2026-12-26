@@ -58,6 +58,9 @@ func (a *Agent) beat(ctx context.Context) (ran, sent bool) {
 	var ticket hookTicket
 	beat.HookState, ticket = a.hooks.pending()
 	sent, ids := a.sendHeartbeat(ctx, beat, answered)
+	if sent {
+		a.wakeCodexQueue()
+	}
 	// The hook state is counted as told only when the beat that carried it was
 	// written; a failed write leaves it owed to the next beat.
 	if sent && beat.HookState != nil {

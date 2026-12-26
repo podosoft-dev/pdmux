@@ -27,6 +27,12 @@ import (
 // (2026-12-26): every printable character, Up, Down, Backspace and Delete write, move or recall
 // a prompt; nothing acts before Enter or Tab. ⚠ IN CODEX LEFT ON AN EMPTY BOX OPENS THE LIST OF
 // CONVERSATIONS, AND RIGHT THERE SHOWS THE CHOSEN ONE: both close for it.
+//
+// ⚠ A CLICK CLOSES FOR EVERY CLI BUT CODEX IN TMUX. Codex 0.180.0 never turns mouse reporting
+// on, and a click changed nothing in its box, its picker or its menu: there, input that is only
+// mouse reports says nothing. A native terminal sends such reports only when a program asked for
+// them, so a click there means a Codex that uses the mouse, and it closes. A mouse report mixed
+// with keys closes for the keys.
 
 // inletChord is how long the key after a control key counts as part of it: opencode's `ctrl+x n`
 // is a new conversation, and opencode waits 2 s for the second key.
@@ -39,6 +45,9 @@ type inletTouch struct {
 	// closed is the last key that may have left the conversation, and sideways the last Left or
 	// Right. control is the last control key, for inletChord.
 	closed, sideways, control int64
+	// clicked is the last press of the mouse that came by itself. Whether it closes depends on
+	// the CLI it is judged for, which is not always the one last seen (untouched).
+	clicked int64
 	// wordsFrom and wordsTo are between when a tmux command last typed words or an Enter there: it
 	// ran at some time between two looks. They close the way in as an Enter does.
 	wordsFrom, wordsTo int64
@@ -63,6 +72,8 @@ type inletKey struct {
 	// closes: it may leave the conversation (an Enter or a line end, a control or function key,
 	// any other escape sequence, a press of the mouse). answers: a dialog that is open takes it.
 	closes, answers bool
+	// mouse: the input is nothing but mouse reports.
+	mouse bool
 	// sideways: a Left or Right. control: the next key may belong to it.
 	sideways, control bool
 }
@@ -78,6 +89,7 @@ func inletKeys(data, source string) (key inletKey) {
 		// The older encoding: a button of 3 is a release.
 		button := int([]rune(old)[0]) - 32
 		press(button, button&3 != 3)
+		key.mouse = true
 		return key
 	}
 	data = inletMouse.ReplaceAllStringFunc(data, func(report string) string {
@@ -86,6 +98,7 @@ func inletKeys(data, source string) (key inletKey) {
 		press(button, parts[2] == "M")
 		return ""
 	})
+	key.mouse = data == ""
 	if data == "" || !nativeSession.Typing(data, source) {
 		return key
 	}
@@ -140,7 +153,12 @@ func (i *inlets) input(session, data, source string) {
 	if key.answers && !chord && key.closes && i.asks(touch.key) {
 		return
 	}
-	if chord || key.closes {
+	switch {
+	case key.mouse && !chord:
+		if key.closes {
+			touch.clicked = now
+		}
+	case chord || key.closes:
 		touch.closed = now
 	}
 	if key.sideways {
@@ -233,6 +251,9 @@ func (i *inlets) untouched(session, key string, look func() tmuxSight, seen *pro
 			return false
 		}
 		last = max(last, touch.closed, touch.words(record))
+		if record.Adapter != "codex" || !isTmux {
+			last = max(last, touch.clicked)
+		}
 	}
 	return record.ConversationAt > max(last, i.forgot)
 }

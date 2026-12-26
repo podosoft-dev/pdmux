@@ -246,7 +246,9 @@ turn; an idle session woken with it has no task, and a small model read nothing.
 | Codex | the agent asks for the session and puts the sentence in its conversation's queue with `codex queue`, only while no turn runs. Codex takes it up within 10 seconds, and a half-typed prompt stays as it is. After a turn a person stopped, Codex holds its queue, so pdmux types it (§9). It types it too where the terminal may have left the conversation the hooks named, as after `/new`. With a shared app server the hooks name no terminal, and on macOS the session's `CODEX_HOME` cannot always be read; there pdmux types it (§9) | 0.180.0 |
 
 **The switches of §9 hold here too.** The server's answer says whether notes may wake the session (`mayWake`).
-While it says no, nothing is told and it is asked once a minute. A server before 0.32.0 does not say; then
+While it says no, nothing is told and it is asked once a minute, and, for Codex, again at once on a
+new connection. After the agent connects to the server again, the idle Codex sessions are asked for
+with the first report it sends, not only at the next 20-second look. A server before 0.32.0 does not say; then
 the process ends, and pdmux types its sentence as §9 describes. It also does so for a note that is still unread
 because the model did not read it.
 

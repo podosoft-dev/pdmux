@@ -277,7 +277,11 @@ type Agent struct {
 	// A pass in flight refuses a second one. `collect` is an on-demand request
 	// from the server and lands on top of whatever the timer is already doing.
 	heartbeatRunning atomic.Bool
-	gitRunning       atomic.Bool
+	// codexDue is set by a welcome until a heartbeat has reached that server; codexWake then
+	// has the Codex queue look at once (codex_queue.go).
+	codexDue   atomic.Bool
+	codexWake  chan struct{}
+	gitRunning atomic.Bool
 	// execSlots bounds concurrent commands; see exec.go for why this is a
 	// semaphore rather than the single flag the other passes use.
 	execSlots chan struct{}
@@ -454,6 +458,7 @@ func New(options Options) *Agent {
 		update:           updater,
 		cloudflared:      connector,
 		lookAgain:        make(chan struct{}, 1),
+		codexWake:        make(chan struct{}, 1),
 		heartbeatReset:   make(chan time.Duration, 1),
 		gitReset:         make(chan time.Duration, 1),
 		execSlots:        make(chan struct{}, execSlots),
@@ -1042,6 +1047,8 @@ func (a *Agent) welcome(frame *protocol.WelcomeFrame) {
 		log.F("hostId", frame.HostID),
 		log.F("serverVersion", frame.ServerVersion))
 	a.applyConfig(frame.Config)
+	// The first heartbeat that reaches this server has the idle Codex sessions looked at.
+	a.codexDue.Store(true)
 	// Both at once, and neither on this goroutine: the first heartbeat is what
 	// puts values on the card, and it must not wait behind a git scan of every
 	// configured root.

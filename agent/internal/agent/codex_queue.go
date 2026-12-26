@@ -80,6 +80,8 @@ type codexQueue struct {
 	versions map[string]string
 	// rests is when to look next at a session that notes may not wake now, or whose Codex takes none.
 	rests map[string]time.Time
+	// refused is, for a session that rests on its server's "may not", the connection that was said on.
+	refused map[string]uint64
 }
 
 // codexTerminal is where a conversation is: the terminal's key and its session's in the hook
@@ -157,18 +159,37 @@ func (a *Agent) watchCodexQueue(ctx context.Context) {
 	if a.activity == nil || a.activityHookDir == "" {
 		return
 	}
-	queue := a.newCodexQueue()
-	ticker := time.NewTicker(codexQueueEvery)
+	a.passCodexQueue(ctx, a.newCodexQueue(), codexQueueEvery)
+}
+
+// passCodexQueue looks at the idle sessions every so often, and at once when wakeCodexQueue
+// says so. One goroutine does both, so two passes never run at once.
+func (a *Agent) passCodexQueue(ctx context.Context, queue *codexQueue, every time.Duration) {
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			for _, idle := range a.typed.idleCodex() {
-				queue.tell(ctx, idle)
-			}
+		case <-a.codexWake:
 		}
+		for _, idle := range a.typed.idleCodex() {
+			queue.tell(ctx, idle)
+		}
+	}
+}
+
+// wakeCodexQueue is told of each heartbeat that reached the socket. The first one after a
+// welcome asks for a pass: the look at the sessions is fresh then, and the server is back.
+// It never waits, and one wake at most is pending.
+func (a *Agent) wakeCodexQueue() {
+	if !a.codexDue.CompareAndSwap(true, false) {
+		return
+	}
+	select {
+	case a.codexWake <- struct{}{}:
+	default:
 	}
 }
 
@@ -183,10 +204,16 @@ func (q *codexQueue) tell(ctx context.Context, idle codexIdle) {
 	}
 	at, ok := q.at(ctx, idle)
 	// ⚠ BEFORE THE QUESTION TOO: a Codex that holds its queue is typed to by pdmux, at once.
-	if !ok || q.held(idle, at) || now.Before(q.rests[at.session]) {
+	if !ok || q.held(idle, at) {
+		return
+	}
+	// A "may not" was that connection's server's: another one is asked again.
+	said, refused := q.refused[at.session]
+	if now.Before(q.rests[at.session]) && (!refused || said == conn) {
 		return
 	}
 	delete(q.rests, at.session)
+	delete(q.refused, at.session)
 	program := q.codexAt(at.pid)
 	home, known := q.env(at.pid, codexHome)
 	// Without its CODEX_HOME the words could go to another Codex home, where nobody hears them.
@@ -225,6 +252,10 @@ func (q *codexQueue) tell(ctx context.Context, idle codexIdle) {
 	}
 	if !on {
 		q.rests[at.session] = now.Add(codexQueueOff)
+		if q.refused == nil {
+			q.refused = map[string]uint64{}
+		}
+		q.refused[at.session] = conn
 		return
 	}
 	found := activity.NoteMark{Unread: answer.NoteList.Unread, KnownAt: now.UnixMilli()}

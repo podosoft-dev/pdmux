@@ -289,6 +289,7 @@ type tmuxKept struct {
 	Server   string           `json:"server"`
 	Closed   map[string]int64 `json:"closed"`
 	Sideways map[string]int64 `json:"sideways,omitempty"`
+	Clicked  map[string]int64 `json:"clicked,omitempty"`
 }
 
 // recallTmux takes over what the agent before this one saw, at the first look at a server.
@@ -307,6 +308,7 @@ func (i *inlets) recallTmux(sight tmuxSight) {
 	for id := range sight.sessions {
 		touch := i.touch("tmux:" + id)
 		touch.closed, touch.sideways = max(touch.closed, kept.Closed[id]), max(touch.sideways, kept.Sideways[id])
+		touch.clicked = max(touch.clicked, kept.Clicked[id])
 	}
 	i.kept = kept
 }
@@ -316,18 +318,21 @@ func (i *inlets) keepTmux(sight tmuxSight) error {
 	if i.keptPath == "" || sight.server == "" {
 		return nil
 	}
-	next := tmuxKept{Server: sight.server, Closed: map[string]int64{}, Sideways: map[string]int64{}}
+	next := tmuxKept{Server: sight.server, Closed: map[string]int64{}, Sideways: map[string]int64{}, Clicked: map[string]int64{}}
 	i.mu.Lock()
 	for id := range sight.sessions {
-		if touch := i.touch("tmux:" + id); touch.closed != 0 || touch.sideways != 0 {
+		if touch := i.touch("tmux:" + id); touch.closed != 0 || touch.sideways != 0 || touch.clicked != 0 {
 			next.Closed[id] = touch.closed
+			if touch.clicked != 0 {
+				next.Clicked[id] = touch.clicked
+			}
 			if touch.sideways != 0 {
 				next.Sideways[id] = touch.sideways
 			}
 		}
 	}
 	i.mu.Unlock()
-	if next.Server == i.kept.Server && maps.Equal(next.Closed, i.kept.Closed) && maps.Equal(next.Sideways, i.kept.Sideways) {
+	if next.Server == i.kept.Server && maps.Equal(next.Closed, i.kept.Closed) && maps.Equal(next.Sideways, i.kept.Sideways) && maps.Equal(next.Clicked, i.kept.Clicked) {
 		return nil
 	}
 	data, err := json.Marshal(next)
