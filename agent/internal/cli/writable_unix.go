@@ -59,6 +59,22 @@ func DirWritableBy(dir, serviceUser string) bool {
 	return mode&0o002 != 0
 }
 
+// FileOwnedBy reports whether path belongs to serviceUser (empty = the user running this process).
+// A file that cannot be read about, and root, which may link any file, count as owned: there is
+// nothing to correct.
+func FileOwnedBy(path, serviceUser string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return true
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return true
+	}
+	uid, _ := identity(serviceUser)
+	return uid == 0 || uint32(uid) == stat.Uid
+}
+
 // identity resolves the uid and the group ids of the account a unit will run as.
 // uid is -1 when the account does not exist — which is itself a reason to say
 // "not writable" and let the operator read the note.

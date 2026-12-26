@@ -12,3 +12,6 @@ var runtimeGOOS = runtime.GOOS
 // compiles there, because `pdmux-agent doctor` and `verify` are useful on a
 // machine this installer will not touch.
 func DirWritableBy(string, string) bool { return false }
+
+// FileOwnedBy: no unix ownership here, so nothing to correct.
+func FileOwnedBy(string, string) bool { return true }
