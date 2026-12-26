@@ -249,6 +249,9 @@ type InstallInput struct {
 	// dir". Empty serviceUser means the user running the installer. nil uses the
 	// real check.
 	ExecDirWritable func(dir, serviceUser string) bool
+	// ExecOwnedBy answers "is this file that user's own", as ExecDirWritable does for the
+	// folder; nil uses the real one. It is true where the answer cannot be known.
+	ExecOwnedBy func(path, serviceUser string) bool
 }
 
 // ActionKind is what an action does. Chown is not a kind of its own: it is the
@@ -615,13 +618,19 @@ type execPlacement struct {
 //
 // The resolution is never silent: either the plan shows the copy that moves the
 // binary somewhere writable, or it prints exactly what the operator has to chown.
-func placeExec(in InstallInput, writable func(dir, serviceUser string) bool) execPlacement {
+//
+// ⚠ ON LINUX THE FOLDER IS NOT ENOUGH: THE FILE HAS TO BE THE ACCOUNT'S TOO. The update keeps the
+// old binary as a second name of the same file, and with `fs.protected_hardlinks` (on in every
+// common distribution) an account may not link a file that is somebody else's. Three hosts had
+// root's file in a folder of the service account's, and every update ended with SWAP_FAILED.
+func placeExec(in InstallInput, writable, owned func(path, serviceUser string) bool) execPlacement {
 	current := in.BinaryPath
 	serviceUser := in.serviceUser()
 	if current == "" {
 		return execPlacement{}
 	}
-	if writable(filepath.Dir(current), serviceUser) {
+	folder := writable(filepath.Dir(current), serviceUser)
+	if folder && (in.goos() != "linux" || owned(current, serviceUser)) {
 		return execPlacement{Path: current}
 	}
 
@@ -632,6 +641,12 @@ func placeExec(in InstallInput, writable func(dir, serviceUser string) bool) exe
 	who := serviceUser
 	if who == "" {
 		who = "the user this unit runs as"
+	}
+	if destination == current && folder {
+		return execPlacement{
+			Path: current,
+			Note: fmt.Sprintf("%s does not belong to %s, so a future self-update cannot replace it. Fix it with: chown %s %s", current, who, who, current),
+		}
 	}
 	if destination == current {
 		// Already in the right place, just owned by the wrong account. Moving it
@@ -646,6 +661,11 @@ func placeExec(in InstallInput, writable func(dir, serviceUser string) bool) exe
 	note := fmt.Sprintf(
 		"%s is not writable by %s, so the binary is installed to %s instead (a self-update replaces the file in place and needs that directory writable).",
 		filepath.Dir(current), who, destination)
+	if folder {
+		note = fmt.Sprintf(
+			"%s does not belong to %s, so the binary is installed to %s instead (a self-update replaces the file in place and needs it to be that account's).",
+			current, who, destination)
+	}
 	if !in.User {
 		// ⚠ NOT A LINK TO THE MOVED FILE. The service account can replace that file, and
 		// root runs whatever the name on PATH points at: a link would hand root to anyone
@@ -673,7 +693,11 @@ func PlanInstall(in InstallInput) (InstallPlan, error) {
 	if writable == nil {
 		writable = DirWritableBy
 	}
-	placement := placeExec(in, writable)
+	owned := in.ExecOwnedBy
+	if owned == nil {
+		owned = FileOwnedBy
+	}
+	placement := placeExec(in, writable, owned)
 
 	configPath := ConfigPathFor(in)
 	unitPath := UnitPathFor(in)
