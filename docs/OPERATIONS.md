@@ -368,9 +368,15 @@ the job, including desktop links, and logs a warning on failure.
 Persistence and activation have different times. launchd keeps the loaded
 definition across a KeepAlive restart. The saved setting takes effect on the
 next login for a LaunchAgent or boot for a LaunchDaemon. The agent leaves live
-jobs and session engines running. To check activation, compare the plist with
-the spawn type in `launchctl print` for that job. Save work before a planned
-logout or reboot.
+jobs and session engines running. Until then every program in the host's terminals
+is slowed down. The host page and `pdmux-agent doctor` say so and what to do:
+save the work and restart the Mac. Loading the job again by hand, or installing
+the agent again, is not enough. A session engine or a tmux server that was running
+before stays in the slow class, and nothing says so then, as only the job is looked
+at. The agent never loads its own job again. Its diagnostic is
+`service.slow_restart`, or `service.slow_not_fixed` when the file could not be
+corrected. With `"serviceRepair": false` it sends none, and `doctor` says it
+without a warning.
 
 Five operational consequences follow:
 

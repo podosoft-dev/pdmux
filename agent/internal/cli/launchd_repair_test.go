@@ -18,10 +18,12 @@ import (
 type launchLab struct {
 	*serviceLab
 	label, path, loaded, domain string
-	pid                         int
-	file                        launchdDefinition
-	writes                      int
-	fail, ignore                bool
+	// spawn is the class launchctl prints for the job, "" for none.
+	spawn        string
+	pid          int
+	file         launchdDefinition
+	writes       int
+	fail, ignore bool
 }
 
 func launchFixture(t *testing.T, label string, system bool) *launchLab {
@@ -53,7 +55,11 @@ func (l *launchLab) wire(s *ServiceRepair) {
 			if args[2] != l.domain+"/"+l.label {
 				return "", os.ErrNotExist
 			}
-			return fmt.Sprintf("\tpath = %s\n\tprogram = /agent\n\tpid = %d\n", l.loaded, l.pid), nil
+			said := fmt.Sprintf("\tpath = %s\n\tprogram = /agent\n\tpid = %d\n", l.loaded, l.pid)
+			if l.spawn != "" {
+				said += "\tspawn type = " + l.spawn + "\n"
+			}
+			return said, nil
 		case slices.Equal(args, []string{"/usr/bin/plutil", "-convert", "json", "-o", "-", l.path}):
 			data, err := json.Marshal(l.file)
 			return string(data), err

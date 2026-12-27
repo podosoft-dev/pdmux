@@ -1,7 +1,8 @@
 /**
- * What the host page says when a host's agent could not put its own systemd service right
- * (docs/OPERATIONS.md): what the missing setting costs, why the agent could not add it, and
- * the one command a person can run instead.
+ * What the host page says when a host's agent could not put its own service right
+ * (docs/OPERATIONS.md). Under systemd: what the missing setting costs, why the agent could not
+ * add it, and the one command a person can run instead. On macOS: that the terminals are slowed
+ * down until macOS reads the service's file again.
  *
  * The agent says it as a diagnostic: the code is `service.<why>`, and the message ends with
  * `<unit> needs <setting> and <setting>.` A host that is fine, repaired itself or had the
@@ -34,6 +35,8 @@ export function serviceNotice(diagnostics: readonly AgentDiagnostic[], t: Messag
   if (!entry) return null;
   const words = t.dash.service;
   const reason = entry.code.slice(PREFIX.length);
+  const slow = slowNotice(reason, words);
+  if (slow) return slow;
   const needs = NEEDS.exec(entry.message);
   const named = needs?.[2]?.split(" and ") ?? [];
   const settings = SETTINGS.filter((setting) => named.includes(setting));
@@ -45,6 +48,17 @@ export function serviceNotice(diagnostics: readonly AgentDiagnostic[], t: Messag
     todo: command === null ? words.doctor : reason === "no_sudo" ? words.runRoot : words.run,
     command,
   };
+}
+
+/**
+ * A Mac whose agent runs in launchd's background class (agent/internal/cli/launchd_class.go).
+ * No command: only a restart of the Mac ends all that was started in it.
+ */
+function slowNotice(reason: string, words: Messages["dash"]["service"]): ServiceNotice | null {
+  const said = { costs: [words.cost.slow], command: null };
+  if (reason === "slow_restart") return { ...said, why: words.why.not_read_again, todo: words.restart };
+  if (reason === "slow_not_fixed") return { ...said, why: words.why.repair_failed, todo: words.doctor };
+  return null;
 }
 
 /**

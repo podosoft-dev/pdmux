@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,9 +25,7 @@ func (s *ServiceRepair) repairLaunchd(ctx context.Context) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, guardTime)
 	defer cancel()
-	run := func(argv ...string) (string, error) {
-		return s.host.run(ctx, []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"}, argv)
-	}
+	run := s.host.launchdRun(ctx)
 	const unknown = "Cannot verify the launchd service for terminal scheduling."
 	pid := fmt.Sprint(s.pid)
 	label := s.launchLabel
@@ -48,13 +44,7 @@ func (s *ServiceRepair) repairLaunchd(ctx context.Context) string {
 		if err != nil {
 			continue
 		}
-		fields := map[string]string{}
-		for _, line := range strings.Split(text, "\n") {
-			key, val, ok := strings.Cut(strings.TrimSpace(line), " = ")
-			if ok {
-				fields[key] = val
-			}
-		}
+		fields := launchdFields(text)
 		if fields["pid"] != pid {
 			otherPID = otherPID || fields["pid"] != ""
 			continue
@@ -63,7 +53,11 @@ func (s *ServiceRepair) repairLaunchd(ctx context.Context) string {
 		if !filepath.IsAbs(path) || fields["path"] != path || fields["program"] == "" {
 			return unknown
 		}
-		return s.enforceScheduling(run, path, label, fields["program"], system)
+		why := s.enforceScheduling(run, path, label, fields["program"], system)
+		if spawnType(fields) == backgroundClass {
+			s.tellSlow(why)
+		}
+		return why
 	}
 	if otherPID {
 		return ""
@@ -71,28 +65,14 @@ func (s *ServiceRepair) repairLaunchd(ctx context.Context) string {
 	return unknown
 }
 
-type launchdDefinition struct {
-	Label, ProcessType string
-	ProgramArguments   []string
-}
-
 // plutil handles both XML and binary files. Only the fixed key and value
 // cross the privilege boundary. Never return command output (it can include
 // service environment variables) to the updater or the log.
 func (s *ServiceRepair) enforceScheduling(run func(...string) (string, error), path, label, program string, system bool) string {
-	const plutil = "/usr/bin/plutil"
 	read := func() (launchdDefinition, bool) {
-		var d launchdDefinition
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
-			return d, false
-		}
-		text, err := run(plutil, "-convert", "json", "-o", "-", path)
-		if err != nil || json.Unmarshal([]byte(text), &d) != nil || d.Label != label {
-			return d, false
-		}
+		d, ok := readLaunchd(run, path, label)
 		args := d.ProgramArguments
-		if len(args) < 2 || args[0] != program || args[1] != "run" {
+		if !ok || len(args) < 2 || args[0] != program || args[1] != "run" {
 			return d, false
 		}
 		if strings.HasPrefix(label, linkLaunchdLabel) {
@@ -104,7 +84,7 @@ func (s *ServiceRepair) enforceScheduling(run func(...string) (string, error), p
 	if !ok {
 		return "Cannot verify the installed launchd definition of " + label + "."
 	}
-	if d.ProcessType == "" || d.ProcessType == "Standard" {
+	if d.ordinary() {
 		return ""
 	}
 	if d.ProcessType != "Background" {

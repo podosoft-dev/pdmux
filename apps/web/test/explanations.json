@@ -218,6 +218,7 @@
     "dash.service.why.not_applied": "error",
     "dash.service.why.not_known": "error",
     "dash.service.why.not_ours": "state",
+    "dash.service.why.not_read_again": "state",
     "dash.service.why.off": "state",
     "dash.service.why.other": "state",
     "dash.service.why.repair_failed": "error",

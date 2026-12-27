@@ -44,12 +44,14 @@ func runLink(ctx context.Context, cfg cli.DaemonConfig) error {
 		cfg.Logger.Error("Cannot prepare the server link", log.F("error", err))
 		return err
 	}
+	service := cli.NewServiceRepair(cfg.ServiceRepairOff, cfg.Version, cfg.Logger)
 	if runtime.GOOS == "darwin" {
-		go cli.NewServiceRepair(cfg.ServiceRepairOff, cfg.Version, cfg.Logger).Run(ctx)
+		go service.Run(ctx)
 	}
 	hookReporter := cli.NewHookReporter()
 	var daemon *agent.Agent
 	daemon = agent.New(agent.Options{
+		Diagnostics:    service.Notices,
 		NativeSessions: session.LocalClient(cfg.ConfigPath, cfg.SessionRoot, "", cfg.Version),
 		URL:            cfg.URL,
 		Token:          cfg.Token,
