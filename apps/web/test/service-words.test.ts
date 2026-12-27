@@ -19,6 +19,25 @@ const said = (reason: string, tail: string) => [
 ];
 const BOTH = "pdmux-agent.service needs OOMPolicy=continue and KillMode=process.";
 
+describe("[TC-PDWEB-618] what the host page says about a Mac whose terminals are slowed down", () => {
+  // The agent's own sentences (agent/internal/cli/launchd_class.go).
+  const slowed = "Programs in this host's terminals are slowed down: macOS runs the agent as a background job. ";
+
+  it("[TC-PDWEB-618] says why, what to do and that programs end by it, in both languages, with no command", () => {
+    for (const [words, messages] of [[en, t], [ko, tKo]] as const) {
+      const { cost, why, restart, doctor } = words.dash.service;
+      const notice = (code: string) => serviceNotice([{ level: "warn", code, message: slowed }], messages);
+      expect(notice("service.slow_restart")).toEqual({ costs: [cost.slow], why: why.not_read_again, todo: restart, command: null });
+      expect(notice("service.slow_not_fixed")).toEqual({ costs: [cost.slow], why: why.repair_failed, todo: doctor, command: null });
+    }
+    expect(en.dash.service.restart).toMatch(/^Save your work, then restart.* end\.$/);
+  });
+
+  it("[TC-PDWEB-618] makes no command of what the message says", () => {
+    expect(serviceNotice([{ level: "warn", code: "service.slow_restart", message: `${slowed}pdmux-agent.service needs KillMode=process.` }], t)?.command).toBeNull();
+  });
+});
+
 describe("[TC-PDAGENT-439] what the host page says about a service the agent could not fix", () => {
   it("[TC-PDAGENT-439] says what it costs, why, and the one command, in both languages", () => {
     const notice = serviceNotice(said("sudo_refused", BOTH), t);

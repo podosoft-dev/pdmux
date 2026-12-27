@@ -269,7 +269,9 @@ An agent and a desktop link also check their own job on startup. They match
 the launchd label, service PID, installation path, executable and arguments
 before changing a legacy `ProcessType` of `Background` to `Standard`. A failed
 write or readback blocks the update before the binary swap. The rollback
-path remains independent. See [service maintenance](OPERATIONS.md#2-3-the-agent-is-a-service--a-remote-update-is-exit-and-be-restarted).
+path remains independent. launchd reads the file again only at the next login or
+boot, so a job whose `launchctl print` still has `spawn type = background` is
+reported to the host page and by `doctor` (`internal/cli/launchd_class.go`). See [service maintenance](OPERATIONS.md#2-3-the-agent-is-a-service--a-remote-update-is-exit-and-be-restarted).
 
 ### Terminal lifetime
 

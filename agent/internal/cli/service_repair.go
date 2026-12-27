@@ -432,6 +432,9 @@ func (s *ServiceRepair) Run(ctx context.Context) {
 		if why := s.repairLaunchd(ctx); why != "" {
 			s.Logger.Warn(why)
 		}
+		if notice := s.notice.Load(); notice != nil {
+			s.Logger.Warn(notice.Message)
+		}
 		return
 	}
 	unit, reason := s.start(ctx)
@@ -653,13 +656,17 @@ func serviceCommand(unit serviceUnit, missing []serviceSetting) string {
 }
 
 // doctorService is doctor's line about the service that starts this config's agent; ok is
-// false when there is none that systemd runs.
+// false when there is none that systemd or launchd runs.
 func (h serviceHost) doctorService(ctx context.Context, installed []Instance, configPath string, off bool) (check Check, ok bool) {
+	platform := map[string]Platform{"linux": PlatformSystemd, "darwin": PlatformLaunchd}[h.goos]
 	at := slices.IndexFunc(installed, func(row Instance) bool {
-		return row.Platform == PlatformSystemd && row.UnitPath != "" && row.ConfigPath != "" && row.ConfigPath == configPath
+		return row.Platform == platform && row.UnitPath != "" && row.ConfigPath != "" && row.ConfigPath == configPath
 	})
-	if h.goos != "linux" || at < 0 {
+	if platform == "" || at < 0 {
 		return Check{}, false
+	}
+	if platform == PlatformLaunchd {
+		return h.doctorLaunchd(ctx, installed[at], off), true
 	}
 	unit := serviceUnit{name: filepath.Base(installed[at].UnitPath), user: installed[at].User}
 	check = Check{Name: "service", OK: true}
