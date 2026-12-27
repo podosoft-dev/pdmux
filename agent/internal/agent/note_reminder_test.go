@@ -163,7 +163,7 @@ func codexScript(t *testing.T, root string) string {
 		`printf '\033[2J\033[H` + rule + `\r\n› \033[2mAsk Codex to do anything\033[0m\r\n` + rule + `\033[2;3H'` +
 		"\nIFS= read -r line || exit\nprintf '%s\\n' \"$line\" >> \"$1\"\ndone\n"
 	path := filepath.Join(root, "codex")
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte(fakeCLI(script)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path

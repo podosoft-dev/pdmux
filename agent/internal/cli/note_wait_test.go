@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,7 +155,12 @@ func TestNoteWait(t *testing.T) {
 			t.Errorf("during a question: exit %d, %q", code, out.String())
 		}
 		// An agent that took the question and is silent: the real socket, and not its 10 seconds.
-		waiter.path = filepath.Join(t.TempDir(), "agent.sock")
+		dir, err := os.MkdirTemp("", "pdw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		waiter.path = filepath.Join(dir, "agent.sock")
 		silent, err := net.Listen("unix", waiter.path)
 		if err != nil {
 			t.Fatal(err)

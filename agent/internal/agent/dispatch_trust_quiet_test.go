@@ -49,10 +49,7 @@ func TestDispatchStartFolderTrustQuiet(t *testing.T) {
 	// project is a new folder below the home folder, and the one above it.
 	project := func(t *testing.T) (string, string) {
 		t.Helper()
-		above, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+		above := shortPhysicalDir(t)
 		place(t, above, "p/")
 		return above, filepath.Join(above, "p")
 	}

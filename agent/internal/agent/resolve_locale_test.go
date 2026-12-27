@@ -32,6 +32,10 @@ func TestTmuxOutputWithoutLocale(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	// tmux names a folder by its path without links, and /var on macOS is one.
+	if tmp, err = filepath.EvalSymlinks(tmp); err != nil {
+		t.Fatal(err)
+	}
 	home := filepath.Join(tmp, "h")
 	work := filepath.Join(home, "\uD55C\uAE00 \uD3F4\uB354")
 	if err := os.MkdirAll(work, 0o755); err != nil {

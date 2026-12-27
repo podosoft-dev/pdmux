@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -149,7 +150,13 @@ func TestInletCodexEnds(t *testing.T) {
 				// Written before any other of these starts a program: a file open for writing does not run.
 				f := newCodexFake(t, mode)
 				t.Parallel()
-				if got := f.give(&codexInlets{takes: 300 * time.Millisecond}, 3*time.Second, long); got != want {
+				// The fake reads the long line a byte at a time, which on macOS can take longer
+				// than the 300 ms the agent gives an app-server to take a text.
+				takes := 300 * time.Millisecond
+				if runtime.GOOS == "darwin" {
+					takes = 1500 * time.Millisecond
+				}
+				if got := f.give(&codexInlets{takes: takes}, 3*time.Second, long); got != want {
 					t.Errorf("%s, want %s", got, want)
 				}
 				f.ended()

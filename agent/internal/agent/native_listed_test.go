@@ -97,7 +97,7 @@ func TestNativeListed(t *testing.T) {
 		}
 		// The older engine, as one that stalls or comes back: says gives each connection's answer.
 		// "" breaks the connection off, which the client's list passes over without a word.
-		listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "s.sock"), Net: "unix"})
+		listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(shortLocalDir(t), "s.sock"), Net: "unix"})
 		if err != nil {
 			t.Fatal(err)
 		}

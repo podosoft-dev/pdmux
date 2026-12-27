@@ -104,7 +104,8 @@ func TestAnswerSubject(t *testing.T) {
 }
 
 func TestWritableForAI(t *testing.T) {
-	root := t.TempDir()
+	root := physicalDir(t)
+	systemFoldersApart(t, root)
 	work := filepath.Join(root, "work")
 	for _, dir := range []string{"src", ".git/hooks", ".github", "deep/.claude"} {
 		if err := os.MkdirAll(filepath.Join(work, dir), 0o755); err != nil {

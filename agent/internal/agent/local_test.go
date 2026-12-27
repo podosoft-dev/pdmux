@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,17 @@ func shortLocalDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+// answersAt is whether the agent takes calls at the socket. The file is there a moment earlier:
+// bind makes it, and only listen has a call taken.
+func answersAt(path string) bool {
+	connection, err := net.Dial("unix", path)
+	if err != nil {
+		return false
+	}
+	_ = connection.Close()
+	return true
 }
 
 // apartFromTmux is a folder of the test's own that tmux looks for its server in,
@@ -201,10 +213,7 @@ func localHarness(t *testing.T, wait time.Duration, found *protocol.LocalSession
 		}
 	})
 	h.welcome(nil)
-	waitUntil(t, "the local socket", func() bool {
-		_, err := os.Lstat(path)
-		return err == nil
-	})
+	waitUntil(t, "the local socket", func() bool { return answersAt(path) })
 	return h, path
 }
 

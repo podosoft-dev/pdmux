@@ -137,6 +137,16 @@ func shellRoot(t *testing.T) (root string, runs func() []string) {
 	}
 }
 
+// oldBash is whether bash is version 3, the one macOS comes with.
+func oldBash(t *testing.T) bool {
+	t.Helper()
+	said, err := exec.Command("bash", "--version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Contains(string(said), "version 3.")
+}
+
 // typeStart starts the CLI in s. The program named claude here ends at once, so a start that
 // typed its command answers START_FAILED.
 func typeStart(ctx context.Context, s shellSession) (string, string) {
@@ -211,7 +221,17 @@ func TestClearLine(t *testing.T) {
 				if strings.Contains(c.name, "history") {
 					left++
 				}
-				if code, message := typeStart(ctx, session); code != "START_FAILED" {
+				code, message := typeStart(ctx, session)
+				if c.name == "an empty prompt" && oldBash(t) {
+					// Its Ctrl-C shows no ^C, the only sign of a new line under a prompt that
+					// draws nothing: the start is refused, and nothing is typed.
+					time.Sleep(300 * time.Millisecond)
+					if got := runs()[left:]; code != "NOT_SHELL" || len(got) != 0 {
+						t.Errorf("%s: %s, ran %q\n%s", code, message, got, session.screen())
+					}
+					return
+				}
+				if code != "START_FAILED" {
 					t.Fatalf("%s: %s\n%s", code, message, session.screen())
 				}
 				waitUntil(t, "the command to run", func() bool { return len(runs()) > left })
@@ -295,7 +315,7 @@ func TestClearLineRefuses(t *testing.T) {
 		open := func(t *testing.T, c shellCase) (shellSession, func() []string) {
 			root, runs := shellRoot(t)
 			// Says how it ended, so a Ctrl-C that reached it shows.
-			slow := "#!/bin/bash\ntrap 'echo interrupted >> \"" + root + "/runs\"; exit' INT\necho slow >> '" + root + "/runs'\nfor i in {1..40}; do sleep 0.1; done\necho finished >> '" + root + "/runs'\n"
+			slow := "#!/bin/bash\ntrap 'echo interrupted >> \"" + root + "/runs\"; exit' INT\necho slow >> '" + root + "/runs'\nsleep 4\necho finished >> '" + root + "/runs'\n"
 			if err := os.WriteFile(filepath.Join(root, "slow"), []byte(slow), 0o755); err != nil {
 				t.Fatal(err)
 			}

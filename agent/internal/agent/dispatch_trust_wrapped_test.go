@@ -87,7 +87,7 @@ func TestDispatchStartFolderTrustWrapped(t *testing.T) {
 	// goes on past the end of the row with the name that follows.
 	below := func(t *testing.T, name string) string {
 		t.Helper()
-		dir := physicalDir(t)
+		dir := shortPhysicalDir(t)
 		if pad := 70 - len(dir) - 2; pad > 0 {
 			dir = filepath.Join(dir, strings.Repeat("d", pad))
 		}

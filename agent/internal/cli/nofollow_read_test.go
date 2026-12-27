@@ -96,7 +96,11 @@ func TestRootReadRefusesSwapAndHardLink(t *testing.T) {
 	})
 
 	t.Run("[TC-PDAGENT-517] as root, a file reached through a folder another account replaced with a link is not read", func(t *testing.T) {
-		dir := t.TempDir()
+		// A path with no link on it: the read before the last one takes macOS's /var for another account's link.
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		// The account's state folder sits in a folder it owns; it puts a link there to a folder of root's.
 		roots := filepath.Join(dir, "root-owned")
 		if err := os.MkdirAll(filepath.Join(roots, "state"), 0o700); err != nil {

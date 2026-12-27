@@ -18,7 +18,9 @@ const resultRel = ".cache/pdmux-tasks/r1/task-p1-a0.txt"
 
 func resultHome(t *testing.T) string {
 	t.Helper()
-	home := filepath.Join(t.TempDir(), "home")
+	base := physicalDir(t)
+	systemFoldersApart(t, base)
+	home := filepath.Join(base, "home")
 	if err := os.MkdirAll(filepath.Join(home, "work"), 0o755); err != nil {
 		t.Fatal(err)
 	}

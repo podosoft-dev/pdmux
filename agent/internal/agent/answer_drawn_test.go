@@ -161,7 +161,7 @@ func TestWrappedCommand(t *testing.T) {
 }
 
 func TestWritesGoToAPerson(t *testing.T) {
-	base := t.TempDir()
+	base := physicalDir(t)
 	home := filepath.Join(base, "home")
 	work := filepath.Join(home, "work")
 	for _, dir := range []string{filepath.Join(work, "src"), filepath.Join(base, "outside")} {

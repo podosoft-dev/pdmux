@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -182,10 +183,7 @@ func handoverHost(t *testing.T) (*harness, string, *logged) {
 		return found, sure
 	}
 	h.agent.handed.ask, h.agent.handed.pause = 200*time.Millisecond, 20*time.Millisecond
-	waitUntil(t, "the local socket", func() bool {
-		_, err := os.Lstat(path)
-		return err == nil
-	})
+	waitUntil(t, "the local socket", func() bool { return answersAt(path) })
 	return h, path, said
 }
 
@@ -713,6 +711,13 @@ func TestHandoverNative(t *testing.T) {
 			}
 			file := filepath.Join(server.root, name+".pid")
 			shell := exec.Command("/bin/sh", "-c", `"$0" "$1"; true`, program, file)
+			// A script's process is named after its shell on macOS, so the one that has to be
+			// named as tmux is there is a copy of this test binary, running TestHandoverStandIn.
+			if runtime.GOOS == "darwin" && name == "tmux-server" {
+				copyExecutable(t, program)
+				shell = exec.Command("/bin/sh", "-c", `"$0" -test.run='^TestHandoverStandIn$'; true`, program)
+				shell.Env = append(os.Environ(), "PDMUX_TEST_STAND_IN="+file)
+			}
 			if err := shell.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -786,6 +791,37 @@ type failingLister struct{ err error }
 
 func (f failingLister) Request(context.Context, nativeSession.Request) (nativeSession.Reply, error) {
 	return nativeSession.Reply{}, f.err
+}
+
+// TestHandoverStandIn is the program between a shell and a hook in TestHandoverNative.
+func TestHandoverStandIn(t *testing.T) {
+	file := os.Getenv("PDMUX_TEST_STAND_IN")
+	if file == "" {
+		t.Skip("run by TestHandoverNative")
+	}
+	hook := exec.Command("sleep", "60")
+	if err := hook.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(strconv.Itoa(hook.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = hook.Wait()
+}
+
+func copyExecutable(t *testing.T, to string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestHandoverHook is the hook that TestHandoverPrivate runs in a pane.

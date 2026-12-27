@@ -148,7 +148,7 @@ func TestTmuxWithoutAnAnswer(t *testing.T) {
 		if err := os.WriteFile(rows, []byte(strings.Join(recordedScreen(t, "cl353-ask-question", ""), "\r\n")), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(server.box(), []byte("#!/bin/sh\nstty raw -echo\nprintf '\\033[2J\\033[H'\ncat '"+rows+"'\ncat > \"$1\"\n"), 0o755); err != nil {
+		if err := os.WriteFile(server.box(), []byte(fakeCLI("#!/bin/sh\nstty raw -echo\nprintf '\\033[2J\\033[H'\ncat '"+rows+"'\ncat > \"$1\"\n")), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		pressed := filepath.Join(server.root, "pressed")
@@ -175,7 +175,7 @@ func TestTmuxWithoutAnAnswer(t *testing.T) {
 // silentEngine puts another engine beside the client's, which takes connections and says nothing.
 func silentEngine(t *testing.T, client *nativeSession.Client) {
 	t.Helper()
-	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "s.sock"))
+	listener, err := net.Listen("unix", filepath.Join(shortLocalDir(t), "s.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,7 +48,7 @@ func newOwnTmux(t *testing.T) ownTmux {
 	rule := strings.Repeat("─", 40)
 	box := "#!/bin/sh\nstty raw -echo\n" +
 		`printf '\033[2J\033[H` + rule + `\r\n❯\302\240\r\n` + rule + `\033[2;3H'` + "\ncat > \"$1\"\n"
-	if err := os.WriteFile(server.box(), []byte(box), 0o755); err != nil {
+	if err := os.WriteFile(server.box(), []byte(fakeCLI(box)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -240,7 +240,7 @@ func TestSameSession(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(server.root, "bin", "claude"), []byte("#!/bin/sh\necho run >> '"+server.root+"/runs'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		shell := []string{"env", "PS1=$ ", "bash", "--norc", "--noprofile", "-i"}
+		shell := []string{"env", "PS1=$ ", "BASH_SILENCE_DEPRECATION_WARNING=1", "bash", "--norc", "--noprofile", "-i"}
 		id, old := server.open(shell...)
 		created := server.again(id, old, shell...)
 		screen := func() string { return server.run("capture-pane", "-p", "-t", id) }

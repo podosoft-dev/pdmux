@@ -33,7 +33,11 @@ func upstreamed(t *testing.T) (string, string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
-	root := t.TempDir()
+	// git names folders by their paths without links, and /var on macOS is one.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	runGit(t, root, "init", "-q", "--bare", "-b", "main", "up.git")
 	work := filepath.Join(root, "work")
 	runGit(t, root, "init", "-q", "-b", "main", "work")

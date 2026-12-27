@@ -28,7 +28,7 @@ const standInSession = "0f0e0d0c-0b0a-4908-8706-050403020100"
 func standInEngine(t *testing.T, says func() string) (*nativeSession.Client, chan string) {
 	t.Helper()
 	root := t.TempDir()
-	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "s.sock"))
+	listener, err := net.Listen("unix", filepath.Join(shortLocalDir(t), "s.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}

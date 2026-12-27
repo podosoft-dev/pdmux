@@ -35,7 +35,8 @@ func TestOpencodeOnScreen(t *testing.T) {
 	t.Run("[TC-PDCOORD-343] only a prompt a person typed says that its conversation is on the screen, not an answer and not a text of the plugin's", func(t *testing.T) {
 		agent, said, _ := inletAgent(t, "0", local.InletPrompt{ID: "one", Conversation: "top", Text: inletText})
 		payloads := agent + ".payloads"
-		writeFileAt(t, agent, strings.Replace(readText(t, agent), "{ cat > /dev/null; exit 0; }", "{ (cat; echo) >> '"+payloads+"'; exit 0; }", 1), 0o700)
+		// The plugin starts its hooks without waiting for each other: a line is written at once.
+		writeFileAt(t, agent, strings.Replace(readText(t, agent), "{ cat > /dev/null; exit 0; }", `{ said=$(cat); printf '%s\n' "$said" >> '`+payloads+`'; exit 0; }`, 1), 0o700)
 		runNode(t, opencodePlugin(agent)+`
 const parts = (text) => [{ type: "text", text }];
 const user = (id, text) => plugin["chat.message"]({}, { message: { id, sessionID: "top", role: "user" }, parts: parts(text) });
@@ -79,7 +80,7 @@ func opencodeSays(t *testing.T, prompt, answer string) map[string]string {
 	t.Helper()
 	agent, _, _ := inletAgent(t, "0", local.InletPrompt{ID: "one", Conversation: "top", Text: inletText})
 	payloads := agent + ".payloads"
-	writeFileAt(t, agent, strings.Replace(readText(t, agent), "{ cat > /dev/null; exit 0; }", "{ (cat; echo) >> '"+payloads+"'; exit 0; }", 1), 0o700)
+	writeFileAt(t, agent, strings.Replace(readText(t, agent), "{ cat > /dev/null; exit 0; }", `{ said=$(cat); printf '%s\n' "$said" >> '`+payloads+`'; exit 0; }`, 1), 0o700)
 	words, _ := json.Marshal([]string{prompt, answer})
 	runNode(t, opencodePlugin(agent)+`
 const [prompt, answer] = `+string(words)+`;
@@ -144,7 +145,7 @@ func TestOpencodeRefused(t *testing.T) {
 		for name, answer := range map[string]string{"refused": "return { response: { ok: false, status: 500 } }", "failed": `throw Error("down")`} {
 			agent, said, _ := inletAgent(t, "0", local.InletPrompt{ID: "one", Conversation: "top", Text: inletText})
 			payloads := agent + ".payloads"
-			writeFileAt(t, agent, strings.Replace(readText(t, agent), "{ cat > /dev/null; exit 0; }", "{ (cat; echo) >> '"+payloads+"'; exit 0; }", 1), 0o700)
+			writeFileAt(t, agent, strings.Replace(readText(t, agent), "{ cat > /dev/null; exit 0; }", `{ said=$(cat); printf '%s\n' "$said" >> '`+payloads+`'; exit 0; }`, 1), 0o700)
 			runNode(t, opencodePlugin(agent)+`
 let given = "";
 const plugin = await PdmuxActivity({ client: { session: {

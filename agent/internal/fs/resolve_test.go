@@ -130,7 +130,11 @@ func TestResolve(t *testing.T) {
 			t.Fatalf("spellings of a linked home: %q", spellings)
 		}
 		// A working directory read from the kernel is the resolved one.
-		got, ok := Resolve(aliased, spellings, filepath.Join(dir, "project"), "main.go")
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := Resolve(aliased, spellings, filepath.Join(resolved, "project"), "main.go")
 		if !ok || got != "project/main.go" {
 			t.Errorf("got %q %v", got, ok)
 		}

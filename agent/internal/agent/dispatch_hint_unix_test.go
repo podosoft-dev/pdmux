@@ -32,7 +32,7 @@ func TestDrawnBox(t *testing.T) {
 	rule := strings.Repeat("─", 40)
 	script := "#!/bin/sh\nstty raw -echo\n" +
 		`printf '\033[2J\033[H\033[38;2;136;136;136m` + rule + `\033[39m\r\n❯\302\240%b\r\n\033[38;2;136;136;136m` + rule + `\033[39m\033[2;3H' "$1"` + "\ncat > \"$2\"\n"
-	if err := os.WriteFile(claude, []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(claude, []byte(fakeCLI(script)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// A shell with job control, so the program has the terminal to itself.

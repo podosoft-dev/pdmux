@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -344,7 +345,12 @@ func testConfig(mutate func(*protocol.AgentConfig)) protocol.AgentConfig {
 
 func waitUntil(t *testing.T, what string, predicate func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(waitFor)
+	limit := waitFor
+	if runtime.GOOS == "darwin" {
+		// A terminal of a background service has a fraction of the processor there.
+		limit *= 4
+	}
+	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		if predicate() {
 			return
@@ -1390,7 +1396,7 @@ func TestExec(t *testing.T) {
 		command := protocol.NewAgentExec()
 		command.CommandID = "00000000-0000-4000-8000-00000000000b"
 		command.Command = "sh"
-		command.Args = []string{"-c", "i=0; while [ $i -lt 100000 ]; do echo line $i; i=$((i+1)); done; echo VERDICT failed; exit 1"}
+		command.Args = []string{"-c", `awk 'BEGIN { for (i = 0; i < 100000; i++) print "line " i; print "VERDICT failed" }'; exit 1`}
 		command.TimeoutMs = 20_000
 		h.session.send(&protocol.ExecFrame{Exec: command})
 

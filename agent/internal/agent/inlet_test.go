@@ -677,7 +677,7 @@ func TestInletSocket(t *testing.T) {
 		}
 	})
 	h.welcome(nil)
-	waitUntil(t, "the local socket", func() bool { _, err := os.Lstat(path); return err == nil })
+	waitUntil(t, "the local socket", func() bool { return answersAt(path) })
 	store := &activity.HookStore{Dir: dir}
 	if err := store.Write(activity.NativeKey(id), activity.HookRecord{Adapter: "claude", State: activity.StateIdle, PID: cli, Conversation: inletTalk, At: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
