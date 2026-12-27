@@ -14,6 +14,10 @@
    * ⚠ THE TOOL CARDS FLOAT OVER THE GRAPH. The left edge a view starts from is measured from
    * the top-left tool card, and a fit leaves the bottom card's height free, so neither card
    * covers the first node or the last.
+   *
+   * ⚠ THE VIEW NEVER MOVES UNDER A PRESS. The graph follows the run by itself, and a step pressed while it moved
+   * was not under the finger any more when it was let go: nothing was picked. What the page moves goes through
+   * `moveView`, which waits for the press to end and goes on afterwards.
    */
   import { Panel, useSvelteFlow, useViewport } from "@xyflow/svelte";
   import MaximizeIcon from "@lucide/svelte/icons/maximize";
@@ -22,6 +26,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { revealOffset } from "../canvas-view";
+  import { watchPress, type HeldPress } from "../held-press";
 
   let {
     fitKey = 0,
@@ -77,8 +82,49 @@
     return flow.fitView({ padding: FIT_PADDING, maxZoom: 1, ...(duration ? { duration } : {}) });
   }
 
-  async function openView(): Promise<void> {
+  type Move = (current: () => boolean) => Promise<unknown>;
+  let press: HeldPress | undefined;
+  let turn = 0;
+  let moving: Move | null = null;
+
+  /** Moves the view for the page, never under a press. A later move takes the place of one that still waits. */
+  async function moveView(move: Move, wanted: () => boolean = () => true): Promise<void> {
+    const mine = ++turn;
+    await press?.over();
+    if (mine !== turn || !wanted()) return;
+    moving = move;
+    await move(() => mine === turn);
+    if (mine === turn) moving = null;
+  }
+
+  /** A press on a moving view stops it there. It goes on after the press, unless the person moved the view meanwhile. */
+  function pressed(): void {
+    const cut = moving;
+    if (!cut) return;
+    moving = null;
+    const at = flow.getViewport();
+    void flow.setViewport(at);
+    void moveView(cut, () => {
+      const now = flow.getViewport();
+      return now.x === at.x && now.y === at.y && now.zoom === at.zoom;
+    });
+  }
+
+  $effect(() => {
+    const area = anchor?.closest<HTMLElement>(".svelte-flow");
+    if (!area) return;
+    const watched = watchPress(area, pressed);
+    press = watched;
+    return () => {
+      turn++;
+      press = undefined;
+      watched.stop();
+    };
+  });
+
+  async function openView(current: () => boolean): Promise<void> {
     await fit();
+    if (!current()) return;
     if (flow.getViewport().zoom >= READABLE_ZOOM) return;
     const box = pane();
     const nodes = flow.getNodes();
@@ -109,7 +155,7 @@
     if (!initialized || opened) return;
     opened = true;
     requestAnimationFrame(() => {
-      opening = openView();
+      opening = moveView(openView);
     });
   });
 
@@ -117,7 +163,7 @@
     if (fitKey === seen) return;
     seen = fitKey;
     // After the rebuilt nodes are measured, not in the same tick as the change.
-    requestAnimationFrame(() => void fit(200));
+    requestAnimationFrame(() => void moveView(() => fit(200)));
   });
 
   $effect(() => {
@@ -125,7 +171,7 @@
     if (!target || !initialized || target.key === revealed) return;
     revealed = target.key;
     // Two frames: the panel that narrowed the canvas is laid out in the first, the pane in the second.
-    requestAnimationFrame(() => requestAnimationFrame(() => void opening.then(() => revealNode(target.id))));
+    requestAnimationFrame(() => requestAnimationFrame(() => void opening.then(() => moveView(() => revealNode(target.id)))));
   });
 </script>
 
