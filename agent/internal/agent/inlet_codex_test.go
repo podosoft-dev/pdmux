@@ -134,7 +134,7 @@ func (f *codexFake) give(c *codexInlets, within time.Duration, text string) stri
 	ctx, cancel := context.WithTimeout(f.t.Context(), within)
 	defer cancel()
 	began := time.Now()
-	got := c.give(ctx, f.way, "one", text)
+	got := c.give(ctx, f.way, "one", text, shown)
 	if took := time.Since(began); took > within+1500*time.Millisecond {
 		f.t.Errorf("it took %s of %s", took, within)
 	}
@@ -190,7 +190,7 @@ func TestInletCodexEnds(t *testing.T) {
 			cancel()
 		}()
 		c := codexInlets{takes: time.Minute}
-		if got := c.give(ctx, f.way, "one", inletWords); got != local.InletLater || f.read("queue") != "" {
+		if got := c.give(ctx, f.way, "one", inletWords, shown); got != local.InletLater || f.read("queue") != "" {
 			t.Errorf("%s with %q queued", got, f.read("queue"))
 		}
 	})

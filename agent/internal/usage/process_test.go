@@ -2,11 +2,16 @@ package usage
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/codexown"
 )
 
 // fakeProcTable builds a process table on disk, so the count is the same on a
@@ -35,6 +40,76 @@ func fakePgrep(t *testing.T, script string) {
 		t.Fatalf("writing fake pgrep: %v", err)
 	}
 	t.Setenv("PATH", dir)
+}
+
+// standIn is the variable that makes this binary a process that only waits.
+const standIn = "PDMUX_TEST_STAND_IN"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(standIn) != "" {
+		// Until the test closes it, or ends however it does.
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestCountChatsCodex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a chat's Codex has no server of its own there")
+	}
+	own := []string{"codex", "app-server", "--listen", "unix://" + filepath.Join(codexown.Dir(), "7-ab.sock")}
+	processes := [][]string{
+		// A chat's, a person's, and the two of Codex's shared server (0.180.0), which have always
+		// been counted.
+		own, {"codex", "--remote", own[3], "-m", "m1"}, {"codex"},
+		{"codex", "app-server", "--listen", "unix://", "--analytics-default-enabled", "--managed-daemon"},
+		{"codex", "app-server", "daemon", "pid-update-loop"},
+		// One that a person started.
+		{"codex", "app-server", "--listen", "unix:///tmp/other.sock"},
+	}
+
+	t.Run("[TC-PDCOORD-403] a chat's Codex counts once, and every other as before", func(t *testing.T) {
+		table := map[string]string{}
+		for n := range processes {
+			table[strconv.Itoa(100+n)] = "codex"
+		}
+		// Gone, or another account's: what cannot be read is counted as before.
+		table["200"] = "codex"
+		root := fakeProcTable(t, table)
+		for n, argv := range processes {
+			if err := os.WriteFile(filepath.Join(root, strconv.Itoa(100+n), "cmdline"), []byte(strings.Join(argv, "\x00")+"\x00"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := CountProcesses(t.Context(), "codex", ProcessCountOptions{ProcDir: root}); got != 6 {
+			t.Errorf("count = %d, want 6", got)
+		}
+	})
+
+	t.Run("[TC-PDCOORD-403] and where there is no /proc", func(t *testing.T) {
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pids := ""
+		for _, argv := range processes {
+			command := &exec.Cmd{Path: self, Args: argv, Env: append(os.Environ(), standIn+"=1")}
+			stdin, err := command.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := command.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = stdin.Close(); _ = command.Wait() })
+			pids += strconv.Itoa(command.Process.Pid) + "\\n"
+		}
+		fakePgrep(t, "printf '"+pids+"'")
+		if got := CountProcesses(t.Context(), "codex", ProcessCountOptions{ProcDir: filepath.Join(t.TempDir(), "missing")}); got != 5 {
+			t.Errorf("count = %d, want 5", got)
+		}
+	})
 }
 
 func TestCountProcesses(t *testing.T) {

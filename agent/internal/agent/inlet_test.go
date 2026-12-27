@@ -99,6 +99,9 @@ func newInletHost(t *testing.T, cli, ledger string, looks ...dispatchLook) *inle
 	return h
 }
 
+// shown is a terminal that still shows its conversation.
+func shown() bool { return true }
+
 func (h *inletHost) look(state, cli string) dispatchLook {
 	seen := at(state, cli)
 	seen.key, seen.front = activity.NativeKey(inletNative), []int{600}
@@ -801,7 +804,7 @@ done
 	t.Run("[TC-PDCOORD-342] the words go into the thread's queue by standard input, never as an argument", func(t *testing.T) {
 		way, dir := program(t, "0.180.0", "soon")
 		c := codexInlets{takes: 5 * time.Second}
-		if got := c.give(t.Context(), way, "one", inletWords); got != local.InletTaken {
+		if got := c.give(t.Context(), way, "one", inletWords, shown); got != local.InletTaken {
 			t.Fatal(got)
 		}
 		argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
@@ -815,7 +818,7 @@ done
 		for takes, want := range map[string]string{"never": local.InletLater, "late": local.InletTaken, "refused": local.InletGone, "dies": local.InletUnsure} {
 			way, dir := program(t, "0.180.0", takes)
 			c := codexInlets{takes: 300 * time.Millisecond}
-			if got := c.give(t.Context(), way, "one", inletWords); got != want {
+			if got := c.give(t.Context(), way, "one", inletWords, shown); got != want {
 				t.Errorf("%s: %s, want %s", takes, got, want)
 			}
 			added, _ := os.ReadFile(filepath.Join(dir, "added"))
@@ -826,7 +829,7 @@ done
 		way, _ := program(t, "0.180.0", "never")
 		way.program += "-gone"
 		c := codexInlets{takes: time.Second}
-		if got := c.give(t.Context(), way, "one", inletWords); got != local.InletGone {
+		if got := c.give(t.Context(), way, "one", inletWords, shown); got != local.InletGone {
 			t.Errorf("no program: %s", got)
 		}
 		// A dispatch that is about to run out takes the text back first.
@@ -834,7 +837,7 @@ done
 		defer cancel()
 		way, _ = program(t, "0.180.0", "never")
 		c.takes = time.Minute
-		if got := c.give(ctx, way, "one", inletWords); got != local.InletLater {
+		if got := c.give(ctx, way, "one", inletWords, shown); got != local.InletLater {
 			t.Errorf("at the deadline: %s", got)
 		}
 	})

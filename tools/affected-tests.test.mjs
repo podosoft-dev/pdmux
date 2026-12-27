@@ -575,7 +575,7 @@ describe("selection only ever widens", () => {
 
   test("the Go packages above a leaf, written down from go list", () => {
     if (!haveGo()) return;
-    expect(select(["agent/internal/git/commits.go"], real).go.packages).toEqual(["cmd/pdmux-agent", "internal/activity", "internal/agent", "internal/aicli", "internal/check", "internal/cli", "internal/collect", "internal/git", "internal/jobs", "internal/session", "internal/sys", "internal/term", "internal/update", "internal/usage"]);
+    expect(select(["agent/internal/git/commits.go"], real).go.packages).toEqual(["cmd/pdmux-agent", "internal/activity", "internal/agent", "internal/aicli", "internal/check", "internal/cli", "internal/codexown", "internal/collect", "internal/git", "internal/jobs", "internal/session", "internal/sys", "internal/term", "internal/update", "internal/usage"]);
     expect(select(["agent/internal/semver/semver.go"], real).go.packages).toContain("internal/update");
     expect(select(["agent/internal/semver/semver.go"], real).go.packages).toContain("internal/cli");
   });

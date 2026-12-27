@@ -521,7 +521,11 @@ func (a *Agent) inletWay(ctx context.Context, session string, seen dispatchLook,
 			return nil, refuse("INLET_LATER", "The person stopped the last turn; nothing was handed over")
 		}
 		return func(string, <-chan string) string {
-			return a.inlets.codex.give(ctx, way, command.CommandID, command.Text)
+			return a.inlets.codex.give(ctx, way, command.CommandID, command.Text, func() bool {
+				now, ok := a.inlets.store.Read(seen.key)
+				return ok && now.PID == record.PID && now.Conversation == record.Conversation &&
+					a.inlets.untouched(session, seen.key, a.tmuxOnce(ctx), seen.activity, now)
+			})
 		}, nil
 	}
 	return nil, gone

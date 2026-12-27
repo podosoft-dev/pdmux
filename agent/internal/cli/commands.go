@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/codexown"
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/jobs"
 	"github.com/podosoft-dev/pdmux/agent/internal/local"
@@ -213,6 +214,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	}
 	if len(argv) > 0 && argv[0] == jobs.Argument {
 		return commandJob(argv[1:], deps)
+	}
+	if len(argv) > 0 && (argv[0] == codexown.RunCommand || argv[0] == codexown.ServeCommand) {
+		return codexown.Main(argv)
 	}
 	if len(argv) > 0 && argv[0] == "hook" {
 		return commandHook(ctx, argv[1:], deps)

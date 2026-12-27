@@ -6,7 +6,7 @@ Open a session's chat with the chat button of its pane, or from the Chat page's 
 
 ## Before connecting
 
-- Use an agent that advertises conversation support. Install the [activity hooks](AUTOMATION.md) for the account running the CLI. Restart the CLI after changing its hooks. Codex requires explicit trust in the hooks menu. Its shared background server cannot identify a terminal reliably. Chat starts Codex with `--no-daemon`. For an existing shared session, exit the CLI and use `codex --no-daemon resume` to select the thread before connecting. OpenCode needs the updated pdmux plugin.
+- Use an agent that advertises conversation support. Install the [activity hooks](AUTOMATION.md) for the account running the CLI. Restart the CLI after changing its hooks. Codex requires explicit trust in the hooks menu. Its shared background server cannot identify a terminal reliably. Chat starts Codex with a server of its own ([below](#a-codex-that-chat-started)), or with `--no-daemon`. For an existing shared session, exit the CLI and use `codex --no-daemon resume` to select the thread before connecting. OpenCode needs the updated pdmux plugin.
 - Enable automated input on the server and allow it for the session to send prompts or decisions. Creation also requires automated input by default in the host's fleet. Pauses, automated input that is off and another holder's lease prevent input, also for a message that already waits. A draft in the prompt prevents it only where the message is typed (see below). Chat never changes those switches.
 - A connection is shared by people who can operate that session. Connecting allows storage of **both sides** of future turns, including prompts typed directly at the terminal. Consider secrets in prompts and in the files an assistant quotes. No pre-connection transcript is imported.
 
@@ -43,7 +43,7 @@ Where the AI CLI has a way to take a person's words, the agent hands the message
 |---|---|---|
 | Claude Code | a mod in the agent's own folder ([AUTOMATION.md](AUTOMATION.md#the-agent-installs-the-hooks-by-itself)) starts `pdmux-agent hook claude inlet` beside the session and submits what that process prints. Claude Code marks the prompt as coming from the pdmux-agent plugin | 2.1.333 |
 | opencode | pdmux's plugin starts `pdmux-agent hook opencode inlet` and puts the text in the conversation a person last wrote in | 1.18.29 |
-| Codex | the agent puts the message in the thread's queue through the standard input of a `codex app-server` it runs for that. An idle Codex looks at its queue every ten seconds. What it has not taken within 15 seconds is taken out again | 0.180.0 |
+| Codex | the agent puts the message in the thread's queue through the standard input of a `codex app-server` it runs for that. An idle Codex looks at its queue every ten seconds. For a [Codex that chat started](#a-codex-that-chat-started) the agent asks that Codex's own server instead, and an idle one starts on the message at once. What it has not taken within 15 seconds is taken out again | 0.180.0 |
 
 - **Only while the CLI is idle.** During a turn, with a question or a dialog open, and after a turn the person stopped, nothing is handed over (`INLET_LATER`) and pdmux holds the message. A message never falls back to keys once this way was asked for.
 - **Only into the conversation it was written in.** The process beside the CLI speaks to the agent over the local socket, which places it by its parent processes as for every local command, and it has to be started by that CLI itself. One whose CLI ended, was left with `/clear` or is suspended behind another CLI gets nothing (`INLET_GONE`).
@@ -58,6 +58,19 @@ Where the AI CLI has a way to take a person's words, the agent hands the message
 - **Only the person's chat messages.** A note, the sentence that wakes a session for its notes and a workflow's prompt never go this way.
 
 `takesPrompts` is absent, and chat types as described below, on Windows, for an older CLI or agent, where the hooks are off, in a run with no person (`claude -p`), and for a Codex that shares a background server: its hooks name no terminal, so the thread that a terminal shows is not known. Claude Code takes no text that begins with `/` this way.
+
+### A Codex that chat started
+
+On Linux and macOS chat types `pdmux-agent codex-chat codex …` with the model, effort and permissions that were chosen. That command starts a `codex app-server` for this one terminal and then Codex connected to it (`codex --remote unix://…`). Both run in the terminal, so the hooks speak for it. Measured with 0.180.0 and a stand-in for the model: an idle Codex began on a message after 0.06 to 0.08 s, against 7 to 9 s without.
+
+- **Codex starts with `--no-daemon` as before** when its version is older than 0.180.0, when the server does not listen within 5 seconds, on Windows, and in a folder that Codex has to ask about first. A Codex connected to a server does not ask whether a folder is to be trusted: it goes on without the folder's settings and says nothing. So in a git repository, or a folder with a `.codex` of its own, that Codex's config does not name by its real path (a symbolic link to it does not count, as in Codex itself), Codex starts without a server and asks. The next chat there has one.
+- **The server ends with Codex**, also when the terminal is closed or the command is killed. The command that Codex leaves on the screen names the server's address, which is gone then, so `codex-chat` prints one that works: `codex resume <id>`. A Codex resumed that way has no server of its own. A command that was still running ends too, although Codex says there that it continues. `codex-chat` ends the process group of each such command, as a Codex without a server does on `/quit`, and does so also when the terminal is closed. What such a command started in a session of its own (`setsid`, a daemon) goes on. `codex-chat` says which of the two it was: that the commands ended, or that something may still be running. It does not wait for a `git` that Codex itself runs to keep its plugins up to date, and says the second when one is still at work.
+- **When only the server ends**, Codex cannot get its conversation back. `codex-chat` closes it, puts the terminal back as it was and prints the same command. Nobody can tell then what the server ran, so it says that something may still be running.
+- **When only the link to the socket is gone** (something cleaned `/tmp`), the server runs on and a message goes through the queue as for any other Codex: within ten seconds, and once.
+- **The host's count of running Codexes** has this Codex once: its server is not counted.
+- **The socket** is in `/tmp/pdmux-codex-<uid>`, which only the account can enter. If that folder is anybody else's or open to others, there is no server. What a crash left there goes when the next chat starts Codex with a server, and so does a server that lost both processes of `codex-chat` at once (`kill -9`), which nobody is left to end before.
+- **A shell alias or function named `codex` is not used**: the command runs the program found on the shell's `PATH`, or the one pdmux installed.
+- `codex queue`, which wakes a session for its notes, still waits for the ten-second look.
 
 ### By keys
 
