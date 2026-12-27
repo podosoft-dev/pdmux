@@ -671,8 +671,7 @@ func (p *Pass) FrontAI(target Target) int {
 		return 0
 	}
 	for _, member := range p.table.Members(foreground) {
-		names := ProcessNames(member.Comm, p.table.Argv(member.PID))
-		if _, known := Match(p.o.Profiles(), names); known && p.descends(member.PID, target.ShellPID) {
+		if _, known := p.knows(member); known && p.descends(member.PID, target.ShellPID) {
 			return member.PID
 		}
 	}
@@ -753,12 +752,25 @@ func (p *Pass) descends(pid, ancestor int) bool {
 // findAI is the first member of the foreground group an AI profile knows.
 func (p *Pass) findAI(members []Proc) (Profile, int, bool) {
 	for _, member := range members {
-		names := ProcessNames(member.Comm, p.table.Argv(member.PID))
-		if profile, ok := Match(p.o.Profiles(), names); ok {
+		if profile, ok := p.knows(member); ok {
 			return profile, member.PID, true
 		}
 	}
 	return Profile{}, 0, false
+}
+
+// knows is the AI profile of a process that shows itself in the terminal.
+//
+// ⚠ NOT CODEX'S SERVER, though its name is codex: the Codex of a chat runs beside one
+// (internal/codexown), which starts first and draws nothing. Taken for the CLI, the shell's
+// rows would be read as Codex's screen until Codex draws its own.
+func (p *Pass) knows(member Proc) (Profile, bool) {
+	argv := p.table.Argv(member.PID)
+	profile, ok := Match(p.o.Profiles(), ProcessNames(member.Comm, argv))
+	if !ok || slices.Contains(argv[:min(len(argv), 3)], "app-server") {
+		return Profile{}, false
+	}
+	return profile, true
 }
 
 // aiJudgement is what judgeAI concluded about an AI CLI.

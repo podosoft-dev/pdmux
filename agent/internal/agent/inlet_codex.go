@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/codexown"
 	"github.com/podosoft-dev/pdmux/agent/internal/local"
 	"github.com/podosoft-dev/pdmux/agent/internal/semver"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
@@ -49,6 +50,9 @@ type codexWay struct {
 	pid                        int
 	// transcript is the thread's, where Codex names what it took.
 	transcript string
+	// socket is that of the server this Codex shares with no other (internal/codexown), "" for
+	// a Codex without one.
+	socket string
 }
 
 type codexInlets struct {
@@ -65,6 +69,8 @@ type codexInlets struct {
 	program func(pid int) string
 	home    func(pid int) string
 	same    func(pid int, program string) bool
+	// socket is codexWay's, by the process the hooks name.
+	socket func(pid int) string
 	// version asks a program for its version.
 	version func(ctx context.Context, program string) string
 	// changed is told that a session may have become ready.
@@ -77,7 +83,7 @@ type codexInlets struct {
 func newCodexInlets(store *activity.HookStore, changed func()) codexInlets {
 	return codexInlets{
 		store: store, changed: changed, takes: codexTakes,
-		program: codexProgram, home: codexHomeAt, same: codexSame,
+		program: codexProgram, home: codexHomeAt, same: codexSame, socket: codexSocket,
 		find: func(ctx context.Context, idle codexIdle) (string, activity.HookRecord, bool) {
 			at, ok := codexKey(ctx, store, idle)
 			if !ok {
@@ -108,6 +114,16 @@ func codexProgram(pid int) string {
 		return nil
 	}}
 	return queue.codexAt(pid)
+}
+
+// codexSocket is the socket of the server that process pid is. The hooks run in the server, so
+// theirs is the process that a terminal's record names.
+func codexSocket(pid int) string {
+	table, ok := activity.Snapshot()
+	if !ok {
+		return ""
+	}
+	return codexown.SocketOf(table.Argv(pid))
 }
 
 func codexHomeAt(pid int) string {
@@ -169,6 +185,9 @@ func (c *codexInlets) ready(ctx context.Context, session, conversation string) (
 		if home := c.home(found.PID); filepath.IsAbs(home) {
 			way.home = home
 		}
+		if c.socket != nil {
+			way.socket = c.socket(found.PID)
+		}
 		c.mu.Lock()
 		if c.known == nil || len(c.known) >= 1024 {
 			c.known = map[string]codexWay{}
@@ -211,7 +230,9 @@ func (c *codexInlets) newEnough(program string) bool {
 }
 
 type codexAnswered struct {
-	ID     *int            `json:"id"`
+	ID *int `json:"id"`
+	// Method is that of a request or a notice of Codex's own, whose ids are not this side's.
+	Method string          `json:"method"`
 	Result json.RawMessage `json:"result"`
 	Error  json.RawMessage `json:"error"`
 }
@@ -268,7 +289,7 @@ func (s *codexServer) ask(ctx context.Context, method string, params, result any
 			if !ok {
 				return io.ErrUnexpectedEOF
 			}
-			if answer.ID == nil || *answer.ID != s.last {
+			if answer.Method != "" || answer.ID == nil || *answer.ID != s.last {
 				continue
 			}
 			if len(answer.Error) > 0 {
@@ -330,12 +351,16 @@ func (s *codexServer) remove(ctx context.Context, thread, id string) (bool, erro
 	return *deleted.Deleted, nil
 }
 
-// startCodexServer starts an app-server for way. stop ends it with whatever it started; one that
+// startCodexServer is the server that Codex shares with no other when way has one, else an
+// app-server started for way. stop ends it with whatever it started; one that
 // answers may end by itself first, for codexEnds and no longer than ctx.
 //
 // ⚠ NOTHING HERE WAITS FOR ITS OUTPUT TO CLOSE: a program it left behind can hold that open, and
 // the session's lock with it.
 func startCodexServer(way codexWay) (server *codexServer, stop func(ctx context.Context, answers bool), err error) {
+	if way.socket != "" {
+		return dialCodexServer(way.socket)
+	}
 	command := exec.Command(way.program, "app-server")
 	command.Env = sys.EnvWith(sys.ChildEnv(), codexHome, way.home)
 	command.Dir = way.home
@@ -392,9 +417,37 @@ func startCodexServer(way codexWay) (server *codexServer, stop func(ctx context.
 	}, nil
 }
 
+// connectCodex is startCodexServer with a server that answers.
+//
+// ⚠ THE SERVER OF ITS OWN CAN BE OUT OF REACH WHILE IT RUNS: whatever cleans /tmp takes the link
+// to its socket away. The queue is in the home, any app-server reaches it there, and Codex looks
+// at it within ten seconds. That is no second try: before the greeting nothing is handed over.
+func connectCodex(ctx context.Context, way codexWay) (*codexServer, func(ctx context.Context, answers bool), error) {
+	for {
+		server, stop, err := startCodexServer(way)
+		if err == nil {
+			greeting, cancel := ctx, context.CancelFunc(func() {})
+			if way.socket != "" {
+				greeting, cancel = context.WithTimeout(ctx, codexDials)
+			}
+			err = server.hello(greeting)
+			cancel()
+			if err == nil {
+				return server, stop, nil
+			}
+			stop(ctx, false)
+		}
+		if way.socket == "" {
+			return nil, nil, err
+		}
+		way.socket = ""
+	}
+}
+
 // give queues text in the thread of way and says what became of it (local.Inlet…). It ends with
-// ctx. What it could not find out by then is left to the sweep (inlet_codex_left.go).
-func (c *codexInlets) give(ctx context.Context, way codexWay, id, text string) string {
+// ctx. What it could not find out by then is left to the sweep (inlet_codex_left.go). shows is
+// asked right before the text goes: whether the terminal still shows that thread.
+func (c *codexInlets) give(ctx context.Context, way codexWay, id, text string, shows func() bool) string {
 	// A dispatch that was called off still takes out again what it added.
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.takes+3*codexAnswer)
 	defer cancel()
@@ -405,11 +458,11 @@ func (c *codexInlets) give(ctx context.Context, way codexWay, id, text string) s
 	}
 	calledOff := context.AfterFunc(ctx, func() { time.AfterFunc(codexReserve, cancel) })
 	defer calledOff()
-	given := codexGiven{At: time.Now().UnixMilli(), Program: way.program, Home: way.home, Thread: way.thread, Transcript: way.transcript}
+	given := codexGiven{At: time.Now().UnixMilli(), Program: way.program, Home: way.home, Thread: way.thread, Transcript: way.transcript, Socket: way.socket}
 	if info, err := os.Stat(way.transcript); err == nil {
 		given.From = info.Size()
 	}
-	outcome := c.hand(ctx, last, way, id, text, given)
+	outcome := c.hand(ctx, last, way, id, text, given, shows)
 	defer c.left.release(id)
 	if outcome == local.InletUnsure {
 		outcome, _ = c.recover(last, way, id, given.From)
@@ -428,29 +481,29 @@ func (c *codexInlets) give(ctx context.Context, way codexWay, id, text string) s
 
 // hand is give's one try with one app-server. ctx is for handing over, last for taking the text
 // out again.
-func (c *codexInlets) hand(ctx, last context.Context, way codexWay, id, text string, given codexGiven) string {
-	until := time.Now().Add(c.takes)
+func (c *codexInlets) hand(ctx, last context.Context, way codexWay, id, text string, given codexGiven, shows func() bool) string {
 	if deadline, ok := ctx.Deadline(); ok {
 		deadline = deadline.Add(-codexReserve)
-		if deadline.Before(until) {
-			until = deadline
-		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, deadline)
 		defer cancel()
 	}
-	server, stop, err := startCodexServer(way)
+	server, stop, err := connectCodex(ctx, way)
 	if err != nil {
 		return local.InletGone
 	}
 	answers := false
 	defer func() { stop(last, answers) }()
-	if server.hello(ctx) != nil {
-		return local.InletGone
-	}
 	if c.left.add(id, given) != nil {
 		return local.InletLater
 	}
+	// ⚠ AGAIN, AND LAST: a server still has a conversation that the person left with /new, and
+	// would run the text there with nobody seeing it.
+	if !shows() {
+		answers = true
+		return local.InletGone
+	}
+	until := time.Now().Add(c.takes)
 	var added struct {
 		QueuedSubmission codexQueued `json:"queuedSubmission"`
 	}

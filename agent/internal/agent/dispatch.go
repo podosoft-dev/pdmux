@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/check"
+	"github.com/podosoft-dev/pdmux/agent/internal/codexown"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	nativeSession "github.com/podosoft-dev/pdmux/agent/internal/session"
@@ -181,6 +183,9 @@ type dispatcher struct {
 	// pinned is the full path of a CLI that pdmux installed, by its command; "" for one it
 	// did not, and nil when nobody can say.
 	pinned func(command string) string
+	// codexChat is the program that starts a chat's Codex with a server of its own
+	// (internal/codexown), "" for none.
+	codexChat string
 }
 
 // noted takes the folder note when the dispatch asked for one. It goes before
@@ -999,8 +1004,13 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	}
 	// Codex's shared background server inherits the first terminal's environment
 	// for every session. Only a dedicated process can identify this chat safely.
+	// With one of its own it also takes a message at once while it is idle.
 	if d.chatLaunch && program == "codex" {
-		argv = append(argv, "--no-daemon")
+		if d.codexChat != "" {
+			argv = append([]string{d.codexChat, codexown.RunCommand}, argv...)
+		} else {
+			argv = append(argv, "--no-daemon")
+		}
 	}
 	line, err := activity.CommandLine(argv, cwd)
 	if err != nil {
@@ -2078,6 +2088,7 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	defer cancel()
 	d := newDispatcher(observer.Profiles())
 	d.observer, d.pinned, d.reminders, d.inlet = observer, pinned, reminders, inlet
+	d.codexChat = codexChatProgram()
 	d.reminderTarget = dispatchKey(command)
 	if command.SessionCreatedAt != nil {
 		d.reminderBirth = *command.SessionCreatedAt
@@ -2088,6 +2099,19 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	}
 	d.note = runNoter(notes, command, PathResolver{Home: term.HomeDir(), Native: native, Tmux: HostTmux}.base)
 	return d.run(ctx, target, command)
+}
+
+// codexChatProgram is this agent's file where it can start a chat's Codex, "" elsewhere. A test
+// replaces it.
+var codexChatProgram = func() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	program, err := os.Executable()
+	if err != nil || !sys.IsProgram(program) {
+		return ""
+	}
+	return program
 }
 
 // run carries out one dispatch frame against a target.

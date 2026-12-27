@@ -8,7 +8,9 @@ package usage
 // reading "busy" with nothing running on it.
 //
 // /proc/<pid>/comm is the kernel's own name for the process, so the match is
-// exact by construction. Hosts without /proc fall back to `pgrep -c -x`, which
+// exact by construction. The arguments are read for one thing only, of a process
+// that has the name: the server that a chat's Codex has to itself is called codex
+// too, and is not a second one (internal/codexown). Hosts without /proc fall back to `pgrep -c -x`, which
 // has the same semantics (`-x` = exact, no `-f`).
 //
 // Ported from apps/agent/src/usage/process-count.ts.
@@ -18,8 +20,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/codexown"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
@@ -63,7 +68,11 @@ func CountFromProc(name, procDir string) (int, bool) {
 			// The process exited between readdir and read — ordinary, not an error.
 			continue
 		}
-		if strings.TrimSpace(string(comm)) == name {
+		if strings.TrimSpace(string(comm)) != name {
+			continue
+		}
+		argv, _ := os.ReadFile(filepath.Join(procDir, entry.Name(), "cmdline"))
+		if !codexown.IsServer(strings.Split(strings.TrimRight(string(argv), "\x00"), "\x00")) {
 			count++
 		}
 	}
@@ -90,7 +99,12 @@ func CountProcesses(ctx context.Context, name string, options ProcessCountOption
 	}
 	count := 0
 	for _, line := range strings.Split(result.Stdout, "\n") {
-		if isPID(strings.TrimSpace(line)) {
+		line = strings.TrimSpace(line)
+		if !isPID(line) {
+			continue
+		}
+		pid, _ := strconv.Atoi(line)
+		if !codexown.IsServer(activity.ArgvOf(pid)) {
 			count++
 		}
 	}

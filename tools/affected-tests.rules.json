@@ -22,7 +22,7 @@
     {"id": "agent-terminal", "globs": ["agent/internal/{term,session,vt}/**"], "e2e": {"areas": ["PDTERM", "PDAUTO", "PDUI", "PDDESKTOP"], "topics": ["terminal", "size", "mobile", "touch"]}},
     {"id": "agent-files", "globs": ["agent/internal/fs/**"], "e2e": {"areas": ["PDFILE", "PDTERM"], "topics": ["file", "files", "terminal"]}},
     {"id": "agent-git", "globs": ["agent/internal/git/**"], "e2e": {"areas": ["PDGIT", "PDTERM"], "topics": ["git"]}},
-    {"id": "agent-activity", "globs": ["agent/internal/{activity,usage}/**"], "e2e": {"areas": ["PDAUTO", "PDMCP", "PDHOST"], "topics": ["automation", "ai", "host", "hosts", "hook"]}},
+    {"id": "agent-activity", "globs": ["agent/internal/{activity,codexown,usage}/**"], "e2e": {"areas": ["PDAUTO", "PDMCP", "PDHOST"], "topics": ["automation", "ai", "host", "hosts", "hook"]}},
     {"id": "agent-collect", "globs": ["agent/internal/{collect,sample,net}/**"], "e2e": {"areas": ["PDHOST", "PDMETRIC", "PDUI"], "topics": ["host", "hosts", "overview", "home"]}},
     {"id": "agent-runtime", "globs": ["agent/**"], "e2e": {"areas": ["PDAGENT", "PDHOST", "PDTERM", "PDFILE", "PDGIT", "PDAUTO", "PDMCP", "PDDESKTOP"], "topics": ["agent", "host", "hosts", "desktop", "terminal"]}},
     {"id": "core-workflow", "globs": ["packages/core/src/{workflow-*,issue-tracker,http-connections,secret-requests,session-check}.ts"], "e2e": {"areas": ["PDFLOW", "PDAUTO"], "topics": ["workflow", "workflows"]}},

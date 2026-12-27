@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/codexown/codexfake"
 	"github.com/podosoft-dev/pdmux/agent/internal/jobs"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
@@ -25,8 +26,12 @@ import (
 )
 
 // TestMain makes this binary what the agent's is: a job's supervisor with the argument
-// "job". The agent under test starts its own executable, which is this one.
+// "job". The agent under test starts its own executable, which is this one. Under the name codex
+// it is a stand-in for that CLI.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "codex" && os.Getenv("PDMUX_TEST_NAMED") == "" {
+		os.Exit(codexfake.Main(os.Args[1:]))
+	}
 	if len(os.Args) == 3 && os.Args[1] == jobs.Argument {
 		os.Exit(jobs.Supervise(os.Args[2], os.Stdin, os.Stdout))
 	}

@@ -44,6 +44,7 @@ type codexGiven struct {
 	Thread     string `json:"thread"`
 	Transcript string `json:"transcript,omitempty"`
 	From       int64  `json:"from,omitempty"`
+	Socket     string `json:"socket,omitempty"`
 }
 
 func (g codexGiven) way() codexWay {
@@ -52,7 +53,7 @@ func (g codexGiven) way() codexWay {
 		// Codex was updated since; any of its programs reaches the queue in that home.
 		program = sys.ResolveBinary("codex", "")
 	}
-	return codexWay{program: program, home: g.Home, thread: g.Thread, transcript: g.Transcript}
+	return codexWay{program: program, home: g.Home, thread: g.Thread, transcript: g.Transcript, socket: g.Socket}
 }
 
 type codexLeft struct {
@@ -248,14 +249,11 @@ func (c *codexInlets) settleLeft(ctx context.Context, id string) {
 // recover finds out what became of prompt id when Codex did not answer, and takes it out of the
 // thread's queue if it is still there. absent is that it is in no queue and not known as taken.
 func (c *codexInlets) recover(ctx context.Context, way codexWay, id string, from int64) (outcome string, absent bool) {
-	server, stop, err := startCodexServer(way)
+	server, stop, err := connectCodex(ctx, way)
 	if err != nil {
 		return local.InletUnsure, false
 	}
 	defer func() { stop(ctx, err == nil) }()
-	if err = server.hello(ctx); err != nil {
-		return local.InletUnsure, false
-	}
 	queued, err := server.find(ctx, way.thread, func(row codexQueued) bool { return row.ClientID == id })
 	if err != nil {
 		return local.InletUnsure, false
