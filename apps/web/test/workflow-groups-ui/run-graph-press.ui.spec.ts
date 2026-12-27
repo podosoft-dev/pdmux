@@ -6,6 +6,8 @@ import { openRun, running, step } from "./run-rows.fixture";
 type Frames = Window & { holdFrames: boolean; letFrames: () => void };
 const at = (on: string) => ({ ...running(), steps: [step("s-start", "start", 0, 0, { nodeType: "trigger.manual", hostId: null }), step(`s-${on}`, on, 1, null, { status: "running", waitingFor: "exec", output: null })] });
 const view = (page: Page): Promise<string> => page.locator(".svelte-flow__viewport").evaluate((graph) => (graph as HTMLElement).style.transform);
+/** A card that is whole in sight can measure 0.9999999 of itself, by its place on a fraction of a pixel. */
+const WHOLE = { ratio: 0.99 };
 const picked = (page: Page) => page.getByTestId("workflow-run-ahead");
 const card = (page: Page, id: string) => page.locator(`.svelte-flow__node[data-id="${id}"]`);
 async function middle(page: Page, id: string): Promise<{ x: number; y: number }> {
@@ -71,7 +73,7 @@ test("[TC-PDWEB-616] the graph follows the run once a press that picked nothing 
   await page.waitForTimeout(400);
   expect(await view(page)).toBe(before);
   await page.mouse.up();
-  await expect(card(page, "prepare-9")).toBeInViewport({ ratio: 1 });
+  await expect(card(page, "prepare-9")).toBeInViewport(WHOLE);
   await expect(picked(page)).toHaveCount(0);
 });
 
@@ -128,7 +130,7 @@ test("[TC-PDWEB-617] a press stops a graph that is moving, picks the step under 
   await pressCorner(page);
   await letFrames(page);
   await page.mouse.up();
-  await expect(card(page, "prepare-6")).toBeInViewport({ ratio: 1 });
+  await expect(card(page, "prepare-6")).toBeInViewport(WHOLE);
 
   await caught("prepare-10");
   await pressDown(page, "prepare-5");
