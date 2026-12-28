@@ -24,6 +24,7 @@ import { CONNECTION_ADMIN_TOOLS, CONNECTION_READ_TOOLS, registerConnectionTools 
 import { HOST_KEY_ADMIN_TOOLS, HOST_KEY_READ_TOOLS, registerHostKeyTools } from "./host-keys.js";
 import { HOST_SETUP_ADMIN_TOOLS, HOST_SETUP_READ_TOOLS, registerHostSetupTools } from "./host-setup.js";
 import { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS, registerRepoFileTools } from "./repo-files.js";
+import { PDMUX_IDENTITY_ICON_ADMIN_TOOLS, PDMUX_IDENTITY_ICON_READ_TOOLS, registerIdentityIconTools } from "./identity-icons.js";
 import { PDMUX_SERVER_ADMIN_TOOL_NAMES, registerServerAdminTools } from "./server-admin.js";
 
 /**
@@ -329,7 +330,7 @@ async function whoami(options: FleetToolOptions): Promise<FleetIdentity> {
       extraPermissions === null
         ? "This key's extra permissions could not be read just now. Until they can, none of them counts."
         : "extraPermissions are what a server administrator allowed this one key until expiresAt. No tool gives or extends one: when one is missing or has ended, ask the person to give it under Settings, Coding CLI access.",
-      "app_flags_set, workflow_drain_set, the notify_* and notifier_* tools, the admin_* and audit_* lists, agent_auth_failures_list, site_settings_* and auth_config_get reach the whole server, not only this fleet: they also need the token's person to be a server administrator (ADMIN_REQUIRED otherwise). No tool takes or returns a secret — header values, bot tokens and webhook URLs are set by a person.",
+      "app_flags_set, workflow_drain_set, identity_icon_set, identity_icon_reset, the notify_* and notifier_* tools, the admin_* and audit_* lists, agent_auth_failures_list, site_settings_* and auth_config_get reach the whole server, not only this fleet: they also need the token's person to be a server administrator (ADMIN_REQUIRED otherwise). No tool takes or returns a secret — header values, bot tokens and webhook URLs are set by a person.",
       CLAIM_NOTE,
       NOTE_NOTE,
     ],
@@ -503,6 +504,7 @@ function registerFleetTools(
   registerWorkflowTools(server, gateway, tier, options.origin, options.canApprove);
   registerClaimTools(server, gateway, tier);
   registerNoteTools(server, gateway, tier);
+  registerIdentityIconTools(server, gateway, allows(tier, "admin"), call);
   registerHostSetupTools(server, () => gateway.hostSetup, allows(tier, "admin"), { call, guard });
   registerHostKeyTools(server, () => gateway.hostKeys, allows(tier, "admin"), { call, guard });
   registerConnectionTools(server, () => gateway.connections, allows(tier, "admin"), { call, guard });
@@ -2466,6 +2468,7 @@ const ADMIN_TOOLS = [
   "ai_update",
   "ai_delete",
   "ai_rested",
+  ...PDMUX_IDENTITY_ICON_ADMIN_TOOLS,
 ] as const;
 
 /**
@@ -2493,6 +2496,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "session_find_free",
     "session_dispatch_status",
     "automation_defaults_get",
+    ...PDMUX_IDENTITY_ICON_READ_TOOLS,
     ...ACCOUNT_READ_TOOLS,
     ...WORKFLOW_READ_TOOLS,
     ...CLAIM_READ_TOOLS,
@@ -2524,6 +2528,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "session_find_free",
     "session_dispatch_status",
     "automation_defaults_get",
+    ...PDMUX_IDENTITY_ICON_READ_TOOLS,
     "session_send",
     "session_start_agent",
     "session_screen",
@@ -2573,6 +2578,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "session_find_free",
     "session_dispatch_status",
     "automation_defaults_get",
+    ...PDMUX_IDENTITY_ICON_READ_TOOLS,
     "session_send",
     "session_start_agent",
     "session_screen",

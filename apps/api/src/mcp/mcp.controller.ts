@@ -1,4 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { IdentityIconsService } from "../identity-icons/identity-icons.service";
 import type { KeyInvitationsService } from "../people/key-invitations.service";
 import type { KeyTeamsService } from "../people/key-teams.service";
 import type { SecretRequestsService } from "../secret-requests/secret-requests.service";
@@ -288,6 +289,13 @@ export class McpController {
     this.serverAdminTools = tools;
   }
 
+  private identityIcons: IdentityIconsService | null = null;
+
+  /** The replaced icons, for the identity_icon* tools. */
+  setIdentityIcons(icons: IdentityIconsService): void {
+    this.identityIcons = icons;
+  }
+
   private accountTools: FleetAccountTools | null = null;
 
   /** Screen settings, language and notices, for the person's own tools. Set once by the composition root. */
@@ -403,6 +411,7 @@ export class McpController {
             workflows: this.workflowTools,
             admin: this.adminTools,
             serverAdmin: this.serverAdminTools,
+            identityIcons: this.identityIcons,
             terminal: this.terminalTools,
             claims: this.claimTools,
             notes: this.noteTools,

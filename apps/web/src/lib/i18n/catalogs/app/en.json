@@ -6644,6 +6644,8 @@
     "mcp_tool_host_git_root_add": "MCP added a Git folder",
     "mcp_tool_host_git_root_delete": "MCP deleted a Git folder",
     "mcp_tool_host_git_root_update": "MCP changed a Git folder",
+    "mcp_tool_identity_icon_set": "MCP replaced an icon",
+    "mcp_tool_identity_icon_reset": "MCP put an icon back",
     "mcp_tool_host_icon_set": "MCP changed a host icon",
     "mcp_tool_host_install_command": "MCP made an install command",
     "mcp_tool_host_reorder": "MCP reordered hosts",

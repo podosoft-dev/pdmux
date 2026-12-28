@@ -7,6 +7,7 @@ import korean from "../src/lib/i18n/catalogs/app/ko.json";
 const TOOLS = [
   "fleet_settings_set", "ai_program_create", "ai_program_update", "ai_program_delete", "ai_create", "ai_update", "ai_delete", "ai_rested",
   "workflow_cleanup_stop", "layout_create", "layout_update", "layout_delete", "host_widgets_set", "language_set",
+  "identity_icon_set", "identity_icon_reset",
 ] as const;
 
 describe("[TC-PDMCP-305] the audit page names what these MCP tools did", () => {

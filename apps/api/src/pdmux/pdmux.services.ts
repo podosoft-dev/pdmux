@@ -119,6 +119,8 @@ import { deliveryLedger } from "../notifications/notice-ledger";
 import { SessionNotices } from "../notifications/session-notices";
 import { PersonalFeed } from "../notifications/personal-feed";
 import { startMaintenance } from "./maintenance-jobs";
+import { IdentityIcon } from "../identity-icons/identity-icon.entity";
+import { IdentityIconsService } from "../identity-icons/identity-icons.service";
 import { HostMcpKey } from "../mcp/host-mcp-key.entity";
 import { HostMcpKeysService } from "../mcp/host-mcp-keys.service";
 import { AgentKitController } from "../mcp/agent-kit.controller";
@@ -507,6 +509,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     notify: notifyAdminTools(services),
   });
   mcp.setServerAdminTools(serverAdminTools(services, { audit, agentAuthFailures }));
+  mcp.setIdentityIcons(new IdentityIconsService(dataSource.getRepository(IdentityIcon)));
   const agentKit = new AgentKitController();
   const prefs = new PrefsService(
     dataSource.getRepository(UserLayout),

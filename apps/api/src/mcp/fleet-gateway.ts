@@ -67,6 +67,8 @@ import type {
   AiRegistrationInput,
   FleetSettingsChange,
   LayoutChangeInput,
+  IdentityIconBrief,
+  IdentityIconTheme,
 } from "@pdmux/mcp";
 import type { MuxSession } from "@pdmux/protocol";
 import type { AiProgramSpec } from "@pdmux/core";
@@ -98,8 +100,9 @@ import {
   sendNotifierTest,
   testNotifyTarget,
 } from "./server-admin-tools";
+import type { IdentityIconsService } from "../identity-icons/identity-icons.service";
 import { ApiRecordTools, type FleetPictureTools, type StepConversationTools, type ToolBudget } from "./record-tools";
-import { cutText, historyText, isTimeZone, parseAnsiLines, startAsksNothing, storeSchedule, textLength, withoutPositions } from "@pdmux/core";
+import { cutText, historyText, isTimeZone, parseAnsiLines, startAsksNothing, storeSchedule, textLength, withoutPositions, REPLACEABLE_ICON_KEYS } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -432,6 +435,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       admin?: FleetAdminTools | null;
       /** `null` on the desktop; the server administration tools then answer ADMIN_TOOLS_UNAVAILABLE. */
       serverAdmin?: FleetServerAdminTools | null;
+      /** `null` until the composition root provides it; the icon tools then answer ADMIN_TOOLS_UNAVAILABLE. */
+      identityIcons?: Pick<IdentityIconsService, "list" | "put" | "remove"> | null;
       /** `null` until the composition root provides it; session_create and session_send_keys then answer TERMINAL_UNAVAILABLE. */
       terminal?: FleetTerminalTools | null;
       /** `null` until the composition root provides it; the claim tools then answer CLAIMS_UNAVAILABLE. */
@@ -2385,6 +2390,40 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const { changed, drain } = await this.serverDrain.turn(draining, (await this.workflowActor()).name, (counts) =>
       this.deps.audit({ tool: "workflow_drain_set", target: { type: "app-settings", id: "workflow-drain" }, metadata: { draining, ...counts } }));
     return { ...drain, changed };
+  }
+
+  private get pictureStore(): Pick<IdentityIconsService, "list" | "put" | "remove"> {
+    if (!this.deps.identityIcons) throw Object.assign(new Error("This server's MCP endpoint cannot change icons"), { code: "ADMIN_TOOLS_UNAVAILABLE" });
+    return this.deps.identityIcons;
+  }
+
+  /** As `GET /identity-icons`: anyone signed in reads it. */
+  async identityIcons(): Promise<{ replaceable: string[]; icons: IdentityIconBrief[] }> {
+    return { replaceable: [...REPLACEABLE_ICON_KEYS], icons: await this.pictureStore.list() };
+  }
+
+  async identityIconSet(key: string, theme: IdentityIconTheme, image: string): Promise<IdentityIconBrief> {
+    await this.assertServerAdmin("replace an icon");
+    const saved = await this.pictureStore.put(key, theme, image);
+    this.iconAudit("identity_icon_set", saved.key, saved.theme);
+    return saved;
+  }
+
+  async identityIconReset(key: string, theme?: IdentityIconTheme): Promise<{ key: string; removed: IdentityIconTheme[] }> {
+    await this.assertServerAdmin("put an icon back");
+    const removed: IdentityIconTheme[] = [];
+    // The dark picture first: the general one stays until its companion is gone.
+    for (const one of theme ? [theme] : (["dark", "light"] as const)) {
+      if (!(await this.pictureStore.remove(key, one))) continue;
+      removed.push(one);
+      this.iconAudit("identity_icon_reset", key, one);
+    }
+    return { key, removed };
+  }
+
+  /** Which icon and theme, never the picture. */
+  private iconAudit(tool: string, key: string, theme: IdentityIconTheme): void {
+    this.deps.audit({ tool, target: { type: "app-settings", id: "identity-icons", label: key }, metadata: { key, theme } });
   }
 
   /** A tool sends no header value. The key is named all the same, so that whatever it wrote would be its own. */

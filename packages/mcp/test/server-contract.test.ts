@@ -530,6 +530,7 @@ describe("[TC-PDMCP-072] a failure is returned to the model, not thrown at the t
  * reviewer reads here, under the tier that gets it.
  */
 const FLEET_READ_TOOLS = [
+  "identity_icons_list",
   "host_tokens_list",
   "host_mcp_keys_list",
   "cloudflare_get",
@@ -745,6 +746,8 @@ const FLEET_ADMIN_ADDS = [
   "ai_delete",
   "ai_rested",
   "conversation_retention_set",
+  "identity_icon_set",
+  "identity_icon_reset",
 ];
 // They list and revoke what a host was given; none makes one or answers one.
 const HOST_KEYS = ["host_tokens_list", "host_token_revoke", "host_mcp_keys_list", "host_mcp_key_revoke"];

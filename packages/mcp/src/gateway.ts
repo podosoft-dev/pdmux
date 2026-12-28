@@ -27,6 +27,7 @@
  * future endpoint out of reach by default.
  */
 
+import type { PdmuxIdentityIconGateway } from "./identity-icons.js";
 import type { PdmuxRecordGateway } from "./record-tools.js";
 import type { PdmuxConversationGateway } from "./conversation-tools.js";
 import type { PdmuxCredentialGateway } from "./credential-tools.js";
@@ -740,7 +741,7 @@ export interface AiSignInInput {
   program: "codex";
 }
 
-export interface PdmuxFleetGateway extends PdmuxServerAdminGateway {
+export interface PdmuxFleetGateway extends PdmuxServerAdminGateway, PdmuxIdentityIconGateway {
   /** The services, hostnames, repository folders and settings of a host (`host-setup.ts`). */
   readonly hostSetup: PdmuxHostSetupGateway;
   readonly hostKeys: PdmuxHostKeyGateway;

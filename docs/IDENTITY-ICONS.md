@@ -64,5 +64,8 @@ the pictures of its own local server.
 | `PUT /identity-icons/:key/:theme` | server administrator | body `{ image }`, a PNG data URL up to 128 pixels on each side; 400 `IDENTITY_ICON_INVALID` |
 | `DELETE /identity-icons/:key/:theme` | server administrator | `{ removed }` |
 
+Over MCP the same three are `identity_icons_list`, `identity_icon_set` and `identity_icon_reset`
+([MCP.md](MCP.md)). The two changes need an admin key whose person is a server administrator.
+
 `theme` is `light` (the general picture) or `dark`. Changes are recorded in the
 audit log.

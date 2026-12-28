@@ -1368,6 +1368,9 @@ none of them, and a host outside the token's scope answers `HOST_NOT_FOUND`.
 | `host_mcp_key_revoke` | admin | yes | revokes one |
 | `host_reorder` | admin | no | orders the hosts |
 | `host_icon_set` | admin | no | picks the automatic icon, a preset, or a PNG up to 128 pixels a side |
+| `identity_icons_list` | read | no | which icons of systems and programs can be replaced on this server, and which are ([IDENTITY-ICONS.md](IDENTITY-ICONS.md)) |
+| `identity_icon_set` | admin, server administrator | no | puts a PNG up to 128 pixels a side in place of an icon, for everyone |
+| `identity_icon_reset` | admin, server administrator | no | puts the product's icon back; setting the picture again undoes it |
 | `vm_link` | admin | no | attaches a machine that exists at a VM provider |
 | `vm_unlink` | admin | yes | detaches it; a machine pdmux created is deleted with `vm_delete` instead |
 | `vm_enroll` | admin | yes | puts a new code into a created machine whose agent never registered, and restarts it |

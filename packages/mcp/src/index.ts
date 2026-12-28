@@ -24,6 +24,13 @@ export { APPROVAL_GATE_NOTE, CLAIM_STAGE_NAMES, SESSION_KEYS, SESSION_KEYS_MAX, 
 export type { PdmuxMcpServerOptions } from "./server.js";
 export type * from "./server-admin.js";
 export { PDMUX_SERVER_ADMIN_TOOL_NAMES } from "./server-admin.js";
+export {
+  PDMUX_IDENTITY_ICON_ADMIN_TOOLS,
+  PDMUX_IDENTITY_ICON_READ_TOOLS,
+  type IdentityIconBrief,
+  type IdentityIconTheme,
+  type PdmuxIdentityIconGateway,
+} from "./identity-icons.js";
 export type * from "./repo-files.js";
 export { REPO_FILE_OPERATE_TOOLS, REPO_FILE_READ_TOOLS } from "./repo-files.js";
 export { MCP_PICTURE_MAX_BYTES, RECORD_OPERATE_TOOLS, RECORD_READ_TOOLS } from "./record-tools.js";

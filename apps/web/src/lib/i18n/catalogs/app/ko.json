@@ -6644,6 +6644,8 @@
     "mcp_tool_host_git_root_add": "MCP Git 저장소 폴더 추가",
     "mcp_tool_host_git_root_delete": "MCP Git 저장소 폴더 삭제",
     "mcp_tool_host_git_root_update": "MCP Git 저장소 폴더 변경",
+    "mcp_tool_identity_icon_set": "MCP 아이콘 이미지 변경",
+    "mcp_tool_identity_icon_reset": "MCP 아이콘 되돌림",
     "mcp_tool_host_icon_set": "MCP 호스트 아이콘 변경",
     "mcp_tool_host_install_command": "MCP 설치 명령 만들기",
     "mcp_tool_host_reorder": "MCP 호스트 순서 변경",
