@@ -441,8 +441,9 @@
             <span class="ms-auto min-[900px]:hidden">{@render bars(live.resources.cpuPct, live.resources.memPct, "w-24")}</span>
           {/if}
         </div>
-        <!-- The phone's second line: the address when there is one, otherwise the state in words. -->
-        <div class="flex min-w-0 items-center gap-2 ps-5.5 min-[900px]:hidden">
+        <!-- The phone's second line: the address when there is one, otherwise the state in words. It starts where the
+             name does: the host's 18px mark and the 8px gap. -->
+        <div class="flex min-w-0 items-center gap-2 ps-6.5 min-[900px]:hidden">
           <p class="text-muted-foreground min-w-0 truncate text-xs" data-pdmux-host-meta>
             {where === "connected" && address ? [address, host.agentVersion].filter(Boolean).join(" · ") : standingWords(host)}
           </p>

@@ -81,3 +81,22 @@ test.describe("Empty agent token table", () => {
     });
   }
 });
+
+for (const width of [320, 390, 768]) {
+  test.describe(`Host rows at ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+    test("[TC-PDWEB-621] a row's second line starts where the host's name does", async ({ page }) => {
+      await serve(page);
+      await page.goto("/?part=hosts-screen&many");
+      const rows = page.locator("[data-pdmux-host-row]");
+      await expect(rows).toHaveCount(30);
+      const seen = await rows.evaluateAll((cells) => cells.map((cell) => ({
+        standing: cell.getAttribute("data-pdmux-standing"),
+        off: cell.querySelector("[data-pdmux-host-meta]")!.getBoundingClientRect().left - cell.querySelector("a")!.getBoundingClientRect().left,
+      })));
+      expect(new Set(seen.map((row) => row.standing))).toEqual(new Set(["connected", "never"]));
+      expect(seen.filter((row) => Math.abs(row.off) > 0.5)).toEqual([]);
+      await shot(page, `host-rows-${width}`);
+    });
+  });
+}
