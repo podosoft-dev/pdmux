@@ -112,6 +112,11 @@
       <HostDetail {data} />
     {:else if part === "hosts"}
       <HostsPage data={shellData as never} />
+    {:else if part === "hosts-screen"}
+      <!-- As the shell holds it: the height is the screen's, and the page scrolls inside. -->
+      <div class="h-dvh"><HostsPage data={shellData as never} /></div>
+    {:else if part === "host-screen"}
+      <div class="h-dvh"><HostDetail {data} /></div>
     {:else if part === "edit" || part === "add"}
       <HostEditPanel {editor} />
     {:else if part === "home"}

@@ -32,6 +32,7 @@
 - Set your own picture for a system, shell or program as a server administrator, with another one
   for dark screens if needed. Everybody on that server sees it. The desktop app does not show the
   pictures of a remote server yet.
+- Scroll the hosts page to its last host. A list longer than the screen was cut off at the bottom.
 - Say on the host page and in `pdmux-agent doctor` when macOS slows down a host's terminals,
   and what ends that.
 - Install the agent on Linux so that it can replace its own file later. Where it cannot, an

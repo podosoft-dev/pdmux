@@ -338,8 +338,9 @@
   }
 </script>
 
-<!-- The shell owns the viewport, so this page owns its own scrolling (ARCHITECTURE §7). -->
-<div class="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 min-[900px]:p-6" data-testid="hosts-panel" data-pdmux-region="page">
+<!-- The shell owns the viewport, so this page owns its own scrolling (ARCHITECTURE §7). Its children keep their
+     height: the table hides its overflow, so it would shrink to the screen and cut the last hosts off. -->
+<div class="flex h-full min-h-0 flex-col gap-4 *:shrink-0 overflow-y-auto p-4 min-[900px]:p-6" data-testid="hosts-panel" data-pdmux-region="page">
   <PageHeader title={i18n.t.dash.hosts.title}>
     {#snippet actions()}
       {#if data.canManage && editor}

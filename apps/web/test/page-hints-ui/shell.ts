@@ -30,6 +30,8 @@ const vm: HostVmView = {
 const SEC = NOW / 1000;
 const HOUR = 3600;
 const told = query.has("usage");
+/** More hosts than any screen holds. */
+const many = new URLSearchParams(location.search).has("many");
 const reset = { provider: "codex", processes: 0, ts: SEC - 80 * HOUR, windows: [], resetAt: SEC - 50 * HOUR };
 const measured = { provider: "gemini", processes: 2, ts: SEC - 60, windows: [{ key: "session", usedPct: 12, remainingPct: 88, resetsAt: SEC + HOUR }, { key: "weekly", usedPct: 60, remainingPct: 40, resetsAt: SEC + 90 * HOUR }] };
 const unread = { provider: "claude", processes: 1, ts: SEC, windows: [] };
@@ -87,7 +89,9 @@ export const hosts: HostView[] = old
       beside("archive-box", [row("codex", 74 * HOUR, { weekly: 97 })]),
       beside("lab-02", [row("claude", 3 * HOUR + 60, { weekly: 45 }, "home")], { clockBehindMs: 3 * HOUR * 1000 }),
     ]
-  : told ? [host, beside("laptop-lee", [reset]), beside("lab-02", [unread])] : [host];
+  : told ? [host, beside("laptop-lee", [reset]), beside("lab-02", [unread])]
+    : many ? [host, ...Array.from({ length: 29 }, (_, i) => beside(`rack-${String(i + 1).padStart(2, "0")}`, []))]
+      : [host];
 
 /** The shell these pages read, with no server behind it. */
 const shell = {
