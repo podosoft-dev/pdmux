@@ -8,7 +8,7 @@ import { AutomationSlot } from "../automation/automation-slot.entity";
 import { clearedRequest, INLET_ROW, inletKept, unclearedRequest } from "../automation/inlet";
 import { SessionDispatch, type DispatchRequest } from "../automation/session-dispatch.entity";
 import type { DispatchVia } from "../automation/session-dispatch.service";
-import { tmux } from "../claims/testing/claims-harness";
+import { NATIVE_1, native, tmux } from "../claims/testing/claims-harness";
 import { AccessService, accessDependencies } from "../fleet/access";
 import { Host } from "../hosts/host.entity";
 import { HOST_A, ORG, callsHarness, closeCalls, doing, person, targetOf, writer, type CallsHarness, type CallsProcess } from "../notes/testing/note-calls-harness";
@@ -60,7 +60,8 @@ interface Rig {
 const open: CallsHarness[] = [];
 afterEach(() => closeCalls(open));
 
-async function rig(state = "idle", extra: Partial<MuxActivity> = {}): Promise<Rig> {
+async function rig(state = "idle", extra: Partial<MuxActivity> = {}, backend: "tmux" | "native" = "tmux"): Promise<Rig> {
+  const at = ref(HOST_A, backend, backend === "native" ? NATIVE_1 : "$3");
   const h = await callsHarness();
   open.push(h);
   const now = (): number => h.clock.now;
@@ -87,17 +88,17 @@ async function rig(state = "idle", extra: Partial<MuxActivity> = {}): Promise<Ri
     h.clock.now += 5_000;
     if (next !== last) since = h.clock.now;
     last = next;
-    const session: MuxSession = { ...doing(tmux("$3", "w3"), next, since, { takesPrompts: true, conversation: { id: "cli-1" }, ...more }), createdAt: 123 };
+    const session: MuxSession = { ...doing(backend === "native" ? native(NATIVE_1, "w3") : tmux("$3", "w3"), next, since, { takesPrompts: true, conversation: { id: "cli-1" }, ...more }), createdAt: 123 };
     link.reported = h.clock.now;
     await h.beat(HOST_A, [session], on);
     await on.chats.noteHeartbeat(HOST_A, [session]);
   };
   await h.db.getRepository(Host).update({ id: HOST_A }, { agentVersion: "9.9.9" });
   await beat(state, extra);
-  const provider = (extra.profile ?? "claude") as "claude" | "opencode";
-  const { id } = await first.chats.connect(who, { hostId: HOST_A, backend: "tmux", sessionKey: "$3", provider });
+  const provider = (extra.profile ?? "claude") as "claude" | "codex" | "opencode";
+  const { id } = await first.chats.connect(who, { ...at, provider });
   const report = async (role: "user" | "assistant", text: string, eventId: string, on: Server): Promise<boolean> => {
-    const caller = { ...A3, hostLabel: "host", organizationId: ORG };
+    const caller = { ...at, hostLabel: "host", organizationId: ORG };
     const event = { createdAt: 123, provider, conversationId: "cli-1", role, eventId } as const;
     return (await on.chats.probe(caller, event)) !== null && on.chats.append(caller, { ...event, id: r.id, text });
   };
@@ -1213,6 +1214,108 @@ describe("[TC-PDCOORD-344] a way in that is gone for good", () => {
     await r.h.drain();
     await gone(r, 2 * WAY_IN_GONE_MS);
     expect([sentences(r), await states(r)]).toEqual([[], [["uncertain", "INLET_UNSURE"]]]);
+  });
+});
+
+describe("[TC-PDCOORD-406] [TC-PDCOORD-407] written before the first report of an agent that came back", () => {
+  const sentences = (r: Rig): string[] => r.h.typed.map(({ text }) => text);
+  /** The agent's socket is new, and what the host last reported is from before it. */
+  async function back(r: Rig): Promise<void> {
+    r.h.clock.now += 1_000;
+    r.link.since = r.h.clock.now;
+    await r.on.chats.connectionChanged(HOST_A);
+  }
+  const NATIVE = [["codex", "native"], ["opencode", "native"]] as const;
+  const OTHERS = [["claude", "native"], ["claude", "tmux"], ["codex", "tmux"], ["opencode", "tmux"]] as const;
+
+  it("[TC-PDCOORD-406] the first report without a way in has it typed at once, and once", async () => {
+    for (const [profile, backend] of NATIVE) {
+      const r = await rig("idle", { profile }, backend);
+      await back(r);
+      await r.send();
+      await r.h.drain();
+      expect([sentences(r), await states(r)]).toEqual([[], [["waiting", "HOST_OFFLINE"]]]);
+      await r.beat("idle", { profile, takesPrompts: false });
+      await r.h.drain();
+      expect([profile, sentences(r), texts(r), await states(r)]).toEqual([profile, [TEXT], [], [["delivered", null]]]);
+      for (let more = 0; more < 10; more += 1) {
+        await r.beat("idle", { profile, takesPrompts: more % 2 === 0 });
+        await r.h.drain();
+      }
+      expect([sentences(r), texts(r)]).toEqual([[TEXT], []]);
+    }
+  });
+
+  it("[TC-PDCOORD-406] a way in that the first report has takes it", async () => {
+    for (const [profile, backend] of NATIVE) {
+      const r = await rig("idle", { profile }, backend);
+      await back(r);
+      await r.send();
+      await r.beat("idle", { profile });
+      await r.h.drain();
+      expect([sentences(r), texts(r), (await r.h.dispatchRows())[0].request?.typed]).toEqual([[], [TEXT], false]);
+    }
+  });
+
+  it("[TC-PDCOORD-407] in order, one for one turn, and not into an AI that works or has a draft", async () => {
+    const profile = "codex";
+    const r = await rig("idle", { profile }, "native");
+    await back(r);
+    await r.send("one");
+    await r.send("two");
+    for (const state of ["busy", "draft"]) {
+      await r.beat(state, { profile, takesPrompts: false });
+      await r.h.drain();
+    }
+    expect(sentences(r)).toEqual([]);
+    await r.beat("idle", { profile, takesPrompts: false });
+    await r.h.drain();
+    expect(sentences(r)).toEqual(["one"]);
+    await r.beat("busy", { profile, takesPrompts: false });
+    await r.h.drain();
+    expect(sentences(r)).toEqual(["one"]);
+    r.h.live.clear();
+    await r.beat("idle", { profile, takesPrompts: false });
+    await r.h.drain();
+    expect([sentences(r), texts(r)]).toEqual([["one", "two"], []]);
+  });
+
+  it("[TC-PDCOORD-407] behind one handed over before the agent went, it waits for the end of that turn", async () => {
+    const profile = "codex";
+    const r = await rig("idle", { profile }, "native");
+    await r.send("one");
+    await r.h.drain();
+    expect(texts(r)).toEqual(["one"]);
+    await r.prompted("one");
+    await back(r);
+    await r.send("two");
+    // What the agent that came back sees is from before the turn of the first one.
+    r.h.live.clear();
+    await r.beat("idle", { profile, takesPrompts: false });
+    await r.h.drain();
+    expect(sentences(r)).toEqual([]);
+    await r.beat("busy", { profile, takesPrompts: false });
+    await r.answered("done");
+    await r.beat("idle", { profile, takesPrompts: false });
+    await r.h.drain();
+    expect([sentences(r), texts(r)]).toEqual([["two"], ["one"]]);
+  });
+
+  it("[TC-PDCOORD-407] Claude Code, a tmux session and a way that closes after a report wait for it to come back", async () => {
+    for (const [profile, backend, before] of [...OTHERS.map((each) => [...each, true] as const), ...NATIVE.map((each) => [...each, false] as const)]) {
+      const r = await rig("idle", { profile }, backend);
+      await back(r);
+      if (!before) await r.beat("busy", { profile });
+      await r.send();
+      for (let spent = 0; spent < WAY_IN_GONE_MS - 10_000; spent += 5_000) {
+        await r.beat("idle", { profile, takesPrompts: false });
+        await r.h.drain();
+      }
+      expect([profile, backend, sentences(r), await states(r)]).toEqual([profile, backend, [], [["waiting", "INLET_GONE"]]]);
+      await r.beat("idle", { profile });
+      await r.h.drain();
+      expect([sentences(r), texts(r)]).toEqual([[], [TEXT]]);
+    }
   });
 });
 

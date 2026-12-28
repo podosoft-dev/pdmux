@@ -223,7 +223,8 @@ export function conversationActions(pdmux: Pick<PdmuxServices, ActionServices>, 
     const active = await pdmux.conversations.requireActive(session, id);
     // Behind messages that still wait, a later one waits too, also where nothing says for the moment what the AI does.
     const current = active.takesPrompts ? active : { ...active, takesPrompts: await pdmux.conversationOutgoing.waits(active) };
-    return { current, payload: guarded(sendRequest(current, input.text), current) };
+    const wayIn = current.wayIn && pdmux.conversationOutgoing.waitsForWay(active);
+    return { current, payload: guarded(sendRequest({ ...current, wayIn }, input.text), current) };
   };
 
   const prepareAnswer = async (session: AuthSession, id: string, input: Omit<Answer, "requestId">) => {

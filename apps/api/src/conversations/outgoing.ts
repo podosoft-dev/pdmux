@@ -330,6 +330,23 @@ export class ConversationOutgoing implements OutgoingPort {
     this.gone.delete(hostId);
   }
 
+  /** When the host last reported, by the agent that is connected now; null before its first report. */
+  private heard(hostId: string): number | null {
+    const since = this.deps.registry.isConnected(hostId) ? this.deps.registry.connectedSince(hostId) : null;
+    const received = this.deps.hosts.heartbeatReceivedAt(hostId);
+    return since === null || received === null || received < since ? null : received;
+  }
+
+  /**
+   * Whether a message written now waits for the way in that was last reported. Not before the first report of a connection where
+   * the agent may have restarted: Codex and OpenCode in a native session then have no way in until they say something, which an
+   * idle one does not. The first report decides, as for a message written right after it. Claude Code opens its way in again by
+   * itself, and in tmux the agent asks for it.
+   */
+  waitsForWay({ hostId, backend, provider }: Pick<Conversation, "hostId" | "backend" | "provider">): boolean {
+    return backend !== "native" || provider === "claude" || this.heard(hostId) !== null;
+  }
+
   /**
    * Whether the message may go in now, and how. ⚠ THE AGENT JUDGES AGAIN: a report is seconds old.
    *
@@ -384,9 +401,8 @@ export class ConversationOutgoing implements OutgoingPort {
     const chat = id ? await this.deps.db.getRepository(Conversation).findOneBy({ id, disconnectedAt: IsNull() }) : null;
     if (!chat || chat.organizationId !== row.organizationId) return INACTIVE;
     // ⚠ ONLY A REPORT OF THE AGENT THAT IS CONNECTED NOW: an older agent that came back does not know `inlet` and would type.
-    const since = this.deps.registry.isConnected(hostId) ? this.deps.registry.connectedSince(hostId) : null;
-    const received = this.deps.hosts.heartbeatReceivedAt(hostId);
-    if (since === null || received === null || received < since) return { later: "HOST_OFFLINE" };
+    const received = this.heard(hostId);
+    if (received === null) return { later: "HOST_OFFLINE" };
     const host = await this.deps.db.getRepository(Host).findOneBy({ id: hostId, organizationId: row.organizationId });
     const session = host ? reported(host, chat) : undefined;
     if (!host || (session && !matches(chat, session))) return INACTIVE;
