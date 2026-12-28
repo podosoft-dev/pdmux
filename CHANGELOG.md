@@ -1,5 +1,64 @@
 # CHANGELOG
 
+## 0.33.0
+
+### Upgrade notes
+
+- The host agent becomes **0.1.67**. Connected hosts update their agent by themselves after
+  the server is updated. Open tmux and native sessions stay.
+- A Mac whose agent was installed before 0.1.65 stays slow until it is restarted. Its host
+  page now says so. Restarting the Mac ends the programs in its terminals.
+- Better Auth moves to 1.7.32.
+- One database migration adds a table for icons. Take a backup first.
+- Ubuntu, macOS, Windows, Claude Code and others have no official picture in pdmux, because their
+  owners do not allow it to be handed on. A server administrator can add pictures under
+  Admin > Settings > Icons.
+
+### Conversations
+
+- Begin on a chat message at once in an idle Codex that was started from chat. It used to look
+  for new messages every ten seconds. When such a Codex ends, so do the commands it still ran.
+- Say why a chat message did not go and what to do, and mark in a thread where the messages of
+  another conversation begin.
+- Try a message that found the host busy again after a second, not up to 30 seconds later.
+- Tell an idle Codex in tmux about new notes sooner after a click or a reconnect.
+- Without agent hooks, recognize a question of OpenCode and the shell mode of Codex, so that
+  nothing is typed into them.
+
+### Hosts
+
+- Show the official pictures of Rocky Linux, Linux Mint and tmux, and OpenCode's own on dark
+  screens. Systems without a picture have letters on a colour of their own, no longer grey only.
+- Set your own picture for a system, shell or program as a server administrator, with another one
+  for dark screens if needed. Everybody on that server sees it. The desktop app does not show the
+  pictures of a remote server yet.
+- Say on the host page and in `pdmux-agent doctor` when macOS slows down a host's terminals,
+  and what ends that.
+- Install the agent on Linux so that it can replace its own file later. Where it cannot, an
+  update is refused before the download, and the host page and `doctor` say whose the file must
+  be.
+- Keep offering an update to the other hosts when it failed on two hosts for reasons of their
+  own.
+- Reach the right agent with notes, claims, leases and hooks on a machine that runs several.
+- Keep the session list responsive when a session engine does not answer.
+- Hold a command to its time limit also while the server cannot be reached.
+
+### Terminals
+
+- Recognize a session by its id also when the letters of the id are written in capitals.
+
+### Workflows
+
+- Pick the step you press on a run's graph, also when the run moves on during the press.
+
+### MCP and API keys
+
+- Manage a host's agent tokens and MCP keys, VM providers and the Cloudflare connection, read a
+  tracker's stages and the moves of an issue, withdraw a waiting chat message and put a picture
+  on a session's host through MCP.
+- List, set and reset the icons of the server through MCP.
+- Answer 403 with the reason, not 500, when an API key uses the profile picture routes.
+
 ## 0.32.0
 
 ### Upgrade notes
