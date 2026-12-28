@@ -28,11 +28,17 @@ export async function requireCurrentScope(session: AuthSession): Promise<void> {
   if (!(await isMember(session.user.id, org))) throw new AppException("DESKTOP_SCOPE_REVOKED", "Workspace access was revoked", 403);
 }
 
+/** How long a host list waits for the server or the desktops that own its hosts. */
+const VIEW_TIMEOUT_MS = 5_000;
+/** Hosts of one list asked at the same time: a bridge has MAX_CHANNELS for everything, open terminals included. */
+const VIEWS_AT_ONCE = 8;
+
 export class DesktopRouter {
   private readonly peers = new Map<string, Peer>();
   private readonly releases = new WeakMap<Request, () => void>();
   private readonly terminals = new Map<TerminalSocket, TerminalChannel>();
-  constructor(readonly service: DesktopService, readonly client: DesktopClient | null, readonly links: DesktopLinks | null = null) {}
+  constructor(readonly service: DesktopService, readonly client: DesktopClient | null, readonly links: DesktopLinks | null = null,
+    private readonly viewTimeoutMs = VIEW_TIMEOUT_MS) {}
   peerKey(session: AuthSession, deviceId: string): string { return `${session.user.id}:${resolveScopeId(session)}:${deviceId}`; }
   register(session: AuthSession, deviceId: string, peer: Peer): () => void {
     const key = this.peerKey(session, deviceId);
@@ -132,28 +138,36 @@ export class DesktopRouter {
   }
   async views(session: AuthSession, hosts: Awaited<ReturnType<DesktopService["pdmux"]["hosts"]["list"]>>): Promise<object[]> {
     const rows = await this.service.bindings(session);
-    const output: object[] = [];
     const links = this.links ? await this.links.states(hosts.map(host => host.id)) : null;
     const linkOf = (id: string) => links ? { link: links.get(id) ?? "none" } : {};
-    for (const host of hosts) {
+    // ⚠ ASKED SEVERAL AT ONCE, WITH ONE DEADLINE FOR THE LIST. One after another, a server that takes the
+    // requests and never answers them held every page for the whole wait once per host.
+    const deadline = AbortSignal.timeout(this.viewTimeoutMs);
+    const viewOf = async (host: (typeof hosts)[number]): Promise<object | null> => {
       const binding = rows.find(row => row.hostId === host.id && row.kind === "host");
-      if (!binding) { if (!await this.service.hasForeignBinding(host.id)) output.push(host); continue; }
-      if (binding.origin === this.service.origin) { output.push({ ...host, origin: { kind: "local", readOnly: false } }); continue; }
+      if (!binding) return await this.service.hasForeignBinding(host.id) ? null : host;
+      if (binding.origin === this.service.origin) return { ...host, origin: { kind: "local", readOnly: false } };
       if (this.direct(binding)) {
         // Live state from the row its own agent reports to; what the desktop names it, from the sync.
-        output.push({ ...host, ...syncedMetadata(binding.value), ...desktopManagedVersion(host), id: host.id,
-          origin: { kind: this.client ? "server" : "desktop", readOnly: !this.bridged(session, binding), deviceId: binding.origin, direct: true, ...linkOf(host.id) } });
-        continue;
+        return { ...host, ...syncedMetadata(binding.value), ...desktopManagedVersion(host), id: host.id,
+          origin: { kind: this.client ? "server" : "desktop", readOnly: !this.bridged(session, binding), deviceId: binding.origin, direct: true, ...linkOf(host.id) } };
       }
       let view = binding.cachedView ?? { ...host, ...binding.value, services: host.services };
       let connected = false;
       try {
-        const response = await this.request(session, binding, { hostKey: binding.key, method: "GET", path: `/hosts/${host.id}`, headers: {} }, null, AbortSignal.timeout(5_000));
+        const response = await this.request(session, binding, { hostKey: binding.key, method: "GET", path: `/hosts/${host.id}`, headers: {} }, null, deadline);
         if (response.ok) { view = await response.json() as Record<string, unknown>; connected = true; await this.service.cacheView(binding, view); }
       } catch { /* Cached metadata remains usable while the original owner is offline. */ }
-      output.push({ ...desktopHostView(view, connected), ...desktopManagedVersion(view), id: host.id,
-        origin: { kind: this.client ? "server" : "desktop", readOnly: !connected, deviceId: binding.origin, direct: false, ...linkOf(host.id) } });
-    }
+      return { ...desktopHostView(view, connected), ...desktopManagedVersion(view), id: host.id,
+        origin: { kind: this.client ? "server" : "desktop", readOnly: !connected, deviceId: binding.origin, direct: false, ...linkOf(host.id) } };
+    };
+    const found: Array<object | null> = [];
+    let next = 0;
+    const take = async (): Promise<void> => {
+      for (let at = next++; at < hosts.length; at = next++) found[at] = await viewOf(hosts[at]!);
+    };
+    await Promise.all(Array.from({ length: Math.min(VIEWS_AT_ONCE, hosts.length) }, take));
+    const output = found.filter((view) => view !== null);
     // The single-host answers above call this too, and a cached or bridged view may come from
     // a desktop that sends the whole ask.
     const paths = hostPathsFor(session);

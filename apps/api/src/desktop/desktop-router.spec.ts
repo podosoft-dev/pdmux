@@ -4,6 +4,7 @@ import type { Repository } from "typeorm";
 import type { AuthSession } from "../auth/auth.service";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRouter } from "./desktop-router";
+import type { DesktopClient } from "./desktop-client";
 import type { DesktopLinks } from "./desktop-links";
 import type { DesktopRecord } from "./desktop-record.entity";
 import { DesktopService } from "./desktop.service";
@@ -322,5 +323,68 @@ describe("[TC-PDAUTO-086] the desktop's host views give a transcript path only a
     }
     // What the services and the cache hold keeps it.
     expect(sessions[0]?.activity.conversation).toEqual({ id: "3f1c", transcript });
+  });
+});
+
+describe("[TC-PDDESKTOP-072] the desktop app's host list asks for the server's hosts together", () => {
+  const four = ["a", "b", "c", "d"];
+  /** The app with these server hosts, four by default; `answer` is what the server does with the request for one of them. */
+  function appWith(answer: (name: string, signal: AbortSignal) => Promise<Response>, waitMs: number, names = four): Promise<Array<Record<string, unknown>>> {
+    const pdmux = { agentRegistry: { isConnected: () => false } } as unknown as PdmuxServices;
+    const bindings = names.map((name) => ({ id: `r-${name}`, kind: "host", hostId: name, origin: "server", key: `host:${name}`, userId: "owner", connectionKey: "",
+      value: { label: `Host ${name}` }, cachedView: { id: name, label: `Host ${name}`, online: true, connected: true, sessions: [] } }));
+    const records = { find: async () => bindings, exist: async () => true, update: async () => undefined } as unknown as Repository<DesktopRecord>;
+    const client = {
+      requireProfile: () => undefined,
+      cloudRequest: (input: { hostKey: string }, _body: null, signal: AbortSignal) => answer(input.hostKey.slice(5), signal),
+    } as unknown as DesktopClient;
+    const service = new DesktopService(pdmux, records);
+    service.origin = "laptop";
+    return new DesktopRouter(service, client, null, waitMs).views(session("owner", ""), names.map((id) => ({ id, label: id, sessions: [], services: [] })) as never) as Promise<Array<Record<string, unknown>>>;
+  }
+  const never = (signal: AbortSignal) => new Promise<Response>((_accept, reject) => { signal.addEventListener("abort", () => reject(signal.reason)); });
+  const shown = (views: Array<Record<string, unknown>>) => views.map((view) => [view.id, view.connected, (view.origin as { readOnly: boolean }).readOnly]);
+
+  it("asks for every host before the first one answers, and keeps the list's order", async () => {
+    const asked: string[] = [];
+    let release = (): void => undefined;
+    const all = new Promise<void>((accept) => { release = accept; });
+    const views = await appWith(async (name) => {
+      asked.push(name);
+      if (asked.length === four.length) release();
+      await all;
+      // The later hosts answer first.
+      await Bun.sleep((four.length - four.indexOf(name)) * 5);
+      return Response.json({ id: name, label: `Host ${name}`, online: true, connected: true, sessions: [] });
+    }, 1_000);
+    expect(asked).toEqual(four);
+    expect(shown(views)).toEqual(four.map((name) => [name, true, false]));
+  });
+
+  it("gives up on all of them at one moment, and shows those that answered as connected", async () => {
+    const before = performance.now();
+    const views = await appWith((name, signal) => name === "c"
+      ? Promise.resolve(Response.json({ id: name, label: "Host c", online: true, connected: true, sessions: [] })) : never(signal), 300);
+    expect(performance.now() - before).toBeLessThan(600);
+    expect(shown(views)).toEqual([["a", false, true], ["b", false, true], ["c", true, false], ["d", false, true]]);
+  });
+
+  it("asks a long list a few at a time, so it never uses up the bridge, and still stops at one moment", async () => {
+    const many = Array.from({ length: 30 }, (_, at) => `h${at}`);
+    let open = 0;
+    let most = 0;
+    const views = await appWith(async (name) => {
+      most = Math.max(most, ++open);
+      await Bun.sleep(1);
+      open -= 1;
+      return Response.json({ id: name, label: name, online: true, connected: true, sessions: [] });
+    }, 5_000, many);
+    expect(most).toBe(8);
+    expect(shown(views)).toEqual(many.map((name) => [name, true, false]));
+
+    const before = performance.now();
+    const silent = await appWith((_name, signal) => signal.aborted ? Promise.reject(signal.reason) : never(signal), 300, many);
+    expect(performance.now() - before).toBeLessThan(600);
+    expect(shown(silent)).toEqual(many.map((name) => [name, false, true]));
   });
 });
