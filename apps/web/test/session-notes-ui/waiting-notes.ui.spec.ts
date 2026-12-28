@@ -410,7 +410,14 @@ test("[TC-PDWEB-503] what waking means is behind the circled i of its row, and t
   await page.locator("[data-pdmux-pane-more]").focus();
   await page.keyboard.press("Enter");
   const info = wakeHelp(page);
-  for (let step = 0; step < 12 && !(await info.evaluate((element) => element === document.activeElement)); step += 1) await page.keyboard.press("ArrowDown");
+  // The focus moves a moment after the key: a second key before that would go past the item.
+  await expect(menu(page).getByRole("menuitem").first()).toBeFocused();
+  const focused = (): Promise<string | undefined> => page.evaluate(() => document.activeElement?.id);
+  for (let step = 0; step < 12 && !(await info.evaluate((element) => element === document.activeElement)); step += 1) {
+    const before = await focused();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(focused).not.toBe(before);
+  }
   await expect(info).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(said(page)).toContainText(WAKE.en.needs);
