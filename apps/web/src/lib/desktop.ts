@@ -13,6 +13,16 @@ export interface DesktopStatusView {
   conflicts?: SyncConflict[];
 }
 
+/**
+ * Whether what the page loaded belongs to another connection than `next`: another server, person or workspace, or
+ * the same server that was away and is back (the page may have opened without its pictures). An error that begins,
+ * or changes, is no reason: there is nothing new to read from a server that is away.
+ */
+export function desktopDataStale(before: DesktopStatusView, next: DesktopStatusView): boolean {
+  return next.connected !== before.connected || next.user?.id !== before.user?.id || next.scopeId !== before.scopeId
+    || next.serverUrl !== before.serverUrl || (Boolean(before.error) && !next.error);
+}
+
 export interface DesktopConnectionBridge {
   connect(url?: string): Promise<unknown>;
   authenticate(code: string): Promise<unknown>;

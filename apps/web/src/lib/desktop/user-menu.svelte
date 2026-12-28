@@ -15,7 +15,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import LogInIcon from "@lucide/svelte/icons/log-in";
-  import { desktopConnection, type DesktopStatusView } from "#lib/desktop.js";
+  import { desktopConnection, desktopDataStale, type DesktopStatusView } from "#lib/desktop.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { getI18n } from "#lib/i18n/index.js";
   let { desktopStatus, variant = "rail" }: { desktopStatus: DesktopStatusView; user?: unknown; canManage?: boolean; variant?: "rail" | "head" } = $props();
@@ -40,7 +40,7 @@
       const response = await fetch("/api/desktop/status");
       if (!response.ok) return;
       const next = await response.json() as DesktopStatusView;
-      const changed = next.connected !== status.connected || next.user?.id !== status.user?.id || next.scopeId !== status.scopeId || next.serverUrl !== status.serverUrl;
+      const changed = desktopDataStale(status, next);
       status = next;
       if (status.connected && status.user) { loginOpen = false; code = ""; }
       if (changed) { await invalidateAll(); await shell.feed.refresh(); }
