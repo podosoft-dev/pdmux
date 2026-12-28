@@ -33,8 +33,8 @@ test.describe("tables on a phone", () => {
       await ready(page, path);
       test.skip(!(await usesSharedDesign(page)), NOT_PORTED);
       const frame = page.locator('main [data-slot="table-container"]').first();
-      await expect(frame.locator("tbody tr").first()).toBeVisible();
-      await expect(frame.locator("tbody td").first()).not.toHaveText("…");
+      // While the rows load, the table shows one cell that spans every column.
+      await expect(frame.locator("tbody tr").first().locator("td:not([colspan])").first()).toBeVisible();
       const size = await frame.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
       expect(size.scroll, `${path}: the table is ${size.scroll}px wide in a ${size.client}px frame`)
         .toBeLessThanOrEqual(size.client);

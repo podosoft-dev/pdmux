@@ -60,14 +60,16 @@ test("users table keeps responsive headers and cells aligned", async ({ page }) 
   await expect(table.getByRole("columnheader", { name: "Role" })).toBeHidden();
   await expect(table.getByRole("columnheader", { name: "Status" })).toBeHidden();
   await expect(table.getByRole("columnheader", { name: "Joined" })).toBeHidden();
-  expect(await visibleHeaders.count()).toBe(await visibleCells.count());
+  // While the rows load, the table shows one cell that spans every column.
+  await expect(table.locator("tbody tr").first().locator("td:not([colspan])").first()).toBeVisible();
+  await expect(visibleCells).toHaveCount(await visibleHeaders.count());
 });
 
 test("users table headers show an icon before each label, on the label's line", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await ready(page, "/admin/users");
   const table = page.getByRole("table", { name: "Users" });
-  await expect(table.getByRole("row").nth(1)).toBeVisible();
+  await expect(table.locator("tbody tr").first().locator("td:not([colspan])").first()).toBeVisible();
   const headers = table.locator("thead th");
   const firstCells = table.locator("tbody tr").first().locator("td");
   const count = await headers.count();
