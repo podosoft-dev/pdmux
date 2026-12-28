@@ -119,3 +119,65 @@ test("[TC-PDWEB-513] on a touch screen every action in a session's menu is 44px 
   await shot(page, "session-menu-820-ko-touch");
   await context.close();
 });
+
+/** How many pixels of two pictures of the same place are plainly different (more than 8 of 255 in a colour). */
+function differing(page: Page, one: Buffer, other: Buffer): Promise<number> {
+  return page.evaluate(async (pictures) => {
+    const [a, b] = await Promise.all(pictures.map(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+      canvas.drawImage(image, 0, 0);
+      return canvas.getImageData(0, 0, image.width, image.height).data;
+    }));
+    let count = 0;
+    for (let at = 0; at < a.length; at += 4) if ([0, 1, 2].some((colour) => Math.abs(a[at + colour] - b[at + colour]) > 8)) count += 1;
+    return count;
+  }, [one.toString("base64"), other.toString("base64")]);
+}
+
+for (const [lang, dark] of [["en", false], ["ko", true]] as const) {
+  test(`[TC-PDWEB-619] nothing of the row shows through its ⋯ or is cut by it (${lang}, ${dark ? "dark" : "light"})`, async ({ page }) => {
+    await serve(page, []);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const cases = [
+      { what: "a time at the end", state: does("done"), more: "" },
+      { what: "a wide time at the end", state: does("done", 23 * 60), more: "" },
+      { what: "a pane number at the end, selected", state: does("done"), more: "&pane&focus" },
+      { what: "a long name", state: {} as HostState, more: "", name: "a-session-with-a-very-long-name-that-fills-its-row" },
+    ];
+    for (const { what, state, more, name } of cases) {
+      const row = await open(page, "list", state, lang, dark, more);
+      await expect(row, what).toHaveAttribute("data-pdmux-selected", more ? "true" : "false");
+      const text = row.locator("[data-pdmux-session-name]");
+      if (name) await text.evaluate((node, value) => { node.textContent = value; }, name);
+      const last = row.locator("> :last-child");
+      const menu = page.locator('[data-pdmux-session-menu="checkout-api"]');
+      const [start, end, box] = [(await text.boundingBox())!, (await last.boundingBox())!, (await menu.boundingBox())!];
+      // The end of the row does lie under the button: without that this test would say nothing.
+      expect(end.x + end.width, what).toBeGreaterThan(box.x + 8);
+      const opacity = () => menu.evaluate((node) => Math.min(...[node, node.parentElement!].map((n) => Number(getComputedStyle(n).opacity))));
+      for (const over of ["row", "button"]) {
+        if (over === "row") await page.mouse.move(start.x + 4, start.y + 4);
+        else await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await expect.poll(opacity, what).toBe(1);
+        await expect(last, `${what}, over the ${over}`).toHaveCSS("opacity", name ? "1" : "0");
+        await shot(page, `row-menu-${lang}-${cases.findIndex((one) => one.what === what)}-${over}`);
+        const picture = () => page.screenshot({ clip: box, animations: "disabled" });
+        const marks = (value: string) => row.evaluate((node, visibility) => { for (const part of node.children) (part as HTMLElement).style.visibility = visibility; }, value);
+        const shown = await picture();
+        await marks("hidden");
+        const alone = await picture();
+        await marks("");
+        // The dots' own edges may be drawn a little apart over a hidden name: on Linux that is one pixel. A name that shows is many.
+        expect(await differing(page, shown, alone), `${what}, over the ${over}: what lies under the button changes its look`).toBeLessThanOrEqual(3);
+      }
+      // Every other mark ends before the button, and the last one is back when the pointer leaves.
+      if (!name) for (const mark of await row.locator("> :not(:last-child)").all()) expect((await mark.boundingBox())!.x + (await mark.boundingBox())!.width, what).toBeLessThanOrEqual(box.x + 1);
+      await page.mouse.move(1200, 850);
+      await expect(last, what).toHaveCSS("opacity", "1");
+      await expect.poll(opacity, what).toBe(0);
+    }
+  });
+}

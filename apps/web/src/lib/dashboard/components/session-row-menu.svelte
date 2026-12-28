@@ -28,14 +28,12 @@
     session,
     actions,
     phone = false,
-    triggerClass = "",
     onBeforeAction,
   }: {
     session: ListedSession;
     actions: SessionRowActions;
     /** The sheet's 44px trigger opening downwards, and no window item. */
     phone?: boolean;
-    triggerClass?: string | (string | false | null | undefined)[];
     /** Called before an item acts: the sheet closes itself first, except to rename in place. */
     onBeforeAction?: (kind: "rename" | "open" | "output" | "notes" | "terminate") => void;
   } = $props();
@@ -58,7 +56,7 @@
         {...props}
         variant="ghost"
         size="icon-sm"
-        class={[phone ? "size-11 shrink-0" : "size-6 pointer-coarse:size-11", triggerClass]}
+        class={phone ? "size-11 shrink-0" : "size-6 pointer-coarse:size-11"}
         aria-label={fmt(copy.sessionMenu, { session: session.name })}
         data-pdmux-session-menu={session.name}
       >

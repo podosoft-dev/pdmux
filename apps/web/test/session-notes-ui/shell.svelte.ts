@@ -28,9 +28,10 @@ const hear = (set: Set<() => void>) => (listener: () => void): (() => boolean) =
   return () => set.delete(listener);
 };
 const notes = new NoteCounts();
-/** `pane`: the first session's pane is in the grid. */
-const paned = new URLSearchParams(location.search).has("pane");
-const layout = $state({ sidebarOpen: true, mode: "single", slots: paned ? [{ id: "p1", hostId: "11111111-1111-4111-8111-111111111111", kind: "attach", session: "checkout-api", backend: "tmux", tmuxId: "$3" }] : [] });
+/** `pane`: the first session's pane is in the grid; `focus`: it is also the focused one, so its row is the selected one. */
+const asked = new URLSearchParams(location.search);
+const paned = asked.has("pane");
+const layout = $state({ sidebarOpen: true, mode: "single", focusId: asked.has("focus") ? "p1" : null, slots: paned ? [{ id: "p1", hostId: "11111111-1111-4111-8111-111111111111", kind: "attach", session: "checkout-api", backend: "tmux", tmuxId: "$3" }] : [] });
 /** What the panel's host reports: the sessions of the fixture that run on it, and what the spec says of it. */
 let tmuxIds = $state.raw(["$3", "$5"]);
 let given = $state.raw<HostState>(JSON.parse(new URLSearchParams(location.search).get("host") ?? "{}") as HostState);

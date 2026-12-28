@@ -241,10 +241,12 @@ test.describe("[TC-PDWEB-083] a session row's actions", () => {
     const list = page.locator("[data-pdmux-sidebar]");
     const row = list.locator("[data-pdmux-session='col-shell']");
     const menu = list.locator("[data-pdmux-session-menu='col-shell']");
-    expect(await menu.evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
+    // The button stands on a ground of its own, and the two come and go together.
+    const opacity = (): Promise<number> => menu.evaluate((el) => Number(getComputedStyle(el).opacity) * Number(getComputedStyle(el.parentElement!).opacity));
+    expect(await opacity()).toBe(0);
     const before = await row.boundingBox();
     await row.hover();
-    await expect.poll(() => menu.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+    await expect.poll(opacity).toBe(1);
     // Inside the row, at its end.
     const menuBox = (await menu.boundingBox())!;
     expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(before!.x + before!.width + 0.5);

@@ -166,6 +166,12 @@
   const ROW = "h-7.5 pointer-coarse:h-11";
   // Shown on hover and focus with a fine pointer, always under a finger (there is no hover).
   const REVEAL = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100";
+  // While the ⋯ is shown the mark at the row's end gives it its place, whole: a wider one would be cut in two.
+  const YIELDS = [
+    "pointer-fine:group-hover/row:[&>:last-child:not([data-pdmux-session-text])]:opacity-0",
+    "pointer-fine:group-focus-within/row:[&>:last-child:not([data-pdmux-session-text])]:opacity-0",
+    "pointer-fine:group-has-data-[state=open]/row:[&>:last-child:not([data-pdmux-session-text])]:opacity-0",
+  ];
 </script>
 
 <aside
@@ -306,7 +312,7 @@
       <!-- A button: an `<a>` without an address is not reachable by keyboard. F2 renames, as a file list does. -->
       <button
         type="button"
-        class={["focus-visible:ring-ring/50 flex h-full min-h-[inherit] w-full items-center gap-2 rounded-md ps-5 pe-2 text-start outline-none focus-visible:ring-2", waiting ? "py-1" : "", session.online ? "pointer-coarse:pe-12" : ""]}
+        class={["focus-visible:ring-ring/50 flex h-full min-h-[inherit] w-full items-center gap-2 rounded-md ps-5 pe-2 text-start outline-none focus-visible:ring-2", waiting ? "py-1" : "", session.online ? "pointer-coarse:pe-12" : "", session.online && YIELDS]}
         aria-current={chosen(session) ? "true" : undefined}
         onclick={() => void revealSession(shell, session.slot, false)}
         onkeydown={(event) => {
@@ -342,13 +348,18 @@
         {@render statusMark(waiting ? { ...session, activity: null } : session, waiting)}
       </button>
       {#if session.online}
-        <!-- Over the row's end, on the row's own background, so the marks it covers while shown
-             cost no width when it is not. Under a finger it is always shown: the row ends before it there. -->
-        <SessionRowMenu
-          {session}
-          actions={rowActions}
-          triggerClass={["absolute end-1 top-1/2 -translate-y-1/2", chosen(session) ? "bg-state-selected" : "bg-sidebar group-hover/row:bg-state-hover", REVEAL]}
-        />
+        <!-- Over the row's end, so what it covers while shown costs no width when it is not. The state
+             colours are see-through: they are laid over the list's own colour, or a long name shows
+             between the dots. Under a finger it is always shown: the row ends before it there. -->
+        <span
+          class={[
+            "bg-sidebar absolute end-1 top-1/2 flex -translate-y-1/2 rounded-md bg-linear-to-r has-data-[state=open]:opacity-100",
+            chosen(session) ? "from-state-selected to-state-selected" : "group-hover/row:from-state-hover group-hover/row:to-state-hover",
+            REVEAL,
+          ]}
+        >
+          <SessionRowMenu {session} actions={rowActions} />
+        </span>
       {/if}
     </div>
   {/if}
