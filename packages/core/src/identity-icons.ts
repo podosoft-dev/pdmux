@@ -23,6 +23,11 @@ const programs = {
 };
 const names: Record<string, string> = { ...systems, ...devices, ...shells, ...ai, ...programs };
 
+/** The icons a server administrator may replace with a picture: systems, shells, AI programs and programs, not device kinds. */
+export const REPLACEABLE_ICON_KEYS: readonly string[] = Object.freeze(
+	[systems, shells, ai, programs].flatMap((group) => Object.keys(group)),
+);
+
 export function iconLabel(key: string): string {
 	return Object.hasOwn(names, key) ? names[key]! : '';
 }

@@ -8,6 +8,7 @@ import { ACCESS_POLICY, REQUEST_GUARDS, type PodokitModule } from "../core/servi
 import { dropLostOrganization } from "../fleet/member-scope";
 import { automationHttpPlugin } from "../automation/automation.http";
 import { claimsHttpPlugin } from "../claims/claims.http";
+import { identityIconsHttpPlugin } from "../identity-icons/identity-icons.http";
 import { keyPermissionsPlugin } from "../key-permissions/key-permissions.http";
 import { notesHttpPlugin } from "../notes/notes.http";
 import { configureSecretRequests, secretRequestsPlugin } from "../secret-requests/secret-requests.http";
@@ -46,6 +47,7 @@ export const pdmuxModule: PodokitModule = {
     .use(pdmuxHttpPlugin(context))
     .use(automationHttpPlugin(context))
     .use(claimsHttpPlugin(context))
+    .use(identityIconsHttpPlugin(context))
     .use(notesHttpPlugin(context))
     .use(keyPermissionsPlugin(context))
     .use(secretRequestsPlugin(context))

@@ -24,6 +24,8 @@
   import AppearanceCard from "#lib/components/settings/appearance-card.svelte";
   import { moduleSettingsSections } from "#lib/admin/registry.svelte.js";
   import WorkflowDrain from "#lib/workflows/components/workflow-drain.svelte";
+  import IdentityIconSettings from "#lib/admin/identity-icon-settings.svelte";
+  import ImagesIcon from "@lucide/svelte/icons/images";
   import { toast } from "svelte-sonner";
   import { keepsMailPassword } from "@pdmux/core";
   import { api } from "#lib/api.js";
@@ -57,6 +59,7 @@
     configure?: { label: string; onClick: () => void };
   };
 
+  let tab = $state("general");
   let saving = $state(false);
   // Writes DB-backed auth config (OAuth providers, SMTP, server toggles) — applied
   // live (the auth instance rebuilds on the next request), no restart.
@@ -315,13 +318,14 @@
 {/snippet}
 
 <div class="flex flex-col gap-6">
-  <Tabs.Root value="general">
+  <Tabs.Root bind:value={tab}>
     <PageHeader title={i18n.t.settings.title}>
       {#snippet tabs()}
     <Tabs.List class="h-auto max-w-full flex-wrap justify-start">
       <Tabs.Trigger value="general"><LabelIcon icon={SlidersHorizontalIcon} />{i18n.t.general.tab}</Tabs.Trigger>
       <Tabs.Trigger value="appearance"><LabelIcon icon={PaletteIcon} />{i18n.t.general.appearanceTitle}</Tabs.Trigger>
       <Tabs.Trigger value="auth"><LabelIcon icon={LockKeyholeIcon} />{i18n.t.settings.tab}</Tabs.Trigger>
+      <Tabs.Trigger value="icons" data-testid="settings-icons-tab"><LabelIcon icon={ImagesIcon} />{i18n.t.identityIcons.tab}</Tabs.Trigger>
       {#each moduleSettingsSections as s (s.value)}
         <Tabs.Trigger value={s.value}>{#if s.icon}<LabelIcon icon={s.icon} />{/if}{s.label(i18n.t)}</Tabs.Trigger>
       {/each}
@@ -335,6 +339,11 @@
 
     <Tabs.Content value="appearance" class="mt-6">
       <AppearanceCard />
+    </Tabs.Content>
+
+    <Tabs.Content value="icons" class="mt-6">
+      <!-- Only while its tab is open: it reads the list, and its file input would be a second one on the General tab. -->
+      {#if tab === "icons"}<IdentityIconSettings />{/if}
     </Tabs.Content>
 
     <Tabs.Content value="auth" class="mt-6 flex flex-col gap-6">

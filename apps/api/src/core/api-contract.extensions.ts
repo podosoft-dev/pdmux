@@ -4,6 +4,7 @@ import { NOTES_DOCUMENTED_HTTP_ROUTES } from "../notes/notes.contract";
 import { KEY_PERMISSION_HTTP_ROUTES } from "../key-permissions/key-permissions.http";
 import { SECRET_REQUEST_HTTP_ROUTES } from "../secret-requests/secret-requests.http";
 import { DESKTOP_HTTP_ROUTES } from "../desktop/desktop.module";
+import { IDENTITY_ICON_HTTP_ROUTES } from "../identity-icons/identity-icons.http";
 import { PDMUX_DOCUMENTED_HTTP_ROUTES } from "../pdmux/pdmux.contract";
 import { VM_DOCUMENTED_HTTP_ROUTES } from "../vm/vm.contract";
 import { WORKFLOW_DOCUMENTED_HTTP_ROUTES } from "../workflows/workflow.contract";
@@ -30,6 +31,7 @@ export const APP_DOCUMENTED_ROUTES: readonly string[] = [
   "POST /conversations/:id/answer",
   "POST /conversations/start",
   ...DESKTOP_HTTP_ROUTES,
+  ...IDENTITY_ICON_HTTP_ROUTES,
   ...VM_DOCUMENTED_HTTP_ROUTES,
   ...WORKFLOW_DOCUMENTED_HTTP_ROUTES,
 ];

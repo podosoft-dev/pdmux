@@ -13,6 +13,8 @@
    * once pushed the commit detail ~7,300px below the fold (ARCHITECTURE §7).
    */
   import "@pdmux/ui/styles.css";
+  import { setIdentityPictures } from "@pdmux/ui";
+  import { identityPictureMap } from "#lib/dashboard/identity-pictures.js";
   import { onDestroy, onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate, goto, replaceState } from "$app/navigation";
@@ -84,6 +86,8 @@
   let { data, children }: { data: LayoutData; children: import("svelte").Snippet } = $props();
 
   const i18n = getI18n();
+  const identityPictures = $derived(identityPictureMap(data.identityIcons));
+  setIdentityPictures(() => identityPictures);
   let settingsView: ShellView | undefined;
   const settingsDialog = provideSettings({
     onOpen: () => { settingsView = shell.view; },

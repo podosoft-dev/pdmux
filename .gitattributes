@@ -1,2 +1,5 @@
 # Keep build inputs and embedded resources identical on every host platform.
 * text=auto eol=lf
+
+# Third-party artwork is kept as its owner publishes it: identity/NOTICE.txt records each sha256.
+apps/web/static/identity/* -text

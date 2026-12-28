@@ -18,7 +18,7 @@ for (const lang of ["ko", "en"]) {
       await report(page, { ...base, session: { shell: "bash", foregroundProgram: program === "bash" ? undefined : program } });
       await expect(icon).toHaveAttribute("data-identity", program);
       if (["bash", "zsh", "nu", "python", "go", "nvim", "opencode", "vim", "git"].includes(program)) {
-        await expect.poll(() => icon.locator("img").evaluate((e) => (e as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+        await expect.poll(() => icon.locator("img:visible").evaluate((e) => (e as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
       }
     }
     await expect(host).toHaveAttribute("data-identity", "debian");

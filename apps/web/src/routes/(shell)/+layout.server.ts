@@ -9,6 +9,7 @@ import { FLEET_SETTING_FALLBACK } from "#lib/dashboard/fleet-settings.js";
 import { activeLayoutCookie } from "#lib/dashboard/layout-store.js";
 import type { FleetScopeView, FleetSettingsView, HostView, PrefsView } from "#lib/dashboard/types.js";
 import type { SharedSession } from "@pdmux/protocol/shares";
+import type { IdentityIconRef } from "#lib/dashboard/identity-pictures.js";
 
 /**
  * What the product's shell needs, loaded once for every page inside it.
@@ -75,7 +76,7 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
   }
 
   // The shared sessions are asked for alongside: with team sharing off the route answers 404 and is ignored.
-  const [hosts, prefs, fleet, scope, desktop, capabilities, shared] = await Promise.all([
+  const [hosts, prefs, fleet, scope, desktop, capabilities, shared, icons] = await Promise.all([
     readJson<HostView[]>(fetch, "/api/hosts", []),
     readJson<PrefsView>(fetch, "/api/prefs", EMPTY_PREFS),
     readJson<FleetSettingsView>(fetch, "/api/fleet/settings", FLEET_FALLBACK),
@@ -83,6 +84,7 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
     readJson<DesktopStatusView>(fetch, "/api/desktop/status", { local: process.env.PDMUX_DESKTOP_RUNTIME === "1" }),
     readJson<{ teams?: boolean; appFlags?: Record<string, boolean> }>(fetch, "/api/account/capabilities", {}),
     readJson<{ sessions?: SharedSession[] }>(fetch, "/api/shares/sessions", {}),
+    readJson<{ icons?: IdentityIconRef[] }>(fetch, "/api/identity-icons", {}),
   ]);
   const teamSharing = capabilities.value.appFlags?.teamSharing === true;
 
@@ -116,6 +118,8 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
     desktopStatus: desktop.value,
     impersonating: Boolean(locals.session?.impersonatedBy),
     hosts: hosts.value,
+    /** The icons a server administrator replaced; none when the list could not be read. */
+    identityIcons: Array.isArray(icons.value.icons) ? icons.value.icons : [],
     hostsOk: hosts.ok,
     /** First-paint hint only — see `looksLikePhone`. The media query owns this after hydration. */
     phoneHint: looksLikePhone(request),

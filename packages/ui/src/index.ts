@@ -86,3 +86,5 @@ export type {
 	SelectMode,
 } from './types.js';
 export { default as IdentityIcon } from './components/IdentityIcon.svelte';
+export { identityPictures, setIdentityPictures, type IdentityPictures } from './identity-pictures.js';
+export { MARK_TEXT, MARKS } from './components/identity-marks.js';

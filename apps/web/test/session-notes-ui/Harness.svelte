@@ -29,10 +29,15 @@
   import NotificationSettings from "../../src/lib/settings/notification-settings.svelte";
   import { Toaster } from "../../src/lib/components/ui/sonner/index.js";
   import * as Tooltip from "../../src/lib/components/ui/tooltip/index.js";
+  import { setIdentityPictures } from "@pdmux/ui";
+  import { identityPictureMap } from "../../src/lib/dashboard/identity-pictures";
   import { useShellState } from "./shell.svelte.ts";
 
   const query = new URLSearchParams(location.search);
   const part = query.get("part") ?? "page";
+  // What the shell layout hands the icons: the list a server administrator's pictures come in.
+  const pictures = identityPictureMap(JSON.parse(query.get("pictures") ?? "[]"));
+  setIdentityPictures(() => pictures);
   const shell = useShellState();
   const framed = part === "panel" || part === "notices";
   if (part === "panel") {

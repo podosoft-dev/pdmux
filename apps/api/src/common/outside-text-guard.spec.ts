@@ -18,6 +18,7 @@ import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "./text-cut";
 const EXCEPTIONS: Record<string, string> = {
   // Typed by a person: refused at the service (`assertStorable`, 400 TEXT_NOT_STORABLE), never changed.
   "Host.iconImage": "base64: the server rebuilds a bounded PNG before encoding it",
+  "IdentityIcon.image": "base64: the server rebuilds a bounded PNG before encoding it",
   "Host.tags": "typed: HostsService.create/update refuse it",
   // An agent's words: SessionDispatchService keeps only those of FOLDER_TRUST_DECLARES (knownDeclares).
   "SessionDispatch.folderTrustDeclares": "words of ours: knownDeclares keeps only the contract's closed list",
@@ -75,6 +76,7 @@ const EXCEPTIONS: Record<string, string> = {
 
 /** Every varchar (and string-typed) column that has no cleaning transformer, by the reason it needs none. A new one is not here, so the guard fails until somebody answers the question. */
 const VARCHAR_SAFE: Record<string, string[]> = {
+  "an icon name from the product's list and `light` or `dark`: IdentityIconsService refuses any other, TC-PDHOST-143": ["IdentityIcon.key", "IdentityIcon.theme"],
   "session scope from the access decision, or the active retention scope": [
     "Conversation.organizationId", "ConversationRetention.organizationId",
   ],

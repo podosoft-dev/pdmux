@@ -24,6 +24,7 @@ import { FleetSetting } from "../fleet/fleet-setting.entity";
 import { ResourceShare } from "../fleet/resource-share.entity";
 import { ApiKeyPermission } from "../key-permissions/key-permission.entity";
 import { SecretRequest } from "../secret-requests/secret-request.entity";
+import { IdentityIcon } from "../identity-icons/identity-icon.entity";
 import { RepoCommit } from "../git/repo-commit.entity";
 import { RepoRef } from "../git/repo-ref.entity";
 import { Repo } from "../git/repo.entity";
@@ -110,4 +111,5 @@ export const APP_ENTITIES = [
   ResourceShare,
   ApiKeyPermission,
   SecretRequest,
+  IdentityIcon,
 ] satisfies AppEntities;

@@ -130,6 +130,7 @@ describe("audit action names", () => {
   it("[TC-PDADMIN-073] names the AI program, HTTP connection and host sign-in actions in both languages", () => {
     expect(unnamed([
       "ai-program.create", "ai-program.update", "ai-program.delete",
+      "identity-icon.set", "identity-icon.remove",
       "http-connection.create", "http-connection.update", "http-connection.delete",
       "host.sign-in.start", "host.sign-in.end",
     ])).toEqual([]);

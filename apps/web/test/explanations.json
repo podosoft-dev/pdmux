@@ -1,5 +1,6 @@
 {
   "stays": {
+    "identityIcons.limits": "danger",
     "chat.myNote": "state",
     "chat.empty": "empty",
     "chat.nothing": "empty",

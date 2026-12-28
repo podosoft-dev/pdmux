@@ -6187,6 +6187,18 @@
       "datacenter": "Jira Data Center"
     }
   },
+  "identityIcons": {
+    "tab": "아이콘",
+    "title": "시스템과 프로그램 아이콘",
+    "hint": "어두운 화면용 이미지는 선택 사항입니다. 없으면 같은 이미지를 두 화면에 씁니다. 이미 열려 있는 화면은 새로 고치기 전까지 이전 이미지를 보입니다.",
+    "limits": "올린 이미지는 이 서버의 모든 사용자에게 기존 아이콘 대신 보입니다. 사용할 권리가 있는 이미지만 올리세요. PNG, JPEG, WebP 형식으로 2MB까지입니다.",
+    "upload": "올리기",
+    "dark": "어두운 화면용",
+    "reset": "되돌리기",
+    "darkPicture": "어두운 화면용 이미지",
+    "loadFailed": "아이콘을 불러오지 못했습니다. 페이지를 새로 고치세요.",
+    "saveFailed": "변경을 저장하지 못했습니다. 다시 시도하세요."
+  },
   "hostIcons": {
     "title": "호스트 아이콘",
     "auto": "자동",
@@ -6483,6 +6495,8 @@
     "ai-cli_remove": "AI 프로그램 설치 해제",
     "ai-cli_apply": "AI 프로그램 설치 다시 시도",
     "ai-cli_state": "AI 프로그램 설치 상태 변경",
+    "identity-icon_set": "아이콘 이미지 변경",
+    "identity-icon_remove": "아이콘 이미지 되돌림",
     "ai-program_create": "AI 프로그램 추가",
     "ai-program_update": "AI 프로그램 변경",
     "ai-program_delete": "AI 프로그램 삭제",

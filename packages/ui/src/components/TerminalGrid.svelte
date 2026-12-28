@@ -304,6 +304,7 @@
 	style="--pdmux-cols:{columns}{slab ? `;--pdmux-slab-bg:${slab.background};--pdmux-slab-fg:${slab.foreground}` : ''}"
 	data-pdmux-grid
 	data-pdmux-slab={slab ? '' : undefined}
+	data-pdmux-slab-light={slab && !slab.dark ? '' : undefined}
 	data-pdmux-mode={layout.mode}
 	aria-label={tr('pdmux.grid.label', 'terminals')}
 >

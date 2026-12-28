@@ -34,11 +34,17 @@
   import * as Tooltip from "../../src/lib/components/ui/tooltip/index.js";
   import { getI18n } from "../../src/lib/i18n/index.js";
   import type { HostSettingsData } from "../../src/lib/settings/types";
+  import IdentityIconSettings from "../../src/lib/admin/identity-icon-settings.svelte";
+  import { identityPictureMap } from "../../src/lib/dashboard/identity-pictures";
+  import { setIdentityPictures } from "@pdmux/ui";
   import { page } from "./page";
+  import HomePictures from "./HomePictures.svelte";
   import { host, HOST, hosts, NOW, PROVIDERS } from "./shell";
 
   const query = new URLSearchParams(location.search);
   const part = query.get("part") ?? "settings";
+  const pictures = identityPictureMap(JSON.parse(query.get("pictures") ?? "[]"));
+  setIdentityPictures(() => pictures);
   const i18n = getI18n();
   const none = (): void => undefined;
 
@@ -108,6 +114,10 @@
       <HostsPage data={shellData as never} />
     {:else if part === "edit" || part === "add"}
       <HostEditPanel {editor} />
+    {:else if part === "home"}
+      <HomePictures />
+    {:else if part === "icons"}
+      <div class="p-4"><IdentityIconSettings /></div>
     {:else if part === "audit"}
       <div class="p-4"><AuditPage /></div>
     {:else if part === "shares"}

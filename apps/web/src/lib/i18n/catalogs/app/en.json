@@ -6187,6 +6187,18 @@
       "datacenter": "Jira Data Center"
     }
   },
+  "identityIcons": {
+    "tab": "Icons",
+    "title": "System and program icons",
+    "hint": "The picture for dark screens is optional. Without one, the same picture is used on both. An open page keeps the old picture until it is reloaded.",
+    "limits": "An upload replaces the icon for everyone on this server. Upload only pictures you have the right to show. PNG, JPEG or WebP, up to 2 MB.",
+    "upload": "Upload",
+    "dark": "Dark screen",
+    "reset": "Reset",
+    "darkPicture": "Picture for dark screens",
+    "loadFailed": "Could not load the icons. Reload the page.",
+    "saveFailed": "Could not save the change. Try again."
+  },
   "hostIcons": {
     "title": "Host icon",
     "auto": "Automatic",
@@ -6483,6 +6495,8 @@
     "ai-cli_remove": "Stopped installing an AI program",
     "ai-cli_apply": "Tried an AI program install again",
     "ai-cli_state": "The state of an AI program install changed",
+    "identity-icon_set": "Changed an icon picture",
+    "identity-icon_remove": "Reset an icon picture",
     "ai-program_create": "Added an AI program",
     "ai-program_update": "Changed an AI program",
     "ai-program_delete": "Deleted an AI program",

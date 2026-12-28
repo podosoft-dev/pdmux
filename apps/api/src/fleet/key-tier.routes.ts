@@ -140,6 +140,8 @@ const READS = lines(`
   GET /hosts/:hostId/repos/:repoId/working-diff
   GET /hosts/:hostId/services
   GET /http-connections
+  GET /identity-icons
+  GET /identity-icons/:key/:theme/:imageId
   GET /integrations/cloudflare
   GET /vm/provider-kinds
   GET /vm/providers

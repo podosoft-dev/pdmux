@@ -40,6 +40,7 @@
 	import HostSidebar from '../../src/components/HostSidebar.svelte';
 	import SplitHandle from '../../src/components/SplitHandle.svelte';
 	import TerminalGrid from '../../src/components/TerminalGrid.svelte';
+	import { setIdentityPictures, type IdentityPictures } from '../../src/identity-pictures.js';
 	import { sizingAdapter, type SentFrame, type SizeMode } from './size-adapter.js';
 	import TerminalTargetPicker from '../../src/components/TerminalTargetPicker.svelte';
 	import { terminalPalette } from '../../src/adapters/terminal-surface.js';
@@ -130,8 +131,13 @@
 				tags: ['plan', 'pass 2 of 3', 'PR 4812', 'needs review'].slice(0, Number(query.get('runtags') ?? 0)),
 			}
 		: undefined;
+	// `identity=1`: the host runs Rocky Linux, so the head has a system picture beside the program's.
+	// `pictures=<JSON map>`: the pictures a server administrator set, handed down as the app's shell does.
+	const paneHeadIdentity = query.get('identity') === '1';
+	const paneHeadPictures: IdentityPictures = new Map(Object.entries(JSON.parse(query.get('pictures') ?? '{}') as Record<string, { light?: string; dark?: string }>));
+	setIdentityPictures(() => paneHeadPictures);
 	const paneHeadHosts: GridHost[] = [
-		{ id: 'h1', name: 'alpha', online: true, sessions: [
+		{ id: 'h1', name: 'alpha', online: true, ...(paneHeadIdentity ? { identity: { icon: query.get('distribution') ?? 'rocky' } } : {}), sessions: [
 			// One session per tone a head can carry beside its name, so the head's text is measured in each.
 			{ name: 'deploy-api-gateway', attached: 1, windows: 1, activity: { state: 'busy', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since }, ...(paneRun ? { automation: { lease: { ...(query.get('intervened') === '1' ? { intervenedAt: '2026-12-14T10:00:00.000Z' } : {}), run: paneRun } } } : {}) },
 			{ name: 'main', attached: 1, windows: 1, activity: { state: 'waiting', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since } },
