@@ -114,3 +114,28 @@ describe("[TC-PDWEB-121] the appearance record reads as JSON before it exists", 
     expect(await read.json()).toEqual(value);
   });
 });
+
+describe("[TC-PDHOST-155] the way to the server's pictures", () => {
+  it("takes only the reads there, and everything else to the settings' own list", async () => {
+    const session: AuthSession = { user: { id: "user-1" } as AuthSession["user"], session: {} };
+    const icons: string[] = [];
+    const settings: string[] = [];
+    const client = {
+      serverIcons: async (_session: AuthSession, path: string) => { icons.push(path); return Response.json({ icons: [] }); },
+      serverSettingsRequest: async (_session: AuthSession, method: string, path: string) => { settings.push(`${method} ${path}`); return new Response("", { status: 403 }); },
+    };
+    const router = { client, links: null, service: { pdmux: { auth: { requireSession: async (): Promise<AuthSession> => session } } } } as unknown as DesktopRouter;
+    const services = new ServiceRegistry();
+    services.register(DESKTOP, router);
+    const plugin = desktopModule.plugin?.({ services, shutdown: new Shutdown() } as unknown as AppContext);
+    if (!plugin) throw new Error("The desktop module has no plugin");
+    const app = new Elysia().use(plugin);
+    const picture = "/identity-icons/ubuntu/dark/00000000-0000-4000-8000-00000000000a";
+    for (const path of ["/identity-icons", picture]) expect((await app.handle(new Request(`${ORIGIN}/desktop/server${path}`))).status).toBe(200);
+    expect(icons).toEqual(["/identity-icons", picture]);
+    await app.handle(new Request(`${ORIGIN}/desktop/server/identity-icons/ubuntu/dark`, { method: "DELETE" }));
+    await app.handle(new Request(`${ORIGIN}/desktop/server/identity-icons`, { method: "PUT" }));
+    expect(icons).toHaveLength(2);
+    expect(settings).toEqual(["DELETE /identity-icons/ubuntu/dark", "PUT /identity-icons"]);
+  });
+});

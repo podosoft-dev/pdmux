@@ -32,6 +32,14 @@ const SERVER_SETTINGS_ROUTES = new Map<string, DtoConstructor<object> | null>([
   ["GET /integrations/cloudflare", null], ["PUT /integrations/cloudflare", PutCloudflareIntegrationDto], ["DELETE /integrations/cloudflare", null],
   ["POST /integrations/cloudflare/discover", DiscoverCloudflareDto],
 ]);
+const ICON_LIST_PATH = "/identity-icons";
+/** One picture's address, and nothing that could lead anywhere else on the server. */
+const ICON_PICTURE_PATH = /^\/identity-icons\/[a-z0-9-]{1,64}\/(?:light|dark)\/[0-9a-f-]{36}$/;
+/** A page waits for the list of pictures, so an unreachable server may not hold it for long. */
+const ICON_TIMEOUT_MS = 3_000;
+export function isServerIconPath(path: string): boolean {
+  return path === ICON_LIST_PATH || ICON_PICTURE_PATH.test(path);
+}
 /**
  * The server's host list as the desktop shows it: the hosts of the one scope it synchronizes and opens. With team
  * sharing on, the server also lists the person's personal hosts beside an organization and the hosts teams share
@@ -57,6 +65,7 @@ export interface DesktopClientOptions {
   createSocket?: (url: string, headers: Record<string, string>) => WebSocket;
   syncIntervalMs?: number;
   bridgeTimeoutMs?: number;
+  iconTimeoutMs?: number;
   /**
    * The server's new personal notices, after each sync: the desktop shows its server hosts'
    * notices from its own feed. `hostIds` maps a sync key to the server's host id; `withdrawn` are
@@ -199,6 +208,34 @@ export class DesktopClient {
     if (epoch !== this.epoch || this.stopped) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
     if (method === "GET" && path === "/hosts" && response.ok) return Response.json(hostsOfScope(await response.json(), account.scopeId), { status: response.status });
     return new Response(response.body, { status: response.status, headers: safeHeaders(response.headers) });
+  }
+  /**
+   * The pictures the selected server's administrator set (docs/IDENTITY-ICONS.md): the list, and each picture.
+   * While synchronization fails the server counts as away and is not asked, so a page opens at once with the
+   * shipped icons.
+   */
+  async serverIcons(session: AuthSession, path: string, signal: AbortSignal): Promise<Response> {
+    this.requireProfile(session);
+    if (!isServerIconPath(path)) throw new AppException("DESKTOP_OPERATION_DENIED", "Unsupported server picture", 403);
+    if (this.stopped) throw new AppException("DESKTOP_NOT_CONNECTED", "Sign in to use the server's pictures", 409);
+    if (this.error) throw new AppException("DESKTOP_SERVER_UNAVAILABLE", "The server is temporarily unavailable", 503);
+    const epoch = this.epoch;
+    const account = this.account();
+    let response: Response;
+    try {
+      response = await fetch(`${account.url}/api${path}`, {
+        headers: { cookie: this.cloudCookie }, redirect: "error",
+        signal: AbortSignal.any([signal, this.connectionAbort.signal, AbortSignal.timeout(this.options.iconTimeoutMs ?? ICON_TIMEOUT_MS)]),
+      });
+    } catch { throw new AppException("DESKTOP_SERVER_UNAVAILABLE", "The server is temporarily unavailable", 503); }
+    if (epoch !== this.epoch || this.stopped) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
+    if (path === ICON_LIST_PATH || !response.ok) return new Response(response.body, { status: response.status, headers: safeHeaders(response.headers) });
+    // The app's own address answers with this, so it is a picture whatever the server called it.
+    return new Response(response.body, { headers: {
+      "content-type": "image/png", "x-content-type-options": "nosniff",
+      // The address holds the picture's id: a new picture has a new one.
+      "cache-control": "private, max-age=31536000, immutable",
+    } });
   }
   async cloudRequest(input: BridgeRequest, body: ReadableStream<Uint8Array> | null, signal: AbortSignal): Promise<Response> {
     if (this.stopped) throw new AppException("DESKTOP_SERVER_OFFLINE", "Sign in to use server hosts", 503);

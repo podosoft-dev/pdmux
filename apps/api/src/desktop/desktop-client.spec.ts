@@ -488,3 +488,92 @@ it("[TC-PDDESKTOP-042] names only this desktop's own mapped host as the server l
     expect(await client.linkTarget(own)).toBeNull();
   } finally { client.disconnect(); }
 });
+
+const PICTURE = "/identity-icons/ubuntu/dark/00000000-0000-4000-8000-00000000000a";
+/** A connected client whose server answers the icon requests with `answer`; `asked` holds those requests. */
+async function iconFixture(answer: (path: string, init?: RequestInit) => Response | Promise<Response>): Promise<{
+  client: DesktopClient; asked: Array<{ url: string; cookie: string | null }>; failSync: (fails: boolean) => void;
+  read: (path: string, who?: string) => Promise<Response>;
+}> {
+  const { client } = fixture({ syncIntervalMs: 60_000, iconTimeoutMs: 50, createSocket: () => new BridgeSocket() as unknown as WebSocket });
+  const asked: Array<{ url: string; cookie: string | null }> = [];
+  let failing = false;
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.pathname === "/api/desktop/context") return Response.json({ version: 1, userId: "remote", scopeId: "personal:remote", organizations: [] });
+    if (url.pathname === "/api/desktop/sync") {
+      if (failing) return new Response("", { status: 502 });
+      return Response.json({ version: 1, userId: "remote", scopeId: "personal:remote", hostIds: {}, conflicts: [], records: [] });
+    }
+    if (!url.pathname.startsWith("/api/identity-icons")) return new Response("", { status: 404 });
+    asked.push({ url: url.href, cookie: new Headers(init?.headers).get("cookie") });
+    return answer(url.pathname.slice(4), init);
+  }, { preconnect: (): void => {} }));
+  await client.attach(session("new"), "local-cookie");
+  await client.connect("https://server.example.test", "cloud-cookie");
+  return { client, asked, failSync: (fails) => { failing = fails; }, read: (path, who = "new") => client.serverIcons(session(who), path, new AbortController().signal) };
+}
+
+it("[TC-PDHOST-153] reads the list and a picture from the server it is signed in to, and from none after signing out", async () => {
+  const list = { icons: [{ key: "ubuntu", theme: "dark", imageId: "00000000-0000-4000-8000-00000000000a" }] };
+  const { client, asked, read } = await iconFixture((path) => path === "/identity-icons" ? Response.json(list)
+    : new Response(new Uint8Array([137, 80]), { headers: { "content-type": "image/png" } }));
+  try {
+    expect(await (await read("/identity-icons")).json()).toEqual(list);
+    const picture = await read(PICTURE);
+    expect([...new Uint8Array(await picture.arrayBuffer())]).toEqual([137, 80]);
+    expect(asked).toEqual([
+      { url: "https://server.example.test/api/identity-icons", cookie: "cloud-cookie" },
+      { url: `https://server.example.test/api${PICTURE}`, cookie: "cloud-cookie" },
+    ]);
+    await expect(read("/identity-icons", "old")).rejects.toMatchObject({ code: "DESKTOP_PROFILE_REQUIRED" });
+    client.disconnect();
+    await expect(read("/identity-icons")).rejects.toMatchObject({ code: "DESKTOP_NOT_CONNECTED" });
+    expect(asked).toHaveLength(2);
+  } finally { client.disconnect(); }
+});
+
+it("[TC-PDHOST-154] gives up on a server that does not answer, and asks none that is known to be away", async () => {
+  const { client, asked, failSync, read } = await iconFixture((_path, init) => new Promise<Response>((_accept, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+  }));
+  try {
+    await expect(read("/identity-icons")).rejects.toMatchObject({ code: "DESKTOP_SERVER_UNAVAILABLE", statusCode: 503 });
+    expect(asked).toHaveLength(1);
+    failSync(true);
+    await client.sync().catch(() => undefined);
+    await expect(read("/identity-icons")).rejects.toMatchObject({ code: "DESKTOP_SERVER_UNAVAILABLE" });
+    expect(asked).toHaveLength(1);
+    // Back again: the next read asks it.
+    failSync(false);
+    await client.sync();
+    await expect(read("/identity-icons")).rejects.toMatchObject({ code: "DESKTOP_SERVER_UNAVAILABLE" });
+    expect(asked).toHaveLength(2);
+    expect(client.status()).toMatchObject({ connected: true });
+  } finally { client.disconnect(); }
+});
+
+it("[TC-PDHOST-154] passes on that an older server knows no pictures", async () => {
+  const { client, read } = await iconFixture(() => new Response("", { status: 404 }));
+  try {
+    expect((await read("/identity-icons")).status).toBe(404);
+    expect((await read(PICTURE)).status).toBe(404);
+  } finally { client.disconnect(); }
+});
+
+it("[TC-PDHOST-155] forwards the two reads alone, and answers with nothing but a PNG", async () => {
+  const { client, asked, read } = await iconFixture(() => new Response("<script>", { headers: { "content-type": "text/html", "set-cookie": "a=b" } }));
+  try {
+    for (const path of ["/identity-icons/", "/identity-icons?all=1", "/identity-icons/ubuntu/dark", "/identity-icons/../hosts", `${PICTURE}/more`, `${PICTURE}?x=1`,
+      PICTURE.replace("dark", "other"), PICTURE.replace("ubuntu", "%2e%2e"), "/hosts", "//other.example.test/identity-icons"]) {
+      await expect(read(path), path).rejects.toMatchObject({ code: "DESKTOP_OPERATION_DENIED", statusCode: 403 });
+    }
+    for (const method of ["PUT", "DELETE"]) {
+      await expect(client.serverSettingsRequest(session("new"), method, "/identity-icons/ubuntu/dark", undefined, new AbortController().signal))
+        .rejects.toMatchObject({ code: "DESKTOP_OPERATION_DENIED" });
+    }
+    expect(asked).toEqual([]);
+    const picture = await read(PICTURE);
+    expect(Object.fromEntries(picture.headers)).toEqual({ "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "private, max-age=31536000, immutable" });
+  } finally { client.disconnect(); }
+});

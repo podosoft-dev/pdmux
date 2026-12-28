@@ -54,8 +54,13 @@ the screen theme, then the shipped file, then the letters or symbol. A picture
 that cannot be loaded falls to the next one. When the list of pictures cannot
 be read, the shipped icons are shown.
 
-Other people see a change when they next load the page. The desktop app shows
-the pictures of its own local server.
+Other people see a change when they next load the page.
+
+The desktop app shows the pictures of the server it is signed in to, and those
+of its own local server while it is not. It reads them through its local server
+(`GET /desktop/server/identity-icons` and the picture route below it). When the
+server cannot be reached, or is too old to have pictures, it shows the shipped
+icons.
 
 | Route | Who | Answer |
 |---|---|---|

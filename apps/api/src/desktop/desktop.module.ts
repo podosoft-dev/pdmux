@@ -13,7 +13,7 @@ import { DesktopConnection } from "./desktop-connection.entity";
 import { DesktopLink, DesktopLinkBlock } from "./desktop-link.entity";
 import { DesktopLinks, fleetManagerCheck } from "./desktop-links";
 import { DesktopService, hostsLockKey, prefsLockKey } from "./desktop.service";
-import { DesktopClient } from "./desktop-client";
+import { DesktopClient, isServerIconPath } from "./desktop-client";
 import { relayedNotice, relayPage } from "./notice-relay";
 import { refuseKeyOnBridge } from "../auth/key-surface";
 import { DesktopBridge } from "./bridge";
@@ -130,7 +130,9 @@ export const desktopModule: PodokitModule = {
       .all("/desktop/server/*", async ({ request, params, body }) => {
         if (!router.client) throw new AppException("DESKTOP_REQUIRED", "This action needs the desktop app", 404);
         const session = await pdmux.auth.requireSession(request);
-        return router.client.serverSettingsRequest(session, request.method, `/${params["*"]}`, body, request.signal);
+        const path = `/${params["*"]}`;
+        if (request.method === "GET" && isServerIconPath(path)) return router.client.serverIcons(session, path, request.signal);
+        return router.client.serverSettingsRequest(session, request.method, path, body, request.signal);
       }, { detail: { hide: true } })
       .post("/desktop/resolve", async ({ request, body }) => {
         if (!router.client) throw new AppException("DESKTOP_REQUIRED", "This action needs the desktop app", 409);

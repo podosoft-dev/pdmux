@@ -86,7 +86,7 @@
   let { data, children }: { data: LayoutData; children: import("svelte").Snippet } = $props();
 
   const i18n = getI18n();
-  const identityPictures = $derived(identityPictureMap(data.identityIcons));
+  const identityPictures = $derived(identityPictureMap(data.identityIcons, data.identityIconSource));
   setIdentityPictures(() => identityPictures);
   let settingsView: ShellView | undefined;
   const settingsDialog = provideSettings({
