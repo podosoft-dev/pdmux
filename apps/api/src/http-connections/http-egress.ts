@@ -30,8 +30,10 @@ export class EgressError extends Error {
     message: string,
     /** Whether any of the request may have reached the server. */
     readonly sent: boolean,
+    /** What the socket said, for a caller that names the reason itself. */
+    cause?: Error,
   ) {
-    super(message);
+    super(message, { cause });
   }
 }
 
@@ -41,6 +43,14 @@ export interface EgressRequest {
   headers: Record<string, string>;
   body?: string;
   timeoutMs: number;
+  /** Closes the connection when it is aborted, for a caller with a clock of its own. */
+  signal?: AbortSignal;
+  /**
+   * For a caller that wants to know whether it arrived: a 2xx is the answer once its headers are here, with no
+   * body, and any other body ends where it breaks off or after `REASON_MS`. Waiting for the end of a 2xx would call a request that
+   * the server has taken a failure when its body never ends, and the caller would send it again.
+   */
+  statusOnly?: boolean;
   maxBytes: number;
   /** An internal connection: private and loopback addresses are allowed. */
   allowPrivate: boolean;
@@ -189,6 +199,11 @@ export async function checkedAddresses(hostname: string, allowPrivate: boolean, 
   return addresses;
 }
 
+/** How long a body nobody reads may take before its connection is closed. `maxBytes` bounds it as well. */
+const UNREAD_BODY_MS = 5_000;
+/** How long the body of a refusal is waited for: it may hold the reason, and the status is known without it. */
+const REASON_MS = 1_500;
+
 /** A `lookup` that answers with the checked addresses and nothing else. */
 function pinnedLookup(addresses: readonly ResolvedAddress[]): LookupFunction {
   return ((_hostname: string, options: { all?: boolean } | number | undefined, callback: (error: Error | null, address: unknown, family?: number) => void) => {
@@ -212,6 +227,8 @@ export function createEgressSender(resolve: AddressResolver = systemResolver): E
     return new Promise<EgressResponse>((settle, reject) => {
       let connected = false;
       let done = false;
+      /** Answers with what has arrived, for a caller that asked for the status. */
+      let settleBroken: (() => void) | null = null;
       const finish = (result: EgressResponse | EgressError): void => {
         if (done) return;
         done = true;
@@ -227,12 +244,27 @@ export function createEgressSender(resolve: AddressResolver = systemResolver): E
         method: request.method,
         headers: { ...request.headers, ...(body ? { "content-length": String(body.length) } : {}) },
         lookup: pinnedLookup(addresses),
+        ...(request.signal ? { signal: request.signal } : {}),
         // A pooled socket may be to an address this request did not check.
         agent: false,
       }, (response) => {
         const chunks: Buffer[] = [];
         let size = 0;
         let truncated = false;
+        const answered = (): void => finish({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks), truncated, address: outgoing.socket?.remoteAddress ?? addresses[0]?.address ?? "" });
+        if (request.statusOnly) {
+          settleBroken = answered;
+          const taken = response.statusCode !== undefined && response.statusCode >= 200 && response.statusCode < 300;
+          const over = setTimeout(() => { answered(); outgoing.destroy(); }, taken ? UNREAD_BODY_MS : REASON_MS);
+          response.on("close", () => clearTimeout(over));
+          response.on("error", () => clearTimeout(over));
+          if (taken) {
+            answered();
+            // Read on rather than cut at once: a server may still be at work on what it was sent.
+            response.on("data", (chunk: Buffer) => { size += chunk.length; if (size > request.maxBytes) outgoing.destroy(); });
+            return;
+          }
+        }
         response.on("data", (chunk: Buffer) => {
           if (truncated) return;
           const room = request.maxBytes - size;
@@ -241,27 +273,32 @@ export function createEgressSender(resolve: AddressResolver = systemResolver): E
             size = request.maxBytes;
             truncated = true;
             response.destroy();
-            finish({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks), truncated, address: outgoing.socket?.remoteAddress ?? addresses[0]?.address ?? "" });
+            answered();
             return;
           }
           chunks.push(chunk);
           size += chunk.length;
         });
-        response.on("end", () => finish({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks), truncated, address: outgoing.socket?.remoteAddress ?? addresses[0]?.address ?? "" }));
-        response.on("error", (error: Error) => finish(new EgressError("HTTP_FAILED", error.message, true)));
+        response.on("end", answered);
+        response.on("error", (error: Error) => settleBroken ? settleBroken() : finish(new EgressError("HTTP_FAILED", error.message, true)));
       });
       outgoing.on("socket", (socket) => {
         socket.once("connect", () => { connected = true; });
       });
       outgoing.on("error", (error: NodeJS.ErrnoException) => {
+        // A connection lost inside the body is reported here as well.
+        if (settleBroken) {
+          settleBroken();
+          return;
+        }
         const code = error.code ?? "";
         // A refused connection or a certificate that does not match: nothing was sent.
         const tls = code.startsWith("ERR_TLS") || code.includes("CERT") || code.startsWith("SELF_SIGNED") || code.startsWith("UNABLE_TO");
         if (tls || (!connected && CONNECT_FAILURES.has(code))) {
-          finish(new EgressError("HTTP_CONNECT_FAILED", `${code || "connect"}: ${error.message}`, false));
+          finish(new EgressError("HTTP_CONNECT_FAILED", `${code || "connect"}: ${error.message}`, false, error));
           return;
         }
-        finish(new EgressError("HTTP_FAILED", `${code || "error"}: ${error.message}`, connected));
+        finish(new EgressError("HTTP_FAILED", `${code || "error"}: ${error.message}`, connected, error));
       });
       const timer = setTimeout(() => {
         finish(new EgressError("HTTP_TIMEOUT", `No answer within ${request.timeoutMs} ms`, connected));

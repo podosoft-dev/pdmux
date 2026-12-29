@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import type { ServiceRegistry } from "../core/services";
+import { createEgressSender } from "../http-connections/http-egress";
 import { envNotifierConfig } from "../notify/notifier-config";
 import { notifyOperators, setNotifierConfigSource, setNotifierLogger, setNotifyChannel, webhookChannel, type ChannelResult, type OperatorNotification } from "../notify/notifier";
 import { operatorWebhook } from "./operator-webhook";
@@ -53,7 +54,13 @@ describe("the webhook of the operator alerts", () => {
 
   it("[TC-PDMCP-534] looks a name up before each alert, by the rule of a workflow's request", async () => {
     let answers: string[] = [];
-    setNotifyChannel("webhook", operatorWebhook({}, async () => answers.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }))));
+    // The server of this file stands for the public one: it hears what goes to the addresses that were checked.
+    const local = createEgressSender(async () => [{ address: "127.0.0.1", family: 4 }]);
+    const given: string[][] = [];
+    setNotifyChannel("webhook", operatorWebhook({}, async () => answers.map((address) => ({ address, family: address.includes(":") ? 6 : 4 })), (addresses) => {
+      given.push(addresses.map(({ address }) => address));
+      return (request) => local({ ...request, allowPrivate: true });
+    }));
     for (const address of ["10.0.0.7", "198.18.0.1", "64:ff9b::a00:7", "2002:7f00:1::1"]) {
       answers = ["93.184.216.34", address];
       expect([address, await alert(at("", "localhost"))]).toEqual([address, failed(REFUSED)]);
@@ -65,6 +72,7 @@ describe("the webhook of the operator alerts", () => {
       answers = [address];
       expect([address, await alert(at("", "localhost"))]).toEqual([address, SENT]);
     }
+    expect([given, heard.length]).toEqual([[["93.184.216.34"], ["64:ff9b::5db8:d822"]], 2]);
   });
 
   it("[TC-PDMCP-534] sends to a host in NOTIFY_PRIVATE_HOSTS what PodoKit's own channel sends", async () => {
