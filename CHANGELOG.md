@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## 0.34.0
+
+### Upgrade notes
+
+- The host agent stays at **0.1.67**. There is no database migration.
+- Notifications to a webhook, Slack, Discord or ntfy address go straight to the address that was
+  checked, no longer through `HTTP_PROXY`. A server that can only send through a proxy cannot
+  deliver them.
+- A VM provider inside the server's network now has to be an organization's or a server
+  administrator's. One that somebody else added for themselves stops answering, and its card says
+  why. Have an administrator add it to an organization. Before you update, delete the machines
+  pdmux created through such a provider: afterwards that needs its owner to be an administrator.
+- VM providers that people add for themselves and that are at a public address are reached directly
+  too, not through `HTTPS_PROXY`.
+
+### Conversations
+
+- Send a chat message at once also right after the agent restarted, to a Codex or OpenCode in a
+  native session. The first message used to wait about half a minute.
+
+### Desktop app
+
+- Show the icons that a server administrator set, while signed in to that server.
+- Show the right icons again once the server is back, without loading the page again.
+- Open pages without a long wait when the server does not answer. The app asks for all its hosts at
+  once, not for one after another.
+
+### Hosts and sessions
+
+- Keep the pane number and the time of a session's row clear of its menu button.
+- Line up the second line of a host's row on a phone.
+
+### Security
+
+- Send a notification only to the address that was checked, also when the name answers another one
+  a moment later.
+- Refuse a VM provider at an address inside the server's network when its owner is not a server
+  administrator, on each request and not only when it is saved.
+
 ## 0.33.0
 
 ### Upgrade notes
