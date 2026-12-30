@@ -63,6 +63,40 @@ describe("[TC-PDMCP-494] an error of the pg driver names no table to a tool call
   });
 });
 
+describe("[TC-PDMCP-522] a save the database refused says nothing of the database", () => {
+  // What each driver says of a refused save: tables, columns, constraints and the values themselves.
+  const SECRET = "person@example.com";
+  const refusals: Array<[string, string]> = [
+    ["23505", `duplicate key value violates unique constraint "UQ_host_label": Key (label)=(${SECRET}) already exists.`],
+    ["23503", `insert or update on table "host" violates foreign key constraint "FK_host_owner"`],
+    ["23502", `null value in column "ownerId" of relation "host" violates not-null constraint`],
+    ["23514", `new row for relation "host" violates check constraint "CHK_host_kind"`],
+    ["22001", "value too long for type character varying(64)"],
+  ];
+  const said = (code: string, message: string): Array<[string, Error]> => {
+    const fields = { severity: "ERROR", code, detail: `Failing row contains (${SECRET}).`, table: "host" };
+    const sqlite = Object.assign(new Error(`UNIQUE constraint failed: host.label (${SECRET})`), { name: "SQLiteError", code: "SQLITE_CONSTRAINT_UNIQUE" });
+    return [
+      ["TypeORM", new QueryFailedError(`INSERT INTO "host" VALUES ($1)`, [SECRET], driverError(code, message))],
+      ["TypeORM over SQLite", new QueryFailedError(`INSERT INTO "host" VALUES (?)`, [SECRET], sqlite)],
+      ["the sign-in side's driver", Object.assign(new DatabaseError(message, 100, "error"), fields)],
+      ["that driver, wrapped", new Error(message, { cause: Object.assign(new DatabaseError(message, 100, "error"), fields) })],
+    ];
+  };
+
+  it("answers a plain 500 whichever driver refused, with nothing of it in any field", async () => {
+    for (const [code, message] of refusals) {
+      for (const [driver, error] of said(code, message)) {
+        const gateway = withPublicToolErrors({ save: async (): Promise<never> => { throw error; } });
+        const answered: unknown = await gateway.save().catch((failure: unknown) => failure);
+        expect(answered, `${driver} ${code}`).toMatchObject({ code: "INTERNAL_ERROR", message: "Internal server error", statusCode: 500 });
+        const all = `${Bun.inspect(answered, { depth: 10 })} ${JSON.stringify(answered)}`;
+        for (const word of [SECRET, message, "INSERT", "constraint", "UQ_host", "Failing row"]) expect(all, `${driver} ${code}`).not.toContain(word);
+      }
+    }
+  });
+});
+
 describe("[TC-PDMCP-085] the wrapped gateway", () => {
   class Gateway {
     readonly label = "fleet";
