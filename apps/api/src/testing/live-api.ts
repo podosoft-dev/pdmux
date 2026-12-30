@@ -99,6 +99,8 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
     OBJECT_STORAGE_PROVIDER: "local", LOCAL_STORAGE_PATH: join(dir, "files"), EVENTS_PROVIDER: "memory", JOBS_PROVIDER: "local",
     BETTER_AUTH_SECRET: "live-api-test-secret-of-at-least-thirty-two-characters", BETTER_AUTH_URL: "http://127.0.0.1:5002",
     CORS_ORIGIN: LIVE_PAGE, ADMIN_EMAILS: LIVE_ADMIN, LOG_LEVEL: "error", PODOKIT_DEV_MIGRATE: "false",
+    // No search domain: a network that answers every name under its own would resolve the names a test means to be unknown.
+    LOCALDOMAIN: "",
     RATE_LIMIT_MAX: "1000000", RATE_LIMIT_AUTH_MAX: "1000000", RATE_LIMIT_RUNTIME_MAX: "1000000",
     ...more,
   };
