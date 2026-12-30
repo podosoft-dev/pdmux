@@ -68,7 +68,7 @@
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import HostIdentity from "#lib/dashboard/components/host-identity.svelte";
   import { barTone, pctWords } from "../load-bar";
-  import { disconnectedFor, disconnectedWords } from "../disconnected.js";
+  import { disconnectedParts } from "../disconnected.js";
   import { sessionPhase } from "../session-phase.js";
   import { tick } from "svelte";
   import AttentionCount from "./attention-count.svelte";
@@ -395,10 +395,14 @@
         <HostIdentity host={view} {state} label={standingWords(view)} />
         <span class={["min-w-0 flex-auto truncate text-ui font-medium", state === "online" ? "text-foreground" : "text-muted-foreground"]} data-pdmux-name title={host.name}>{host.name}</span>
         {#if state === "offline"}
-          {@const gone = disconnectedFor(view.lastSeenAt, shell.feed.now)}
-          <!-- Quiet words where an online host has its load bars: how long, not a colour. -->
-          <span class="text-muted-foreground shrink-0 text-2xs whitespace-nowrap" data-pdmux-disconnected={gone ? "since" : "never"}>
-            {disconnectedWords(view.lastSeenAt, shell.feed.now, { disconnected: copy.list.disconnected, never: copy.list.neverConnected, days: copy.list.days, hours: i18n.t.pdmux.pane.activity.hours, minutes: i18n.t.pdmux.pane.activity.minutes })}
+          {@const gone = disconnectedParts(view.lastSeenAt, shell.feed.now, { disconnected: copy.list.disconnected, never: copy.list.neverConnected, days: copy.list.days, hours: i18n.t.pdmux.pane.activity.hours, minutes: i18n.t.pdmux.pane.activity.minutes })}
+          <!-- Quiet words where an online host has its load bars: how long, not a colour. The name comes
+               first here too: the word takes what the name leaves, and goes whole when that is too
+               little (behind the empty first item it wraps to a second line, which is cut off). How
+               long stays; the ring and the button's name still say what it is. -->
+          <span class="text-muted-foreground contents text-2xs whitespace-nowrap" data-pdmux-disconnected={gone.age ? "since" : "never"}>
+            <span class="flex h-[1lh] min-w-0 shrink-[9999] flex-wrap content-start overflow-hidden" data-pdmux-gone-word><span class="h-full w-0"></span><span>{gone.word}</span></span>
+            {#if gone.age}<span class="-ms-0.5 shrink-0" data-pdmux-gone-age>{gone.age}</span>{/if}
           </span>
         {/if}
         {#if waitingHere > 0}

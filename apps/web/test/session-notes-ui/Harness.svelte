@@ -50,7 +50,7 @@
 
   const services = JSON.parse(query.get("services") ?? "[]") as ShellHostRow["services"];
   const rows = $derived(
-    shell.feed.hosts.map((view) => ({ view, host: { id: view.id, name: view.label }, agents: [], resources: { cpuPct: 22, memPct: 41 }, history: null, services, prefs: {}, collapsed: false, panes: [], activity: null }) as unknown as ShellHostRow),
+    shell.feed.hosts.map((view) => ({ view, host: { id: view.id, name: view.label, state: view.online ? "online" : "offline" }, agents: [], resources: { cpuPct: 22, memPct: 41 }, history: null, services, prefs: {}, collapsed: false, panes: [], activity: null }) as unknown as ShellHostRow),
   );
   provideHostRows(() => rows);
   provideHostEditor();

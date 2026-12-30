@@ -12,6 +12,8 @@ export interface HostState {
   iconImageId?: string;
   connected?: boolean;
   online?: boolean;
+  label?: string;
+  lastSeenAt?: string;
   sharing?: unknown;
   /** Another server's host in the desktop app. */
   origin?: unknown;
@@ -39,7 +41,8 @@ const NAMES: Record<string, string> = { $3: new URLSearchParams(location.search)
 const hosts = $derived([
   {
     id: "11111111-1111-4111-8111-111111111111",
-    label: "build-01",
+    label: given.label ?? "build-01",
+    lastSeenAt: given.lastSeenAt,
     os: given.os, distributionId: given.distributionId, iconMode: given.iconMode, iconKey: given.iconKey, iconImageId: given.iconImageId,
     enabled: true,
     online: given.online ?? true,
