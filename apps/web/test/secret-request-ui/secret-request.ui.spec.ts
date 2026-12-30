@@ -440,6 +440,7 @@ const KIND_REFUSED = [
   ["a provider out of reach", vmProvider(), 502, "VM_PROVIDER_UNAVAILABLE", "could not be reached"],
   ["a provider too slow", vmProvider(), 502, "VM_PROVIDER_TIMEOUT", "in time"],
   ["another certificate", vmProvider(), 502, "VM_PROVIDER_TLS_FAILED", "certificate"],
+  ["an address inside the network [TC-PDVM-053]", vmProvider(), 403, "VM_PROVIDER_ADDRESS_PRIVATE", "add it to an organization"],
   ["a provider's name taken", vmProvider(), 409, "VM_PROVIDER_NAME_TAKEN", "of this name"],
   ["an unconfirmed provider's host", hostCredential(), 409, "VM_PROVIDER_UNCONFIRMED", "not confirmed"],
   ["a full host", hostCredential(), 409, "CREDENTIAL_LIMIT", "most credentials"],

@@ -41,6 +41,7 @@ const KIND_REFUSALS = {
   VM_PROVIDER_UNAVAILABLE: "vmUnavailable",
   VM_PROVIDER_TIMEOUT: "vmTimeout",
   VM_PROVIDER_TLS_FAILED: "vmTls",
+  VM_PROVIDER_ADDRESS_PRIVATE: "vmPrivate",
   VM_PROVIDER_NAME_TAKEN: "vmNameTaken",
   CLOUDFLARE_REQUEST_FAILED: "cloudflareRefused",
   CLOUDFLARE_UNAVAILABLE: "cloudflareUnavailable",

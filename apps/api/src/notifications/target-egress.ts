@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { isIP } from "node:net";
 import { AppException } from "../common/app-exception";
 import { checkedAddresses, createEgressSender, EgressError, isNonPublicAddress, type AddressResolver, type EgressSender, type ResolvedAddress } from "../http-connections/http-egress";
+import { egressFetch, type Fetch } from "../http-connections/egress-fetch";
 import { TARGET_CHANNELS, type TargetChannel } from "../notify/notify-channels";
 import { NotifyChannelError } from "../notify/notifier";
 import type { NotifyService, TargetInput } from "../notify/notify-service";
@@ -62,58 +63,21 @@ async function publicAddresses(host: string, resolve?: AddressResolver): Promise
 export type Connect = (addresses: ResolvedAddress[]) => EgressSender;
 const connectTo: Connect = (addresses) => createEgressSender(async () => addresses);
 
-type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-
-/** The caller's signal ends a delivery; this only bounds one that has none. */
-const TIMEOUT_MS = 30_000;
 /** Of an answer only the status and a short reason are read. */
 const ANSWER_BYTES = 64 * 1024;
-const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
-
-/** What `fetch` makes of a name and a password written in the URL: nothing when they cannot be read. */
-function basicOf(url: URL): string | null {
-  if (!url.username && !url.password) return null;
-  try {
-    return `Basic ${Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString("base64")}`;
-  } catch {
-    return null;
-  }
-}
 
 /** `fetch` for a notification: to the addresses checked here and no other. A host in NOTIFY_PRIVATE_HOSTS goes to `plain`. */
 export function fetchOutside(env: NodeJS.ProcessEnv, resolve?: AddressResolver, connect: Connect = connectTo, plain: Fetch = fetch): Fetch {
-  return async (input, init = {}) => {
-    // What the channels send is a URL and a text. Anything else would be sent wrong, so it is not sent.
-    if (input instanceof Request || (init.body != null && typeof init.body !== "string")) throw new NotifyChannelError("unsupported request");
-    const url = new URL(input);
-    const host = hostToCheck(url.href, env);
+  return async (input, init) => {
+    if (input instanceof Request) throw new TypeError("unsupported request");
+    const host = hostToCheck(String(input), env);
     if (!host) return plain(input, init);
-    const addresses = await publicAddresses(host, resolve);
-    const headers = new Headers(init.headers);
-    const written = basicOf(url);
-    if (written && !headers.has("authorization")) headers.set("authorization", written);
-    const answer = await connect(addresses)({
-      url,
-      method: init.method ?? "GET",
-      // The two that `fetch` adds by itself: some services refuse a request without a user agent.
-      headers: { "user-agent": `Bun/${Bun.version}`, accept: "*/*", ...Object.fromEntries(headers) },
-      ...(typeof init.body === "string" ? { body: init.body } : {}),
-      ...(init.signal ? { signal: init.signal } : {}),
-      statusOnly: true,
-      timeoutMs: TIMEOUT_MS,
-      maxBytes: ANSWER_BYTES,
-      allowPrivate: false,
-    }).catch((error: unknown) => {
-      // The reason shown for a failed delivery is the code of the error, as it is with `fetch`.
-      throw error instanceof EgressError && error.cause ? error.cause : error;
-    });
-    if (init.redirect !== "manual" && REDIRECTS.has(answer.status) && answer.headers.location !== undefined) {
-      throw Object.assign(new Error("a redirect is not followed"), { code: "UnexpectedRedirect" });
-    }
-    // No `Response` can be made of these.
-    if (answer.status < 200 || answer.status > 599) throw new NotifyChannelError(`HTTP ${answer.status}`, { retryable: true });
-    const type = answer.headers["content-type"];
-    return new Response(answer.body.length === 0 ? null : new Uint8Array(answer.body), { status: answer.status, headers: type ? { "content-type": type } : {} });
+    return egressFetch(async (request) => {
+      const answer = await connect(await publicAddresses(host, resolve))(request);
+      // No `Response` can be made of these.
+      if (answer.status < 200 || answer.status > 599) throw new NotifyChannelError(`HTTP ${answer.status}`, { retryable: true });
+      return answer;
+    }, { maxBytes: ANSWER_BYTES, statusOnly: true })(input, init);
   };
 }
 

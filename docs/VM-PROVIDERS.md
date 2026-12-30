@@ -23,6 +23,12 @@ defaults (`GET /vm/provider-kinds`), shown on one line and folded until you open
 connection is saved only after pdmux reached the provider with it, so a mistyped token is
 refused on the form rather than failing at the first power change.
 
+An address inside the server's own network is for the providers of an organization, and for those a
+server administrator adds for themselves. Anybody else's provider has to be at a public address
+(`VM_PROVIDER_ADDRESS_PRIVATE`). This is checked on every request, so a provider stops answering when
+its name moves inside or its owner stops being an administrator. pdmux connects straight to the
+address it checked, not through `HTTPS_PROXY`.
+
 Proxmox VE defaults:
 
 | setting | default |
@@ -212,4 +218,5 @@ the machine's name.
 | `VM_PROVIDER_CHANGED` | the provider was changed between opening and saving it |
 | `VM_DELETE_NAME_MISMATCH` | the name typed is not the machine's |
 | `VM_NOT_CREATED_BY_PDMUX` | a linked machine can be unlinked, not deleted |
+| `VM_PROVIDER_ADDRESS_PRIVATE` | the address is inside the server's network, and the provider is neither an organization's nor a server administrator's (§1) |
 | `VM_PROVIDER_AUTH_FAILED` / `_FORBIDDEN` / `_TLS_FAILED` / `_UNAVAILABLE` / `_TIMEOUT` | the provider refused the token, lacks a privilege, has a certificate the stored CA does not sign, or did not answer |

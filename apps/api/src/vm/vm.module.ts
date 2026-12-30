@@ -5,6 +5,7 @@ import type { PodokitModule } from "../core/services";
 import { authBaseUrl } from "../auth/auth-environment";
 import { isDesktopRuntime } from "../desktop/local-auth";
 import { JUDGED_EARLIER } from "../fleet/credential-grant";
+import { McpAuthorityService } from "../mcp/mcp-authority.service";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { HostVm } from "./host-vm.entity";
 import { HostVmsService } from "./host-vms.service";
@@ -13,7 +14,8 @@ import { VmLifecycleService, type VmEnrollment } from "./vm-lifecycle.service";
 import { VmProviderTools } from "./vm-provider-mcp";
 import { VmFleetTools } from "./vm-mcp";
 import { VmOperationsService } from "./vm-operations.service";
-import { VmProvidersService } from "./vm-providers.service";
+import { defaultDriverFactory, VmProvidersService } from "./vm-providers.service";
+import { scopeReachesInside } from "./provider-reach";
 import { VM_CREATE_BUDGET, VM_POWER_BUDGET } from "./vm.contract";
 import { vmHttpPlugin } from "./vm.http";
 import { VM, VM_OPERATIONS } from "./vm.module-key";
@@ -47,9 +49,12 @@ export const vmModule: PodokitModule = {
   configure: (_env, services): void => {
     if (isDesktopRuntime()) return;
     const pdmux = services.resolve(PDMUX);
+    const authority = new McpAuthorityService(pdmux.dataSource);
     const providers = new VmProvidersService(
       pdmux.dataSource.getRepository(VmProvider),
       pdmux.dataSource.getRepository(HostVm),
+      defaultDriverFactory,
+      (organizationId) => scopeReachesInside(organizationId, (userId) => authority.isServerAdmin(userId)),
     );
     const machines = new HostVmsService(pdmux.dataSource.getRepository(HostVm), providers, pdmux.hosts, pdmux.hostEvents);
     const operations = new VmOperationsService(pdmux.dataSource.getRepository(HostVm), providers, pdmux.hostEvents);

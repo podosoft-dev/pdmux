@@ -2023,4 +2023,5 @@ fingerprint of the trusted CA, the address new machines report to and the defaul
 |---|---|---|
 | `VM_PROVIDER_AUTH_FAILED`, `VM_PROVIDER_FORBIDDEN`, `VM_PROVIDER_REQUEST_FAILED` | 502 | the provider answered and refused |
 | `VM_PROVIDER_UNAVAILABLE`, `VM_PROVIDER_TIMEOUT`, `VM_PROVIDER_TLS_FAILED` | 502 | the provider was not reached, or its certificate is not the trusted one |
+| `VM_PROVIDER_ADDRESS_PRIVATE` | 403 | the address is inside the server's network, and the person who asked for it is no server administrator |
 | `VM_PROVIDER_NAME_TAKEN` | 409 | with `create`: a provider of that name was made meanwhile |

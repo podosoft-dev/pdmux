@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { explainVmError } from "../src/lib/vm/error-words";
+import en from "../src/lib/i18n/catalogs/app/en.json";
+import ko from "../src/lib/i18n/catalogs/app/ko.json";
 import { failureWords, stepSaid } from "../src/lib/workflows/error-words";
 
 // Only the pure decisions are imported, so the file does not depend on what ran before it (the
@@ -150,5 +152,19 @@ describe("[TC-PDWEB-118] an internal code never leads the message", () => {
       expect((en.errors as Record<string, string>)[code], `en ${code}`).toBeTruthy();
       expect((ko.errors as Record<string, string>)[code], `ko ${code}`).toBeTruthy();
     }
+  });
+});
+
+describe("[TC-PDVM-053] a VM provider refused for its address", () => {
+  it.each([["en", en], ["ko", ko]] as const)("is said in words of its own (%s)", (_name, words) => {
+    const { text, detail } = explainVmError(words as never, "VM_PROVIDER_ADDRESS_PRIVATE", { canManage: true });
+    expect(text).toBe(words.vm.error.VM_PROVIDER_ADDRESS_PRIVATE);
+    expect(text).not.toBe(words.vm.error.generic);
+    expect(detail).toBeNull();
+  });
+
+  it("says who may do it, and in Korean not in English", () => {
+    expect(en.vm.error.VM_PROVIDER_ADDRESS_PRIVATE).toContain("Ask an administrator");
+    expect(ko.vm.error.VM_PROVIDER_ADDRESS_PRIVATE).not.toBe(en.vm.error.VM_PROVIDER_ADDRESS_PRIVATE);
   });
 });

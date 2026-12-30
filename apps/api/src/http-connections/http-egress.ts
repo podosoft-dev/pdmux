@@ -51,6 +51,8 @@ export interface EgressRequest {
    * the server has taken a failure when its body never ends, and the caller would send it again.
    */
   statusOnly?: boolean;
+  /** PEM of the only authority to trust, in place of the system's. */
+  ca?: string;
   maxBytes: number;
   /** An internal connection: private and loopback addresses are allowed. */
   allowPrivate: boolean;
@@ -245,6 +247,7 @@ export function createEgressSender(resolve: AddressResolver = systemResolver): E
         headers: { ...request.headers, ...(body ? { "content-length": String(body.length) } : {}) },
         lookup: pinnedLookup(addresses),
         ...(request.signal ? { signal: request.signal } : {}),
+        ...(request.ca ? { ca: request.ca } : {}),
         // A pooled socket may be to an address this request did not check.
         agent: false,
       }, (response) => {

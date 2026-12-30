@@ -1,4 +1,6 @@
 import { AppException } from "../../common/app-exception";
+import { EgressError } from "../../http-connections/http-egress";
+import { ADDRESS_PRIVATE } from "../provider-reach";
 
 /** One request's whole budget. Writes answer at once with a task id, so this is generous. */
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -97,6 +99,13 @@ function describe(payload: { message?: unknown; errors?: unknown } | null): stri
 }
 
 function transportFailure(error: unknown): AppException {
+  if (error instanceof EgressError && error.code === "HTTP_PRIVATE_ADDRESS") {
+    return new AppException(ADDRESS_PRIVATE, "This address is inside the server's network: only a server administrator's own provider, or one of an organization, may be there", 403);
+  }
+  // Before the words below, which a host name may hold.
+  if (error instanceof EgressError && error.code === "HTTP_HOST_NOT_FOUND") {
+    return new AppException("VM_PROVIDER_UNAVAILABLE", "The provider could not be reached", 502);
+  }
   const text = error instanceof Error ? `${error.name} ${error.message} ${String((error as { code?: unknown }).code ?? "")}` : String(error);
   if (/certificate|CERT_|TLS|SSL|self[- ]signed|verify/i.test(text)) {
     return new AppException("VM_PROVIDER_TLS_FAILED", "The provider's certificate could not be verified", 502);

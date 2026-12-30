@@ -8,6 +8,7 @@ import type { HostEvents } from "../pdmux/host-events";
 import type { HostVm, HostVmOperation } from "./host-vm.entity";
 import { availableActions, hostVmView, type HostVmView } from "./host-vms.service";
 import type { ObservedVm, ProviderTask, TaskResult, VmAction, VmProviderDriver, VmRef, VmState } from "./vm-provider";
+import { ADDRESS_PRIVATE } from "./provider-reach";
 import type { VmProvider } from "./vm-provider.entity";
 import type { VmProvidersService } from "./vm-providers.service";
 
@@ -308,8 +309,11 @@ export class VmOperationsService {
     } catch (error) {
       // An unreachable provider says nothing about its machines; leave their state as it was.
       this.logger.warn(`Read provider machines failed provider=${provider.id}: ${String(error)}`);
+      // This refusal lasts, and its machines only stop changing: the provider's card has to say why.
+      if (error instanceof AppException && error.code === ADDRESS_PRIVATE) await this.providers.noteError(provider, ADDRESS_PRIVATE);
       return;
     }
+    if (provider.lastErrorCode === ADDRESS_PRIVATE) await this.providers.noteError(provider, null);
     const byId = new Map(observed.map((vm) => [String(vm.ref.vmid), vm]));
     const now = new Date(this.now());
     for (const row of rows) {

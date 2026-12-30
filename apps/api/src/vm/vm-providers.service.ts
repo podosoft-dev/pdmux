@@ -7,6 +7,7 @@ import { rowLock } from "../database/row-lock";
 import { assertStorable } from "../common/text-cut";
 import { HostVm } from "./host-vm.entity";
 import { ProxmoxDriver } from "./proxmox/proxmox.driver";
+import { fetchWithin } from "./provider-reach";
 import {
   PROVIDER_DEFAULTS,
   type VmCatalog,
@@ -86,8 +87,8 @@ export function nameFromAddress(baseUrl: string): string {
   return name || "provider";
 }
 
-export const defaultDriverFactory: VmDriverFactory = (kind, config, secret) => {
-  if (kind === "proxmox") return ProxmoxDriver.create(config, secret);
+export const defaultDriverFactory: VmDriverFactory = (kind, config, secret, mayReachInside) => {
+  if (kind === "proxmox") return ProxmoxDriver.create(config, secret, fetchWithin(mayReachInside) as typeof fetch);
   throw new AppException("VM_PROVIDER_KIND_UNSUPPORTED", "This provider kind is not supported", 400);
 };
 
@@ -206,7 +207,13 @@ export class VmProvidersService {
     private readonly providers: Repository<VmProvider>,
     private readonly machines: Repository<HostVm>,
     private readonly driverFactory: VmDriverFactory = defaultDriverFactory,
+    /** Whether the providers of a scope may be inside the server's network (`provider-reach.ts`). ⚠ NOT SAYING IS NO. */
+    private readonly reachesInside: (organizationId: string) => Promise<boolean> = async () => false,
   ) {}
+
+  private reach(organizationId: string, kind: VmProviderKind, config: VmProviderConfig, secret: string): VmProviderDriver {
+    return this.driverFactory(kind, config, secret, () => this.reachesInside(organizationId));
+  }
 
   async list(organizationId: string): Promise<VmProviderView[]> {
     const rows = await this.providers.find({ where: { organizationId }, order: { name: "ASC" } });
@@ -239,7 +246,7 @@ export class VmProvidersService {
     };
     await assertFree(this.providers);
     const config = configOf(input);
-    await this.driverFactory(input.kind, config, input.tokenSecret).test();
+    await this.reach(organizationId, input.kind, config, input.tokenSecret).test();
     const written = { kind: input.kind, config, secret: encryptSecret(input.tokenSecret) };
     return async (rows) => {
       // Asking the provider took a while.
@@ -270,7 +277,7 @@ export class VmProvidersService {
     const read = await this.find(organizationId, id);
     const refused = judge(read);
     if (refused !== null || !read) return async () => refused;
-    await this.driverFactory(read.kind, read.config, tokenSecret).test();
+    await this.reach(organizationId, read.kind, read.config, tokenSecret).test();
     const secret = encryptSecret(tokenSecret);
     return async (rows) => {
       const row = await rows.findOne({ where: { id, organizationId }, ...rowLock(rows.manager) });
@@ -284,6 +291,11 @@ export class VmProvidersService {
       });
       return null;
     };
+  }
+
+  /** What a reconcile learned of reaching the provider, where `test` leaves its own result. */
+  async noteError(row: VmProvider, code: string | null): Promise<void> {
+    if (row.lastErrorCode !== code) await this.providers.update({ id: row.id }, { lastErrorCode: code, lastTestedAt: new Date() });
   }
 
   /** `within`: read in that transaction, which holds the row to its end. */
@@ -323,7 +335,7 @@ export class VmProvidersService {
     const config = configOf(merged);
     const reachChanged = config.baseUrl !== row.config.baseUrl || config.tokenId !== row.config.tokenId
       || config.caCertificate !== row.config.caCertificate || Boolean(patch.tokenSecret);
-    if (reachChanged) await this.driverFactory(row.kind, config, secret).test();
+    if (reachChanged) await this.reach(organizationId, row.kind, config, secret).test();
     const written = { kind: row.kind, config, secret: patch.tokenSecret ? encryptSecret(patch.tokenSecret) : read };
     // ⚠ WRITTEN ONLY OVER THE SECRET THAT WAS READ. The provider was just asked, which takes a while, and
     // the address and the CA never change without a new secret: with the same secret stored, they are the same.
@@ -405,7 +417,7 @@ export class VmProvidersService {
   }
 
   driver(row: VmProvider): VmProviderDriver {
-    return this.driverFactory(row.kind, row.config, decryptSecret(row.secret));
+    return this.reach(row.organizationId, row.kind, row.config, decryptSecret(row.secret));
   }
 
   private async view(row: VmProvider): Promise<VmProviderView> {

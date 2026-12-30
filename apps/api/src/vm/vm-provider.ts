@@ -159,4 +159,5 @@ export interface VmProviderConfig {
   enrollUrl?: string | null;
 }
 
-export type VmDriverFactory = (kind: VmProviderKind, config: VmProviderConfig, secret: string) => VmProviderDriver;
+/** `mayReachInside`: asked before each request, whether it may go to an address inside the server's network. */
+export type VmDriverFactory = (kind: VmProviderKind, config: VmProviderConfig, secret: string, mayReachInside: () => Promise<boolean>) => VmProviderDriver;
