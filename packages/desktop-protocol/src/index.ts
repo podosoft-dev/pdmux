@@ -23,7 +23,17 @@ export const syncBatchSchema = z.object({
   name: z.string().min(1).max(128), changes: z.array(syncChangeSchema).max(2_000),
 }).strict();
 export interface SyncConflict { key: string; local: SyncRecord; server: SyncRecord; serverHash: string }
-export interface SyncResult { version: number; records: Array<SyncRecord & { hash: string }>; conflicts: SyncConflict[]; userId: string; scopeId: string; hostIds: Record<string, string> }
+/**
+ * Of the hosts the person's stored layouts have panes on, those outside the scope that was asked: `hosts` are in
+ * another scope the person belongs to now. `unsure` are ids nobody could be asked about. Every other id named by
+ * those layouts that the scope does not have either is gone: deleted, or in a scope the person is not in.
+ */
+export const elsewhereAnswerSchema = z.object({
+  hosts: z.array(z.object({ id: z.string(), name: z.string().nullable() })), unsure: z.array(z.string()).optional(),
+});
+export type ElsewhereAnswer = z.infer<typeof elsewhereAnswerSchema>;
+/** `elsewhere` is about the layouts in `records`; a server before it sends none. */
+export interface SyncResult { elsewhere?: ElsewhereAnswer; version: number; records: Array<SyncRecord & { hash: string }>; conflicts: SyncConflict[]; userId: string; scopeId: string; hostIds: Record<string, string> }
 
 /** Stable JSON avoids depending on object property insertion order or wall clocks. */
 export function canonical(value: unknown): string {

@@ -151,8 +151,21 @@ as `signedIn`, which is not `connected`.
   sign-in merges that into the account. Host card settings are one set.
 - **Only a deleted host takes its panes out of a saved layout.** `GET /hosts` names the layout set and the
   connection its list belongs to (`x-pdmux-layout-set`, `x-pdmux-connection`), and neither when the sign-in changed
-  while it was read. An open page drops a pane only for a host that left the list it was on, never because the
-  app signed in or out or moved to another workspace or account.
+  while it was read. `GET /prefs` names, for that connection, the hosts of the layouts that are in another workspace
+  of the account (`elsewhere`), and the ones it could not find out about (`elsewhere.unsure`). A page drops a pane only
+  for a host that was asked about and is on none of these, never because the app signed in or out or moved to another
+  workspace or account, also when it was loaded there. A pane that is not saved yet was not asked about, and stays.
+- **A layout holds the panes of every workspace of the account.** Hosts are listed for one workspace at a time, so the
+  panes of the others stay in place, name their host, and say that it is in another workspace
+  (`pdmux.pane.elsewhere`). Synchronization sends such a host as the id its own server knows it by. A layout nobody edited is
+  not sent back, and an edit in one workspace keeps the panes and the card settings of the others on both sides. Hosts
+  of another server or of another account never leave the computer, not even as an id.
+- **The server says which hosts are in another workspace.** A synchronization answers with the same `elsewhere` as the
+  server's own `GET /prefs` ([ARCHITECTURE.md](ARCHITECTURE.md) §6), for the workspaces the person is in now. The app keeps the
+  last answer while the server is away and asks again after each connect. A host deleted there, or a workspace the person
+  left, takes its panes out of the layouts without that workspace being opened. A server from before this answer sends
+  nothing: the app then goes by the hosts it has seen itself, and keeps a pane it knows nothing about without saying that
+  its host is in another workspace.
 - **A layout save names the set it was made on** (`x-pdmux-layout-set`, the `layoutSet` of `GET /prefs`). One
   that arrives after the sign-in changed is refused with 409 `LAYOUT_SET_CHANGED` and stored nowhere.
 

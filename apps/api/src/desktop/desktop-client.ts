@@ -15,11 +15,12 @@ import { hostRoute } from "./host-route";
 import type { DesktopAccess } from "./signed-out";
 import { terminalStream } from "./terminal-stream";
 import { serverNoticePageSchema } from "./notice-relay";
+import { comparableLayout, elsewhereSaid, leaveWorkspaces, panePlaces, workspacesOf, type WorkspaceAccount } from "./workspaces";
 
-interface AccountState {
+interface AccountState extends WorkspaceAccount {
   url: string; userId: string; scopeId: string;
   bases: Record<string, { hash: string; record: SyncRecord }>;
-  hostIds: Record<string, string>; conflicts: SyncConflict[]; organizations?: Array<{ id: string; name: string }>; history?: Array<{ at: string; conflict: SyncConflict; choice: "local" | "server" }>;
+  hostIds: Record<string, string>; conflicts: SyncConflict[]; history?: Array<{ at: string; conflict: SyncConflict; choice: "local" | "server" }>;
 }
 /** Who ended the server sign-in: the person, or the server (its answer, or no usable sign-in left at launch). */
 type EndedBy = "person" | "server";
@@ -35,6 +36,12 @@ interface ClientState {
   endedBy?: EndedBy;
   /** The signed-out layouts were started once (`PrefsService`): when the person deletes them all, they stay deleted. */
   signedOutSeeded?: boolean;
+  /**
+   * The layouts as the last sync left them on both sides, as a hash of `comparableLayout`: person of a
+   * server -> record key -> hash. ⚠ PER PERSON, NOT PER WORKSPACE as `bases` are: one layout is stored
+   * once on each side, and what another workspace left is not an edit in this one.
+   */
+  layouts?: Record<string, Record<string, string>>;
 }
 const contextSchema = z.object({ version: z.literal(DESKTOP_PROTOCOL_VERSION), userId: z.string(), scopeId: z.string(), organizations: z.array(z.object({ id: z.string(), name: z.string() })).optional() });
 const cloudUserSchema = z.object({ id: z.string(), name: z.string(), email: z.string(), image: z.string().nullable().optional(), role: z.string().nullable().optional() });
@@ -74,6 +81,17 @@ function settingsBody(schema: DtoConstructor<object> | null, body: unknown): str
   if (schema) return JSON.stringify(dto(schema, body));
   if (body !== undefined) throw new AppException("VALIDATION_ERROR", "Request validation failed: this operation takes no body", 400);
   return undefined;
+}
+
+/** The server's ids of the hosts of `account` that are deleted now: a sync names each by its key, without a value. */
+function removedHosts(account: AccountState, result: SyncResult): string[] {
+  const removed = new Set(account.removed ?? []);
+  for (const { key, kind, value } of result.records) {
+    if (kind !== "host" || value) continue;
+    const id = account.hostIds[key] ?? (key.startsWith("host:server:") ? key.slice("host:server:".length) : undefined);
+    if (id) removed.add(id);
+  }
+  return [...removed];
 }
 
 /** Injectable transport and timing keep outage recovery tests off the network. */
@@ -153,6 +171,10 @@ export class DesktopClient {
   requireProfile(session: AuthSession): void {
     if (!this.session || session.user.id !== this.session.user.id) throw new AppException("DESKTOP_PROFILE_REQUIRED", "Use the active local profile", 404);
   }
+  /** Where the hosts a layout names are while `connection` is connected (`panePlaces`). */
+  async panePlaces(userId: string, connection: string): Promise<ReturnType<typeof panePlaces>> {
+    return panePlaces((await this.stateOf(userId))?.accounts ?? {}, connection);
+  }
   hostId(key: string): string | undefined { return this.state.accounts[this.state.selected]?.hostIds[key]; }
   /**
    * Which server row is this computer's own host, for the desktop's server link: only once the
@@ -203,7 +225,9 @@ export class DesktopClient {
     this.connectionAbort = new AbortController();
     const key = recordHash([parsed.origin, context.userId, context.scopeId]);
     this.state.accounts[key] ??= { url: parsed.origin, userId: context.userId, scopeId: context.scopeId, bases: {}, hostIds: {}, conflicts: [] };
-    this.state.accounts[key]!.organizations = context.organizations ?? [];
+    this.noteOrganizations(key, context.organizations);
+    // The server is there, and the sync below asks it again; what it said an unknown time ago could drop a pane.
+    delete this.state.accounts[key]!.elsewhere;
     const signedInBefore = this.state.signedIn === true;
     const moved = this.state.selected !== key;
     this.state.selected = key; this.service.connectionKey = key;
@@ -223,6 +247,11 @@ export class DesktopClient {
     try { await this.sync(); } catch (error) { if (this.stopped) throw error; }
     if (connectingEpoch !== this.epoch || this.stopped) return;
     this.openBridge();
+  }
+  /** A server that does not list them (`undefined`) says nothing about what the person left. */
+  private noteOrganizations(key: string, organizations: Array<{ id: string; name: string }> | undefined): void {
+    this.state.accounts[key]!.organizations = organizations ?? [];
+    if (organizations) leaveWorkspaces(this.state.accounts, key, organizations);
   }
   private async idle(): Promise<void> { if (this.running) await new Promise<void>(resolve => this.idleWaiters.push(resolve)); }
   /**
@@ -356,6 +385,7 @@ export class DesktopClient {
     if (!response.ok) throw new AppException("DESKTOP_SERVER_UNAVAILABLE", "The server is temporarily unavailable", 503);
     const context = contextSchema.parse(await response.json());
     if (context.userId !== account.userId || context.scopeId !== account.scopeId) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Reconnect after switching workspace", 409); }
+    this.noteOrganizations(this.state.selected, context.organizations);
     // get-session also works with servers that predate profile information in the
     // desktop protocol. Never expose the synthetic local user's name or role.
     if (!this.cloudUser || Date.now() - this.identityCheckedAt > 30_000) {
@@ -393,7 +423,8 @@ export class DesktopClient {
       }
       const release = await this.service.lock.acquire(this.service.syncKeys(this.session));
       try {
-        const records = await this.service.snapshot(this.session);
+        const workspaces = workspacesOf(this.state.accounts, this.state.selected);
+        const records = await this.service.snapshot(this.session, workspaces);
         // ⚠ BEFORE ANYTHING IS READ AS DELETED. The sign-in may have ended while this waited for the
         // lock or read the rows, and what a signed-out desktop does not show is not gone.
         if (epoch !== this.epoch || this.stopped || this.state.signedIn !== true) {
@@ -401,7 +432,12 @@ export class DesktopClient {
           return;
         }
         const current = new Map(records.map(record => [record.key, record]));
-        const changes: SyncChange[] = records.map(record => ({ ...record, base: account.bases[record.key]?.hash ?? null }));
+        const left = (this.state.layouts ??= {})[recordHash([account.url, account.userId])] ??= {};
+        const comparable = (record: SyncRecord | undefined): string => recordHash(record?.kind === "layout" ? comparableLayout(record.value, workspaces) : record?.value ?? null);
+        // ⚠ A LAYOUT NOBODY CHANGED HERE NAMES ITSELF AS ITS BASE, so the server always keeps its own:
+        // it reads differently in each workspace, and only an edit may be written there.
+        const untouched = (record: SyncRecord): boolean => record.kind === "layout" && record.value !== null && left[record.key] === comparable(record);
+        const changes: SyncChange[] = records.map(record => ({ ...record, base: untouched(record) ? recordHash(record.value) : account.bases[record.key]?.hash ?? null }));
         for (const [key, base] of Object.entries(account.bases)) {
           if (!current.has(key)) changes.push({ ...base.record, value: null, base: base.hash });
         }
@@ -432,12 +468,15 @@ export class DesktopClient {
           return;
         }
         if (result.version !== DESKTOP_PROTOCOL_VERSION || result.userId !== account.userId || result.scopeId !== account.scopeId || !Array.isArray(result.records)) throw new Error("Invalid sync response");
+        account.removed = removedHosts(account, result);
         account.hostIds = result.hostIds;
+        account.elsewhere = elsewhereSaid(result);
         for (const record of [...result.records].sort((a, b) => Number(b.kind === "host") - Number(a.kind === "host"))) {
           if (epoch !== this.epoch) return;
           if (result.conflicts.some(conflict => conflict.key === record.key)) continue;
-          if (recordHash(current.get(record.key)?.value ?? null) !== record.hash || !current.has(record.key)) await this.service.apply(this.session, record);
+          if (!current.has(record.key) || comparable(current.get(record.key)) !== comparable(record)) await this.service.apply(this.session, record, workspaces);
           account.bases[record.key] = { hash: record.hash, record };
+          if (record.kind === "layout") { if (record.value) left[record.key] = comparable(record); else delete left[record.key]; }
         }
         account.conflicts = result.conflicts;
         this.lastSync = new Date().toISOString(); this.error = null;

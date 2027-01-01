@@ -1,6 +1,7 @@
 import { expect, spyOn } from "bun:test";
 import { Elysia } from "elysia";
 import type { DataSource } from "typeorm";
+import { getAuth } from "../../auth/auth-provider";
 import type { AuthSession } from "../../auth/auth.service";
 import { AppException } from "../../common/app-exception";
 import { ACCESS_POLICY, ServiceRegistry, type AppContext } from "../../core/services";
@@ -8,6 +9,7 @@ import { Shutdown } from "../../core/shutdown";
 import { createAppDataSource, createDataSourceOptions } from "../../database/app-data-source";
 import { FleetSetting } from "../../fleet/fleet-setting.entity";
 import { FleetSettingsService } from "../../fleet/fleet-settings.service";
+import { resolveScopeId } from "../../fleet/session-scope";
 import { HostGitRoot } from "../../hosts/host-git-root.entity";
 import { HostGitRootsService } from "../../hosts/host-git-roots.service";
 import { HostService } from "../../hosts/host-service.entity";
@@ -17,6 +19,7 @@ import { HostsService } from "../../hosts/hosts.service";
 import { PersonalFeed } from "../../notifications/personal-feed";
 import { PDMUX, type PdmuxServices } from "../../pdmux/pdmux.services";
 import { PrefsService, type LayoutChange, type LayoutSet, type LayoutView, type PrefsView } from "../../prefs/prefs.service";
+import { LayoutHosts } from "../../prefs/layout-hosts";
 import { UserHostPref } from "../../prefs/user-host-pref.entity";
 import { UserLayout } from "../../prefs/user-layout.entity";
 import { fakeAgentReleases } from "../../testing/fake-agent-releases";
@@ -56,7 +59,7 @@ export interface Side {
 }
 
 /** One API process over `source`; `desktop` is decided by the environment, as in the product. */
-function side(source: DataSource, userId: string, cookie: string | null): Side {
+function side(source: DataSource, userId: string, cookie: string | null, layoutHosts?: LayoutHosts): Side {
   const announced: LayoutChange[] = [];
   const hosts = new HostsService(source.getRepository(Host), source.getRepository(HostService), source.getRepository(HostGitRoot),
     new FleetSettingsService(source.getRepository(FleetSetting)), fakeAgentReleases(), source);
@@ -64,7 +67,7 @@ function side(source: DataSource, userId: string, cookie: string | null): Side {
   const feed = new PersonalFeed();
   const session = { user: { id: userId }, session: {} } as unknown as AuthSession;
   const pdmux = {
-    dataSource: source, hosts, prefs, personalFeed: feed,
+    dataSource: source, hosts, prefs, personalFeed: feed, layoutHosts,
     hostServices: new HostServicesService(source.getRepository(HostService), hosts),
     hostGitRoots: new HostGitRootsService(source.getRepository(HostGitRoot), hosts),
     agentRegistry: { isConnected: () => false },
@@ -113,7 +116,9 @@ export class World {
 
   static async open(): Promise<World> {
     const serverData = await database();
-    const world = new World(side(serverData, "remote", COOKIE), serverData, await database());
+    const member = { of: async (_organizationId: string): Promise<boolean> => true };
+    const world = new World(side(serverData, "remote", COOKIE, new LayoutHosts(serverData.getRepository(Host), serverData.getRepository(DesktopRecord), (_userId, organizationId) => member.of(organizationId))), serverData, await database());
+    member.of = async (organizationId) => world.member(organizationId);
     for (const [key, value] of Object.entries(RUNTIME)) { world.before.set(key, process.env[key]); process.env[key] = value; }
     spyOn(Bun.stdin, "text").mockResolvedValue(JSON.stringify({ capability: CAPABILITY }));
     await initializeDesktopRuntime(async () => undefined);
@@ -137,6 +142,33 @@ export class World {
     expect(panesOf(payloadOf((await world.read()).layouts))).toEqual([world.mirror, world.local]);
     world.sent.splice(0);
     return world;
+  }
+
+  /** Whether the person is in an organization now, for what the server says of hosts outside the active one. */
+  member: (organizationId: string) => boolean = () => true;
+  /** A server from before it said where the hosts of a layout are. */
+  older = false;
+  /** The workspaces the server says the person is in, besides their own. */
+  organizations: Array<{ id: string; name: string }> = [];
+  /** The scope of the session the server has now. */
+  private get here(): string { return resolveScopeId(this.server.session); }
+
+  /** Selects a workspace on the server (null: the person's own) and connects to it, as the shell's switch does. */
+  async move(organizationId: string | null): Promise<void> {
+    await this.control("pause");
+    this.server.session.session.activeOrganizationId = organizationId;
+    // A fleet manager everywhere: a sync sends this computer's host too.
+    this.server.session.user.role = "admin";
+    // Only membership is asked of the auth database: everybody is in every workspace here.
+    spyOn((await getAuth().$context).adapter, "findOne").mockResolvedValue({ id: "member" });
+    expect((await this.signIn()).status).toBe(200);
+  }
+
+  /** Another person signs in to the server on this computer. */
+  async become(userId: string): Promise<void> {
+    await this.control("disconnect");
+    this.server.session.user.id = userId;
+    await this.move(null);
   }
 
   /** The layouts the screens show, and the account's own whatever they show. */
@@ -200,17 +232,20 @@ export class World {
     if (this.mood !== "up") return Response.json({ error: { code: "REFUSED" } }, { status: this.mood });
     const headers = new Headers(init?.headers);
     if (headers.get("cookie") !== COOKIE) return Response.json({ error: { code: "AUTH_REQUIRED" } }, { status: 401 });
-    if (path === "/desktop/context") return Response.json({ version: 1, userId: "remote", scopeId: this.server.scope, organizations: [], ...this.context });
+    if (path === "/desktop/context") return Response.json({ version: 1, userId: this.server.session.user.id, scopeId: this.here, organizations: this.organizations, ...this.context });
     // The other workspace is empty, and this server side is the first one's alone.
     if (path === "/desktop/sync" && this.context.scopeId) return Response.json({ version: 1, userId: "remote", scopeId: this.context.scopeId, hostIds: {}, conflicts: [], records: [] });
-    if (path === "/auth/get-session") return this.identity?.() ?? Response.json({ user: { id: "remote", name: "Remote user", email: "remote@example.test" } });
-    if (path === "/notifications") return Response.json(this.server.feed.page(this.server.scope, url.searchParams.get("after")));
+    if (path === "/auth/get-session") return this.identity?.() ?? Response.json({ user: { id: this.server.session.user.id, name: "Remote user", email: "remote@example.test" } });
+    if (path === "/notifications") return Response.json(this.server.feed.page(this.here, url.searchParams.get("after")));
     if (path === "/desktop/sync") {
       this.sent.push(...(JSON.parse(String(init?.body)) as { changes: World["sent"] }).changes);
-      return this.server.app.handle(new Request(`${url.origin}${path}${url.search}`, { method: "POST", headers, body: String(init?.body) }));
+      const answer = await this.server.app.handle(new Request(`${url.origin}${path}${url.search}`, { method: "POST", headers, body: String(init?.body) }));
+      if (!this.older || !answer.ok) return answer;
+      const { elsewhere: _elsewhere, ...rest } = await answer.json() as Record<string, unknown>;
+      return Response.json(rest);
     }
     const host = /^\/hosts\/([0-9a-f-]{36})$/.exec(path)?.[1];
-    if (host) return Response.json({ ...(await this.server.hosts.getView(this.server.scope, host)), online: true, connected: true });
+    if (host) return Response.json({ ...(await this.server.hosts.getView(this.here, host)), online: true, connected: true });
     throw new Error(`Unexpected server request ${path}`);
   }
 }

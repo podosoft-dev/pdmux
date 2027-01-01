@@ -1,4 +1,5 @@
 import { LAYOUT_SAVES_KEY, readLayoutSaves, withLayoutSave } from "@pdmux/core";
+import type { ElsewhereAnswer } from "@pdmux/desktop-protocol";
 import { Not, Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { assertStorable } from "../common/text-cut";
@@ -28,6 +29,8 @@ export interface LayoutSets {
   /** Whether the signed-out set was started once. Kept apart from its rows: the person may delete them all. */
   seeded(userId: string): Promise<boolean>;
   noteSeeded(userId: string): Promise<void>;
+  /** See `PrefsView.elsewhere`. */
+  elsewhere(userId: string, layouts: readonly LayoutView[]): Promise<PrefsView["elsewhere"]>;
   /** The account's payloads as the signed-out set starts with them: without the server's hosts. */
   seed(userId: string, payloads: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>>;
 }
@@ -48,6 +51,13 @@ export interface PrefsView {
   layoutSet?: LayoutSet;
   layouts: LayoutView[];
   hostPrefs: Record<string, Record<string, unknown>>;
+  /**
+   * The hosts `layouts` has panes on that are in another organization or the personal space of the same
+   * person (`LayoutHosts`), so the list `GET /hosts` names with the same `connection` leaves them out. They are
+   * not deleted. A pane on a host of `unsure` stays too, without saying where its host is. Absent when a
+   * desktop app is signed out, and for an API key.
+   */
+  elsewhere?: ElsewhereAnswer & { connection: string };
 }
 
 /**
@@ -226,7 +236,9 @@ export class PrefsService {
   /** One call restores a session: every layout plus every per-host card setting. */
   async read(userId: string): Promise<PrefsView> {
     const owner = await this.owner(userId);
-    return { ...(owner.set ? { layoutSet: owner.set } : {}), ...(await this.rowsOf(owner)) };
+    const rows = await this.rowsOf(owner);
+    const elsewhere = owner.set === "account" ? await this.sets?.elsewhere(userId, rows.layouts) : undefined;
+    return { ...(owner.set ? { layoutSet: owner.set } : {}), ...rows, ...(elsewhere ? { elsewhere } : {}) };
   }
 
   /** The account's own set whatever the screens show now: what the desktop sync compares and sends. */

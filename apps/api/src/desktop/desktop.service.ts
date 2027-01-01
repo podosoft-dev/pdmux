@@ -11,6 +11,7 @@ import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRecord } from "./desktop-record.entity";
 import { KeyedMutex } from "./keyed-mutex";
+import { NO_WORKSPACES, type Workspaces } from "./workspaces";
 import { appearanceSchema, hostSchema, layoutSchema, widgetsSchema } from "./record-schema";
 
 /** The first few things wrong with a sync body, each as `where: what`; the body itself is never quoted. */
@@ -66,8 +67,9 @@ export class DesktopService {
   async binding(session: AuthSession, hostId: string): Promise<DesktopRecord | undefined> {
     return (await this.bindings(session)).find(row => row.kind === "host" && row.hostId === hostId);
   }
-  snapshot(session: AuthSession): Promise<SyncRecord[]> { return this.everyHost.run(true, () => this.compared(session)); }
-  private async compared(session: AuthSession): Promise<SyncRecord[]> {
+  /** `workspaces` is the desktop's: a server has no mirrors of another one. */
+  snapshot(session: AuthSession, workspaces: Workspaces = NO_WORKSPACES): Promise<SyncRecord[]> { return this.everyHost.run(true, () => this.compared(session, workspaces)); }
+  private async compared(session: AuthSession, workspaces: Workspaces): Promise<SyncRecord[]> {
     const scope = resolveScopeId(session);
     const bindings = await this.bindings(session);
     const hosts = await this.pdmux.hosts.list(scope);
@@ -93,19 +95,35 @@ export class DesktopService {
     for (const binding of bindings) {
       if (binding.kind === "host" && (!binding.hostId || !live.has(binding.hostId))) records.push({ key: binding.key, kind: "host", origin: binding.origin, value: null });
     }
-    const blocked = new Set(hosts.map(host => host.id).filter(id => !ids.has(id)));
+    const blocked = new Set([...workspaces.foreign, ...hosts.map(host => host.id).filter(id => !ids.has(id))]);
+    // A mirror of the same person's other workspace on this server goes out as the server itself names
+    // it there: its own host id. Left out, the pane was lost on both sides by a workspace switch.
+    const sent = new Map(ids);
+    for (const row of await this.mirrorsElsewhere(session, workspaces)) {
+      const serverId = workspaces.others.get(row.connectionKey)?.[row.key];
+      if (serverId && row.hostId && blocked.delete(row.hostId)) sent.set(row.hostId, serverId);
+    }
     // The account's layouts, whichever set the screens show at this moment.
     const prefs = await this.pdmux.prefs.readAccount(session.user.id);
-    for (const layout of prefs.layouts) records.push({ key: `layout:${layout.name}`, kind: "layout", origin: "personal", value: { name: layout.name, isDefault: layout.isDefault, payload: mapHostIds(omitHostReferences(layout.payload, blocked), ids) } });
+    for (const layout of prefs.layouts) records.push({ key: `layout:${layout.name}`, kind: "layout", origin: "personal", value: { name: layout.name, isDefault: layout.isDefault, payload: mapHostIds(omitHostReferences(layout.payload, blocked), sent) } });
     for (const [id, widgets] of Object.entries(prefs.hostPrefs)) {
       const key = ids.get(id);
       if (key) records.push({ key: `widgets:${key}`, kind: "widgets", origin: "personal", value: { hostKey: key, widgets } });
     }
+    const hostKeysHere = new Set(bindings.filter(row => row.kind === "host").map(row => `widgets:${row.key}`));
     for (const row of bindings) {
+      // The card settings of a host of another workspace or account are not deleted, and its key stays here.
+      if (row.kind === "widgets" && !hostKeysHere.has(row.key)) continue;
       if (row.kind === "appearance") records.push({ key: row.key, kind: row.kind, origin: row.origin, value: row.value });
       else if (row.kind !== "host" && !records.some(record => record.key === row.key)) records.push({ key: row.key, kind: row.kind, origin: row.origin, value: null });
     }
     return records;
+  }
+
+  /** Host rows of the person's other workspaces on the connected server. */
+  private async mirrorsElsewhere(session: AuthSession, { others }: Workspaces): Promise<DesktopRecord[]> {
+    if (others.size === 0) return [];
+    return (await this.records.find({ where: { scopeId: resolveScopeId(session), kind: "host" } })).filter(row => others.has(row.connectionKey));
   }
 
   async sync(session: AuthSession, body: unknown): Promise<SyncResult> {
@@ -136,7 +154,10 @@ export class DesktopService {
       }
       const snapshot = await this.snapshot(session);
       for (const record of snapshot) await this.remember(session, record);
-      return { version: DESKTOP_PROTOCOL_VERSION, records: snapshot.map(record => ({ ...record, hash: recordHash(record.value) })), conflicts, userId: session.user.id, scopeId: resolveScopeId(session), hostIds: Object.fromEntries((await this.bindings(session)).filter(row => row.hostId).map(row => [row.key, row.hostId!])) };
+      // ⚠ Not for a key, as in `GET /prefs`.
+      const elsewhere = session.apiKey ? undefined : await this.pdmux.layoutHosts?.elsewhere(session.user.id, resolveScopeId(session),
+        snapshot.flatMap(record => record.kind === "layout" && record.value ? [record.value.payload as Record<string, unknown>] : []));
+      return { ...(elsewhere ? { elsewhere } : {}), version: DESKTOP_PROTOCOL_VERSION, records: snapshot.map(record => ({ ...record, hash: recordHash(record.value) })), conflicts, userId: session.user.id, scopeId: resolveScopeId(session), hostIds: Object.fromEntries((await this.bindings(session)).filter(row => row.hostId).map(row => [row.key, row.hostId!])) };
     });
   }
 
@@ -152,8 +173,8 @@ export class DesktopService {
     }));
   }
 
-  apply(session: AuthSession, record: SyncRecord): Promise<void> { return this.everyHost.run(true, () => this.applied(session, record)); }
-  private async applied(session: AuthSession, record: SyncRecord): Promise<void> {
+  apply(session: AuthSession, record: SyncRecord, workspaces: Workspaces = NO_WORKSPACES): Promise<void> { return this.everyHost.run(true, () => this.applied(session, record, workspaces)); }
+  private async applied(session: AuthSession, record: SyncRecord, workspaces: Workspaces): Promise<void> {
     const scope = resolveScopeId(session);
     if (record.kind !== "host" && record.origin !== "personal") throw new AppException("DESKTOP_RECORD_INVALID", "Invalid personal record", 400);
     if (record.kind === "appearance" && record.key !== "appearance") throw new AppException("DESKTOP_RECORD_INVALID", "Invalid appearance key", 400);
@@ -203,6 +224,14 @@ export class DesktopService {
         const value = layoutSchema.parse(record.value);
         if (name !== value.name) throw new AppException("DESKTOP_RECORD_INVALID", "Layout key does not match", 400);
         const ids = new Map(rows.filter(row => row.hostId).map(row => [row.key, row.hostId!]));
+        // The server names a host of another workspace by its own id: back to this desktop's row of it.
+        const elsewhere = new Map((await this.mirrorsElsewhere(session, workspaces)).map(row => [`${row.connectionKey} ${row.key}`, row.hostId]));
+        for (const [connectionKey, hostIds] of workspaces.others) {
+          for (const [key, serverId] of Object.entries(hostIds)) {
+            const local = ids.get(key) ?? elsewhere.get(`${connectionKey} ${key}`);
+            if (local) ids.set(serverId, local);
+          }
+        }
         await this.pdmux.prefs.putLayout(session.user.id, name, mapHostIds(value.payload, ids) as Record<string, unknown>, value.isDefault);
       } else {
         await this.pdmux.prefs.deleteLayout(session.user.id, name).catch((error: unknown) => { if (!(error instanceof AppException && error.statusCode === 404)) throw error; });

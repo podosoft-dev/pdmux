@@ -709,6 +709,8 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         }
         return hosts;
       }
+      // The active organization may have changed since the page read its layouts (`GET /prefs` `elsewhere`).
+      set.headers[CONNECTION_HEADER] = scope;
       // With team sharing off, or for a key: the one scope the session acts in, exactly as before.
       const sharedWith = await shares.sharedOut(session, "host");
       if (sharedWith === null) return hosts;
@@ -1281,7 +1283,11 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/prefs", async ({ request }) => {
       const session = await sessionFor(services, request);
-      return services.prefs.read(userId(session));
+      const prefs = await services.prefs.read(userId(session));
+      // ⚠ Not for a key: it acts in its one scope, and this names hosts of the person's others.
+      if (session.apiKey || !services.layoutHosts) return prefs;
+      const connection = resolveScopeId(session);
+      return { ...prefs, elsewhere: { connection, ...(await services.layoutHosts.elsewhere(userId(session), connection, prefs.layouts.map((layout) => layout.payload))) } };
     })
     .post("/prefs/layouts", async ({ request, body }) => {
       const session = await sessionFor(services, request);

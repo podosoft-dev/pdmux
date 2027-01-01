@@ -112,6 +112,7 @@ import {
   STALE_HOSTS_JOB,
   STALE_HOSTS_QUEUE,
 } from "../hosts/stale-hosts.queue";
+import { DesktopRecord } from "../desktop/desktop-record.entity";
 import { isDesktopRuntime } from "../desktop/local-auth";
 import { HOST_OFFLINE_EVERY_MS, HOST_OFFLINE_JOB, HostOfflineNotices } from "../notifications/host-offline-notices";
 import { PdmuxNotices, envInteger } from "../notifications/pdmux-notices";
@@ -147,6 +148,7 @@ import { HostConnector } from "../integrations/host-connector.entity";
 import { IntegrationConnection } from "../integrations/integration-connection.entity";
 import { ExposureNames } from "../integrations/exposure-names";
 import { ServiceExposure } from "../integrations/service-exposure.entity";
+import { LayoutHosts } from "../prefs/layout-hosts";
 import { PrefsService } from "../prefs/prefs.service";
 import { notifyAdminTools, serverAdminTools } from "../mcp/notify-admin";
 import { HeadlessTerminal } from "../terminal/headless-terminal";
@@ -210,6 +212,8 @@ export interface PdmuxServices {
   headlessTerminal: HeadlessTerminal;
   sessionPictures: SessionPictureService;
   prefs: PrefsService;
+  /** Absent on the desktop runtime: only a server knows who is in which organization. */
+  layoutHosts?: LayoutHosts;
   hostMcpKeys: HostMcpKeysService;
   userMcpKeys: UserMcpKeysService;
   /** What an administrator allowed single API keys for a time, and the one check that asks it. */
@@ -727,6 +731,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     headlessTerminal,
     sessionPictures,
     prefs,
+    ...(desktop ? {} : { layoutHosts: new LayoutHosts(dataSource.getRepository(Host), dataSource.getRepository(DesktopRecord), async (userId, organizationId) => (await services.resolve(MEMBERSHIPS).organizationRoles(userId, organizationId)) !== null) }),
     hostMcpKeys,
     userMcpKeys,
     keyPermissions,

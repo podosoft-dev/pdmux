@@ -40,7 +40,7 @@ describe("[TC-PDDESKTOP-076] the layouts before and after sign-in are two sets",
     expect(await world.account()).toEqual(before);
 
     await world.signIn();
-    expect(await world.read()).toEqual({ layoutSet: "account", ...before });
+    expect(await world.read()).toMatchObject({ layoutSet: "account", ...before });
     expect(await serverLayouts()).toEqual(onServer);
     await world.control("disconnect");
     // Its own set is there again too: it is made once.

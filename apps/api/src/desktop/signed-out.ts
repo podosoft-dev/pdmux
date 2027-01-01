@@ -1,9 +1,10 @@
 import { omitHostReferences } from "@pdmux/desktop-protocol";
 import type { Repository } from "typeorm";
-import type { LayoutSet, LayoutSets } from "../prefs/prefs.service";
+import type { LayoutSet, LayoutSets, LayoutView, PrefsView } from "../prefs/prefs.service";
 import type { DesktopClient } from "./desktop-client";
 import type { DesktopRecord } from "./desktop-record.entity";
 import type { DesktopService } from "./desktop.service";
+import { layoutHostIds } from "./workspaces";
 
 /** What one person's desktop is to its server. `signedIn` is not "connected": a server that is away changes nothing. */
 export interface DesktopAccess {
@@ -33,7 +34,7 @@ const NONE: ReadonlySet<string> = new Set();
  */
 export class SignedOutView implements LayoutSets {
   constructor(
-    private readonly client: Pick<DesktopClient, "access" | "signedOutSeeded" | "noteSignedOutSeeded">,
+    private readonly client: Pick<DesktopClient, "access" | "signedOutSeeded" | "noteSignedOutSeeded" | "panePlaces">,
     private readonly records: Repository<DesktopRecord>,
     private readonly service: Pick<DesktopService, "readsEveryHost">,
   ) {}
@@ -54,6 +55,22 @@ export class SignedOutView implements LayoutSets {
 
   seeded(userId: string): Promise<boolean> { return this.client.signedOutSeeded(userId); }
   noteSeeded(userId: string): Promise<void> { return this.client.noteSignedOutSeeded(userId); }
+
+  async elsewhere(userId: string, layouts: readonly LayoutView[]): Promise<PrefsView["elsewhere"]> {
+    const { signedIn, connection } = await this.client.access(userId);
+    if (!signedIn) return undefined;
+    const named = layoutHostIds(layouts.map((layout) => layout.payload.slots));
+    const placeOf = await this.client.panePlaces(userId, connection);
+    const rows = new Map((await this.records.find({ where: { kind: "host" }, select: { hostId: true, key: true, connectionKey: true, value: true } })).map((row) => [row.hostId, row]));
+    const hosts: Array<{ id: string; name: string | null }> = [], unsure: string[] = [];
+    for (const id of named) {
+      const row = rows.get(id);
+      const found = placeOf(id, row && { connectionKey: row.connectionKey, key: row.key, label: typeof row.value?.label === "string" ? row.value.label : null });
+      if (found.place === "elsewhere") hosts.push({ id, name: found.name });
+      else if (found.place === "unsure") unsure.push(id);
+    }
+    return { connection, hosts, ...(unsure.length > 0 ? { unsure } : {}) };
+  }
 
   async seed(userId: string, payloads: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>> {
     const { deviceId } = await this.client.access(userId);

@@ -450,6 +450,15 @@ while keeping its own **view state** (focus, zoom, page, host list, docks and th
 saved yet wins by being saved after. The desktop sync never holds a layout as a conflict: the
 write with the newer `payload.revision` wins (`chooseLayoutChange`), and an edit wins over a deletion.
 
+Layouts belong to the person and hosts to a scope, so a layout can hold panes of hosts that `GET /hosts`
+does not list. `GET /prefs` says which of those exist in another scope the person is in now, one of their
+organisations or their own: `elsewhere: { connection, hosts: [{ id, name }], unsure? }`. `connection` is the
+scope the answer is for, and `GET /hosts` names the scope of its list in `x-pdmux-connection`, so a page never
+compares two scopes. A host of an organisation the person is not in gets the same answer as a deleted
+one: it is not named. `unsure` holds the ids the server could not look up. A session of an API key gets no
+`elsewhere`. The page keeps the panes of `hosts` and says that they are in another workspace, keeps those of
+`unsure`, and drops the rest.
+
 Scope here is the active organisation, and **the user themselves when there is none**
 (`personal:<userId>`). In an installation that does not use organisations — which is most of them
 today — that means the host list is effectively **per user**, which is why registering your own
