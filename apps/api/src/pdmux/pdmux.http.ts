@@ -1,6 +1,7 @@
 import { changesIcon } from "../hosts/host-icon";
 import type { ListSharing } from "@pdmux/protocol/shares";
 import { DESKTOP } from "../desktop/desktop.module";
+import { sameShown } from "../desktop/desktop-router";
 import { isDesktopRuntime } from "../desktop/local-auth";
 import type { AccessDecision } from "../fleet/access";
 import { ROUTE_LEVELS } from "../fleet/access-levels";
@@ -103,6 +104,17 @@ export const LAYOUT_WRITER_HEADER = "x-pdmux-writer";
 function layoutWriter(request: Request): string | null {
   const value = request.headers.get(LAYOUT_WRITER_HEADER);
   return value && /^[\w-]{1,64}$/.test(value) ? value : null;
+}
+
+/**
+ * The layout set a screen's edit was made on, as `GET /prefs` named it (`layoutSet`). A desktop
+ * app has two sets, before and after server sign-in; a server has one and names none.
+ */
+export const LAYOUT_SET_HEADER = "x-pdmux-layout-set";
+/** Beside it on `GET /hosts`: which server, account and workspace a signed-in desktop app's list belongs to. */
+export const CONNECTION_HEADER = "x-pdmux-connection";
+function layoutMadeOn(request: Request): string | null {
+  return request.headers.get(LAYOUT_SET_HEADER);
 }
 
 /** A transfer is filed under the host's own scope, also when a team share opens the host to the caller. */
@@ -677,16 +689,26 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         () => ({ type: "integration", label: "cloudflare" }),
       );
     })
-    .get("/hosts", async ({ request }) => {
+    .get("/hosts", async ({ request, set }) => {
       const session = await sessionFor(services, request);
       const paths = hostPathsFor(session);
       const scope = resolveScopeId(session);
+      const from = await desktop?.shownFrom(session);
       const listedHosts = (await services.hosts.list(scope)).map((view) => hostViewForBrowser(view, paths));
       // The desktop module is registered on every server, not only in the desktop app: its word on the
       // active scope's hosts (`origin`) comes first, and team sharing then adds its own field and entries.
       const hosts = desktop ? ((await desktop.views(session, listedHosts)) as typeof listedHosts) : listedHosts;
       // The desktop app itself has no teams: its list is its one scope, whatever a share row says.
-      if (isDesktopRuntime()) return hosts;
+      if (isDesktopRuntime()) {
+        // ⚠ Not named when a connection started or ended while it was read: it may be a part of either
+        // list, and a screen closes the panes of hosts that are missing from a list it can trust.
+        const now = await desktop?.shownFrom(session);
+        if (from && now && sameShown(from, now)) {
+          set.headers[LAYOUT_SET_HEADER] = now.layoutSet;
+          set.headers[CONNECTION_HEADER] = now.connection;
+        }
+        return hosts;
+      }
       // With team sharing off, or for a key: the one scope the session acts in, exactly as before.
       const sharedWith = await shares.sharedOut(session, "host");
       if (sharedWith === null) return hosts;
@@ -1264,21 +1286,21 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     .post("/prefs/layouts", async ({ request, body }) => {
       const session = await sessionFor(services, request);
       const input = dto(CreateLayoutDto, body);
-      return services.prefs.createLayout(userId(session), input.label, input.payload, layoutWriter(request));
+      return services.prefs.createLayout(userId(session), input.label, input.payload, layoutWriter(request), layoutMadeOn(request));
     })
     .put("/prefs/layouts/:name", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
       const input = dto(PutLayoutDto, body);
-      return services.prefs.saveScreenLayout(userId(session), params.name, input.payload, input.isDefault, layoutWriter(request), input.baseRevision);
+      return services.prefs.saveScreenLayout(userId(session), params.name, input.payload, input.isDefault, layoutWriter(request), input.baseRevision, layoutMadeOn(request));
     })
     .patch("/prefs/layouts/:name", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
       const input = dto(UpdateLayoutDto, body);
-      return services.prefs.renameLayout(userId(session), params.name, input.label, layoutWriter(request));
+      return services.prefs.renameLayout(userId(session), params.name, input.label, layoutWriter(request), layoutMadeOn(request));
     })
     .delete("/prefs/layouts/:name", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.prefs.removeLayout(userId(session), params.name, layoutWriter(request));
+      return services.prefs.removeLayout(userId(session), params.name, layoutWriter(request), layoutMadeOn(request));
     })
     .put("/prefs/hosts/:hostId", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);

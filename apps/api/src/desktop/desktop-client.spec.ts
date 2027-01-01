@@ -394,7 +394,7 @@ it("[TC-PDDESKTOP-027] exposes only the authenticated server profile and clears 
     expect(client.status()).toMatchObject({ connected: false, user: null });
     await client.connect("https://server.example.test", "cloud-cookie");
     expect(client.status()).toMatchObject({ connected: true, user: { id: "remote", name: "Remote user", email: "remote@example.test", role: "user" } });
-    client.disconnect();
+    await client.signOut("person");
     expect(client.status()).toMatchObject({ connected: false, user: null });
   } finally { client.disconnect(); }
 });

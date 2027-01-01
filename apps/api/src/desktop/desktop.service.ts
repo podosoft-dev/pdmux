@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { canonical, chooseChange, chooseLayoutChange, mapHostIds, omitHostReferences, DESKTOP_PROTOCOL_VERSION, syncBatchSchema, type SyncRecord, type SyncResult } from "@pdmux/desktop-protocol";
 import type { QueryDeepPartialEntity, Repository } from "typeorm";
@@ -41,6 +42,16 @@ export class DesktopService {
   origin = "server";
   constructor(readonly pdmux: PdmuxServices, private readonly records: Repository<DesktopRecord>) {}
 
+  /**
+   * Set while the sync itself compares or applies: it works on every row, shown or not.
+   *
+   * ⚠ A SIGN-OUT MAY COME IN THE MIDDLE OF A SYNC. From that moment the host service answers 404 for
+   * the server's hosts (`SignedOutView`); a comparison would read them as deleted, and removing a
+   * mirror would take the 404 for "already gone" and forget the binding of a row that is still there.
+   */
+  private readonly everyHost = new AsyncLocalStorage<true>();
+  readsEveryHost(): boolean { return this.everyHost.getStore() === true; }
+
   syncKeys(session: AuthSession): string[] { return [hostsLockKey(session), prefsLockKey(session)]; }
   /** The key for a `/prefs…` or `/hosts…` write (see `metadataWrite`). */
   writeKeys(session: AuthSession, path: string): string[] { return [/^\/prefs(?:\/|$)/.test(path) ? prefsLockKey(session) : hostsLockKey(session)]; }
@@ -55,7 +66,8 @@ export class DesktopService {
   async binding(session: AuthSession, hostId: string): Promise<DesktopRecord | undefined> {
     return (await this.bindings(session)).find(row => row.kind === "host" && row.hostId === hostId);
   }
-  async snapshot(session: AuthSession): Promise<SyncRecord[]> {
+  snapshot(session: AuthSession): Promise<SyncRecord[]> { return this.everyHost.run(true, () => this.compared(session)); }
+  private async compared(session: AuthSession): Promise<SyncRecord[]> {
     const scope = resolveScopeId(session);
     const bindings = await this.bindings(session);
     const hosts = await this.pdmux.hosts.list(scope);
@@ -82,7 +94,8 @@ export class DesktopService {
       if (binding.kind === "host" && (!binding.hostId || !live.has(binding.hostId))) records.push({ key: binding.key, kind: "host", origin: binding.origin, value: null });
     }
     const blocked = new Set(hosts.map(host => host.id).filter(id => !ids.has(id)));
-    const prefs = await this.pdmux.prefs.read(session.user.id);
+    // The account's layouts, whichever set the screens show at this moment.
+    const prefs = await this.pdmux.prefs.readAccount(session.user.id);
     for (const layout of prefs.layouts) records.push({ key: `layout:${layout.name}`, kind: "layout", origin: "personal", value: { name: layout.name, isDefault: layout.isDefault, payload: mapHostIds(omitHostReferences(layout.payload, blocked), ids) } });
     for (const [id, widgets] of Object.entries(prefs.hostPrefs)) {
       const key = ids.get(id);
@@ -139,7 +152,8 @@ export class DesktopService {
     }));
   }
 
-  async apply(session: AuthSession, record: SyncRecord): Promise<void> {
+  apply(session: AuthSession, record: SyncRecord): Promise<void> { return this.everyHost.run(true, () => this.applied(session, record)); }
+  private async applied(session: AuthSession, record: SyncRecord): Promise<void> {
     const scope = resolveScopeId(session);
     if (record.kind !== "host" && record.origin !== "personal") throw new AppException("DESKTOP_RECORD_INVALID", "Invalid personal record", 400);
     if (record.kind === "appearance" && record.key !== "appearance") throw new AppException("DESKTOP_RECORD_INVALID", "Invalid appearance key", 400);

@@ -1,0 +1,216 @@
+import { expect, spyOn } from "bun:test";
+import { Elysia } from "elysia";
+import type { DataSource } from "typeorm";
+import type { AuthSession } from "../../auth/auth.service";
+import { AppException } from "../../common/app-exception";
+import { ACCESS_POLICY, ServiceRegistry, type AppContext } from "../../core/services";
+import { Shutdown } from "../../core/shutdown";
+import { createAppDataSource, createDataSourceOptions } from "../../database/app-data-source";
+import { FleetSetting } from "../../fleet/fleet-setting.entity";
+import { FleetSettingsService } from "../../fleet/fleet-settings.service";
+import { HostGitRoot } from "../../hosts/host-git-root.entity";
+import { HostGitRootsService } from "../../hosts/host-git-roots.service";
+import { HostService } from "../../hosts/host-service.entity";
+import { HostServicesService } from "../../hosts/host-services.service";
+import { Host } from "../../hosts/host.entity";
+import { HostsService } from "../../hosts/hosts.service";
+import { PersonalFeed } from "../../notifications/personal-feed";
+import { PDMUX, type PdmuxServices } from "../../pdmux/pdmux.services";
+import { PrefsService, type LayoutChange, type LayoutSet, type LayoutView, type PrefsView } from "../../prefs/prefs.service";
+import { UserHostPref } from "../../prefs/user-host-pref.entity";
+import { UserLayout } from "../../prefs/user-layout.entity";
+import { fakeAgentReleases } from "../../testing/fake-agent-releases";
+import { DesktopClient } from "../desktop-client";
+import { DesktopRecord } from "../desktop-record.entity";
+import { DESKTOP, desktopModule } from "../desktop.module";
+import type { DesktopRouter } from "../desktop-router";
+import { initializeDesktopRuntime } from "../local-auth";
+
+/**
+ * A desktop and its server, each the real module over its own SQLite file in memory. Only the
+ * transport between them is replaced: `fetch` hands the desktop's requests to the server's own
+ * routes, or answers as a server that ended the sign-in, is being deployed, or cannot be reached.
+ */
+export const SERVER = "https://server.example.test";
+export const COOKIE = "session=cloud";
+const CAPABILITY = "c".repeat(43);
+const RUNTIME = { PDMUX_DESKTOP_RUNTIME: "1", DATABASE_PROVIDER: "sqlite", HOST: "127.0.0.1" } as const;
+
+export type ServerMood = "up" | 401 | 403 | 503 | "unreachable";
+
+export async function database(): Promise<DataSource> {
+  const source = createAppDataSource(createDataSourceOptions({ DATABASE_PROVIDER: "sqlite", DATABASE_URL: "sqlite://:memory:" }));
+  await source.initialize();
+  return source;
+}
+
+export interface Side {
+  router: DesktopRouter;
+  app: { handle(request: Request): Promise<Response> };
+  hosts: HostsService;
+  prefs: PrefsService;
+  feed: PersonalFeed;
+  announced: LayoutChange[];
+  session: AuthSession;
+  scope: string;
+}
+
+/** One API process over `source`; `desktop` is decided by the environment, as in the product. */
+function side(source: DataSource, userId: string, cookie: string | null): Side {
+  const announced: LayoutChange[] = [];
+  const hosts = new HostsService(source.getRepository(Host), source.getRepository(HostService), source.getRepository(HostGitRoot),
+    new FleetSettingsService(source.getRepository(FleetSetting)), fakeAgentReleases(), source);
+  const prefs = new PrefsService(source.getRepository(UserLayout), source.getRepository(UserHostPref), hosts, { publishLayoutChanged: (change) => { announced.push(change); } });
+  const feed = new PersonalFeed();
+  const session = { user: { id: userId }, session: {} } as unknown as AuthSession;
+  const pdmux = {
+    dataSource: source, hosts, prefs, personalFeed: feed,
+    hostServices: new HostServicesService(source.getRepository(HostService), hosts),
+    hostGitRoots: new HostGitRootsService(source.getRepository(HostGitRoot), hosts),
+    agentRegistry: { isConnected: () => false },
+    auth: { requireSession: async (request: Request) => {
+      if (cookie !== null && request.headers.get("cookie") !== cookie) throw new AppException("AUTH_REQUIRED", "Sign in", 401);
+      return session;
+    } },
+  } as unknown as PdmuxServices;
+  const services = new ServiceRegistry();
+  services.register(PDMUX, pdmux);
+  services.register(ACCESS_POLICY, { register: () => undefined } as never);
+  desktopModule.configure?.({} as never, services);
+  const plugin = desktopModule.plugin?.({ services, shutdown: new Shutdown() } as unknown as AppContext);
+  if (!plugin) throw new Error("The desktop module has no plugin");
+  const app = new Elysia().onError(({ error }) => error instanceof AppException
+    ? Response.json({ error: { code: error.code } }, { status: error.statusCode })
+    : Response.json({ error: { code: String(error) } }, { status: 500 })).use(plugin);
+  return { router: services.resolve(DESKTOP), app, hosts, prefs, feed, announced, session, scope: `personal:${userId}` };
+}
+
+export const pane = (id: string, hostId: string): Record<string, unknown> => ({ id, hostId, kind: "attach", session: "main" });
+
+export const payloadOf = (layouts: LayoutView[], name = "default"): Record<string, unknown> | undefined => layouts.find((row) => row.name === name)?.payload;
+export const panesOf = (payload: Record<string, unknown> | undefined): Array<string | null> =>
+  ((payload?.slots ?? []) as Array<{ hostId: string } | null>).map((slot) => slot?.hostId ?? null);
+export const codeOf = (work: Promise<unknown>): Promise<string> => work.then(() => "accepted", (error: unknown) => String((error as { code?: unknown }).code));
+
+export class World {
+  /** This computer's host, the server's, and the id the desktop gave its mirror of that one. */
+  local = "";
+  remote = "";
+  mirror = "";
+  mood: ServerMood = "up";
+  /** Whom and which workspace the server says the session is, where that is no longer the one it was. */
+  context: { userId?: string; scopeId?: string } = {};
+  /** The server's answer about the person, where it is not the usual one. */
+  identity: (() => Response) | null = null;
+  /** Runs while the server holds the desktop's request to this path, before it answers. */
+  during: { path: string; run: () => Promise<unknown> } | null = null;
+  /** Every change the desktop sent, in order. */
+  readonly sent: Array<{ key: string; kind: string; value: Record<string, unknown> | null }> = [];
+  desktop!: Side;
+  private readonly before = new Map<string, string | undefined>();
+
+  private constructor(readonly server: Side, private readonly serverData: DataSource, readonly desktopData: DataSource) {}
+
+  static async open(): Promise<World> {
+    const serverData = await database();
+    const world = new World(side(serverData, "remote", COOKIE), serverData, await database());
+    for (const [key, value] of Object.entries(RUNTIME)) { world.before.set(key, process.env[key]); process.env[key] = value; }
+    spyOn(Bun.stdin, "text").mockResolvedValue(JSON.stringify({ capability: CAPABILITY }));
+    await initializeDesktopRuntime(async () => undefined);
+    spyOn(DesktopClient.prototype as unknown as { openBridge(): void }, "openBridge").mockImplementation(() => undefined);
+    spyOn(globalThis, "fetch").mockImplementation(Object.assign((input: Parameters<typeof fetch>[0], init?: RequestInit) => world.answer(new URL(String(input)), init), { preconnect: (): void => {} }));
+    await world.start();
+    world.local = (await world.desktop.hosts.create(world.desktop.scope, { label: "this-computer" })).id;
+    world.remote = (await world.server.hosts.create(world.server.scope, { label: "server-box" })).id;
+    await world.server.prefs.putLayout("remote", "default", { mode: "split2", slots: [pane("a", world.remote)], revision: Date.now() }, true);
+    return world;
+  }
+
+  /** A desktop that is signed in, synchronized, and has both computers in the account's layout. */
+  static async signedIn(): Promise<World> {
+    const world = await World.open();
+    expect((await world.signIn()).status).toBe(200);
+    world.mirror = (await world.desktopData.getRepository(DesktopRecord).findOneByOrFail({ key: `host:server:${world.remote}` })).hostId!;
+    const now = await world.read();
+    await world.save({ mode: "split2", slots: [pane("a", world.mirror), pane("b", world.local)], zoomId: null }, "account", now.layouts[0]!.revision);
+    await world.sync();
+    expect(panesOf(payloadOf((await world.read()).layouts))).toEqual([world.mirror, world.local]);
+    world.sent.splice(0);
+    return world;
+  }
+
+  /** The layouts the screens show, and the account's own whatever they show. */
+  read(): Promise<PrefsView> { return this.desktop.prefs.read("local"); }
+  account(): Promise<PrefsView> { return this.desktop.prefs.readAccount("local"); }
+
+  /** Nothing of the server's ever left as a deletion, and the server still has its host. */
+  async expectServerWhole(): Promise<void> {
+    expect(this.sent.filter((change) => change.value === null)).toEqual([]);
+    expect((await this.server.hosts.list(this.server.scope)).map((host) => host.label)).toContain("server-box");
+  }
+
+  /** Starts the desktop's API: again after `stop`, it reads what the last one stored. */
+  async start(): Promise<void> {
+    this.desktop = side(this.desktopData, "local", null);
+    await this.control("attach");
+  }
+  stop(): void { this.desktop.router.close(); }
+
+  async close(): Promise<void> {
+    this.stop(); this.server.router.close();
+    for (const [key, value] of this.before) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await this.desktopData.destroy(); await this.serverData.destroy();
+  }
+
+  /** What the shell sends (`StackManager.control`). */
+  async control(action: string, data: Record<string, unknown> = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+    const response = await this.desktop.app.handle(new Request("http://127.0.0.1/desktop/local/control", {
+      method: "POST", headers: { "content-type": "application/json", "x-pdmux-desktop-capability": CAPABILITY, cookie: "local=1" }, body: JSON.stringify({ action, ...data }),
+    }));
+    return { status: response.status, body: await response.json() as Record<string, unknown> };
+  }
+  signIn(): Promise<{ status: number; body: Record<string, unknown> }> { return this.control("connect", { url: SERVER, cookie: COOKIE }); }
+  sync(): Promise<void> { return this.desktop.router.client!.sync(); }
+  async status(): Promise<Record<string, unknown>> {
+    return await (await this.desktop.app.handle(new Request("http://127.0.0.1/desktop/status"))).json() as Record<string, unknown>;
+  }
+
+  /** The host list as `GET /hosts` makes it. */
+  async list(): Promise<Array<Record<string, unknown>>> {
+    const { router, hosts, session, scope } = this.desktop;
+    return await router.views(session, await hosts.list(scope)) as Array<Record<string, unknown>>;
+  }
+  async shown(): Promise<string[]> { return (await this.list()).map((host) => String(host.label)).sort(); }
+
+  /** A screen's save as `PUT /prefs/layouts/:name` makes it: the router's lock first, then the write. */
+  async save(payload: Record<string, unknown>, madeOn: LayoutSet | null, baseRevision?: number, name = "default"): Promise<LayoutView> {
+    const { router, prefs, session } = this.desktop;
+    const request = new Request(`http://127.0.0.1/prefs/layouts/${name}`, { method: "PUT" });
+    await router.forward(request);
+    try { return await prefs.saveScreenLayout(session.user.id, name, payload, undefined, null, baseRevision, madeOn); }
+    finally { router.release(request); }
+  }
+
+  private async answer(url: URL, init?: RequestInit): Promise<Response> {
+    if (url.origin !== SERVER) throw new Error(`Unexpected request to ${url.origin}`);
+    const path = url.pathname.replace(/^\/api/, "");
+    if (this.during?.path === path) { const { run } = this.during; this.during = null; await run(); }
+    init?.signal?.throwIfAborted();
+    if (this.mood === "unreachable") throw new TypeError("Unable to connect. Is the computer able to access the url?");
+    if (this.mood !== "up") return Response.json({ error: { code: "REFUSED" } }, { status: this.mood });
+    const headers = new Headers(init?.headers);
+    if (headers.get("cookie") !== COOKIE) return Response.json({ error: { code: "AUTH_REQUIRED" } }, { status: 401 });
+    if (path === "/desktop/context") return Response.json({ version: 1, userId: "remote", scopeId: this.server.scope, organizations: [], ...this.context });
+    // The other workspace is empty, and this server side is the first one's alone.
+    if (path === "/desktop/sync" && this.context.scopeId) return Response.json({ version: 1, userId: "remote", scopeId: this.context.scopeId, hostIds: {}, conflicts: [], records: [] });
+    if (path === "/auth/get-session") return this.identity?.() ?? Response.json({ user: { id: "remote", name: "Remote user", email: "remote@example.test" } });
+    if (path === "/notifications") return Response.json(this.server.feed.page(this.server.scope, url.searchParams.get("after")));
+    if (path === "/desktop/sync") {
+      this.sent.push(...(JSON.parse(String(init?.body)) as { changes: World["sent"] }).changes);
+      return this.server.app.handle(new Request(`${url.origin}${path}${url.search}`, { method: "POST", headers, body: String(init?.body) }));
+    }
+    const host = /^\/hosts\/([0-9a-f-]{36})$/.exec(path)?.[1];
+    if (host) return Response.json({ ...(await this.server.hosts.getView(this.server.scope, host)), online: true, connected: true });
+    throw new Error(`Unexpected server request ${path}`);
+  }
+}

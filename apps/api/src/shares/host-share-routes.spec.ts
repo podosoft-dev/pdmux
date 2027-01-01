@@ -101,7 +101,7 @@ function application(desktop = false): Elysia {
   services.register(PDMUX, pdmux);
   services.register(SHARES, world.shares);
   services.register(VM, { operations: { power: recorder("vm.power") }, machines: { link: recorder("vm.link") } } as never);
-  if (desktop) services.register(DESKTOP, { views: (_session: unknown, hosts: unknown[]) => hosts, forward: () => undefined, release: () => undefined } as never);
+  if (desktop) services.register(DESKTOP, { views: (_session: unknown, hosts: unknown[]) => hosts, shownFrom: async () => null, forward: () => undefined, release: () => undefined } as never);
   const context = { services } as AppContext;
   return new Elysia()
     .onError(({ error, set }) => {

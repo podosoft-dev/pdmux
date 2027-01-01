@@ -7,6 +7,7 @@ import { DESKTOP_PROTOCOL_VERSION, DESKTOP_SCHEME } from "@pdmux/desktop-protoco
 import { readFile, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { StackManager } from "./stack-manager.js";
+import { logError } from "./log.js";
 import { COOKIE_STORAGE_KEY, connectFailure, reconnectDelayMs, withoutStoredExpiry } from "./cloud-session.js";
 
 const sessionCipher = {
@@ -85,6 +86,7 @@ export class CloudConnection {
     if (event.sender !== this.window.webContents || event.senderFrame !== this.window.webContents.mainFrame || new URL(event.senderFrame.url).origin !== new URL(this.appUrl).origin) throw new Error("Desktop origin required");
   }
   async initialize(): Promise<void> {
+    let usable = false;
     ipcMain.handle("pdmux:connection:connect", async (event, url: unknown) => {
       this.requireSender(event);
       url ??= this.defaultServer;
@@ -121,11 +123,22 @@ export class CloudConnection {
       if (!client) throw new Error("Sign in first");
       // The link belongs to the workspace it was made in: end it there, before switching.
       await this.hooks.beforeSessionEnds();
-      await this.stack.control("disconnect");
-      const result = await client.$fetch("/organization/set-active", { method: "POST", body: { organizationId } });
-      if (result.error || generation !== this.generation) throw new Error("Workspace selection failed");
-      await this.connected();
-      this.persist(); return { connected: true };
+      // ⚠ NOT "disconnect": nobody signs out here. That hid the server's hosts and showed the signed-out
+      // layouts until the switch was through, and for good when the app was closed or offline meanwhile.
+      await this.stack.control("pause");
+      clearTimeout(this.reconnectTimer);
+      // Without a network this throws instead of answering with an error.
+      const result = await client.$fetch("/organization/set-active", { method: "POST", body: { organizationId } }).catch(() => null);
+      if (!result || result.error || generation !== this.generation) {
+        // The sign-in still holds in the workspace it was in, and its connection was paused: without
+        // this the server's hosts stay offline until the app is started again.
+        if (generation === this.generation) this.reconnect(generation, 0);
+        throw new Error("Workspace selection failed");
+      }
+      this.persist();
+      try { await this.connected(); }
+      catch (error) { this.connectFailed(generation, 0, error); throw error; }
+      return { connected: true };
     });
     ipcMain.handle("pdmux:connection:disconnect", async event => {
       this.requireSender(event);
@@ -146,13 +159,28 @@ export class CloudConnection {
       try {
         const saved = JSON.parse(safeStorage.decryptString(await readFile(this.file))) as { url: string; values: Array<[string, unknown]> };
         const url = new URL(saved.url);
-        if (url.protocol !== "https:" || saved.url !== url.origin) return;
-        this.url = url.origin;
-        for (const [key, value] of saved.values) this.values.set(key, value);
-        this.client = this.createClient();
-        this.reconnect(this.generation, 0);
-      } catch { /* An unreadable keychain never prevents local use. */ }
+        if (url.protocol === "https:" && saved.url === url.origin) {
+          this.url = url.origin;
+          for (const [key, value] of saved.values) this.values.set(key, value);
+          this.client = this.createClient();
+          // Read here: a keychain that cannot open the cookie throws, and that is no sign-in either.
+          usable = Boolean(this.client.getCookie());
+        }
+      } catch { this.client = undefined; /* An unreadable keychain never prevents local use. */ }
     }
+    if (!usable) { await this.withoutSession(); return; }
+    // Before the first connect, which may find no network: an app updated from one that did not store
+    // whether it is signed in learns it from this.
+    await this.stack.control("saved-session").catch((error: unknown) => logError("Tell the local API there is a server sign-in", error));
+    this.reconnect(this.generation, 0);
+  }
+  /**
+   * Tells the local API that there is no sign-in to use. ⚠ IT CANNOT KNOW BY ITSELF: it keeps showing
+   * the server's hosts while the server is away, and a sign-in that is missing, unreadable or without
+   * a cookie looked exactly like that, for ever.
+   */
+  private async withoutSession(): Promise<void> {
+    await this.stack.control("signed-out").catch((error: unknown) => logError("Tell the local API there is no server sign-in", error));
   }
   /**
    * Connect the saved session, and keep trying while it fails for a reason that can pass.
@@ -169,11 +197,13 @@ export class CloudConnection {
     if (generation !== this.generation || !client?.getCookie()) return;
     void this.stack.control("connect", { url: this.url, cookie: client.getCookie() }).then(() => {
       if (generation === this.generation) this.hooks.connected();
-    }, (error: unknown) => {
-      if (generation !== this.generation) return;
-      if (connectFailure(error) === "signed-out") { this.hooks.sessionEnded(); return; }
-      this.reconnectTimer = setTimeout(() => this.reconnect(generation, attempt + 1), reconnectDelayMs(attempt));
-    });
+    }, (error: unknown) => this.connectFailed(generation, attempt, error));
+  }
+  private connectFailed(generation: number, attempt: number, error: unknown): void {
+    if (generation !== this.generation) return;
+    if (connectFailure(error) === "signed-out") { this.hooks.sessionEnded(); return; }
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => this.reconnect(generation, attempt + 1), reconnectDelayMs(attempt));
   }
   async handleUrl(value: string): Promise<void> {
     const url = new URL(value);
@@ -192,6 +222,7 @@ export class CloudConnection {
   }
   async setAppUrl(url: string): Promise<void> {
     this.appUrl = url;
+    if (!this.client?.getCookie()) { await this.withoutSession(); return; }
     await this.connected();
   }
   close(): void {

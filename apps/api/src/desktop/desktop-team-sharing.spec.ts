@@ -49,7 +49,7 @@ beforeEach(async () => {
     },
     hostServices: { list: async () => [] },
     hostGitRoots: { list: async () => [] },
-    prefs: { read: async () => ({ layouts: [], hostPrefs: {} }) },
+    prefs: { readAccount: async () => ({ layouts: [], hostPrefs: {} }) },
   } as unknown as PdmuxServices;
   service = new DesktopService(pdmux, source.getRepository(DesktopRecord));
 });

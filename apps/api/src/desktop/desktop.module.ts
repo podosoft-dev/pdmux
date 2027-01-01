@@ -14,7 +14,8 @@ import { DesktopLink, DesktopLinkBlock } from "./desktop-link.entity";
 import { DesktopLinks, fleetManagerCheck } from "./desktop-links";
 import { DesktopService, hostsLockKey, prefsLockKey } from "./desktop.service";
 import { DesktopClient, isServerIconPath } from "./desktop-client";
-import { relayedNotice, relayPage } from "./notice-relay";
+import { relayedNotice, RelayedNotices, relayPage } from "./notice-relay";
+import { SignedOutView } from "./signed-out";
 import { refuseKeyOnBridge } from "../auth/key-surface";
 import { DesktopBridge } from "./bridge";
 import { DesktopRouter, desktopManagedVersion, requireCurrentScope } from "./desktop-router";
@@ -32,22 +33,36 @@ export const desktopModule: PodokitModule = {
   configure: (_env, services) => {
     const pdmux = services.resolve(PDMUX);
     const service = new DesktopService(pdmux, pdmux.dataSource.getRepository(DesktopRecord));
+    const relayedNotices = new RelayedNotices(pdmux.personalFeed);
+    const connectionLeft = (): void => { router.closeServerTerminals(); relayedNotices.withdrawAll(); };
     const client = isDesktopRuntime() ? new DesktopClient(service, pdmux.dataSource.getRepository(DesktopConnection), {
       // A server host's notices are produced by the server; the desktop brings them into its own feed.
-      serverNotices: async (session, items, hostIds, withdrawn) => {
+      serverNotices: async (session, items, hostIds, withdrawn, current) => {
         const serverToKey = new Map(Object.entries(hostIds).map(([key, id]) => [id, key]));
         const hosts = (await service.bindings(session)).filter((row) => row.kind === "host");
         const keyToLocal = new Map(hosts.flatMap((row) => (row.hostId ? [[row.key, row.hostId] as const] : [])));
         // This device's own hosts: the embedded API notices for them already.
         const ownKeys = new Set(hosts.filter((row) => row.origin === service.origin).map((row) => row.key));
         const scope = resolveScopeId(session);
-        relayPage(pdmux.personalFeed, scope, items, withdrawn, (raw) => relayedNotice(raw, serverToKey, keyToLocal, ownKeys));
+        // Signed out while the rows were read: the notices would stay with nobody left to take them back.
+        if (!current()) return;
+        relayedNotices.note(scope, relayPage(pdmux.personalFeed, scope, items, withdrawn, (raw) => relayedNotice(raw, serverToKey, keyToLocal, ownKeys)));
       },
+      signInChanged: async (session, signedIn) => {
+        if (!signedIn) connectionLeft();
+        await pdmux.prefs.announceSet(session.user.id);
+      },
+      connectionLeft,
     }) : null;
     // The server link lives on the server only: a desktop runtime never hosts another desktop's agent.
     const links = client ? null : new DesktopLinks(service, pdmux.dataSource.getRepository(DesktopRecord), pdmux.dataSource.getRepository(DesktopLink),
       pdmux.dataSource.getRepository(DesktopLinkBlock), fleetManagerCheck(async (model, where) => (await getAuth().$context).adapter.findOne<Record<string, unknown>>({ model, where })));
     const router = new DesktopRouter(service, client, links);
+    if (client) {
+      const signedOut = new SignedOutView(client, pdmux.dataSource.getRepository(DesktopRecord), service);
+      pdmux.hosts.setHiddenHosts(scopeId => signedOut.hidden(scopeId));
+      pdmux.prefs.setLayoutSets(signedOut);
+    }
     if (links) {
       pdmux.hosts.setDesktopLinkPolicy(links);
       // Before the row and its tokens go: the link agent hears 4005, not 4004, and its later
@@ -152,13 +167,16 @@ export const desktopModule: PodokitModule = {
         if (body.action === "connect") {
           if (!body.url || !body.cookie) throw new AppException("DESKTOP_SERVER_INVALID", "Missing server connection", 400);
           await router.client.connect(body.url, body.cookie);
-        } else if (body.action === "disconnect") router.client.disconnect();
+        } else if (body.action === "disconnect") await router.client.signOut("person");
+        else if (body.action === "pause") router.client.disconnect();
+        else if (body.action === "saved-session") await router.client.withSession();
+        else if (body.action === "signed-out") await router.client.withoutSession();
         else if (body.action === "link-target") {
           if (!body.hostId) throw new AppException("VALIDATION_ERROR", "Missing host", 400);
           return { target: await router.client.linkTarget(body.hostId) };
         }
         return router.client.status();
-      }, { body: t.Object({ action: t.Union([t.Literal("attach"), t.Literal("connect"), t.Literal("disconnect"), t.Literal("link-target")]), url: t.Optional(t.String()), cookie: t.Optional(t.String()), hostId: t.Optional(t.String({ format: "uuid" })) }), detail: { hide: true } })
+      }, { body: t.Object({ action: t.Union([t.Literal("attach"), t.Literal("connect"), t.Literal("disconnect"), t.Literal("pause"), t.Literal("saved-session"), t.Literal("signed-out"), t.Literal("link-target")]), url: t.Optional(t.String()), cookie: t.Optional(t.String()), hostId: t.Optional(t.String({ format: "uuid" })) }), detail: { hide: true } })
       .ws(DESKTOP_BRIDGE_PATH, {
         maxPayloadLength: MAX_FRAME_BYTES,
         beforeHandle: async ({ request }) => {

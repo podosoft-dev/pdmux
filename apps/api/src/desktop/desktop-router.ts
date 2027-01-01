@@ -11,6 +11,8 @@ import type { DesktopLinks, DesktopLinkState } from "./desktop-links";
 import type { DesktopService } from "./desktop.service";
 import type { DesktopRecord } from "./desktop-record.entity";
 import { hostRoute, metadataWrite } from "./host-route";
+import type { LayoutSet } from "../prefs/prefs.service";
+import { layoutSetOf } from "./signed-out";
 import { hostPathsFor, hostViewForBrowser, type HostPathsShown } from "../hosts/host-view";
 
 interface Peer { bridge: DesktopBridge; close: () => void }
@@ -32,6 +34,12 @@ export async function requireCurrentScope(session: AuthSession): Promise<void> {
 const VIEW_TIMEOUT_MS = 5_000;
 /** Hosts of one list asked at the same time: a bridge has MAX_CHANNELS for everything, open terminals included. */
 const VIEWS_AT_ONCE = 8;
+
+/** Equal before and after a read, nothing changed in between: `turn` moves when a connection starts or ends. */
+export interface ShownFrom { layoutSet: LayoutSet; connection: string; turn: number }
+export function sameShown(a: ShownFrom, b: ShownFrom): boolean {
+  return a.turn === b.turn && a.connection === b.connection && a.layoutSet === b.layoutSet;
+}
 
 export class DesktopRouter {
   private readonly peers = new Map<string, Peer>();
@@ -55,6 +63,7 @@ export class DesktopRouter {
     if (!session) return undefined;
     if (hostId && /^\/hosts\/[0-9a-f-]{36}\/(?:files(?:\/(?:content|download|resolve))?|file-transfers(?:\/.*)?|repos\/[^/]+\/(?:working-diff|commits\/[^/]+\/(?:detail|blob)))$/i.test(url.pathname)) requireFileAccess(session);
     const binding = hostId ? await this.service.binding(session, hostId) : undefined;
+    if (binding && await this.signedOutOf(session, binding)) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     // Server mirrors can be removed from the fleet even when their desktop is
     // offline. The next sync carries the tombstone back to the original owner.
     const removeMirror = binding && binding.origin !== this.service.origin && !this.client && request.method === "DELETE" && url.pathname === `/hosts/${hostId}`;
@@ -115,6 +124,18 @@ export class DesktopRouter {
       : { ...translated, ...desktopManagedVersion(translated), origin: { kind: "desktop", readOnly: false, deviceId: binding.origin, direct: false, ...link } }) : translated;
     return Response.json(path === `/hosts/${binding.hostId}` ? hostViewForBrowser(result, paths) : result, { status: response.status, headers: { "cache-control": "no-store" } });
   }
+  /** A server's host on a desktop that is signed out of it: kept, and not there for anybody who asks. */
+  private async signedOutOf(session: AuthSession, binding: DesktopRecord): Promise<boolean> {
+    if (!this.client) return false;
+    const { signedIn, deviceId } = await this.client.access(session.user.id);
+    return !signedIn && binding.origin !== deviceId;
+  }
+  /** What the hosts shown now belong to, for `GET /hosts`; null on a server, which has one set of everything. */
+  async shownFrom(session: AuthSession): Promise<ShownFrom | null> {
+    if (!this.client) return null;
+    const access = await this.client.access(session.user.id);
+    return { layoutSet: layoutSetOf(access), connection: access.connection, turn: access.turn };
+  }
   private clientHostId(key: string): string | undefined { return this.client?.hostId(key); }
   /** `origin.link` on the server: whether the row can be, is, or may not be linked. */
   private async linkField(hostId: string | null): Promise<{ link?: DesktopLinkState }> {
@@ -146,6 +167,7 @@ export class DesktopRouter {
     const viewOf = async (host: (typeof hosts)[number]): Promise<object | null> => {
       const binding = rows.find(row => row.hostId === host.id && row.kind === "host");
       if (!binding) return await this.service.hasForeignBinding(host.id) ? null : host;
+      if (await this.signedOutOf(session, binding)) return null;
       if (binding.origin === this.service.origin) return { ...host, origin: { kind: "local", readOnly: false } };
       if (this.direct(binding)) {
         // Live state from the row its own agent reports to; what the desktop names it, from the sync.
@@ -158,6 +180,8 @@ export class DesktopRouter {
         const response = await this.request(session, binding, { hostKey: binding.key, method: "GET", path: `/hosts/${host.id}`, headers: {} }, null, deadline);
         if (response.ok) { view = await response.json() as Record<string, unknown>; connected = true; await this.service.cacheView(binding, view); }
       } catch { /* Cached metadata remains usable while the original owner is offline. */ }
+      // The sign-in may have ended while the server was asked: its last state is not shown then.
+      if (await this.signedOutOf(session, binding)) return null;
       return { ...desktopHostView(view, connected), ...desktopManagedVersion(view), id: host.id,
         origin: { kind: this.client ? "server" : "desktop", readOnly: !connected, deviceId: binding.origin, direct: false, ...linkOf(host.id) } };
     };
@@ -178,6 +202,7 @@ export class DesktopRouter {
     await requireCurrentScope(session);
     const id = new URL(request.url).searchParams.get("hostId") ?? "";
     const binding = await this.service.binding(session, id);
+    if (binding && await this.signedOutOf(session, binding)) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     if (binding && binding.origin !== this.service.origin) return this.direct(binding) ? null : { session, binding, request };
     if (!binding && await this.service.hasForeignBinding(id)) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     return null;
@@ -240,6 +265,14 @@ export class DesktopRouter {
   closeTerminal(socket: TerminalSocket): void {
     const channel = this.terminals.get(socket); if (!channel) return;
     this.terminals.delete(socket); channel.abort.abort(); try { channel.controller.close(); } catch { /* Closed by peer. */ }
+  }
+  /**
+   * The server sign-in ended: every terminal this desktop relays is the server's, and its stream
+   * would otherwise go on with the old sign-in. 1008, not `ACCESS_ENDED_CLOSE`: a pane that is still
+   * there after signing in again connects by itself.
+   */
+  closeServerTerminals(): void {
+    if (this.client) for (const socket of [...this.terminals.keys()]) { this.closeTerminal(socket); socket.close(1008, "signed out"); }
   }
   close(): void { this.client?.disconnect(); for (const peer of this.peers.values()) peer.close(); this.peers.clear(); for (const socket of this.terminals.keys()) { this.closeTerminal(socket); socket.close(1001); } }
 }

@@ -3,6 +3,7 @@ import { chooseLayoutChange, DESKTOP_BRIDGE_PATH, DESKTOP_PROTOCOL_VERSION, type
 import type { Repository } from "typeorm";
 import { z } from "zod";
 import { AppException } from "../common/app-exception";
+import { ProductLogger } from "../logging/product-logger";
 import { dto, type DtoConstructor } from "../common/dto";
 import { UpdateFleetSettingsDto } from "../fleet/dto/update-fleet-settings.dto";
 import { DiscoverCloudflareDto, PutCloudflareIntegrationDto } from "../integrations/dto/cloudflare.dto";
@@ -11,6 +12,7 @@ import { DesktopConnection } from "./desktop-connection.entity";
 import { DesktopService, recordHash } from "./desktop.service";
 import { DesktopBridge, safeHeaders } from "./bridge";
 import { hostRoute } from "./host-route";
+import type { DesktopAccess } from "./signed-out";
 import { terminalStream } from "./terminal-stream";
 import { serverNoticePageSchema } from "./notice-relay";
 
@@ -19,7 +21,21 @@ interface AccountState {
   bases: Record<string, { hash: string; record: SyncRecord }>;
   hostIds: Record<string, string>; conflicts: SyncConflict[]; organizations?: Array<{ id: string; name: string }>; history?: Array<{ at: string; conflict: SyncConflict; choice: "local" | "server" }>;
 }
-interface ClientState { deviceId: string; selected: string; accounts: Record<string, AccountState> }
+/** Who ended the server sign-in: the person, or the server (its answer, or no usable sign-in left at launch). */
+type EndedBy = "person" | "server";
+interface ClientState {
+  deviceId: string; selected: string; accounts: Record<string, AccountState>;
+  /**
+   * Whether the desktop is signed in to the selected server; kept across restarts. ⚠ NOT WHETHER IT IS
+   * CONNECTED: no network, a deploy and a gateway's 502 leave it, and the server's hosts stay shown as
+   * offline. Absent in the state of an app from before it, until the shell says at launch whether it
+   * holds a saved sign-in (`withSession`, `withoutSession`).
+   */
+  signedIn?: boolean;
+  endedBy?: EndedBy;
+  /** The signed-out layouts were started once (`PrefsService`): when the person deletes them all, they stay deleted. */
+  signedOutSeeded?: boolean;
+}
 const contextSchema = z.object({ version: z.literal(DESKTOP_PROTOCOL_VERSION), userId: z.string(), scopeId: z.string(), organizations: z.array(z.object({ id: z.string(), name: z.string() })).optional() });
 const cloudUserSchema = z.object({ id: z.string(), name: z.string(), email: z.string(), image: z.string().nullable().optional(), role: z.string().nullable().optional() });
 /**
@@ -69,12 +85,18 @@ export interface DesktopClientOptions {
   /**
    * The server's new personal notices, after each sync: the desktop shows its server hosts'
    * notices from its own feed. `hostIds` maps a sync key to the server's host id; `withdrawn` are
-   * the ids of notices the server took back.
+   * the ids of notices the server took back. `current` is false once the connection they came over
+   * ended: asked again after any wait, before something is shown.
    */
-  serverNotices?: (session: AuthSession, items: unknown[], hostIds: Readonly<Record<string, string>>, withdrawn: readonly string[]) => Promise<void>;
+  serverNotices?: (session: AuthSession, items: unknown[], hostIds: Readonly<Record<string, string>>, withdrawn: readonly string[], current: () => boolean) => Promise<void>;
+  /** The desktop is signed in to its server, or no longer is. What the screens show changes with it. */
+  signInChanged?: (session: AuthSession, signedIn: boolean) => Promise<void>;
+  /** Still signed in, but to another workspace or account: what was relayed from the last one ends. */
+  connectionLeft?: () => void;
 }
 
 export class DesktopClient {
+  private readonly logger = new ProductLogger(DesktopClient.name);
   private state: ClientState = { deviceId: crypto.randomUUID(), selected: "", accounts: {} };
   private session?: AuthSession;
   private localCookie = "";
@@ -90,7 +112,8 @@ export class DesktopClient {
   private stopped = true;
   private error: string | null = null;
   private lastSync: string | null = null;
-  private cloudUser: z.infer<typeof cloudUserSchema> | null = null;
+  /** Who the server said this is, and on which connection: kept while that server is away. */
+  private cloudUser: { connection: string; user: z.infer<typeof cloudUserSchema> } | null = null;
   private identityCheckedAt = 0;
   /** The server feed's cursor; null until the first read after a connect, which starts from now. */
   private noticeCursor: string | null = null;
@@ -109,6 +132,23 @@ export class DesktopClient {
     this.session = session; this.localCookie = cookie;
     this.service.origin = this.state.deviceId;
     this.service.connectionKey = this.state.selected;
+  }
+  /** Of any person with a state here; the attached one's from memory, so a change is seen at once. */
+  async access(userId: string): Promise<DesktopAccess> {
+    const state = await this.stateOf(userId);
+    const signedIn = state?.signedIn === true;
+    return { signedIn, deviceId: state?.deviceId ?? "", connectedBefore: Object.keys(state?.accounts ?? {}).length > 0,
+      connection: signedIn ? state.selected : "", turn: this.epoch };
+  }
+  private async stateOf(userId: string): Promise<ClientState | undefined> {
+    return this.session?.user.id === userId ? this.state : (await this.store.findOneBy({ userId }))?.state as unknown as ClientState | undefined;
+  }
+  async signedOutSeeded(userId: string): Promise<boolean> { return (await this.stateOf(userId))?.signedOutSeeded === true; }
+  async noteSignedOutSeeded(userId: string): Promise<void> {
+    const state = await this.stateOf(userId);
+    if (!state) return;
+    state.signedOutSeeded = true;
+    await this.store.save({ userId, state: JSON.parse(JSON.stringify(state)) as Record<string, unknown> });
   }
   requireProfile(session: AuthSession): void {
     if (!this.session || session.user.id !== this.session.user.id) throw new AppException("DESKTOP_PROFILE_REQUIRED", "Use the active local profile", 404);
@@ -135,8 +175,11 @@ export class DesktopClient {
   }
   status(): object {
     const account = this.state.accounts[this.state.selected];
-    return { local: true, connected: !this.stopped, bridgeConnected: this.socket?.readyState === WebSocket.OPEN,
-      user: this.stopped ? null : this.cloudUser,
+    const signedIn = this.state.signedIn === true;
+    return { local: true, signedIn, signInEnded: !signedIn && this.state.endedBy === "server" && account !== undefined,
+      connected: !this.stopped, bridgeConnected: this.socket?.readyState === WebSocket.OPEN,
+      // Kept from the last connect while the server is away: the account menu still says who is signed in.
+      user: signedIn && this.cloudUser?.connection === this.state.selected ? this.cloudUser.user : null,
       serverUrl: account?.url ?? null, userId: account?.userId ?? null, scopeId: account?.scopeId ?? null,
       organizations: account?.organizations ?? [], lastSync: this.lastSync, error: this.error, conflicts: (account?.conflicts ?? []).filter(conflict => conflict.local.kind !== "layout") };
   }
@@ -149,6 +192,7 @@ export class DesktopClient {
     const parsed = new URL(url);
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) throw new AppException("DESKTOP_SERVER_INVALID", "Use an HTTPS server origin", 400);
     const response = await fetch(`${parsed.origin}/api/desktop/context`, { headers: { cookie }, redirect: "error", signal: AbortSignal.timeout(15_000) });
+    if ((response.status === 401 || response.status === 403) && startingEpoch === this.epoch) await this.signOut("server");
     if (!response.ok) throw new AppException("DESKTOP_SERVER_UNAVAILABLE", "The server does not support desktop connections or requires login", response.status === 401 ? 401 : 409);
     const context = contextSchema.parse(await response.json());
     if (startingEpoch !== this.epoch) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
@@ -160,10 +204,16 @@ export class DesktopClient {
     const key = recordHash([parsed.origin, context.userId, context.scopeId]);
     this.state.accounts[key] ??= { url: parsed.origin, userId: context.userId, scopeId: context.scopeId, bases: {}, hostIds: {}, conflicts: [] };
     this.state.accounts[key]!.organizations = context.organizations ?? [];
+    const signedInBefore = this.state.signedIn === true;
+    const moved = this.state.selected !== key;
     this.state.selected = key; this.service.connectionKey = key;
+    this.state.signedIn = true; delete this.state.endedBy;
     this.cloudCookie = cookie; this.stopped = false;
     this.noticeCursor = null; this.noticesSupported = true;
     await this.save();
+    if (!signedInBefore) await this.tellSignIn(true);
+    else if (moved) this.options.connectionLeft?.();
+    if (connectingEpoch !== this.epoch) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
     // Start recovery before the first sync: a deployment can interrupt it after
     // context/login succeeded. A temporary failure must not strand a signed-in client.
     this.timer = setInterval(() => {
@@ -175,10 +225,46 @@ export class DesktopClient {
     this.openBridge();
   }
   private async idle(): Promise<void> { if (this.running) await new Promise<void>(resolve => this.idleWaiters.push(resolve)); }
+  /**
+   * The sign-in is over. The server's hosts, their terminals and the account's layouts leave the
+   * screens; nothing is deleted. Only the first reason is kept: the shell says "disconnect" before it
+   * opens a new sign-in and when that is given up, which must not hide why the last one ended.
+   */
+  async signOut(endedBy: EndedBy): Promise<void> {
+    this.disconnect();
+    if (!this.session || this.state.signedIn === false) return;
+    // Nobody signed out of a state that only waits for its first connect (an updated app).
+    if (endedBy === "person" && this.state.signedIn !== true) return;
+    this.state.signedIn = false; this.state.endedBy = endedBy;
+    const told = this.tellSignIn(false);
+    // ⚠ A FAILED WRITE DOES NOT FAIL THE SIGN-OUT: the shell still has to end the session on the
+    // server and forget it, and says so again at the next launch.
+    await this.save().catch((error: unknown) => this.logger.error(`Store the ended sign-in failed: ${String(error)}`));
+    await told;
+  }
+  /**
+   * The shell holds a saved sign-in; told at launch, before the first connect and before a screen opens.
+   * It decides only for the state of an app from before `signedIn`: started without a network, that app
+   * would otherwise hide the server's hosts and start the signed-out layouts. An ended sign-in stays ended.
+   */
+  async withSession(): Promise<void> {
+    if (this.state.signedIn !== undefined || !this.state.accounts[this.state.selected]) return;
+    this.state.signedIn = true;
+    await this.save();
+  }
+  /** The shell holds no sign-in it could use (none saved, unreadable, no cookie): nobody signed out here. */
+  async withoutSession(): Promise<void> {
+    if (this.state.accounts[this.state.selected]) await this.signOut("server");
+  }
+  private async tellSignIn(signedIn: boolean): Promise<void> {
+    try { if (this.session) await this.options.signInChanged?.(this.session, signedIn); }
+    catch (error) { this.logger.error(`Tell the screens about the sign-in failed: ${String(error)}`); }
+  }
+  /** Ends the connection only. Stopping the app and a workspace switch do this, and stay signed in. */
   disconnect(): void {
     this.epoch += 1; this.connectionAbort.abort();
     this.stopped = true; this.cloudCookie = "";
-    this.cloudUser = null; this.identityCheckedAt = 0;
+    this.identityCheckedAt = 0;
     clearInterval(this.timer); this.timer = undefined;
     clearTimeout(this.bridgeTimer); this.bridgeTimer = undefined;
     this.bridge?.close(); this.bridge = undefined;
@@ -264,25 +350,25 @@ export class DesktopClient {
     const epoch = this.epoch;
     const response = await fetch(`${account.url}/api/desktop/context`, { headers: { cookie: this.cloudCookie }, signal: AbortSignal.any([AbortSignal.timeout(10_000), this.connectionAbort.signal]), redirect: "error" });
     if (epoch !== this.epoch || this.stopped) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
-    if (response.status === 401 || response.status === 403) { this.disconnect(); throw new AppException("DESKTOP_SESSION_EXPIRED", "Sign in again", 401); }
+    if (response.status === 401 || response.status === 403) { await this.signOut("server"); throw new AppException("DESKTOP_SESSION_EXPIRED", "Sign in again", 401); }
     // A gateway 502/503 or rate limit during a rollout says nothing about the
     // session's validity. Keep the cookie and timer so the next poll can recover.
     if (!response.ok) throw new AppException("DESKTOP_SERVER_UNAVAILABLE", "The server is temporarily unavailable", 503);
     const context = contextSchema.parse(await response.json());
-    if (context.userId !== account.userId || context.scopeId !== account.scopeId) { this.disconnect(); throw new AppException("DESKTOP_SCOPE_CHANGED", "Reconnect after switching workspace", 409); }
+    if (context.userId !== account.userId || context.scopeId !== account.scopeId) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Reconnect after switching workspace", 409); }
     // get-session also works with servers that predate profile information in the
     // desktop protocol. Never expose the synthetic local user's name or role.
     if (!this.cloudUser || Date.now() - this.identityCheckedAt > 30_000) {
       try {
         const identity = await fetch(`${account.url}/api/auth/get-session`, { headers: { cookie: this.cloudCookie }, signal: AbortSignal.any([AbortSignal.timeout(5_000), this.connectionAbort.signal]), redirect: "error" });
         if (epoch !== this.epoch || this.stopped) return;
-        if (identity.status === 401 || identity.status === 403) { this.disconnect(); throw new AppException("DESKTOP_SESSION_EXPIRED", "Sign in again", 401); }
+        if (identity.status === 401 || identity.status === 403) { await this.signOut("server"); throw new AppException("DESKTOP_SESSION_EXPIRED", "Sign in again", 401); }
         if (identity.ok) {
           const parsed = z.object({ user: cloudUserSchema }).safeParse(await identity.json());
           if (epoch !== this.epoch || this.stopped) return;
           if (parsed.success) {
-            if (parsed.data.user.id !== account.userId) { this.disconnect(); throw new AppException("DESKTOP_SCOPE_CHANGED", "Reconnect after switching account", 409); }
-            this.cloudUser = parsed.data.user; this.identityCheckedAt = Date.now();
+            if (parsed.data.user.id !== account.userId) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Reconnect after switching account", 409); }
+            this.cloudUser = { connection: this.state.selected, user: parsed.data.user }; this.identityCheckedAt = Date.now();
           } else this.cloudUser = null;
         }
       } catch (error) { if (this.stopped) throw error; /* A profile lookup outage does not erase a valid connection. */ }
@@ -308,6 +394,12 @@ export class DesktopClient {
       const release = await this.service.lock.acquire(this.service.syncKeys(this.session));
       try {
         const records = await this.service.snapshot(this.session);
+        // ⚠ BEFORE ANYTHING IS READ AS DELETED. The sign-in may have ended while this waited for the
+        // lock or read the rows, and what a signed-out desktop does not show is not gone.
+        if (epoch !== this.epoch || this.stopped || this.state.signedIn !== true) {
+          if (operation) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
+          return;
+        }
         const current = new Map(records.map(record => [record.key, record]));
         const changes: SyncChange[] = records.map(record => ({ ...record, base: account.bases[record.key]?.hash ?? null }));
         for (const [key, base] of Object.entries(account.bases)) {
@@ -384,7 +476,7 @@ export class DesktopClient {
     // The first read only learns where now is; an item in it would be a replay.
     if (first) return;
     const { items, withdrawn = [] } = page.data;
-    if (items.length + withdrawn.length > 0) await this.options.serverNotices?.(this.session, items, account.hostIds, withdrawn);
+    if (items.length + withdrawn.length > 0) await this.options.serverNotices?.(this.session, items, account.hostIds, withdrawn, () => epoch === this.epoch && !this.stopped);
   }
   private openBridge(): void {
     if (this.stopped || (this.socket && this.socket.readyState !== WebSocket.CLOSED)) return;

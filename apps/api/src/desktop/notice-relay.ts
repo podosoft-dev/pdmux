@@ -1,6 +1,6 @@
 import { PERSONAL_NOTICE_KINDS } from "@pdmux/core";
 import { z } from "zod";
-import type { PersonalFeed, PersonalNoticeInput } from "../notifications/personal-feed";
+import { PERSONAL_FEED_MAX, type PersonalFeed, type PersonalNoticeInput } from "../notifications/personal-feed";
 
 const text = z.object({ title: z.string().max(400), body: z.string().max(1_000) });
 
@@ -83,10 +83,29 @@ export function relayPage(
   items: readonly unknown[],
   withdrawn: readonly string[],
   relayed: (raw: unknown) => PersonalNoticeInput | null,
-): void {
+): string[] {
+  const added: string[] = [];
   for (const raw of items) {
     const item = relayed(raw);
-    if (item) feed.add(scope, item);
+    const kept = item && feed.add(scope, item);
+    if (kept) added.push(kept.id);
   }
   for (const id of withdrawn) feed.withdraw(scope, id);
+  return added;
+}
+
+/** Which of the local feed's items came from the server, so they leave it when the sign-in ends. */
+export class RelayedNotices {
+  private readonly ids = new Map<string, string[]>();
+  constructor(private readonly feed: Pick<PersonalFeed, "withdraw">) {}
+
+  note(scope: string, added: readonly string[]): void {
+    // The feed keeps no more than this many, so an older one is not in it any longer.
+    this.ids.set(scope, [...(this.ids.get(scope) ?? []), ...added].slice(-PERSONAL_FEED_MAX));
+  }
+
+  withdrawAll(): void {
+    for (const [scope, ids] of this.ids) for (const id of ids) this.feed.withdraw(scope, id);
+    this.ids.clear();
+  }
 }

@@ -89,6 +89,11 @@ export interface HostWrite {
   tagsChanged?: (tags: { before: string[]; after: string[] }) => void;
 }
 export type HostViewExtension = (organizationId: string, views: HostView[]) => Promise<HostView[]>;
+/**
+ * The scope's hosts that are kept but not shown now: a signed-out desktop's server hosts
+ * (`desktop/signed-out.ts`). To every scoped read and write here such a host does not exist.
+ */
+export type HiddenHosts = (organizationId: string) => Promise<ReadonlySet<string>>;
 export type HostMovingListener = (hostId: string, organizationId: string) => Promise<void> | void;
 
 /**
@@ -170,6 +175,7 @@ export class HostsService {
   private readonly removingGuards: HostRemovingListener[] = [];
   private readonly movingGuards: HostMovingListener[] = [];
   private readonly viewExtensions: HostViewExtension[] = [];
+  private hiddenHosts: HiddenHosts | null = null;
   /** Server time each host's stored heartbeat arrived (`heartbeatReceivedAt`). */
   private readonly beatsReceived = new Map<string, number>();
   private readonly clocks = new HostClocks();
@@ -293,6 +299,15 @@ export class HostsService {
     this.viewExtensions.push(extension);
   }
 
+  /** Called once at startup, on the desktop runtime. */
+  setHiddenHosts(hidden: HiddenHosts): void { this.hiddenHosts = hidden; }
+
+  private async shown<T extends { id: string }>(organizationId: string, rows: T[]): Promise<T[]> {
+    if (!this.hiddenHosts || rows.length === 0) return rows;
+    const hidden = await this.hiddenHosts(organizationId);
+    return hidden.size === 0 ? rows : rows.filter((row) => !hidden.has(row.id));
+  }
+
   private async viewExtension(organizationId: string, views: HostView[]): Promise<HostView[]> {
     let out = views;
     for (const extension of this.viewExtensions) out = await extension(organizationId, out);
@@ -304,10 +319,10 @@ export class HostsService {
    * probe results, already joined and ordered.
    */
   async list(organizationId: string): Promise<HostView[]> {
-    const hosts = await this.hosts.find({
+    const hosts = await this.shown(organizationId, await this.hosts.find({
       where: { organizationId },
       order: { sortOrder: "ASC", label: "ASC" },
-    });
+    }));
     if (hosts.length === 0) return [];
     for (const host of hosts) this.noteFacts(host);
     const services = await this.services.find({
@@ -405,19 +420,19 @@ export class HostsService {
    */
   async listIds(organizationId: string): Promise<string[]> {
     const rows = await this.hosts.find({ where: { organizationId }, select: { id: true } });
-    return rows.map((row) => row.id);
+    return (await this.shown(organizationId, rows)).map((row) => row.id);
   }
 
   /** The scope's hosts as stored, last reports included, in the order `list` has; `label` narrows to the one of that name. */
   async reported(organizationId: string, label?: string): Promise<Host[]> {
-    return this.hosts.find({ where: { organizationId, ...(label !== undefined ? { label } : {}) }, order: { sortOrder: "ASC", label: "ASC" } });
+    return this.shown(organizationId, await this.hosts.find({ where: { organizationId, ...(label !== undefined ? { label } : {}) }, order: { sortOrder: "ASC", label: "ASC" } }));
   }
 
   /** Scoped read. Every caller goes through this — there is no unscoped `findOne`
    *  on the request path, which is what keeps org A out of org B's rows. */
   async get(organizationId: string, id: string, native = false): Promise<Host> {
     const host = await this.hosts.findOne({ where: { id, organizationId } });
-    if (!host) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+    if (!host || (await this.shown(organizationId, [host])).length === 0) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     if (native) await this.nativeConnectionGuard(organizationId, id);
     return this.noteFacts(host);
   }
@@ -664,7 +679,7 @@ export class HostsService {
   }
 
   async reorder(organizationId: string, ids: string[]): Promise<HostView[]> {
-    const rows = await this.hosts.find({ where: { organizationId }, select: { id: true } });
+    const rows = await this.shown(organizationId, await this.hosts.find({ where: { organizationId }, select: { id: true } }));
     const { assignments, missing } = orderAssignments(ids, new Set(rows.map((r) => r.id)));
     if (missing.length > 0) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     for (const assignment of assignments) {

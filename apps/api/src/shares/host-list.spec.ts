@@ -53,7 +53,7 @@ function application(desktop = false): Elysia {
     },
   } as unknown as PdmuxServices);
   services.register(SHARES, world.shares);
-  if (desktop) services.register(DESKTOP, { views: (_session: unknown, hosts: unknown[]) => hosts, forward: () => undefined, release: () => undefined } as never);
+  if (desktop) services.register(DESKTOP, { views: (_session: unknown, hosts: unknown[]) => hosts, shownFrom: async () => null, forward: () => undefined, release: () => undefined } as never);
   const context = { services } as AppContext;
   return new Elysia()
     .onError(({ error, set }) => {

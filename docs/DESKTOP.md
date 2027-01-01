@@ -110,17 +110,54 @@ writes wait for it, so none lands between its comparison and its update unseen. 
 workspaces never wait for it. This lock lives in the API process, so a server must run one API
 process per database, which the agent registry already requires.
 
-Disconnecting stops synchronization and the relay, while local hosts remain usable. Server hosts
-stay visible as an offline read-only cache. Connection state and cached data are separated by server,
-account and workspace. This is metadata synchronization, not a PostgreSQL-to-SQLite database copy.
+Signing out stops synchronization and the relay, while local hosts remain usable, and the app then
+shows [this computer only](#before-and-after-sign-in). Connection state and cached data are separated by
+server, account and workspace. This is metadata synchronization, not a PostgreSQL-to-SQLite database copy.
 The legacy pinned `remote` mode below remains supported for existing configurations.
 
 Temporary server failures, including gateway 502/503 and rate limits, keep the cloud session and
 the synchronization retry loop. The desktop reconnects the bridge and reopens terminal targets
 after the server and its agents return, without reloading the window. A bridge or terminal
 handshake that stalls is bounded to 15 seconds. Session rejection (401/403), workspace changes,
-and an explicit disconnect still stop access. Persistent multiplexer sessions can reattach;
+and signing out end the sign-in. Persistent multiplexer sessions can reattach;
 an ephemeral plain shell cannot preserve its process across a disconnect.
+
+### Before and after sign-in
+
+What the app shows follows one question: is it signed in to its server? `GET /desktop/status` answers it
+as `signedIn`, which is not `connected`.
+
+| | Signed in | Signed out |
+|---|---|---|
+| Hosts | This computer's and the server's | This computer's |
+| While the server cannot be reached | The server's hosts stay, offline, as last seen | Nothing changes |
+| Layouts | The account's, synchronized | A set of their own, kept on this computer |
+
+- **A server that is away is not a sign-out.** No network, a deploy, a gateway's 502/503 and a rate
+  limit leave the app signed in, also when it is started without a network.
+- **The sign-in ends** when the person signs out, when the server refuses the session (401 or 403) or the
+  session moved to another account or workspace by itself, and when the app starts without a saved sign-in it can use
+  (none saved, or the system's secret store cannot open it). The state is stored, so it is the same after a
+  restart. `signInEnded` is true when it was not the person who ended it.
+- **Choosing another workspace in the app is not a sign-out.** The connection is paused while the server
+  switches, and the hosts stay offline meanwhile. A switch the server could not answer goes back to the
+  workspace it was in and is retried, also after the app was closed in between.
+- **Signed out, a server host is nowhere**: not in the list, its detail and its other routes (404
+  `HOST_NOT_FOUND`), terminals or MCP. Its open terminals close and its notices leave the feed. Nothing is
+  deleted: signing in again shows the same hosts under the same ids.
+- **The signed-out layouts** start, the first time they are needed, as the account's layouts without the
+  panes of server hosts. From then on the two sets are separate, and a change to one never reaches the
+  other or the server; a person who deletes every signed-out layout does not get the account's again. An app that never had a server account keeps the one set it uses, and its first
+  sign-in merges that into the account. Host card settings are one set.
+- **Only a deleted host takes its panes out of a saved layout.** `GET /hosts` names the layout set and the
+  connection its list belongs to (`x-pdmux-layout-set`, `x-pdmux-connection`), and neither when the sign-in changed
+  while it was read. An open page drops a pane only for a host that left the list it was on, never because the
+  app signed in or out or moved to another workspace or account.
+- **A layout save names the set it was made on** (`x-pdmux-layout-set`, the `layoutSet` of `GET /prefs`). One
+  that arrives after the sign-in changed is refused with 409 `LAYOUT_SET_CHANGED` and stored nowhere.
+
+An app updated from a version that did not store the state counts as signed in when it holds a saved sign-in it
+can use, before its first connect and without a network. Otherwise the server ended the sign-in.
 
 ## Terminal preferences
 
@@ -655,7 +692,7 @@ remain available without signing in. A connected menu shows the server's name an
 email, Settings, Account, Admin console (administrators only), Sign out, and version.
 Account and administration open on that server in the browser; these server pages
 are still excluded from the desktop bundle. Signing out clears the cloud identity
-and connection while retaining local work.
+and connection while retaining local work (see [Before and after sign-in](#before-and-after-sign-in)).
 
 Web and desktop both open Settings as a modal, with tabs on the left and content
 on the right (a full-screen tab list on a phone). The dashboard and its terminal relays remain mounted

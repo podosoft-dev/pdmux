@@ -10,6 +10,8 @@ import { TransferSources } from "./transfer-source.js";
 const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
 let savePath = "";
 mock.module("electron", () => ({
+  // ⚠ Every name another spec's electron has: in one run a later mock gives these new values, and cannot add a name.
+  default: {}, app: {}, safeStorage: {}, shell: {},
   dialog: {
     showSaveDialog: async (): Promise<{ canceled: boolean; filePath: string }> => ({ canceled: false, filePath: savePath }),
     showOpenDialog: async (): Promise<{ canceled: boolean; filePaths: string[] }> => ({ canceled: true, filePaths: [] }),

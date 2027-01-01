@@ -15,7 +15,37 @@ export interface LayoutView {
   revision: number;
 }
 
+/**
+ * A desktop app keeps two sets of layouts: the account's, which synchronizes with the server, and
+ * the one it shows while it is signed out of that server.
+ */
+export type LayoutSet = "account" | "signed-out";
+
+/** Which set a person's screens use now. Injected by the desktop runtime; a server has one set. */
+export interface LayoutSets {
+  /** ⚠ Asked once per operation: what it answers names the rows of the whole operation. */
+  current(userId: string): Promise<LayoutSet>;
+  /** Whether the signed-out set was started once. Kept apart from its rows: the person may delete them all. */
+  seeded(userId: string): Promise<boolean>;
+  noteSeeded(userId: string): Promise<void>;
+  /** The account's payloads as the signed-out set starts with them: without the server's hosts. */
+  seed(userId: string, payloads: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>>>;
+}
+
+/** Whose rows an operation works on, and who is told about them. `set` is absent on a server. */
+interface LayoutOwner {
+  userId: string;
+  key: string;
+  set?: LayoutSet;
+}
+
+export const signedOutOwner = (userId: string): string => `${userId}:signed-out`;
+/** How far a seeded row's creation time is kept from its source's (`layoutRevisionOf`): no write count closes it. */
+const SEED_GAP_MS = 60_000;
+
 export interface PrefsView {
+  /** The set `layouts` belong to, on a desktop app only. A screen's save names it (`x-pdmux-layout-set`). */
+  layoutSet?: LayoutSet;
   layouts: LayoutView[];
   hostPrefs: Record<string, Record<string, unknown>>;
 }
@@ -129,14 +159,84 @@ export class PrefsService {
     private readonly events: LayoutEvents | null = null,
   ) {}
 
+  private sets: LayoutSets | null = null;
+  /** Called once at startup, on the desktop runtime. */
+  setLayoutSets(sets: LayoutSets): void { this.sets = sets; }
+
+  /**
+   * The set this operation works on.
+   *
+   * ⚠ A SAVE NAMES THE SET IT WAS MADE ON, AND THE REFUSAL CARRIES NO LAYOUT. A save that waited
+   * (its debounce, the sync's lock) while the sign-in ended would otherwise be stored over the other
+   * set's layout of the same name, or be put on top of it after `LAYOUT_REVISION_CHANGED`.
+   */
+  private async owner(userId: string, madeOn: string | null = null): Promise<LayoutOwner> {
+    if (!this.sets) return { userId, key: userId };
+    const set = await this.sets.current(userId);
+    if (madeOn !== null && madeOn !== set) {
+      throw new AppException("LAYOUT_SET_CHANGED", "The server sign-in changed since this layout was read; read the layouts again", 409, { layoutSet: set });
+    }
+    if (set === "account") return { userId, key: userId, set };
+    const owner: LayoutOwner = { userId, key: signedOutOwner(userId), set };
+    await this.seedSignedOut(owner, this.sets);
+    return owner;
+  }
+
+  /**
+   * The signed-out set starts as the account's layouts without the server's hosts, once: it is the
+   * person's own from then on, also when they delete its last layout.
+   *
+   * One INSERT stores every row, so two requests that both find the set empty cannot mix: the
+   * unique (owner, name) lets one of them in, and the other reads what that one stored.
+   */
+  private async seedSignedOut(owner: LayoutOwner, sets: LayoutSets): Promise<void> {
+    if (await sets.seeded(owner.userId)) return;
+    if (!(await this.layouts.exists({ where: { userId: owner.key } })) && !(await this.insertSeed(owner, sets))) return;
+    await sets.noteSeeded(owner.userId);
+  }
+
+  /** False when the account has no layout to start from. */
+  private async insertSeed(owner: LayoutOwner, sets: LayoutSets): Promise<boolean> {
+    const rows = await this.layouts.find({ where: { userId: owner.userId }, order: { name: "ASC" } });
+    if (rows.length === 0) return false;
+    const payloads = await sets.seed(owner.userId, rows.map((row) => withoutSaves(row.payload)));
+    // Apart from every source row, so a revision of one set never fits a row of the other.
+    const createdAt = new Date(Math.max(Date.now(), ...rows.map((row) => row.createdAt.getTime() + SEED_GAP_MS)));
+    try {
+      await this.layouts.insert(rows.map((row, at) => ({
+        userId: owner.key, name: row.name, isDefault: row.isDefault, payload: payloads[at] ?? {}, revision: 0, createdAt,
+      })) as Parameters<Repository<UserLayout>["insert"]>[0]);
+    } catch (error) {
+      if (!(await this.layouts.exists({ where: { userId: owner.key } }))) throw error;
+    }
+    return true;
+  }
+
+  /** The screens' set changed: each of its layouts is announced, so an open screen reads them again. */
+  async announceSet(userId: string): Promise<void> {
+    const { layouts } = await this.read(userId);
+    const names = layouts.length > 0 ? layouts.map((layout) => layout.name) : [DEFAULT_LAYOUT_NAME];
+    for (const name of names) this.announce({ userId, name, revision: Date.now(), writer: null });
+  }
+
   private announce(change: LayoutChange): void {
     this.events?.publishLayoutChanged(change);
   }
 
   /** One call restores a session: every layout plus every per-host card setting. */
   async read(userId: string): Promise<PrefsView> {
+    const owner = await this.owner(userId);
+    return { ...(owner.set ? { layoutSet: owner.set } : {}), ...(await this.rowsOf(owner)) };
+  }
+
+  /** The account's own set whatever the screens show now: what the desktop sync compares and sends. */
+  readAccount(userId: string): Promise<PrefsView> {
+    return this.rowsOf({ userId, key: userId });
+  }
+
+  private async rowsOf({ userId, key }: LayoutOwner): Promise<PrefsView> {
     const [layouts, prefs] = await Promise.all([
-      this.layouts.find({ where: { userId }, order: { name: "ASC" } }),
+      this.layouts.find({ where: { userId: key }, order: { name: "ASC" } }),
       this.hostPrefs.find({ where: { userId } }),
     ]);
     const hostPrefs: Record<string, Record<string, unknown>> = {};
@@ -155,8 +255,10 @@ export class PrefsService {
    * `createMissing` false refuses a name that has no row (404 `LAYOUT_NOT_FOUND`): a screen's
    * late save must not bring back a layout another screen deleted. The desktop sync replays
    * records, deletions and creations alike, and keeps the default true.
+   *
+   * ⚠ THE ACCOUNT'S SET, ALWAYS: this is the desktop sync's write. Screens save through `saveScreenLayout`.
    */
-  async putLayout(
+  putLayout(
     userId: string,
     name: string,
     payload: Record<string, unknown>,
@@ -165,14 +267,26 @@ export class PrefsService {
     createMissing = true,
     baseRevision?: number,
   ): Promise<LayoutView> {
+    return this.store({ userId, key: userId }, name, payload, isDefault, writer, createMissing, baseRevision);
+  }
+
+  private async store(
+    { userId, key }: LayoutOwner,
+    name: string,
+    payload: Record<string, unknown>,
+    isDefault: boolean | undefined,
+    writer: string | null,
+    createMissing: boolean,
+    baseRevision?: number,
+  ): Promise<LayoutView> {
     if (!LAYOUT_NAME.test(name)) {
       throw new AppException("LAYOUT_NAME_INVALID", "Layout name must be 1-64 word characters", 400);
     }
     // The name a person typed can come in the payload too (`label`): refused here as it is on create and rename.
     if (LAYOUT_LABEL_KEY in payload) assertStorable({ label: payload[LAYOUT_LABEL_KEY] });
-    const existing = await this.layouts.findOne({ where: { userId, name } });
+    const existing = await this.layouts.findOne({ where: { userId: key, name } });
     if (!existing && !createMissing) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
-    if (!existing) await this.assertRoom(userId);
+    if (!existing) await this.assertRoom(key);
     const kept = existing?.payload[LAYOUT_LABEL_KEY];
     const given = withoutSaves(payload);
     const labelled = typeof kept === "string" && !(LAYOUT_LABEL_KEY in given) ? { ...given, [LAYOUT_LABEL_KEY]: kept } : given;
@@ -187,11 +301,11 @@ export class PrefsService {
       saved = await this.replaceAt(existing, baseRevision, noted, nextDefault);
     }
     else if (existing) saved = await this.writeRow(existing.id, { payload: nextPayload, isDefault: nextDefault });
-    else saved = await this.layouts.save(this.layouts.create({ userId, name, payload: nextPayload, isDefault: nextDefault, revision: 0 }));
+    else saved = await this.layouts.save(this.layouts.create({ userId: key, name, payload: nextPayload, isDefault: nextDefault, revision: 0 }));
     // Demote the others only after the write succeeds, so a failure cannot leave a
     // user with no default at all. A demoted row is written too, so its revision moves.
     if (saved.isDefault && (isDefault === true || !existing)) {
-      await this.layouts.update({ userId, id: Not(saved.id), isDefault: true }, { isDefault: false, ...COUNT_WRITE } as Parameters<Repository<UserLayout>["update"]>[1]);
+      await this.layouts.update({ userId: key, id: Not(saved.id), isDefault: true }, { isDefault: false, ...COUNT_WRITE } as Parameters<Repository<UserLayout>["update"]>[1]);
     }
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);
@@ -252,10 +366,12 @@ export class PrefsService {
     isDefault: boolean | undefined,
     writer: string | null = null,
     baseRevision?: number,
+    madeOn: string | null = null,
   ): Promise<LayoutView> {
+    const owner = await this.owner(userId, madeOn);
     const builtIn = name === DEFAULT_LAYOUT_NAME;
     const stamped = { ...payload, [LAYOUT_REVISION_KEY]: Date.now() };
-    return this.putLayout(userId, name, stamped, builtIn ? isDefault : undefined, writer, builtIn, baseRevision);
+    return this.store(owner, name, stamped, builtIn ? isDefault : undefined, writer, builtIn, baseRevision);
   }
 
   /**
@@ -269,13 +385,15 @@ export class PrefsService {
     label: string,
     payload: Record<string, unknown>,
     writer: string | null = null,
+    madeOn: string | null = null,
   ): Promise<LayoutView> {
     assertStorable({ label });
     const clean = cleanLayoutLabel(label);
-    await this.assertRoom(userId);
-    await this.assertLabelFree(userId, clean, null);
+    const { key } = await this.owner(userId, madeOn);
+    await this.assertRoom(key);
+    await this.assertLabelFree(key, clean, null);
     const name = `layout-${crypto.randomUUID().slice(0, 8)}`;
-    const row = this.layouts.create({ userId, name, isDefault: false, revision: 0 });
+    const row = this.layouts.create({ userId: key, name, isDefault: false, revision: 0 });
     row.payload = { ...withoutSaves(payload), [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
     const saved = await this.layouts.save(row);
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
@@ -286,13 +404,14 @@ export class PrefsService {
    * Rename a saved layout. The built-in one keeps its name: it is what every device opens until
    * it chooses another, and the screens call it by the catalog's word for "default".
    */
-  async renameLayout(userId: string, name: string, label: string, writer: string | null = null): Promise<LayoutView> {
+  async renameLayout(userId: string, name: string, label: string, writer: string | null = null, madeOn: string | null = null): Promise<LayoutView> {
     if (name === DEFAULT_LAYOUT_NAME) throw new AppException("LAYOUT_BUILT_IN", "The built-in layout cannot be renamed", 409);
-    const row = await this.layouts.findOne({ where: { userId, name } });
+    const { key } = await this.owner(userId, madeOn);
+    const row = await this.layouts.findOne({ where: { userId: key, name } });
     if (!row) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     assertStorable({ label });
     const clean = cleanLayoutLabel(label);
-    await this.assertLabelFree(userId, clean, row.id);
+    await this.assertLabelFree(key, clean, row.id);
     const saved = await this.writeRow(row.id, { payload: { ...row.payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() } });
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);
@@ -302,31 +421,33 @@ export class PrefsService {
    * Delete a layout a person asked to delete. The built-in one cannot go: it is what every
    * screen without a choice of its own opens, and a screen showing the deleted one moves to it.
    */
-  async removeLayout(userId: string, name: string, writer: string | null = null): Promise<{ name: string }> {
+  async removeLayout(userId: string, name: string, writer: string | null = null, madeOn: string | null = null): Promise<{ name: string }> {
     if (name === DEFAULT_LAYOUT_NAME) throw new AppException("LAYOUT_BUILT_IN", "The built-in layout cannot be deleted", 409);
-    const row = await this.layouts.findOne({ where: { userId, name } });
-    if (!row) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
-    return this.deleteLayout(userId, name, writer);
+    return this.drop(await this.owner(userId, madeOn), name, writer);
   }
 
-  /** Delete by name with no guard: the desktop sync replaying a deletion made elsewhere. */
-  async deleteLayout(userId: string, name: string, writer: string | null = null): Promise<{ name: string }> {
-    const existing = await this.layouts.findOne({ where: { userId, name } });
+  /** Delete by name with no guard, from the account's set: the desktop sync replaying a deletion made elsewhere. */
+  deleteLayout(userId: string, name: string, writer: string | null = null): Promise<{ name: string }> {
+    return this.drop({ userId, key: userId }, name, writer);
+  }
+
+  private async drop({ userId, key }: LayoutOwner, name: string, writer: string | null): Promise<{ name: string }> {
+    const existing = await this.layouts.findOne({ where: { userId: key, name } });
     if (!existing) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     await this.layouts.delete({ id: existing.id });
     this.announce({ userId, name, revision: Date.now(), writer, deleted: true });
     return { name };
   }
 
-  private async assertRoom(userId: string): Promise<void> {
-    const count = await this.layouts.count({ where: { userId } });
+  private async assertRoom(key: string): Promise<void> {
+    const count = await this.layouts.count({ where: { userId: key } });
     if (count >= MAX_LAYOUTS_PER_USER) {
       throw new AppException("LAYOUT_LIMIT_REACHED", `At most ${MAX_LAYOUTS_PER_USER} saved layouts`, 409);
     }
   }
 
-  private async assertLabelFree(userId: string, label: string, exceptId: string | null): Promise<void> {
-    const rows = await this.layouts.find({ where: { userId } });
+  private async assertLabelFree(key: string, label: string, exceptId: string | null): Promise<void> {
+    const rows = await this.layouts.find({ where: { userId: key } });
     const wanted = label.toLocaleLowerCase();
     if (rows.some((row) => row.id !== exceptId && layoutLabel(row).toLocaleLowerCase() === wanted)) {
       throw new AppException("LAYOUT_LABEL_TAKEN", "Another layout already has this name", 409);
