@@ -2556,6 +2556,20 @@ export const localNoteFateSchema = z.object({
 	fate: z.string().min(1).max(16),
 	/** When that happened, ISO-8601; absent while it waits. */
 	at: z.string().max(40).optional(),
+	/**
+	 * While the note waits: pdmux's last try to wake its session did not succeed. Absent when it did,
+	 * when there was none, when the server could not read it, and from an older server.
+	 */
+	wakeFailed: z
+		.object({
+			/** ISO-8601. */
+			at: z.string().max(40),
+			/** The dispatch's code. An open string. */
+			code: z.string().min(1).max(64),
+			/** Whether the sentence may stand in the session's input box, typed and not submitted. */
+			typed: z.boolean(),
+		})
+		.optional(),
 });
 export type LocalNoteFate = z.infer<typeof localNoteFateSchema>;
 

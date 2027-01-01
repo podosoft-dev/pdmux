@@ -4816,6 +4816,29 @@
         "toName": {
           "maxLength": 255,
           "type": "string"
+        },
+        "wakeFailed": {
+          "additionalProperties": true,
+          "properties": {
+            "at": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "code": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "typed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "at",
+            "code",
+            "typed"
+          ],
+          "type": "object"
         }
       },
       "required": [

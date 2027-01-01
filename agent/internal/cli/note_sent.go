@@ -53,6 +53,9 @@ func sentAnswer(answer local.Response) local.Response {
 		for i := range answer.NoteSent.Notes {
 			note := &answer.NoteSent.Notes[i]
 			note.ToName, note.ToHost, note.Fate = noteSafe(note.ToName, false), noteSafe(note.ToHost, false), noteSafe(note.Fate, false)
+			if note.WakeFailed != nil {
+				note.WakeFailed.Code = noteSafe(note.WakeFailed.Code, false)
+			}
 		}
 	}
 	return answer
@@ -129,7 +132,20 @@ func sentLine(note protocol.LocalNoteFate) string {
 	if became == "" {
 		became = fmt.Sprintf("%q%s, a word this agent does not know", note.Fate, at)
 	}
-	return fmt.Sprintf("%s  to %q on %q, left %s: %s", note.ID, note.ToName, note.ToHost, note.CreatedAt, became)
+	return fmt.Sprintf("%s  to %q on %q, left %s: %s%s", note.ID, note.ToName, note.ToHost, note.CreatedAt, became, wakeFailedLine(note))
+}
+
+// wakeFailedLine says that pdmux could not wake the session of a note that waits, "" when it
+// could, did not try, or the server does not say.
+func wakeFailedLine(note protocol.LocalNoteFate) string {
+	if note.Fate != fateWaiting || note.WakeFailed == nil {
+		return ""
+	}
+	line := fmt.Sprintf(". pdmux tried to wake that session at %s and could not (%s)", note.WakeFailed.At, note.WakeFailed.Code)
+	if note.WakeFailed.Typed {
+		line += "; the sentence that asks it to read its notes may stand in its input box, not submitted"
+	}
+	return line
 }
 
 // printSent writes what became of the notes this session left; asked are the ids it named, and

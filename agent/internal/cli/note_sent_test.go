@@ -221,6 +221,25 @@ func TestNoteSent(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDCOORD-408] says that the session of a waiting note could not be woken, and of a read one nothing", func(t *testing.T) {
+		failed := func(id, fate, code string, typed bool) protocol.LocalNoteFate {
+			one := note(id, fate)
+			one.WakeFailed = &protocol.LocalNoteFateWakeFailed{At: at, Code: code, Typed: typed}
+			return one
+		}
+		run := runNote(t, "", answer(0, failed("n1", fateWaiting, "PASTE_UNCONFIRMED", true), failed("n2", fateWaiting, "NOT_READY\x1b[2J", false), failed("n3", fateRead, "NOT_READY", false)), "sent")
+		to := `  to "web" on "build-02", left 2026-12-14T10:00:00.000Z: `
+		tried := "waiting, not read yet. pdmux tried to wake that session at " + at + " and could not "
+		want := strings.Join([]string{
+			"n1" + to + tried + "(PASTE_UNCONFIRMED); the sentence that asks it to read its notes may stand in its input box, not submitted",
+			"n2" + to + tried + "(NOT_READY[2J)",
+			"n3" + to + "read at " + at, "",
+		}, "\n")
+		if run.code != 0 || run.stdout != want {
+			t.Errorf("exit %d\n%s\nwant\n%s", run.code, run.stdout, want)
+		}
+	})
+
 	t.Run("[TC-PDCOORD-172] says of a named note the server left out that it is not known, and of none that there is none", func(t *testing.T) {
 		other := "5D0C2C3E-7F7A-4F0E-9A63-0C3B7C2F1A99"
 		run := runNote(t, "", answer(0, note(sentID, fateRead)), "sent", sentID, other)

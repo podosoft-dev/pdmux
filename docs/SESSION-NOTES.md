@@ -469,6 +469,11 @@ went to and one of these:
 | `expired` | its 24 hours ran out |
 | `replaced` | newer notes took its place (§1, limits) |
 
+A note that waits also says when pdmux tried to wake its session (§9) and could not, with the code of that try
+(`PASTE_UNCONFIRMED`, `NOT_READY`, …), and whether the sentence may stand in that session's input box, typed and
+not submitted. pdmux does not take such a sentence out: what it cannot confirm may be a person's text. With
+`--json` it is `wakeFailed` (`at`, `code`, `typed`). A server that does not say leaves it out.
+
 It shows only notes this session left: no id brings up another session's note, or others that its
 receiver holds. An id it does not know is said to be unknown. A note is there as long as it is kept (§1),
 and its text is not repeated.
