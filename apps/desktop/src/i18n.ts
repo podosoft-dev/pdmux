@@ -26,6 +26,9 @@ export interface DesktopMessages {
   updateLater: string;
   updateClose: string;
   runtimeFailed: string;
+  /** `{why}`: how it ended, as the log says it. */
+  runtimeFailedWhy: string;
+  runtimeRetry: string;
 }
 
 const ENGLISH: DesktopMessages = {
@@ -55,7 +58,9 @@ const ENGLISH: DesktopMessages = {
   updateRestart: "Restart PDMux",
   updateLater: "Later",
   updateClose: "Close",
-  runtimeFailed: "The local PDMux runtime stopped unexpectedly.",
+  runtimeFailed: "The part of PDMux that runs on this computer keeps stopping.",
+  runtimeFailedWhy: "It was started again three times. Last message: {why}\n\nTry again, or quit PDMux and open it later.",
+  runtimeRetry: "Try again",
 };
 
 const KOREAN: DesktopMessages = {
@@ -85,7 +90,9 @@ const KOREAN: DesktopMessages = {
   updateRestart: "PDMux 다시 시작",
   updateLater: "나중에",
   updateClose: "닫기",
-  runtimeFailed: "로컬 PDMux 런타임이 예기치 않게 종료되었습니다.",
+  runtimeFailed: "이 컴퓨터에서 실행되는 PDMux 프로그램이 계속 종료됩니다.",
+  runtimeFailedWhy: "세 번 다시 시작했지만 또 종료되었습니다. 마지막 메시지: {why}\n\n다시 시도하거나, PDMux를 종료하고 나중에 다시 여세요.",
+  runtimeRetry: "다시 시도",
 };
 
 export function desktopMessages(locale: string): DesktopMessages {

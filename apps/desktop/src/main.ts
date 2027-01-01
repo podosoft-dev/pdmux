@@ -23,7 +23,7 @@ import { BackupService } from "./backup.js";
 import { desktopStartUrl, loadDesktopConfig, type DesktopConfig } from "./config.js";
 import { desktopMessages } from "./i18n.js";
 import { logError } from "./log.js";
-import { RuntimeRecovery, recoverySteps } from "./runtime-recovery.js";
+import { RuntimeRecovery, recoverySteps, windowToAsk } from "./runtime-recovery.js";
 import { appPermission, certificateMatches, guardNavigation } from "./security.js";
 import { StackManager, type RuntimeLayout } from "./stack-manager.js";
 import { UpdateCoordinator } from "./updater.js";
@@ -219,13 +219,22 @@ async function initialize(): Promise<void> {
         startAgent: () => localAgent?.start(),
         reconcileLink: () => reconcileLink(),
       }),
-      gaveUp: () => { dialog.showErrorBox("PDMux", messages.runtimeFailed); },
+      gaveUp: async (why) => {
+        // What is left of the runtime ends: the other process may still be running.
+        await stack?.halt().catch((error: unknown) => logError("Stop the desktop runtime", error));
+        const options = { type: "error" as const, title: "PDMux", message: messages.runtimeFailed, detail: messages.runtimeFailedWhy.replace("{why}", () => why),
+          buttons: [messages.runtimeRetry, messages.quit], defaultId: 0, cancelId: 0, noLink: true };
+        const window = windowToAsk(mainWindow);
+        const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+        if (response === 1) app.quit();
+        return response === 0;
+      },
       quitting: () => quitting,
       failed: logError,
     });
-    stack = new StackManager(layout, {}, (name, code) => {
-      logError("Handle desktop runtime exit", "Desktop runtime exited unexpectedly", { name, code });
-      void recovery.exited();
+    stack = new StackManager(layout, {}, (name, end) => {
+      logError("Handle desktop runtime exit", "Desktop runtime exited unexpectedly", { name, end });
+      void recovery.exited(`${name} ${end}`);
     });
     appUrl = (await stack.start()).webUrl;
     localProfileId = await authenticateLocal(appUrl, userData);

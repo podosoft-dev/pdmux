@@ -44,38 +44,77 @@ export interface RuntimeRecoveryOptions {
   restart: () => Promise<string>;
   /** Everything that follows the new address, in order. Each runs whatever became of the one before it. */
   steps: (webUrl: string) => readonly RecoveryStep[];
-  /** The runtime ended, or failed to start, too often: no further attempt is made. */
-  gaveUp: () => void;
+  /**
+   * The runtime ended, or failed to start, too often in a row; `why` is how it ended last. Answers whether the
+   * person wants it tried again. Until then nothing is started and no address is opened.
+   */
+  gaveUp: (why: string) => boolean | Promise<boolean>;
   quitting: () => boolean;
   failed: (action: string, error: unknown) => void;
   delay?: (ms: number) => Promise<void>;
+  /** Milliseconds of a clock that nobody sets. */
+  now?: () => number;
 }
 
 const MAX_ATTEMPTS = 3;
+/** A runtime that ran this long was well: what ends it then is a new failure, and the attempts count anew. */
+export const RAN_WELL_MS = 5 * 60_000;
 const FIRST_DELAY_MS = 1_000;
+
+/** The part of a BrowserWindow a question needs. */
+export interface AskingWindow { isDestroyed(): boolean; isMinimized(): boolean; restore(): void; show(): void }
+
+/**
+ * The window to ask over, on the screen. ⚠ A QUESTION OVER A WINDOW THAT IS HIDDEN IN THE TRAY IS HIDDEN WITH IT, and
+ * nothing goes on until it is answered. Undefined: there is no window, and the question stands alone.
+ */
+export function windowToAsk<Window extends AskingWindow>(window: Window | undefined): Window | undefined {
+  if (!window || window.isDestroyed()) return undefined;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  return window;
+}
 
 export class RuntimeRecovery {
   private attempts = 0;
   private restarting = false;
   /** A process of the NEW runtime ended before `restart` had answered: the address it answers is dead. */
   private endedAgain = false;
-  /** Moves with every restart that succeeded: the steps of an earlier one stop, or they would load its dead address. */
+  /** Moves whenever the runtime ends: the steps of its start stop, or they would load its dead address. */
   private turn = 0;
+  private startedAt = 0;
+  private why = "";
   private readonly delay: (ms: number) => Promise<void>;
+  private readonly now: () => number;
 
   constructor(private readonly options: RuntimeRecoveryOptions) {
+    this.now = options.now ?? (() => performance.now());
     this.delay = options.delay ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
-  /** A process of the runtime ended. Both may end at once: one restart replaces them both. */
-  async exited(): Promise<void> {
+  /**
+   * A process of the runtime ended, and `why` says which and how. Both may end at once: one restart replaces them both.
+   *
+   * ⚠ THE STEPS OF THE LAST RESTART STOP HERE, and not only when a next one succeeds: after the last attempt there
+   * is none, and a step that was still to come opened the address of the runtime that had just ended.
+   */
+  async exited(why = ""): Promise<void> {
+    this.why = why;
     if (this.restarting) { this.endedAgain = true; return; }
+    this.turn += 1;
+    if (this.now() - this.startedAt >= RAN_WELL_MS) this.attempts = 0;
     this.restarting = true;
     let webUrl: string | undefined;
-    try { webUrl = await this.restarted(); } finally { this.restarting = false; }
-    if (this.options.quitting()) return;
-    if (webUrl === undefined) { this.options.gaveUp(); return; }
-    const turn = ++this.turn;
+    try {
+      webUrl = await this.restarted();
+      while (webUrl === undefined && !this.options.quitting() && await this.options.gaveUp(this.why)) {
+        this.attempts = 0;
+        webUrl = await this.restarted();
+      }
+    } finally { this.restarting = false; }
+    if (this.options.quitting() || webUrl === undefined) return;
+    this.startedAt = this.now();
+    const turn = this.turn;
     for (const step of this.options.steps(webUrl)) {
       if (turn !== this.turn || this.options.quitting()) return;
       try { await step.run(); } catch (error) { this.options.failed(step.action, error); }
@@ -93,7 +132,11 @@ export class RuntimeRecovery {
       try {
         const webUrl = await this.options.restart();
         if (!this.endedAgain) return webUrl;
-      } catch (error) { if (!this.options.quitting()) this.options.failed("Restart desktop runtime", error); }
+      } catch (error) {
+        if (this.options.quitting()) break;
+        this.why = error instanceof Error ? error.message : String(error);
+        this.options.failed("Restart desktop runtime", error);
+      }
     }
     return undefined;
   }

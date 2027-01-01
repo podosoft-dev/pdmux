@@ -139,6 +139,7 @@ export class StackManager {
   private stops = 0;
   private stopTask?: Promise<void>;
   private closed = false;
+  private halted = false;
   private addresses?: StackAddresses;
   private gateway?: DesktopGateway;
   private capability = "";
@@ -153,7 +154,7 @@ export class StackManager {
   constructor(
     private readonly layout: RuntimeLayout,
     dependencies: Partial<StackDependencies> = {},
-    private readonly onUnexpectedExit: (name: "api" | "web", code: number | null) => void = () => undefined,
+    private readonly onUnexpectedExit: (name: "api" | "web", end: string) => void = () => undefined,
   ) {
     this.dependencies = { ...defaultDependencies, ...dependencies };
   }
@@ -167,7 +168,7 @@ export class StackManager {
   start(): Promise<StackAddresses> {
     if (this.addresses) return Promise.resolve(this.addresses);
     if (this.startTask) return this.startTask;
-    if (this.closed) return Promise.reject(stoppedError());
+    if (this.closed || this.halted) return Promise.reject(stoppedError());
     const run = this.run = new AbortController();
     const before = Promise.allSettled([this.stopTask, this.lastStart]);
     const task: Promise<StackAddresses> = (async () => {
@@ -265,7 +266,7 @@ export class StackManager {
       for (const child of this.children) {
         child.process.once("exit", (code) => {
           if (run.aborted) return;
-          if (ready) this.onUnexpectedExit(child.name, code);
+          if (ready) this.onUnexpectedExit(child.name, child.process.signalCode ? `ended by ${child.process.signalCode}` : `exited with code ${code}`);
           else reject(new Error(`Desktop runtime ${child.name} exited with code ${code} while it was starting`));
         });
       }
@@ -324,12 +325,22 @@ export class StackManager {
   }
 
   async restart(): Promise<StackAddresses> {
+    this.halted = false;
     const stopped = this.stop();
     const own = this.stops;
     await stopped;
     // The app quit meanwhile, or another restart took over: this one may not start anything.
     if (own !== this.stops) throw stoppedError();
     return this.start();
+  }
+
+  /**
+   * As `stop`, and only `restart` starts it again: the person is being asked about it, and the local agent, which
+   * starts the stack too, would bring a runtime up behind the question that nobody follows.
+   */
+  halt(): Promise<void> {
+    this.halted = true;
+    return this.stop();
   }
 
   /** The app quits: as `stop`, and nobody starts it again (the local agent's own start may still be running). */

@@ -216,7 +216,7 @@ async function heldStack() {
       child.once("exit", () => live.delete(child));
       return child;
     },
-  }, (name) => unexpected.push(name));
+  }, (name, end) => unexpected.push(`${name} ${end}`));
   const names = (): string[] => [...live].map((child) => child.name).sort();
   const until = async (done: () => boolean): Promise<void> => { while (!done()) await Bun.sleep(1); };
   return { manager, migrations, held, live, unexpected, names, until, gateways: () => gateways };
@@ -312,6 +312,18 @@ describe("[TC-PDDESKTOP-090] a restart leaves one pair of processes, and a stop 
     expect([names(), gateways()]).toEqual([PAIR, 1]);
   }, 2_000);
 
+  it("[TC-PDDESKTOP-096] while the person is asked about it, only the restart they choose starts it", async () => {
+    const { manager, migrations, names } = await heldStack();
+    await manager.start();
+    await manager.halt();
+    expect(await outcome(manager.start())).toBe("refused");
+    expect([names(), migrations.length]).toEqual([[], 1]);
+    await manager.restart();
+    expect(names()).toEqual(PAIR);
+    await manager.stop();
+    expect(await outcome(manager.start())).toBe("started");
+  }, 2_000);
+
   it("and after the app quit, nobody starts it again", async () => {
     const { manager, names } = await heldStack();
     await manager.start();
@@ -331,6 +343,15 @@ describe("[TC-PDDESKTOP-090] a restart leaves one pair of processes, and a stop 
     held.health = undefined;
     await manager.start();
     [...live][0]!.exit(1);
-    expect(unexpected).toEqual(["api"]);
+    expect(unexpected).toEqual(["api exited with code 1"]);
   }, 2_000);
+
+  it("[TC-PDDESKTOP-096] says how a process ended: its code, or the signal that ended it", async () => {
+    const { manager, live, unexpected } = await heldStack();
+    await manager.start();
+    const [api, web] = [...live];
+    web!.exit(null, "SIGKILL");
+    api!.exit(9);
+    expect(unexpected).toEqual(["web ended by SIGKILL", "api exited with code 9"]);
+  });
 });
