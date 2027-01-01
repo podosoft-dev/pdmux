@@ -38,7 +38,7 @@ try {
   const localHost = agent.status().hostId;
   const initialPrefs = await (await stack.localRequest("/prefs")).json();
   assert.equal(initialPrefs.layouts.find(row => row.isDefault).payload.slots[0].hostId, localHost);
-  assert.equal(initialPrefs.layouts.find(row => row.isDefault).payload.slots[0].kind, "shell");
+  assert.equal(initialPrefs.layouts.find(row => row.isDefault).payload.slots[0].kind, "new");
   const me = await fetch(`${apiUrl}/account/me`, { headers: { cookie } });
   assert.equal(me.status, 200);
   assert.equal((await me.json()).id, profile.profileId);

@@ -154,8 +154,7 @@ if (!process.env.PDMUX_SYNC_FIXTURE) {
     const unknownSettings = await fetch(`${localUrl}/desktop/server/account/settings`, { headers: { cookie: localCookie } });
     assert.equal(unknownSettings.status, 403, "[TC-PDDESKTOP-020] no arbitrary server proxy");
 
-    assert.ok(initialStatus.conflicts.some(item => item.key === "layout:default"));
-    await json(localUrl, "/desktop/resolve", localCookie, "POST", { key: "layout:default", choice: "local" });
+    assert.ok(!initialStatus.conflicts.some(item => item.key === "layout:default"), "[TC-PDDESKTOP-055] a layout both sides changed is settled without a person");
     await new Promise(resolve => setTimeout(resolve, 150));
     const cloudHosts = await json(serverUrl, "/hosts", cloudCookie);
     const mirror = cloudHosts.find(host => host.label === "desktop-owned");
@@ -318,8 +317,9 @@ if (!process.env.PDMUX_SYNC_FIXTURE) {
     assert.equal(closedSettings.status, 409, "[TC-PDDESKTOP-020] disconnect stops server writes");
     assert.equal((await json(serverUrl, "/fleet/settings", cloudCookie)).heartbeatSec, 13);
 
-    const cached = await json(localUrl, "/hosts", localCookie);
-    assert.ok(cached.some(host => host.label === "server-owned" && host.origin.readOnly), "Keep a read-only server list after disconnect");
+    const signedOut = await json(localUrl, "/hosts", localCookie);
+    assert.deepEqual(signedOut.map(host => host.id), [localHost.id], "[TC-PDDESKTOP-073] only this computer's host after signing out");
+    assert.ok((await json(serverUrl, "/hosts", cloudCookie)).some(host => host.label === "server-owned"), "[TC-PDDESKTOP-078] signing out leaves the server's host");
     await json(localUrl, `/hosts/${localHost.id}`, localCookie, "PATCH", { description: "still-local" });
     const unavailable = await fetch(`${serverUrl}/hosts/${mirror.id}/collect`, { method: "POST", headers: { cookie: cloudCookie } });
     assert.equal(unavailable.status, 503);
