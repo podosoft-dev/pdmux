@@ -41,6 +41,8 @@ export const APP_FORWARDED_REQUEST_HEADERS: readonly string[] = [
   "idempotency-key",
   // The screen that saved a layout, so its own change notice can be told from another's.
   "x-pdmux-writer",
+  // Which set of layouts a save was made on. Dropped here, a late save of the signed-out app lands in the account's.
+  "x-pdmux-layout-set",
 ];
 export const APP_RELAYED_RESPONSE_HEADERS: readonly string[] = [
   "x-accel-buffering",
@@ -51,4 +53,7 @@ export const APP_RELAYED_RESPONSE_HEADERS: readonly string[] = [
   "mcp-session-id",
   "www-authenticate",
   "set-auth-token",
+  // What a desktop app's host list belongs to. Dropped here, the page never closes the pane of a deleted host.
+  "x-pdmux-layout-set",
+  "x-pdmux-connection",
 ];

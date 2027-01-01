@@ -19,7 +19,7 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable from "#lib/components/data-table.svelte";
   import { getI18n } from "#lib/i18n/index.js";
-  import { desktopConnection } from "#lib/desktop.js";
+  import { desktopConnection, signedInToServer } from "#lib/desktop.js";
   import LocalHostCard from "#lib/desktop/local-host-card.svelte";
   import ServerLinkCard from "#lib/desktop/server-link-card.svelte";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
@@ -58,7 +58,7 @@
     <Card.Root class="shrink-0">
       <Card.Header><Card.Title class="flex items-center gap-1">{i18n.t.desktop.server}<InfoHint label={i18n.t.desktop.server} text={`${i18n.t.desktop.sharing}\n${i18n.t.desktop.offlineCache}`} /></Card.Title></Card.Header>
       <Card.Content class="space-y-4">
-        <p class="text-sm" role="status">{data.status.connected ? (data.status.bridgeConnected ? i18n.t.desktop.connected : i18n.t.desktop.reconnecting) : i18n.t.desktop.localOnly}</p>
+        <p class="text-sm" role="status">{data.status.connected ? (data.status.bridgeConnected ? i18n.t.desktop.connected : i18n.t.desktop.reconnecting) : signedInToServer(data.status) ? i18n.t.desktop.reconnecting : i18n.t.desktop.localOnly}</p>
         <p class="text-muted-foreground text-sm">{i18n.t.desktop.shareSummary}</p>
         {#if data.status.serverUrl}<p class="text-muted-foreground break-all text-sm">{data.status.serverUrl} · {data.status.scopeId}</p>{/if}
         {#if data.status.connected && data.status.organizations?.length}
@@ -73,7 +73,7 @@
         <div class="grid max-w-xl gap-2"><Label for="desktop-server">{i18n.t.desktop.serverUrl}</Label><Input id="desktop-server" type="url" bind:value={server} placeholder="https://example.com" disabled={busy} /></div>
         <div class="flex flex-wrap gap-2">
           <Button onclick={() => change(connect)} disabled={busy || !server}>{i18n.t.desktop.signIn}</Button>
-          {#if data.status.connected}<Button variant="outline" onclick={() => change(async () => { await desktopConnection()?.disconnect(); pending = false; })} disabled={busy}>{i18n.t.desktop.signOut}</Button>{/if}
+          {#if signedInToServer(data.status)}<Button variant="outline" onclick={() => change(async () => { await desktopConnection()?.disconnect(); pending = false; })} disabled={busy}>{i18n.t.desktop.signOut}</Button>{/if}
         </div>
         {#if pending}
           <p class="text-muted-foreground text-sm">{i18n.t.desktop.browserPending}</p>

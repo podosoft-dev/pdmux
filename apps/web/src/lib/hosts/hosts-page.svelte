@@ -34,6 +34,7 @@
   import { toast } from "svelte-sonner";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
   import PageHeader from "#lib/components/page-header.svelte";
+  import SignInNotice from "#lib/desktop/sign-in-notice.svelte";
   import { page as appPage } from "$app/state";
   import StatusChip from "#lib/components/status-chip.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -348,6 +349,8 @@
       {/if}
     {/snippet}
   </PageHeader>
+
+  <SignInNotice />
 
   <div class="flex flex-wrap items-center gap-2" data-testid="hosts-toolbar">
     <label class="bg-surface-recess focus-within:ring-ring/50 flex h-8 w-full items-center gap-1.5 rounded-md px-2.5 focus-within:ring-2 min-[900px]:w-60 pointer-coarse:h-11">

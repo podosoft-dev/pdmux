@@ -21,6 +21,7 @@ import type { HostSeries, TerminalSlot } from "@pdmux/core";
 import { errorCode, hostsApi, metricsApi } from "./api";
 import { EndedSessions } from "./ended-sessions";
 import { hostSeries, ownerOffline } from "./map";
+import { ListedHosts, type HostsFrom } from "./listed-hosts";
 import type { HostView } from "./types";
 import { FleetEvents, type LayoutNotice } from "./fleet-events";
 import { ServerConnection, isServerUnreachable } from "./server-connection.svelte";
@@ -44,10 +45,14 @@ export interface FleetFeedOptions {
    * to what applies it; it must not reject. Applied only when the host read succeeded.
    */
   alongside?: () => Promise<() => void>;
+  /** What `initialHosts` belongs to, on the desktop app. */
+  initialFrom?: HostsFrom | null;
 }
 
 export class FleetFeed {
   hosts = $state<HostView[]>([]);
+  /** What `hosts` belongs to, and which missing host is a deleted one. */
+  readonly listed = new ListedHosts();
   history = $state<Record<string, HostSeries>>({});
   /** Epoch ms of the last poll, answered or not — the cards' "now". */
   now = $state<number>(Date.now());
@@ -116,8 +121,16 @@ export class FleetFeed {
     this.includeHistory = options.includeHistory !== false;
     this.alongside = options.alongside ?? null;
     this.hosts = options.initialHosts ?? [];
+    this.listed.note(this.hosts, options.initialFrom ?? null);
     this.windowSec = options.windowSec ?? 3600;
     this.pollMs = Math.max(MIN_POLL_MS, (options.heartbeatSec ?? 5) * 1000);
+  }
+
+  /** Have every listener read again, as the stream's `ready` does: the data behind them was replaced. */
+  announce(): void {
+    for (const set of [this.workflowListeners, this.noticeListeners, this.claimListeners, this.noteListeners, this.conversationListeners, this.chatSeenListeners, this.credentialListeners]) {
+      for (const listener of set) listener();
+    }
   }
 
   /** True while the hosts on screen may no longer be what the server would say. */
@@ -287,8 +300,10 @@ export class FleetFeed {
   private async fetchHosts(): Promise<void> {
     const alongside = this.alongside?.() ?? null;
     try {
-      const hosts = await hostsApi.list();
+      let from: HostsFrom | null = null;
+      const hosts = await hostsApi.list((named) => (from = named));
       const land = alongside ? await alongside : null;
+      this.listed.note(hosts, from);
       this.hosts = this.ended.apply(hosts, Date.now());
       land?.();
       this.lastSuccessAt = Date.now();

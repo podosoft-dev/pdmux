@@ -9,6 +9,7 @@
 import { ApiError, createApiClient } from "@podosoft/podokit-api-client";
 import type { CommitDetail, GitBlob, GitTree, WorkingDiff } from "@pdmux/protocol";
 import { hostIconUrl } from "./identity";
+import { hostsFrom, type HostsFrom } from "./listed-hosts";
 import { api } from "#lib/api.js";
 import type { TerminalSlot } from "@pdmux/core";
 import type { FsDirView, PictureSending } from "@pdmux/ui";
@@ -36,6 +37,7 @@ import type {
   MintedAgentEnrollment,
   MintedAgentToken,
   LayoutView,
+  LayoutSet,
   PrefsView,
   RepoGraphResponse,
   RepoRow,
@@ -76,7 +78,15 @@ export function errorCode(cause: unknown): string {
 
 export const hostsApi = {
   iconUrl: hostIconUrl,
-  list: (): Promise<HostView[]> => api.get<HostView[]>("/hosts"),
+  /** `tell` hears what a desktop app's list belongs to (`listed-hosts.ts`); the client hands on bodies only. */
+  list: (tell?: (from: HostsFrom | null) => void): Promise<HostView[]> =>
+    createApiClient({
+      fetch: (async (...request: Parameters<typeof fetch>) => {
+        const response = await fetch(...request);
+        tell?.(hostsFrom(response.headers));
+        return response;
+      }) as typeof fetch,
+    }).get<HostView[]>("/hosts"),
   get: (id: string): Promise<HostView> => api.get<HostView>(`/hosts/${id}`),
   /**
    * Registers the host AND returns its first enrollment code, in one request.
@@ -450,8 +460,15 @@ function messageOfResponse(text: string): string | null {
  * event stream can be told apart from another screen's (`ShellState.writer`).
  */
 export const LAYOUT_WRITER_HEADER = "x-pdmux-writer";
-const writerHeaders = (writer: string | null): { headers?: Record<string, string> } =>
-  writer ? { headers: { [LAYOUT_WRITER_HEADER]: writer } } : {};
+/**
+ * Which set of layouts a write was made on (`PrefsView.layoutSet`), so an edit that arrives after
+ * the desktop app signed in or out is refused (`LAYOUT_SET_CHANGED`) and not written into the other set.
+ */
+export const LAYOUT_SET_HEADER = "x-pdmux-layout-set";
+const layoutHeaders = (writer: string | null, set: LayoutSet | undefined): { headers?: Record<string, string> } => {
+  const headers = { ...(writer ? { [LAYOUT_WRITER_HEADER]: writer } : {}), ...(set ? { [LAYOUT_SET_HEADER]: set } : {}) };
+  return Object.keys(headers).length > 0 ? { headers } : {};
+};
 
 export const prefsApi = {
   read: (): Promise<PrefsView> => api.get<PrefsView>("/prefs"),
@@ -460,14 +477,14 @@ export const prefsApi = {
    * has, so a screen saving its grid never takes the default back from the layout another
    * screen made the default.
    */
-  putLayout: (name: string, payload: Record<string, unknown>, writer: string | null = null, baseRevision: number | null = null): Promise<LayoutView> =>
-    api.put<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, baseRevision === null ? { payload } : { payload, baseRevision }, writerHeaders(writer)),
-  createLayout: (label: string, payload: Record<string, unknown>, writer: string | null = null): Promise<LayoutView> =>
-    api.post<LayoutView>("/prefs/layouts", { label, payload }, writerHeaders(writer)),
-  renameLayout: (name: string, label: string, writer: string | null = null): Promise<LayoutView> =>
-    api.patch<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, { label }, writerHeaders(writer)),
-  deleteLayout: (name: string, writer: string | null = null): Promise<unknown> =>
-    api.del<unknown>(`/prefs/layouts/${encodeURIComponent(name)}`, writerHeaders(writer)),
+  putLayout: (name: string, payload: Record<string, unknown>, writer: string | null = null, baseRevision: number | null = null, set?: LayoutSet): Promise<LayoutView> =>
+    api.put<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, baseRevision === null ? { payload } : { payload, baseRevision }, layoutHeaders(writer, set)),
+  createLayout: (label: string, payload: Record<string, unknown>, writer: string | null = null, set?: LayoutSet): Promise<LayoutView> =>
+    api.post<LayoutView>("/prefs/layouts", { label, payload }, layoutHeaders(writer, set)),
+  renameLayout: (name: string, label: string, writer: string | null = null, set?: LayoutSet): Promise<LayoutView> =>
+    api.patch<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, { label }, layoutHeaders(writer, set)),
+  deleteLayout: (name: string, writer: string | null = null, set?: LayoutSet): Promise<unknown> =>
+    api.del<unknown>(`/prefs/layouts/${encodeURIComponent(name)}`, layoutHeaders(writer, set)),
   putHostPref: (hostId: string, widgets: Record<string, unknown>): Promise<unknown> =>
     api.put<unknown>(`/prefs/hosts/${hostId}`, { widgets }),
 };

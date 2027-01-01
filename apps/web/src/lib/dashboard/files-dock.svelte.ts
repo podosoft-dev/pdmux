@@ -163,6 +163,19 @@ export class FilesDock {
     return this.path ? `${this.path}/${name}` : name;
   }
 
+  /** Point at no host: the one on screen is gone, and its listing and preview with it. */
+  close(): void {
+    this.#request += 1;
+    this.hostId = null;
+    this.path = "";
+    this.dir = null;
+    this.loading = false;
+    this.unavailable = false;
+    this.selected = [];
+    this.#anchor = null;
+    this.closePreview();
+  }
+
   async openHost(hostId: string): Promise<void> {
     if (this.hostId === hostId) return;
     await this.open(hostId, "");

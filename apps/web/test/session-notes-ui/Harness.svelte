@@ -32,6 +32,8 @@
   import { setIdentityPictures } from "@pdmux/ui";
   import { identityPictureMap } from "../../src/lib/dashboard/identity-pictures";
   import { useShellState } from "./shell.svelte.ts";
+  import DesktopLoginDialog from "../../src/lib/desktop/login-dialog.svelte";
+  import { provideSignIn } from "../desktop-sign-in";
 
   const query = new URLSearchParams(location.search);
   const part = query.get("part") ?? "page";
@@ -54,6 +56,9 @@
   );
   provideHostRows(() => rows);
   provideHostEditor();
+  const desktop = provideSignIn();
+  // `?many`: more hosts than the column holds.
+  const listRows = $derived(query.has("many") ? Array.from({ length: 40 }, (_, at) => rows.map((row) => ({ ...row, view: { ...row.view, id: `many-${at}`, label: `build-${at + 10}`, sessions: [] }, host: { ...row.host, id: `many-${at}`, name: `build-${at + 10}` } }))).flat() : rows);
   const listed = $derived.by(() => {
     const groups = sessionListGroups(rows, (row) => row.host.id, managedSessions(shell.feed.hosts, "", "", shell.feed.now), { slots: [], focusId: null });
     return [...groups.attention, ...groups.hosts.flatMap((group) => group.sessions)];
@@ -82,7 +87,7 @@
   {:else if part === "kept"}
     <main class="p-4" data-testid="part"><input aria-label="days" bind:value={typed} /><NotesKeptHint {typed} saved={30} /></main>
   {:else if part === "list"}
-    <main class="bg-background text-foreground flex h-dvh min-w-0 *:w-60" data-testid="part"><ShellSessionList {rows} connection="online" canManage={false} power={{} as never} t={(_key, fallback) => fallback ?? ""} onUpdateAgent={none} onToggleCollapse={none} onMove={none} /></main>
+    <main class="bg-background text-foreground flex h-dvh min-w-0 *:w-60" data-testid="part"><ShellSessionList rows={listRows} connection="online" canManage={false} power={{} as never} t={(_key, fallback) => fallback ?? ""} onUpdateAgent={none} onToggleCollapse={none} onMove={none} /></main>
   {:else if part === "toolbar"}
     <main class="bg-background text-foreground min-w-0" data-testid="part">
       <TerminalToolbar layout={defaultLayout()} page={0} pages={2} listOpen relayStatus="reconnecting" feedError="offline" onMode={none} onPage={none} onToggleSidebar={none} onToggleDock={none} onToggleFiles={none} onAdd={none}>
@@ -123,4 +128,5 @@
   <!-- What a button, a menu item or a notice opened is named here. -->
   {#if shell.chat.open}<p data-testid="chat-target" data-watching={shell.inbox.watching}>{shell.chat.target?.sessionKey} {shell.chat.target?.name} {shell.chat.target?.host}</p>{/if}
 </Tooltip.Provider>
+{#if desktop}<DesktopLoginDialog session={desktop} />{/if}
 <Toaster />

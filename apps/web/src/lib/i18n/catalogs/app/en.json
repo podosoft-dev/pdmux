@@ -1731,6 +1731,7 @@
     "reasonHostDeleted": "Host deleted"
   },
   "desktop": {
+    "signInEnded": "The sign-in to the server ended, so its hosts are hidden. Sign in again to see them.",
     "title": "Server connection",
     "localDescription": "Use local terminals without signing in. Connect a server when you want to sync hosts and settings.",
     "server": "Optional server connection",
@@ -1828,6 +1829,7 @@
     },
     "profile": {
       "signedOut": "Not signed in",
+      "signedIn": "Signed in to the server",
       "signIn": "Sign in",
       "browserTitle": "Sign in to PDMux",
       "browserHelp": "Finish signing in in your default browser. This window closes when the connection is ready.",

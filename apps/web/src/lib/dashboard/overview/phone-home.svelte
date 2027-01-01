@@ -20,6 +20,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import ApprovalInbox from "#lib/workflows/components/approval-inbox.svelte";
   import type { SessionUser } from "../../../app.d.ts";
+  import SignInNotice from "#lib/desktop/sign-in-notice.svelte";
   import ShellUserMenu from "../components/shell-user-menu.svelte";
   import type { ShellHostRow } from "../host-rows.svelte";
   import AttentionCount from "../components/attention-count.svelte";
@@ -113,6 +114,7 @@
       {copy.hosts}
       <span class="tabular-nums" data-testid="phone-home-hosts-count">{fmt(copy.hostsSummary, { online, total: rows.length })}</span>
     </h2>
+    <SignInNotice class="mx-4 mb-1" />
     {#if issues.length}
       <HomeHosts {rows} {issues} {now} variant="rows" />
     {/if}

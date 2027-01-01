@@ -1,5 +1,6 @@
 {
   "stays": {
+    "desktop.signInEnded": "state",
     "identityIcons.limits": "danger",
     "chat.myNote": "state",
     "chat.empty": "empty",

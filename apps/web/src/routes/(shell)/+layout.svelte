@@ -17,7 +17,7 @@
   import { identityPictureMap } from "#lib/dashboard/identity-pictures.js";
   import { onDestroy, onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { beforeNavigate, goto, replaceState } from "$app/navigation";
+  import { beforeNavigate, goto, invalidateAll, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import {
     cardCollapsed,
@@ -81,6 +81,8 @@
   import { WorkflowApprovals, provideWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
   import { provideSettings, settingsLocation } from "#lib/settings/settings-state.svelte.js";
   import { desktopActions } from "#lib/desktop.js";
+  import { DesktopSession, provideDesktopSession } from "#lib/desktop/session.svelte.js";
+  import DesktopLoginDialog from "#lib/desktop/login-dialog.svelte";
   import NoticePresenter from "#lib/notifications/notice-presenter.svelte";
 
   let { data, children }: { data: LayoutData; children: import("svelte").Snippet } = $props();
@@ -138,6 +140,7 @@
     provideShellState({
       hosts: data.hosts,
       hostsOk: data.hostsOk,
+      hostsFrom: data.hostsFrom,
       teamSharing: data.teamSharing,
       sharedSessions: data.sharedSessions,
       sharedSessionsOk: data.sharedSessionsOk,
@@ -151,6 +154,17 @@
       onClipboard: programCopy(() => i18n.t),
     }),
   );
+
+  /** The desktop app's connection to a server; on the web it is never read. */
+  const desktopSession = provideDesktopSession(new DesktopSession(untrack(() => data.desktopStatus), {
+    reload: async (signInChanged) => {
+      if (signInChanged) await shell.signInChanged();
+      await invalidateAll();
+      await shell.feed.refresh();
+    },
+    failed: () => toast.error(i18n.t.desktop.failed),
+  }));
+  onMount(() => (untrack(() => data.desktopStatus.local) ? desktopSession.start() : undefined));
 
   /** The one file viewer of the shell, which every terminal's file links open. */
   const fileLinks = provideFileLinks((hostId) => shell.feed.hosts.find((host) => host.id === hostId));
@@ -553,6 +567,7 @@
 
 
 <SettingsDialog data={data} />
+{#if data.desktopStatus.local}<DesktopLoginDialog session={desktopSession} />{/if}
 <NoticePresenter userId={data.user.id} waiting={needsYou} />
 
 <!-- One confirm for every agent update (design contract §6 rule 4): the host menu used to open a

@@ -12,7 +12,7 @@
  */
 import type { CardPrefsMap, TerminalLayout } from "@pdmux/core";
 import { sanitizeCardPrefs } from "@pdmux/core";
-import type { LayoutView, PrefsView } from "./types";
+import type { LayoutSet, LayoutView, PrefsView } from "./types";
 
 /** Server-side layout name. One default layout per user for now; the API stores many. */
 export const LAYOUT_NAME = "default";
@@ -101,13 +101,30 @@ export function layoutPresets(prefs: PrefsView | null | undefined): LayoutPreset
  * draws the first screen: read from localStorage, the default would paint first and every pane
  * would then be torn down and opened again on the chosen layout.
  */
-export function activeLayoutCookie(userId: string): string {
-  return `pdmux_layout_${userId.replace(/[^A-Za-z0-9_-]/g, "")}`;
+export function activeLayoutCookie(userId: string, set?: LayoutSet): string {
+  // The signed-out set has its own choice: both sets use the same layout names.
+  return `pdmux_layout_${userId.replace(/[^A-Za-z0-9_-]/g, "")}${set === "signed-out" ? ".signed-out" : ""}`;
 }
 
-export function rememberActiveLayout(userId: string, name: string): void {
+export function rememberActiveLayout(userId: string, name: string, set?: LayoutSet): void {
   if (typeof document === "undefined" || !userId) return;
-  document.cookie = `${activeLayoutCookie(userId)}=${encodeURIComponent(name)}; path=/; max-age=31536000; samesite=lax`;
+  document.cookie = `${activeLayoutCookie(userId, set)}=${encodeURIComponent(name)}; path=/; max-age=31536000; samesite=lax`;
+}
+
+/** What `rememberActiveLayout` wrote, read in the page itself (the set can change while it is open). */
+export function rememberedLayout(userId: string, set?: LayoutSet): string | null {
+  if (typeof document === "undefined" || !userId) return null;
+  const prefix = `${activeLayoutCookie(userId, set)}=`;
+  const found = document.cookie.split("; ").find((part) => part.startsWith(prefix));
+  return found ? decodeURIComponent(found.slice(prefix.length)) : null;
+}
+
+export function clearCachedLayout(storage: (LayoutStorage & { removeItem?: (key: string) => void }) | null | undefined): void {
+  try {
+    storage?.removeItem?.(LAYOUT_CACHE_KEY);
+  } catch {
+    // Blocked storage keeps no cache to begin with.
+  }
 }
 
 /**

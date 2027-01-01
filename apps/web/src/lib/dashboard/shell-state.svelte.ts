@@ -37,7 +37,7 @@ import { ApiError } from "@podosoft/podokit-api-client";
 import { hostsApi, prefsApi } from "./api";
 import { LayoutRetry, adoptedLayout, namesUnknownHost } from "./layout-adopt";
 import { type RevisionSaver, createRevisionSaver } from "./layout-revision";
-import { type UnsavedStorage, forgetUnsavedLayout, keepUnsavedLayout, markUnsavedRefused, settleUnsaved, takeUnsavedLayouts } from "./layout-unsaved";
+import { type UnsavedStorage, dropUnsavedLayouts, forgetUnsavedLayout, keepUnsavedLayout, markUnsavedRefused, settleUnsaved, takeUnsavedLayouts } from "./layout-unsaved";
 
 /** The regions a narrow screen switches between. `page` is whatever a non-dashboard
  *  route rendered, so `/hosts` and `/account` need no tab of their own. */
@@ -62,11 +62,14 @@ import {
   readCachedLayout,
   rememberActiveLayout,
   writeCachedLayout,
+  clearCachedLayout,
+  rememberedLayout,
 } from "./layout-store";
 import type { LayoutNotice } from "./fleet-events";
+import { type HostsFrom, sameSet } from "./listed-hosts";
 import { TerminalRelay, defaultRelayUrl, type RelayMessages, type RelayStatus } from "./terminal-relay";
 import { TransportLoss } from "./server-connection.svelte";
-import type { FleetSettingsView, HostView, PrefsView } from "./types";
+import type { FleetSettingsView, HostView, LayoutSet, PrefsView } from "./types";
 
 /** What the server load hands the shell, plus the wording the app owns. */
 export interface ShellSeed {
@@ -77,6 +80,8 @@ export interface ShellSeed {
    * failed request as an empty fleet drops every slot (`normalizeLayout`).
    */
   hostsOk?: boolean;
+  /** What `hosts` belongs to, on the desktop app. */
+  hostsFrom?: HostsFrom | null;
   prefs: PrefsView;
   /** False when the prefs request failed — then, and only then, the cache speaks. */
   prefsOk?: boolean;
@@ -137,7 +142,8 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
    * A failed host request must not read as an empty fleet — that drops every slot and
    * the first interaction afterwards saves the emptied grid. See `normalizeLayout`.
    */
-  const fleetKnown = seed.hostsOk !== false;
+  // Nor the list of a signed-out desktop app with the account's layouts: both were asked at once.
+  const fleetKnown = seed.hostsOk !== false && sameSet(seed.hostsFrom ?? null, seed.prefs?.layoutSet);
   const hydrated = normalizeLayout(stored ?? defaultLayout(), layoutHosts(seed.hosts, seed.sharedSessions ?? []), {
     fleetKnown: fleetKnown && seed.sharedSessionsOk !== false,
   });
@@ -271,6 +277,13 @@ export class ShellState {
    */
   readonly writer: string = browser ? crypto.randomUUID() : "";
   private readonly userId: string;
+  /**
+   * The set of layouts on screen (the desktop app keeps one for the account and one for signed out);
+   * undefined on a server. Every write names the set of the read it was made on.
+   */
+  private layoutSet: LayoutSet | undefined;
+  /** The fleet read that follows a change of set. */
+  private setRead: Promise<void> = Promise.resolve();
   private stopLayoutEvents: (() => void) | null = null;
   private stopLayoutRecover: (() => void) | null = null;
   /** A layout read that failed is made again, so the next edit does not save what this screen had before the gap. */
@@ -294,6 +307,7 @@ export class ShellState {
     this.sharedSessionsOk = seed.sharedSessionsOk !== false;
     this.feed = new FleetFeed({
       initialHosts: seed.hosts,
+      initialFrom: seed.hostsFrom ?? null,
       heartbeatSec: seed.fleet.heartbeatSec,
       ...(this.teamSharing ? { alongside: () => this.readSharedSessions() } : {}),
     });
@@ -314,6 +328,7 @@ export class ShellState {
     this.userId = seed.userId ?? "";
     this.presets = layoutPresets(seed.prefs);
     this.hostPrefs = seed.prefs?.hostPrefs;
+    this.layoutSet = seed.prefs?.layoutSet;
     const storage = seed.storage !== undefined ? seed.storage : browser ? window.localStorage : null;
     this.storage = storage;
     this.saver = createRevisionSaver({
@@ -334,12 +349,15 @@ export class ShellState {
         if (!this.creating) void this.rereadLayouts(null);
       },
       onSaved: (name: string) => forgetUnsavedLayout(storage, this.userId, name, this.writer),
+      layoutSet: () => this.layoutSet,
+      setChanged: () => void this.rereadLayouts(null),
       keep: (record) => keepUnsavedLayout(storage, { ...record, userId: this.userId, page: this.writer, at: Date.now() }),
       refused: (record) => markUnsavedRefused(storage, this.userId, this.writer, record),
-      save: async (name: string, next: TerminalLayout, baseRevision: number | null) => {
+      save: async (name: string, next: TerminalLayout, baseRevision: number | null, set?: LayoutSet) => {
         writeCachedLayout(storage, next);
         // Read at write time: a switch flushes first, so a pending edit lands in the layout it was made in.
-        return prefsApi.putLayout(name, next as unknown as Record<string, unknown>, this.writer, baseRevision);
+        const body = next as unknown as Record<string, unknown>;
+        return set ? prefsApi.putLayout(name, body, this.writer, baseRevision, set) : prefsApi.putLayout(name, body, this.writer, baseRevision);
       },
     });
     this.saver.synced(initial.layout, initial.revision);
@@ -417,7 +435,10 @@ export class ShellState {
     // Only prune against a fleet we actually read. `feed.refresh()` keeps the previous
     // list when a poll fails, so an error here means the list may be a stale `[]` from
     // a failed seed — and pruning against that empties the grid permanently.
-    const next = normalizeLayout(this.layout, this.gridHosts, {
+    // A host the desktop app only does not list now keeps its panes (`ListedHosts`).
+    const away = this.layout.slots.flatMap((slot) =>
+      slot && !this.feed.listed.gone(slot.hostId, this.layoutSet) ? [{ id: slot.hostId, name: slot.hostId, online: false }] : []);
+    const next = normalizeLayout(this.layout, [...this.gridHosts, ...away], {
       fleetKnown: this.feed.error === null && this.sharedSessionsOk,
     });
     const shape = (layout: TerminalLayout): string =>
@@ -529,6 +550,8 @@ export class ShellState {
     }
     this.layoutRetry.succeeded();
     if (epoch !== this.layoutEpoch) return;
+    // Before anything is compared by name: both sets use the same names.
+    if (prefs.layoutSet !== this.layoutSet) return this.showSet(prefs);
     this.presets = layoutPresets(prefs);
     const current = prefs.layouts.find((entry) => entry.name === this.activeName);
     if (!current && this.activeName !== LAYOUT_NAME) {
@@ -583,14 +606,80 @@ export class ShellState {
     const epoch = this.layoutEpoch;
     await this.feed.refresh();
     if (adoption !== this.adoptions || epoch !== this.layoutEpoch) return;
-    this.pruneLayout();
+    // The desktop app signed in or out between the two reads: the layouts on screen may be the ones left behind.
+    if (!this.feed.listed.belongsTo(this.layoutSet)) await this.readOwnSet().catch(() => null);
+    else this.pruneLayout();
+  }
+
+  /**
+   * The app signed in or out: the layouts read are the other set's. The edit pending on the old set is
+   * dropped, kept copies too, and the screen shows the layout this device chose in the new set.
+   */
+  private showSet(prefs: PrefsView): void {
+    this.layoutSet = prefs.layoutSet;
+    this.saver.reset();
+    dropUnsavedLayouts(this.storage, this.userId, this.layoutSet);
+    clearCachedLayout(this.storage);
+    this.presets = layoutPresets(prefs);
+    const chosen = rememberedLayout(this.userId, this.layoutSet);
+    this.showLayout(prefs.layouts.find((entry) => entry.name === chosen)?.name ?? LAYOUT_NAME, prefs);
+    this.setRead = this.readFleetAgain();
+  }
+
+  /**
+   * The saved layouts of the set on screen. Null when the answer is not one: another read showed a
+   * layout meanwhile, or the app signed in or out, and then the new set is shown instead.
+   */
+  private async readOwnSet(): Promise<PrefsView | null> {
+    const epoch = this.layoutEpoch;
+    const prefs = await prefsApi.read();
+    if (epoch !== this.layoutEpoch) return null;
+    if (prefs.layoutSet === this.layoutSet) return prefs;
+    this.showSet(prefs);
+    return null;
+  }
+
+  /**
+   * The desktop app signed in or out (`DesktopSession`): everything that came from the server is read
+   * again, and what was the server's leaves the screen. Layouts first, so its panes go before its hosts.
+   */
+  async signInChanged(): Promise<void> {
+    const set = this.layoutSet;
+    await this.rereadLayouts(null);
+    // A change of set reads them itself (`showSet`); the account's own first sign-in keeps the set.
+    await (set === this.layoutSet ? this.readFleetAgain() : this.setRead);
+  }
+
+  private async readFleetAgain(): Promise<void> {
+    await this.feed.refresh();
+    if (this.feed.error === null) this.closeGoneHosts();
+    // The counts and notices, as after a stream that lost some.
+    this.feed.announce();
+  }
+
+  /** Close what still points at a host that is no longer listed: its commits, its files, its chat. */
+  private closeGoneHosts(): void {
+    const known = new Set(this.gridHosts.map((host) => host.id));
+    if (this.dock.hostId && !known.has(this.dock.hostId)) void this.dock.openHost(null);
+    if (this.files.hostId && !known.has(this.files.hostId)) this.files.close();
+    if (this.chat.target && !known.has(this.chat.target.hostId)) this.chat.close();
+  }
+
+  /** A write of a layout, named with the set on screen; refused for the other set, the layouts are read again. */
+  private async onSet<T>(write: (set: LayoutSet | undefined) => Promise<T>): Promise<T> {
+    try {
+      return await write(this.layoutSet);
+    } catch (cause) {
+      if (isOtherSet(cause)) void this.rereadLayouts(null);
+      throw cause;
+    }
   }
 
   private showLayout(name: string, prefs: PrefsView): void {
     this.layoutEpoch += 1;
     this.saver.reset();
     this.activeName = name;
-    rememberActiveLayout(this.userId, name);
+    rememberActiveLayout(this.userId, name, this.layoutSet);
     const entry = prefs.layouts.find((candidate) => candidate.name === name);
     this.adopt(entry?.payload ?? null, prefs, entry?.revision ?? null);
     if (entry) this.takeKept(entry.revision ?? null, entry.payload);
@@ -602,7 +691,7 @@ export class ShellState {
    */
   private takeKept(revision: number | null, stored: unknown): void {
     let changed = false;
-    for (const record of takeUnsavedLayouts(this.storage, this.userId, this.activeName)) {
+    for (const record of takeUnsavedLayouts(this.storage, this.userId, this.activeName, Date.now(), this.layoutSet)) {
       if (settleUnsaved(record, this.layout, revision, stored) === "landed") continue;
       this.layout = rebaseLayout(record.base, record.edit, this.layout);
       changed = true;
@@ -614,7 +703,8 @@ export class ShellState {
   async switchLayout(name: string): Promise<void> {
     if (name === this.activeName) return;
     this.saver.flush();
-    const prefs = await prefsApi.read();
+    const prefs = await this.readOwnSet();
+    if (!prefs) return;
     this.presets = layoutPresets(prefs);
     if (!prefs.layouts.some((entry) => entry.name === name)) return;
     this.showLayout(name, prefs);
@@ -629,35 +719,40 @@ export class ShellState {
     // not saved into the old one; it was dropped by the reset below and the new row never had it.
     this.saver.reset();
     this.creating = true;
+    const set = this.layoutSet;
     let created: Awaited<ReturnType<typeof prefsApi.createLayout>>;
     try {
-      created = await prefsApi.createLayout(label, sent as unknown as Record<string, unknown>, this.writer);
+      created = await this.onSet(() => prefsApi.createLayout(label, sent as unknown as Record<string, unknown>, this.writer, set));
     } catch (cause) {
       // Not made: the screen stays on its layout, and an edit made meanwhile is saved there.
+      if (set !== this.layoutSet) throw cause;
       if (before) this.saver.synced(before.layout, before.revision);
       if (this.layout !== sent) this.saver.queue(this.layout);
       throw cause;
     } finally {
       this.creating = false;
     }
+    // The app signed in or out while it was made: the new layout belongs to the set left behind.
+    if (set !== this.layoutSet) return;
     this.layoutEpoch += 1;
     this.saver.reset();
     this.saver.synced(sent, created.revision ?? null);
     this.activeName = created.name;
-    rememberActiveLayout(this.userId, created.name);
+    rememberActiveLayout(this.userId, created.name, this.layoutSet);
     if (this.layout !== sent) this.saver.queue(this.layout);
     await this.refreshPresets();
   }
 
   async renameLayout(name: string, label: string): Promise<void> {
-    await prefsApi.renameLayout(name, label, this.writer);
+    await this.onSet((set) => prefsApi.renameLayout(name, label, this.writer, set));
     await this.refreshPresets();
   }
 
   /** Delete a saved layout; a screen showing it moves to the default. */
   async deleteLayout(name: string): Promise<void> {
-    await prefsApi.deleteLayout(name, this.writer);
-    const prefs = await prefsApi.read();
+    await this.onSet((set) => prefsApi.deleteLayout(name, this.writer, set));
+    const prefs = await this.readOwnSet();
+    if (!prefs) return;
     this.presets = layoutPresets(prefs);
     if (name === this.activeName) this.showLayout(LAYOUT_NAME, prefs);
   }
@@ -666,12 +761,13 @@ export class ShellState {
   private async layoutLost(): Promise<void> {
     if (this.activeName === LAYOUT_NAME) return;
     this.saver.reset();
-    let prefs: PrefsView;
+    let prefs: PrefsView | null;
     try {
-      prefs = await prefsApi.read();
+      prefs = await this.readOwnSet();
     } catch {
       prefs = { layouts: [], hostPrefs: {} };
     }
+    if (!prefs) return;
     this.presets = layoutPresets(prefs);
     this.showLayout(LAYOUT_NAME, prefs);
     this.layoutGone += 1;
@@ -679,7 +775,8 @@ export class ShellState {
 
   private async refreshPresets(): Promise<void> {
     try {
-      this.presets = layoutPresets(await prefsApi.read());
+      const prefs = await this.readOwnSet();
+      if (prefs) this.presets = layoutPresets(prefs);
     } catch {
       // The menu catches up on the next change notice.
     }
@@ -709,7 +806,7 @@ export class ShellState {
     if (!this.storage || !this.saver.pending()) return;
     const base = this.saver.base();
     const sent = this.saver.flush();
-    if (base) keepUnsavedLayout(this.storage, { userId: this.userId, name: this.activeName, page: this.writer, base: base.layout, revision: base.revision, edit: this.layout, sent, at: Date.now() });
+    if (base) keepUnsavedLayout(this.storage, { userId: this.userId, name: this.activeName, ...(this.layoutSet ? { set: this.layoutSet } : {}), page: this.writer, base: base.layout, revision: base.revision, edit: this.layout, sent, at: Date.now() });
   };
 
   /** Called when the shell itself unmounts — leaving the group, not changing page. */
@@ -737,6 +834,8 @@ export class ShellState {
     this.files.transfers.dispose();
   }
 }
+
+const isOtherSet = (cause: unknown): boolean => cause instanceof ApiError && cause.code === "LAYOUT_SET_CHANGED";
 
 const SHELL_KEY = Symbol("pdmux.shell");
 

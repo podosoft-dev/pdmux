@@ -4,6 +4,10 @@ export interface DesktopStatusView {
   local: boolean;
   user?: { id: string; name: string; email: string; image?: string | null; role?: string | null } | null;
   connected?: boolean;
+  /** Whether this app is signed in to a server, connected or not. Absent from an older API. */
+  signedIn?: boolean;
+  /** The server ended the sign-in by itself: its hosts are hidden until the person signs in again. */
+  signInEnded?: boolean;
   bridgeConnected?: boolean;
   serverUrl?: string | null;
   scopeId?: string | null;
@@ -19,7 +23,7 @@ export interface DesktopStatusView {
  * or changes, is no reason: there is nothing new to read from a server that is away.
  */
 export function desktopDataStale(before: DesktopStatusView, next: DesktopStatusView): boolean {
-  return next.connected !== before.connected || next.user?.id !== before.user?.id || next.scopeId !== before.scopeId
+  return next.signedIn !== before.signedIn || next.connected !== before.connected || next.user?.id !== before.user?.id || next.scopeId !== before.scopeId
     || next.serverUrl !== before.serverUrl || (Boolean(before.error) && !next.error);
 }
 
@@ -42,6 +46,11 @@ export function desktopActions(): DesktopActions | undefined {
   if (typeof window === "undefined") return undefined;
   return (window as Window & { pdmuxDesktop?: { actions?: DesktopActions } }).pdmuxDesktop?.actions;
 }
+/** Signed in to a server, which may be away. An older API says only whether it is connected. */
+export function signedInToServer(status: DesktopStatusView): boolean {
+  return status.signedIn ?? status.connected === true;
+}
+
 export function desktopConnection(): DesktopConnectionBridge | undefined {
   if (typeof window === "undefined") return undefined;
   return (window as Window & { pdmuxDesktop?: { connection?: DesktopConnectionBridge } }).pdmuxDesktop?.connection;

@@ -21,4 +21,11 @@ describe("when the desktop app reads its page data again", () => {
       expect(reads([on, next])).toEqual([true]);
     }
   });
+
+  it("[TC-PDDESKTOP-079] when the app signs in or out, whatever else stayed, and not for an older API", () => {
+    const signed: DesktopStatusView = { ...away, connected: false, user: null, signedIn: true };
+    expect(reads([signed, { ...signed, signedIn: false }])).toEqual([true]);
+    expect(reads([signed, { ...signed }])).toEqual([false]);
+    expect(reads([{ local: true }, { local: true }])).toEqual([false]);
+  });
 });

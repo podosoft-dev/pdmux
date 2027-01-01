@@ -63,6 +63,7 @@
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import SessionRenameForm from "./session-rename-form.svelte";
   import SessionRowMenu from "./session-row-menu.svelte";
+  import SignInNotice from "#lib/desktop/sign-in-notice.svelte";
   import AllNotesLink from "#lib/notes/components/all-notes-link.svelte";
   import { CONVERSATIONS_PATH, NOTES_PATH } from "../shell-paths.js";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
@@ -216,6 +217,9 @@
       </Button>
     {/if}
   </div>
+
+  <!-- Above the list and outside its scroll, which follows the selected session. -->
+  <SignInNotice class="mx-2 mb-1" />
 
   <div bind:this={listElement} class="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable] [scrollbar-width:thin]" data-testid="session-list-body" data-sidebar="content">
     {#if connection !== "online"}

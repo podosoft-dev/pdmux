@@ -6,6 +6,7 @@ import { looksLikePhone, stackedShellHint } from "#lib/server/phone-hint.js";
 import { SHELL_COOKIE } from "#lib/dashboard/shell-cookie.js";
 import { hostsAddress } from "#lib/settings/settings-state.svelte.js";
 import { FLEET_SETTING_FALLBACK } from "#lib/dashboard/fleet-settings.js";
+import { hostsFrom, type HostsFrom } from "#lib/dashboard/listed-hosts.js";
 import { activeLayoutCookie } from "#lib/dashboard/layout-store.js";
 import type { FleetScopeView, FleetSettingsView, HostView, PrefsView } from "#lib/dashboard/types.js";
 import type { SharedSession } from "@pdmux/protocol/shares";
@@ -41,13 +42,13 @@ const FLEET_FALLBACK: FleetSettingsView = FLEET_SETTING_FALLBACK;
 const SCOPE_FALLBACK: FleetScopeView = { personal: false, canManage: false };
 
 /** First paint should not wait on a slow collector: a failed read falls back. */
-async function readJson<T>(fetcher: typeof fetch, path: string, fallback: T): Promise<{ value: T; ok: boolean }> {
+async function readJson<T>(fetcher: typeof fetch, path: string, fallback: T): Promise<{ value: T; ok: boolean; from: HostsFrom | null }> {
   try {
     const response = await fetcher(path);
-    if (!response.ok) return { value: fallback, ok: false };
-    return { value: (await response.json()) as T, ok: true };
+    if (!response.ok) return { value: fallback, ok: false, from: null };
+    return { value: (await response.json()) as T, ok: true, from: hostsFrom(response.headers) };
   } catch {
-    return { value: fallback, ok: false };
+    return { value: fallback, ok: false, from: null };
   }
 }
 
@@ -129,6 +130,8 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
     /** Where those pictures are read (see `identityIconSource`). */
     identityIconSource: icons.source,
     hostsOk: hosts.ok,
+    /** On the desktop app: what that list belongs to (`listed-hosts.ts`). */
+    hostsFrom: hosts.from,
     /** First-paint hint only — see `looksLikePhone`. The media query owns this after hydration. */
     phoneHint: looksLikePhone(request),
     /** First-paint hint for the shell — see `stackedShellHint`. The media query owns it after hydration. */
@@ -136,7 +139,7 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
     prefs: prefs.value,
     prefsOk: prefs.ok,
     /** The layout this device chose (per user, see `activeLayoutCookie`); null opens the default. */
-    activeLayout: cookies.get(activeLayoutCookie(locals.user.id)) ?? null,
+    activeLayout: cookies.get(activeLayoutCookie(locals.user.id, prefs.value.layoutSet)) ?? null,
     /**
      * Merged onto the defaults rather than passed through raw. The type says every
      * setting is present, and the settings screen seeds a form from it — so an API that

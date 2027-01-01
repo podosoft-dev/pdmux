@@ -22,6 +22,7 @@
 
   let {
     user,
+    unnamed,
     admin,
     identity = true,
     busy = false,
@@ -35,6 +36,8 @@
   }: {
     /** `null` in the desktop app before it is connected to a server. */
     user: Pick<SessionUser, "name" | "email" | "image"> | null;
+    /** Said instead of the name when somebody is signed in and it is not known who (the server is away). */
+    unnamed?: string;
     admin: boolean;
     /** The identity label; the phone's account row already shows it. */
     identity?: boolean;
@@ -62,13 +65,16 @@
     </DropdownMenu.Label>
     <DropdownMenu.Separator />
   {/if}
+{:else if unnamed}
+  <DropdownMenu.Label class="text-muted-foreground font-normal" data-testid="shell-user-identity">{unnamed}</DropdownMenu.Label>
+  <DropdownMenu.Separator />
 {:else if signedOut}
   {@render signedOut()}
   <DropdownMenu.Separator />
 {/if}
 <ShellUserTheme {itemClass} />
 <DropdownMenu.Separator />
-{#if user}
+{#if user || unnamed}
   {@render extra?.()}
   <DropdownMenu.Item class={itemClass} disabled={busy} onSelect={onAccount} data-testid="shell-user-account">
     <UserIcon class="mr-2 size-4" /> {i18n.t.nav.account}

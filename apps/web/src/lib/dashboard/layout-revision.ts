@@ -13,14 +13,18 @@
  */
 import { rebaseLayout, type TerminalLayout } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
-import type { LayoutView } from "./types";
+import type { LayoutSet, LayoutView } from "./types";
 
 /** Saves in a row that may be refused before this screen stops and waits for the next change or read. */
 export const LAYOUT_SAVE_TRIES = 4;
 
 export interface RevisionSaverOptions {
   /** PUT the layout; `baseRevision` null stores without a compare (a row this screen read without a revision: none yet). */
-  save: (name: string, layout: TerminalLayout, baseRevision: number | null) => Promise<Pick<LayoutView, "revision">>;
+  save: (name: string, layout: TerminalLayout, baseRevision: number | null, set?: LayoutSet) => Promise<Pick<LayoutView, "revision">>;
+  /** The set of layouts this screen read (`PrefsView.layoutSet`); a save, its retry and its kept record name it. */
+  layoutSet?: () => LayoutSet | undefined;
+  /** A save was refused because that set is no longer the current one: the edit is dropped and this reads again. */
+  setChanged?: () => void;
   /** The layout name and the layout this screen shows now. */
   name: () => string;
   current: () => TerminalLayout;
@@ -38,12 +42,12 @@ export interface RevisionSaverOptions {
    * A save that left before the screen moved to another layout was refused again or failed: the
    * edit is kept for the next load of that layout (`layout-unsaved.ts`) instead of being dropped.
    */
-  keep?: (record: { name: string; base: TerminalLayout; revision: number | null; edit: TerminalLayout; sent: boolean; refused?: boolean }) => void;
+  keep?: (record: { name: string; base: TerminalLayout; revision: number | null; edit: TerminalLayout; sent: boolean; refused?: boolean; set?: LayoutSet }) => void;
   /**
    * A save of layout `name` was refused while this page runs: a record this page kept at close
    * says so from now on (`markUnsavedRefused`), so the next load puts the edit on top whatever the count.
    */
-  refused?: (record: { name: string; base: TerminalLayout; revision: number | null; edit: TerminalLayout }) => void;
+  refused?: (record: { name: string; base: TerminalLayout; revision: number | null; edit: TerminalLayout; set?: LayoutSet }) => void;
   delayMs?: number;
   schedule?: (fn: () => void, ms: number) => unknown;
   cancel?: (handle: unknown) => void;
@@ -135,9 +139,12 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
     const name = options.name();
     const sentOn = base;
     const sentEpoch = epoch;
+    const set = options.layoutSet?.();
+    const named = set ? { set } : {};
     inflight = true;
     lastSent = layout;
-    void options.save(name, layout, sentOn.revision).then(
+    // No fourth argument on a server, which names no set.
+    void (set ? options.save(name, layout, sentOn.revision, set) : options.save(name, layout, sentOn.revision)).then(
       (stored) => {
         options.onSaved?.(name);
         if (sentEpoch !== epoch) return;
@@ -151,10 +158,21 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
         const refused = refusal(cause);
         // The screen moved to another layout, or left the dashboard (`dispose`), before the answer.
         const away = sentEpoch !== epoch || disposed;
+        if (cause instanceof ApiError && cause.code === "LAYOUT_SET_CHANGED") {
+          // Made on the other set of layouts: never put on top, never kept. `onSaved` forgets what was kept.
+          options.onSaved?.(name);
+          if (away) return;
+          dirty = false;
+          again = false;
+          stalled = true;
+          base = null;
+          options.setChanged?.();
+          return;
+        }
         if (!refused) {
           // Gone from the server (deleted on another screen): nothing to keep it for.
           const gone = cause instanceof ApiError && cause.code === "LAYOUT_NOT_FOUND";
-          if (away && !gone) options.keep?.({ name, base: sentOn.layout, revision: sentOn.revision, edit: layout, sent: true });
+          if (away && !gone) options.keep?.({ name, base: sentOn.layout, revision: sentOn.revision, edit: layout, sent: true, ...named });
           stalled = true;
           if (!away) options.onError?.(cause);
           return;
@@ -166,8 +184,8 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
           const merged = rebaseLayout(sentOn.layout, layout, theirs);
           // Kept as refused before the retry leaves: refused is known now, and a page closed before
           // the retry's answer still has the edit on its next load. A retry that lands forgets it.
-          options.keep?.({ name, base: theirs, revision: refused.revision, edit: merged, sent: false, refused: true });
-          void options.save(name, merged, refused.revision).then(
+          options.keep?.({ name, base: theirs, revision: refused.revision, edit: merged, sent: false, refused: true, ...named });
+          void (set ? options.save(name, merged, refused.revision, set) : options.save(name, merged, refused.revision)).then(
             () => options.onSaved?.(name),
             () => undefined,
           );
@@ -175,7 +193,7 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
         }
         tries += 1;
         const merged = rebaseLayout(sentOn.layout, options.current(), theirs);
-        options.refused?.({ name, base: theirs, revision: refused.revision, edit: merged });
+        options.refused?.({ name, base: theirs, revision: refused.revision, edit: merged, ...named });
         base = { layout: theirs, revision: refused.revision };
         options.show(merged);
         dirty = true;

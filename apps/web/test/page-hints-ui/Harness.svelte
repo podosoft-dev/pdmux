@@ -14,6 +14,10 @@
   import { provideVmPower, VmPowerController } from "../../src/lib/vm/power-controller.svelte";
   import HostDetail from "../../src/lib/hosts/host-detail.svelte";
   import AdminControls from "./AdminControls.svelte";
+  import DesktopLoginDialog from "../../src/lib/desktop/login-dialog.svelte";
+  import { provideSignIn } from "../desktop-sign-in";
+  import DesktopUserMenu from "../../src/lib/desktop/user-menu.svelte";
+  import PhoneHome from "../../src/lib/dashboard/overview/phone-home.svelte";
   import HostsPage from "../../src/lib/hosts/hosts-page.svelte";
   import HostEditPanel from "../../src/lib/hosts/host-edit-panel.svelte";
   import { provideHostRows, type ShellHostRow } from "../../src/lib/dashboard/host-rows.svelte";
@@ -57,6 +61,7 @@
   const usage = usageByHost(hosts, NOW);
   provideHostRows(() => hosts.map((view) => ({ view, host: { id: view.id, name: view.label }, agents: agentRowsFor(view, usage.get(view.id), PROVIDERS, NOW), resources: { cpuPct: 22, memPct: 41, diskPct: 63, load1: 1.2, cores: 8, uptimeSec: 86400 }, history: null, services: [], prefs: {}, collapsed: false, panes: [], activity: null }) as unknown as ShellHostRow));
   const editor = provideHostEditor();
+  const desktop = provideSignIn();
   if (part === "edit") editor.edit(HOST);
   if (part === "add") editor.add();
 
@@ -117,6 +122,15 @@
       <div class="h-dvh"><HostsPage data={shellData as never} /></div>
     {:else if part === "host-screen"}
       <div class="h-dvh"><HostDetail {data} /></div>
+    {:else if part === "desktop-menu"}
+      <!-- Where the two stand: at the foot of the rail, and at the head of the phone's home. -->
+      <div class="flex h-dvh items-end p-2 max-[599px]:items-start max-[599px]:justify-end"><DesktopUserMenu variant={innerWidth < 600 ? "head" : "rail"} /></div>
+    {:else if part === "phone-home"}
+      <div class="flex h-dvh flex-col">
+        <PhoneHome items={[]} groups={{ needs: [], working: [], done: [], idle: [] } as never} rows={[]} issues={[]} now={NOW} user={{ id: "u1", name: "Robin Example", email: "robin@example.test" } as never} canManage desktopStatus={shellData.desktopStatus} workflows={false} hostsRead claims={[]} onClaimsReleased={none} onOpenSession={none} onOpenTerminals={none}>
+          {#snippet needsBody()}<p class="px-4 pb-2 text-sm">-</p>{/snippet}
+        </PhoneHome>
+      </div>
     {:else if part === "edit" || part === "add"}
       <HostEditPanel {editor} />
     {:else if part === "home"}
@@ -144,4 +158,5 @@
     {/if}
   </main>
 </Tooltip.Provider>
+{#if desktop}<DesktopLoginDialog session={desktop} />{/if}
 <Toaster />

@@ -1731,6 +1731,7 @@
     "reasonHostDeleted": "삭제된 호스트"
   },
   "desktop": {
+    "signInEnded": "서버 로그인이 끝나 서버의 호스트를 숨겼습니다. 다시 로그인하면 보입니다.",
     "title": "서버 연결",
     "localDescription": "로그인 없이 로컬 터미널을 사용합니다. 호스트와 설정을 동기화하려면 서버를 연결하세요.",
     "server": "선택적 서버 연결",
@@ -1828,6 +1829,7 @@
     },
     "profile": {
       "signedOut": "로그아웃 상태",
+      "signedIn": "서버에 로그인되어 있습니다",
       "signIn": "로그인",
       "browserTitle": "PDMux 로그인",
       "browserHelp": "기본 브라우저에서 로그인을 완료하세요. 연결이 완료되면 이 창은 자동으로 닫힙니다.",

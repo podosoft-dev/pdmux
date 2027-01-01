@@ -16,6 +16,7 @@
  */
 import { layoutSaveLanded, readLayoutSaves, sameArrangement, type TerminalLayout } from "@pdmux/core";
 import type { LayoutStorage } from "./layout-store";
+import type { LayoutSet } from "./types";
 
 export const UNSAVED_LAYOUT_PREFIX = "pdmux.layout.unsaved.v2/";
 /** The key of the first version (one per browser): removed when seen, never read. */
@@ -27,6 +28,8 @@ export interface UnsavedLayout {
   userId: string;
   /** The layout's name. */
   name: string;
+  /** The set of layouts the edit was made on (the desktop app's); absent from a server, and in older records. */
+  set?: LayoutSet;
   /** The page that kept it (`ShellState.writer`): two tabs closing together keep two records. */
   page: string;
   /** The layout and revision the edit was made on. */
@@ -157,8 +160,22 @@ export function forgetUnsavedLayout(storage: UnsavedStorage, userId: string, nam
   remove(storage, unsavedKey(userId, name, page));
 }
 
-/** This person's records for `name`, oldest first, taken out of storage; their old records are dropped on the way. */
-export function takeUnsavedLayouts(storage: UnsavedStorage, userId: string, name: string, now = Date.now()): UnsavedLayout[] {
+/** Whether a record belongs to the set on screen; a record from before sets were named is the account's. */
+const ofSet = (record: UnsavedLayout, set: LayoutSet | undefined): boolean => (record.set ?? "account") === (set ?? "account");
+
+/** Drop this person's records of the other set: the screen moved to `set` and they must not be written into it. */
+export function dropUnsavedLayouts(storage: UnsavedStorage, userId: string, set: LayoutSet | undefined): void {
+  for (const key of personKeys(storage, userId)) {
+    const record = read(storage, key);
+    if (record && !ofSet(record, set)) remove(storage, key);
+  }
+}
+
+/**
+ * This person's records for `name`, oldest first, taken out of storage; their old records are dropped
+ * on the way, and so are records of `name` made on the other set (both sets use the same names).
+ */
+export function takeUnsavedLayouts(storage: UnsavedStorage, userId: string, name: string, now = Date.now(), set?: LayoutSet): UnsavedLayout[] {
   prune(storage, userId, now, 0);
   const prefix = `${personPrefix(userId)}${enc(name)}/`;
   const out: UnsavedLayout[] = [];
@@ -166,7 +183,7 @@ export function takeUnsavedLayouts(storage: UnsavedStorage, userId: string, name
     if (!key.startsWith(prefix)) continue;
     const record = read(storage, key);
     remove(storage, key);
-    if (record && record.userId === userId && record.name === name) out.push(record);
+    if (record && record.userId === userId && record.name === name && ofSet(record, set)) out.push(record);
   }
   return out.sort((a, b) => a.at - b.at);
 }
