@@ -112,7 +112,11 @@ func BoxHolds(profile Profile, screen Screen, text string) bool {
 // prompt's mark among them. The box shows half the window's rows less five, and three at
 // least; a paste stays open in it up to 800 characters and is folded above that (2.1.353,
 // 2026-12-19). The name of a session that has one ends it, as it ends the plain rule.
-var moreAbove = regexp.MustCompile(`^─+ ↑ ([1-9][0-9]*) more ─+(?: \S.* ─+)?$`)
+//
+// ⚠ A NAME CAN LEAVE NO ROOM FOR THE RULE BEFORE IT: `─── ↑ 5 more  name… ─`, with two spaces and
+// no `─` between, in a pane not much wider than the name (2.1.358, 2027-01-01). Without this shape
+// a text in that box read as an empty one: a prompt was pasted and never submitted.
+var moreAbove = regexp.MustCompile(`^─+ ↑ ([1-9][0-9]*) more (?:─+(?: \S.* ─+)?| \S.* ─+)$`)
 
 // hiddenTop is the row of that rule, with the cursor in the rows of text below it, and how
 // many rows it says are out of sight. -1 when the cursor is in no such box. The box's
