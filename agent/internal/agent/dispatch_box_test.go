@@ -60,9 +60,9 @@ func TestDispatchIntoAnOpenMenu(t *testing.T) {
 		menu, closed := recorded(t, "claude", "cl353-menu-permissions"), recorded(t, "claude", "cl353-menu-closed")
 		for _, looks := range [][]dispatchLook{{closed}, {menu, closed}} {
 			target := &scripted{looks: append(looks, recorded(t, "claude", "cl353-draft"), recorded(t, "claude", "cl353-busy"))}
-			_, err := quick().send(context.Background(), target, "hello", true)
+			_, err := quick().send(context.Background(), target, "write a short note about the", true)
 			codeIs(t, err, "ok")
-			if got := strings.Join(target.writes, "|"); got != "hello|\r" {
+			if got := strings.Join(target.writes, "|"); got != "write a short note about the|\r" {
 				t.Fatalf("writes %q, want the text and one Enter", got)
 			}
 		}

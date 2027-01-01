@@ -329,6 +329,49 @@ describe("[TC-PDCOORD-408] who left a note is told that its session could not be
     expect(await told(h)).toEqual([["waiting"], ["waiting"]]);
   });
 
+  it("[TC-PDCOORD-409] not while the session's own waiter took the note and woke it, but again once that was in vain", async () => {
+    const { h, leave } = await harness();
+    await leave();
+    await fail(h, "PASTE_UNCONFIRMED");
+    // The waiter that ended in the very second of the sentence: what it asked said that a note waits.
+    await h.wake.mayWake(ORG, A3, 1, true);
+    expect(await told(h)).toEqual([["waiting"]]);
+    h.clock.now += WAKE_LIMITS.againMs[0];
+    expect(await told(h)).toEqual([["waiting", "PASTE_UNCONFIRMED", true]]);
+  });
+
+  it("[TC-PDCOORD-409] what the waiter heard of an older note says nothing of a newer one", async () => {
+    const { h, leave } = await harness();
+    await leave();
+    await h.wake.mayWake(ORG, A3, 1, true);
+    h.clock.now += 2 * MINUTE;
+    await leave("a second one");
+    await fail(h, "PASTE_UNCONFIRMED");
+    expect((await told(h))[0]).toEqual(["waiting", "PASTE_UNCONFIRMED", true]);
+  });
+
+  it("[TC-PDCOORD-409] a later try that was taken back before it went out does not hide the failure", async () => {
+    const { h, leave } = await harness();
+    await leave();
+    await fail(h, "PASTE_UNCONFIRMED");
+    h.clock.now += WAKE_LIMITS.apartMs;
+    await idle(h);
+    await h.report(HOST_A, [doing(tmux("$3", "w3"), "busy", h.clock.now)]);
+    await h.drain();
+    expect((await codes(h)).sort()).toEqual([["expired", "WAKE_NOT_IDLE"], ["needs-attention", "PASTE_UNCONFIRMED"]]);
+    expect(await told(h)).toEqual([["waiting", "PASTE_UNCONFIRMED", true]]);
+  });
+
+  it("[TC-PDCOORD-409] a try that met another session under the number is no failure of this note's", async () => {
+    const { h, leave } = await harness();
+    await leave();
+    await idle(h, T1);
+    h.made.set(sessionSenderKey(A3), T2);
+    await h.drain();
+    expect(await codes(h)).toEqual([["refused", "SESSION_MAY_BE_ANOTHER"]]);
+    expect(await told(h)).toEqual([["waiting"]]);
+  });
+
   it("[TC-PDCOORD-408] what could not be read is left out, and the notes are answered all the same", async () => {
     const { h, leave } = await harness();
     await leave();

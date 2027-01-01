@@ -156,11 +156,12 @@ func TestReminderSession(t *testing.T) {
 // codexScript is a program named codex that draws Codex's empty input box with its dim hint
 // (0.179.0), shows what is typed over it, and on Enter keeps the line and empties the box.
 // ⚠ ONLY SHELL BUILTINS ONCE IT RUNS: a child would be one more process named codex in front.
+// The terminal's echo writes over the hint, which the real box takes away: it is shorter than any text here.
 func codexScript(t *testing.T, root string) string {
 	t.Helper()
 	rule := strings.Repeat("─", 40)
 	script := "#!/bin/sh\nstty -icanon echo\nwhile :; do\n" +
-		`printf '\033[2J\033[H` + rule + `\r\n› \033[2mAsk Codex to do anything\033[0m\r\n` + rule + `\033[2;3H'` +
+		`printf '\033[2J\033[H` + rule + `\r\n› \033[2mAsk\033[0m\r\n` + rule + `\033[2;3H'` +
 		"\nIFS= read -r line || exit\nprintf '%s\\n' \"$line\" >> \"$1\"\ndone\n"
 	path := filepath.Join(root, "codex")
 	if err := os.WriteFile(path, []byte(fakeCLI(script)), 0o755); err != nil {

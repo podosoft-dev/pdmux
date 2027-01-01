@@ -199,7 +199,16 @@ still in a state where writing is safe, and writes nothing otherwise:
   input box shows at most half the window's rows less five (three at least) and hides the
   beginning of a longer text. Then what it does show has to be the end of the text that was
   sent, to the character, before Enter is pressed, and the prompt counts as taken only once the CLI
-  works, asks, or shows its empty box.
+  works, asks, or shows its empty box. A CLI can start a turn by itself between the paste and the
+  Enter, as when a command it ran in the background ends. Enter is then pressed while it works, only
+  if the box holds exactly the text that was sent, and the CLI queues it. Nothing is pasted into a
+  session that already works.
+- **Enter is pressed only on the text that was sent.** The agent looks at the box again right before
+  Enter. If the CLI asks something by then, or the box of Claude Code or Codex shows another text or
+  more than the one that was sent, nothing is pressed and the answer is `PASTE_UNCONFIRMED`. In an idle
+  CLI a folded paste, a command with its completion behind it, and characters that a terminal draws in
+  another way cannot be compared in full, and count as the text. After Enter, a CLI that works with
+  another text in its box did not prove that it took the prompt: the answer is `SUBMIT_UNCONFIRMED`.
 - **A prompt that ends in a backslash gets a space before Enter.** Claude Code reads Enter right
   behind a backslash as a line break: it takes the backslash out of the text and submits nothing
   (2.1.353). So once such a text shows in the box, the agent presses the space key and then Enter. The

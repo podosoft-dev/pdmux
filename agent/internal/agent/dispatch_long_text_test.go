@@ -176,8 +176,10 @@ func TestSecondEnter(t *testing.T) {
 		return look
 	}
 	const prompt = "fix issue 3 and say what you changed"
+	lines := strings.Repeat("one\n", 7) + "eight"
 	whole, empty := boxed("draft", "❯ "+prompt), boxed("busy", "❯ ")
 	once, twice := []string{prompt, "\r"}, []string{prompt, "\r", "\r"}
+	folded := boxed("draft", "❯ [Pasted text #1 +7 lines]")
 	for _, c := range []struct {
 		name, code string
 		box        dispatchLook
@@ -186,18 +188,19 @@ func TestSecondEnter(t *testing.T) {
 	}{
 		{"the text still shows: Enter again", "ok", whole, []dispatchLook{whole, empty}, twice},
 		{"it shows in a window of another width: Enter again", "ok", whole, []dispatchLook{boxed("draft", "❯ fix issue 3 and", "  say what you changed"), empty}, twice},
-		{"a paste the CLI folded still shows: Enter again", "ok", boxed("draft", "❯ [Pasted text #1 +7 lines]"), []dispatchLook{boxed("draft", "❯ [Pasted text #1 +7 lines]"), empty}, twice},
+		{"a paste the CLI folded still shows: Enter again", "ok", folded, []dispatchLook{folded, empty}, []string{lines, "\r", "\r"}},
+		{"it still shows in a turn, where nothing says what it holds: no second Enter", "SUBMIT_UNCONFIRMED", folded, []dispatchLook{boxed("busy", "❯ [Pasted text #1 +7 lines]")}, []string{lines, "\r"}},
 		{"the Enter became a line break: Enter again", "ok", whole, []dispatchLook{boxed("draft", "❯ "+prompt, "  "), empty}, twice},
 		{"a hook of a subagent says busy over the same text: Enter again", "ok", whole, []dispatchLook{boxed("busy", "❯ "+prompt), empty}, twice},
 		{"a person typed on", "SUBMIT_UNCONFIRMED", whole, []dispatchLook{boxed("draft", "❯ "+prompt+", but not")}, once},
 		{"a person typed on while a hook of a subagent says busy", "SUBMIT_UNCONFIRMED", whole, []dispatchLook{boxed("busy", "❯ "+prompt+", but not")}, once},
-		{"a person typed at a folded paste", "SUBMIT_UNCONFIRMED", boxed("draft", "❯ [Pasted text #1 +7 lines]"), []dispatchLook{boxed("draft", "❯ [Pasted text #1 +7 lines] but")}, once},
-		{"the CLI took the prompt and a person types the next one", "ok", whole, []dispatchLook{boxed("busy", "❯ rm the")}, once},
+		{"a person typed at a folded paste", "SUBMIT_UNCONFIRMED", folded, []dispatchLook{boxed("draft", "❯ [Pasted text #1 +7 lines] but")}, []string{lines, "\r"}},
+		{"another text in a turn, which the CLI may have begun by itself", "SUBMIT_UNCONFIRMED", whole, []dispatchLook{boxed("busy", "❯ rm the")}, once},
 		{"another text, and nothing says what became of the prompt", "SUBMIT_UNCONFIRMED", whole, []dispatchLook{boxed("draft", "❯ rm the")}, once},
 	} {
 		t.Run("[TC-PDAUTO-517] after an Enter: "+c.name, func(t *testing.T) {
 			target := &longTextCLI{scripted: scripted{looks: []dispatchLook{at("idle", "claude")}}, box: c.box, enters: c.enters}
-			_, err := quick().send(context.Background(), target, prompt, true)
+			_, err := quick().send(context.Background(), target, c.writes[0], true)
 			codeIs(t, err, c.code)
 			if !slices.Equal(target.writes, c.writes) {
 				t.Errorf("wrote %q, want %q", target.writes, c.writes)

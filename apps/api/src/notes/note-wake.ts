@@ -50,6 +50,13 @@ const SAME_TELLING_MS = 60_000;
  */
 const OWN_MEANS_MS = 90_000;
 
+/**
+ * How long a wake waits for the first question of a command the CLI runs in the background, which may be one that waits for
+ * notes: it asks every 20 seconds, and at most as long after its agent or this server was away. ⚠ NOTHING IS KNOWN OF IT THEN
+ * (`asked` is memory): its end starts a turn by itself, and a sentence typed in that very second stood in the input box unsent.
+ */
+const WAITER_ASKS_MS = 25_000;
+
 /** Who a wake is recorded as: pdmux, under the session's switch or the organization's default (the audit has who changed either). */
 const PDMUX: DispatchCaller = { id: "pdmux", name: "pdmux", via: "note" };
 
@@ -66,6 +73,8 @@ interface IdleSession {
   createdAt: number | null;
   /** The session's newest note, once it was told: until a newer one comes, or `until`, nothing has to be read. */
   told: { newest: string; until: number } | undefined;
+  /** Until when a wake is put off for a background command's first question, by the server's clock: set once in this idle time. */
+  waiterUntil: number | undefined;
 }
 
 /** A wake that did not succeed, for the one whose note it was made for. */
@@ -154,8 +163,8 @@ export class NoteWake {
       const since = session.activity.since !== undefined ? session.activity.since * 1000 : earlier?.since ?? clock.now;
       const createdAt = creationTime(session);
       // What was seen of an earlier session with the number is not this one's.
-      const told = anotherSession(earlier?.createdAt, createdAt) ? undefined : earlier?.told;
-      idle.set(key, { since, createdAt, told });
+      const known = anotherSession(earlier?.createdAt, createdAt) ? undefined : earlier;
+      idle.set(key, { since, createdAt, told: known?.told, waiterUntil: known?.since === since ? known.waiterUntil : undefined });
       // Two beats that show one and the same idle time, and long enough.
       if (earlier?.since !== since || clock.now - since < WAKE_LIMITS.idleMs) continue;
       ready.push({ ref, key, activity: session.activity, createdAt });
@@ -196,7 +205,8 @@ export class NoteWake {
     const due = this.dueAt(ref, waiting, rows);
     if (due > now) return due;
     // Theirs is the turn, but for the last: what they ask now counts as the telling, unless they fall silent.
-    if (this.tellings(ref, newest, rows).length < WAKE_LIMITS.againMs.length && this.asked.get(ref.hostId)?.has(sessionSenderKey(ref))) return 0;
+    const asks = this.asked.get(ref.hostId)?.has(sessionSenderKey(ref)) || this.mayStillAsk(ref, activity, now);
+    if (asks && this.tellings(ref, newest, rows).length < WAKE_LIMITS.againMs.length) return 0;
     if ((await this.held(ref, activity, clock, waiting, rows, now)) !== null) return 0;
     const { hookState } = await this.hosts.get(host.organizationId, host.id, ref.backend === "native");
     // The sentence counts every unread note, as `pdmux-agent note list` will: a person's and pdmux's too.
@@ -268,6 +278,8 @@ export class NoteWake {
    * Which of these notes still wait after pdmux's last try to wake their session failed, for the one who left them
    * (`LocalNoteFate.wakeFailed`). A try counts from when the note came: an earlier one was for another. One that was taken back
    * (`expired`) or met another session under the number (`forAnother`) is passed over, and one still on its way says nothing.
+   * ⚠ NOR IS IT A FAILURE WHILE THE CLI HEARD OF THE NOTE BY ITS OWN MEANS (`ownTelling`): a waiter that ended in that second
+   * started the turn. Once that telling is over and the note still waits, it is one.
    * Empty when it could not be read: what became of the notes is answered all the same.
    */
   async failedFor(organizationId: string, noteIds: readonly string[]): Promise<Map<string, WakeFailure>> {
@@ -286,7 +298,7 @@ export class NoteWake {
         const rows = tried.get(key) ?? (await this.wakes(ref, made));
         tried.set(key, rows);
         const last = rows.find((row) => row.createdAt >= note.createdAt && row.status !== "expired" && !forAnother(row));
-        if (!last || !FAILED.has(last.status)) continue;
+        if (!last || !FAILED.has(last.status) || this.ownTelling(ref, note)) continue;
         failed.set(note.id, { at: (last.finishedAt ?? last.createdAt).toISOString(), code: last.code || "UNKNOWN", typed: last.status === "needs-attention" });
       }
       return failed;
@@ -321,6 +333,17 @@ export class NoteWake {
       this.logger.warn(`Whether notes may wake a session could not be read host=${ref.hostId}: ${error instanceof Error ? error.name : "unknown"}`);
       return undefined;
     }
+  }
+
+  /**
+   * Whether a background command of the idle CLI may be a waiter that has not asked yet. ⚠ ONCE FOR AS LONG AS IT STAYS IDLE, NOT
+   * FOR EACH NOTE: one that is there asks by then whatever comes, and notes that keep coming would put the wake off for ever.
+   */
+  private mayStillAsk(ref: NoteSessionRef, activity: MuxActivity, now: number): boolean {
+    const idle = this.idle.get(ref.hostId)?.get(sessionSenderKey(ref));
+    if (!idle || backgroundLeft(activity, "all") === 0) return false;
+    idle.waiterUntil ??= now + WAITER_ASKS_MS;
+    return now < idle.waiterUntil;
   }
 
   private noteAsked(ref: NoteSessionRef): void {
@@ -362,6 +385,12 @@ export class NoteWake {
     // Refused because the number is another session's by now: this note is for nobody there.
     if (rows.some((row) => forAnother(row) && row.createdAt >= newest.createdAt)) return Infinity;
     return dueAfter(this.tellings(ref, newest, rows));
+  }
+
+  /** Whether the CLI's own means told it of a note as new as this one, and it is not time yet to tell it again. */
+  private ownTelling(ref: NoteSessionRef, note: Pick<SessionNote, "createdAt">): boolean {
+    const at = this.heard.get(sessionSenderKey(ref))?.at ?? [];
+    return at.some((time) => time >= note.createdAt.getTime()) && this.now() < dueAfter(at);
   }
 
   /** When the note was told, by the wakes and by what the CLI heard itself, oldest first. */

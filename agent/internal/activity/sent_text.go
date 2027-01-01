@@ -94,17 +94,7 @@ func BoxHolds(profile Profile, screen Screen, text string) bool {
 	if !closed || screen.CursorY < top || screen.CursorY >= top+len(rows) {
 		return false
 	}
-	rest := asDrawn(text)
-	for i, row := range rows {
-		if i > 0 {
-			rest = strings.TrimLeft(rest, " \n")
-		}
-		if !strings.HasPrefix(rest, row) {
-			return false
-		}
-		rest = rest[len(row):]
-	}
-	return strings.TrimRight(rest, " \n") == ""
+	return rowsHold(rows, text)
 }
 
 // moreAbove is the top rule of Claude Code's input box while the text in it has more

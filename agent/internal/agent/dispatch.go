@@ -472,18 +472,31 @@ func (d dispatcher) draftShown(seen dispatchLook) bool {
 	return ok && d.observer.DraftShown(seen.key, profile, seen.screen)
 }
 
-// pastedShown says that text, which a dispatch pasted, shows in the input box.
+// pastedShown says that the input box holds text, which a dispatch pasted, so that an Enter
+// may go in.
 //
-// ⚠ A BOX WITH ITS BEGINNING OUT OF SIGHT CAN HOLD ANYBODY'S TEXT. There every character
-// that shows has to be the end of this one (activity.EndShown) before an Enter goes in.
+// ⚠ A CLI STARTS TURNS BY ITSELF, as when a command it ran in the background ends, and one that
+// begins right after a paste leaves the text in the box. The screen of a turn reads busy whatever
+// stands there, so the text was taken for one that never showed, and it blocked every later
+// prompt (Claude Code 2.1.358, 2027-01-01: 12 of 26 tries around that moment). An Enter in a turn
+// queues the text.
+//
+// ⚠ A PERSON CAN TYPE THERE AS WELL, before the paste is drawn or behind it. Every character that
+// shows has to be this text's. Only where the CLI draws it as something else, a folded paste above
+// all (activity.BoxMayBeText), or its box cannot be read, is a draft of an idle CLI taken for it.
 func (d dispatcher) pastedShown(seen dispatchLook, text string) bool {
 	if shellBox(seen) {
 		return false
 	}
-	if activity.HiddenAbove(seen.screen) {
-		return activity.EndShown(seen.screen, text)
+	profile, _ := d.profile(seen.profile())
+	match := activity.MatchBox(profile, seen.screen, text)
+	switch seen.state() {
+	case activity.StateDraft:
+		return match != activity.BoxIsOther
+	case activity.StateBusy:
+		return match == activity.BoxIsText
 	}
-	return d.draftShown(seen)
+	return false
 }
 
 // shellBox says that Codex's input box is in shell mode, where Enter runs what stands in it as
@@ -510,13 +523,19 @@ func shellBox(seen dispatchLook) bool {
 // as a prompt it took, because the box looks the same either way.
 //
 // A box that shows another text than this one is waited for as an empty one is: the CLI may
-// have drawn half the paste.
+// have drawn half the paste. So is one of a CLI that began to work: the turn is not this text's,
+// which was not submitted, and the text shows under it a moment later (pastedShown).
 func (d dispatcher) drafted(ctx context.Context, target dispatchTarget, text string) (dispatchLook, error) {
 	deadline := time.Now().Add(d.verifyFor)
+	if err := d.wait(ctx, d.pollEvery); err != nil {
+		return dispatchLook{}, err
+	}
+	return d.showing(ctx, target, text, deadline)
+}
+
+// showing looks until the input box holds text (pastedShown), at the latest until deadline.
+func (d dispatcher) showing(ctx context.Context, target dispatchTarget, text string, deadline time.Time) (dispatchLook, error) {
 	for {
-		if err := d.wait(ctx, d.pollEvery); err != nil {
-			return dispatchLook{}, err
-		}
 		seen, err := target.look(ctx)
 		if err != nil {
 			return seen, err
@@ -525,13 +544,17 @@ func (d dispatcher) drafted(ctx context.Context, target dispatchTarget, text str
 			return seen, nil
 		}
 		switch seen.state() {
-		case activity.StateIdle, activity.StateDraft:
+		case activity.StateIdle, activity.StateDraft, activity.StateBusy:
 		default:
-			// Nothing was submitted, so the CLI moved on its own: leave it be.
-			return seen, refuse("PASTE_UNCONFIRMED", "The session became %s before the text showed", seen.state())
+			// Nothing was submitted, so the CLI moved on its own, and an Enter could answer what it
+			// asks: leave it be.
+			return seen, refuse("PASTE_UNCONFIRMED", "The session became %s before the text was submitted; Enter was not pressed", seen.state())
 		}
 		if time.Now().After(deadline) {
-			return seen, refuse("PASTE_UNCONFIRMED", "The text did not show in the input box; Enter was not pressed")
+			return seen, refuse("PASTE_UNCONFIRMED", "The input box does not show the text, or not only the text; Enter was not pressed")
+		}
+		if err := d.wait(ctx, d.pollEvery); err != nil {
+			return seen, err
 		}
 	}
 }
@@ -543,20 +566,24 @@ func (d dispatcher) drafted(ctx context.Context, target dispatchTarget, text str
 // types the next prompt once it took this one, and a second Enter would submit their half a
 // line. The box has to show what it showed before the Enter, or the text as it was sent.
 //
+// ⚠ NOR DOES A TURN SAY THAT THE CLI TOOK IT while another text stands in the box: the turn can
+// be one the CLI began by itself. Neither is said then, also when a person types the next prompt.
+//
 // ⚠ WHERE ONLY THE END OF THE TEXT SHOWED, NOT SEEING IT ANY MORE PROVES NOTHING: a box
 // drawn otherwise still has the text in it. There the prompt is taken once the CLI shows that
 // no text waits (tookPrompt).
 func (d dispatcher) afterEnter(seen, now dispatchLook, text string) (held, taken bool) {
 	profile, _ := d.profile(now.profile())
-	shown := d.draftShown(now)
+	shown, match := d.draftShown(now), activity.MatchBox(profile, now.screen, text)
 	was, is := activity.DraftText(profile, seen.screen), activity.DraftText(profile, now.screen)
-	if activity.HiddenAbove(now.screen) {
-		held = activity.EndShown(now.screen, text)
-	} else {
-		held = shown && (is == was || activity.BoxHolds(profile, now.screen, text))
-	}
-	if held {
-		return true, false
+	if state := now.state(); state == activity.StateBusy || state == activity.StateDraft {
+		asBefore := state == activity.StateDraft && is == was && !activity.HiddenAbove(now.screen)
+		if match == activity.BoxIsText || asBefore {
+			return true, false
+		}
+		if match != activity.BoxUnclear {
+			return false, false
+		}
 	}
 	if !shown && !activity.HiddenAbove(seen.screen) {
 		// Busy, asking something, or back at an empty prompt: the CLI read it.
@@ -569,11 +596,23 @@ func (d dispatcher) afterEnter(seen, now dispatchLook, text string) (held, taken
 // submit presses Enter and waits for the CLI to take the prompt. Enter is pressed
 // a second time only while the drafted text still shows: a CLI that is busy with
 // the prompt would read that Enter as an answer to whatever it asks next.
+//
+// ⚠ THE BOX IS LOOKED AT ONCE MORE RIGHT BEFORE THE FIRST ENTER, as far as anything came between.
+// A turn that began by itself can ask for a permission within EnterDelay, and the Enter would
+// give it; a person can type behind the text as well.
 func (d dispatcher) submit(ctx context.Context, target dispatchTarget, seen dispatchLook, text string, launch *activity.Launch) (dispatchLook, error) {
 	if launch != nil && launch.EnterDelay > 0 {
 		if err := d.wait(ctx, launch.EnterDelay); err != nil {
 			return seen, err
 		}
+	}
+	if launch != nil && launch.EnterDelay > 0 || breaksLine(seen, text) {
+		now, err := d.showing(ctx, target, text, time.Now().Add(d.boxFor))
+		if err != nil {
+			return now, err
+		}
+		// The write still refuses whatever a person typed since seen.
+		seen.screen = now.screen
 	}
 	for press := 0; press < 2; press++ {
 		if err := target.write(ctx, seen, "\r", false, false); err != nil {

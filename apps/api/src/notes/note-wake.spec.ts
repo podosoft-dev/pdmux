@@ -385,8 +385,12 @@ describe("[TC-PDCOORD-195] a session somebody uses, or that works, is not woken"
       }
     }
     expect(await h.wakes()).toEqual([]);
-    // Other background work (a server it started) does not hold it.
+    // Other background work (a server it started) holds it only until a waiter among it would have asked.
     await idleBeats(h, { background: { agents: 0, others: 3 } });
+    expect(h.typed).toEqual([]);
+    h.clock.now += 25_000;
+    await h.beat(HOST_A, [doing(tmux("$3", "w3"), "idle", h.clock.now - 35_000 - MINUTE, { background: { agents: 0, others: 3 } })]);
+    await h.drain();
     expect(h.typed).toHaveLength(1);
   });
 

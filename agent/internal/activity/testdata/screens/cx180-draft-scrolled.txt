@@ -1,0 +1,16 @@
+# cursor 14 13 Codex 0.180.0, 45 columns, thirty pasted lines of which the box shows the last, 2027-01-01
+› please read this long sentence again. ple…
+• ok 19
+
+  Worked for <1s • 17:29
+
+─────────────────────────────────────────────
+› a line of it                              ↑
+  a line of it
+  a line of it
+  a line of it
+  a line of it
+  a line of it
+  a line of it
+  a line of it
+─────────────────────────────────────────────

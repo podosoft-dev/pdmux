@@ -1088,7 +1088,7 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
 - `noteSent` carries `{ ids? }` (at most 20) and answers `{ notes[], more }`, what became of the
   notes the asking session left: `{ id, toName, toHost, createdAt, fate, at?, wakeFailed? }`. `fate` is an open
   string. `wakeFailed` (`{ at, code, typed }`) is there while a note waits and pdmux's last try to wake its
-  session failed; an older server leaves it out. An id that is not one of its own is left out. With `ids` it spends the count's budget
+  session failed, unless the session heard of the note by its own means meanwhile; an older server leaves it out. An id that is not one of its own is left out. With `ids` it spends the count's budget
   ([`SESSION-NOTES.md`](SESSION-NOTES.md) §3), not the host's 60 a minute.
 - ⚠ **`code` is an open string**: `ok`, the claims service's own codes (`CLAIM_…`),
   `LOCAL_RATE_LIMITED` (60 requests a minute for each host; notes read and chat turns have

@@ -121,3 +121,64 @@ describe("[TC-PDCOORD-361] a note is told once at each turn, by the CLI's own me
     expect(await tellings({ until: 595, back: [750, 790], looked })).toEqual([["own", 0], ["typed", 11], ["typed", 41]]);
   });
 });
+
+describe("[TC-PDCOORD-409] a waiter that has not asked yet, after the server or the agent was away, takes the note first", () => {
+  /** A beat every 5 seconds of a CLI idle since long ago with `others` background commands; the second pdmux typed at, null for never. More notes come at `more`. */
+  async function typedAt(others: number, asks: readonly number[], more: readonly number[] = [], seconds = 60): Promise<number | null> {
+    const h = await callsHarness();
+    open.push(h);
+    const start = h.clock.now;
+    const beat = (on?: CallsProcess) => h.beat(HOST_A, [doing(tmux("$3", "w3"), "idle", start - MINUTE, { background: { agents: 0, others } })], on);
+    await beat();
+    await h.notes.send(ORG, A3, writer("w9"), "look");
+    // The server starts again: whoever asked before is not known to it.
+    const server = h.process();
+    for (let second = 0; second < seconds; second += 1) {
+      h.clock.now = start + second * SECOND;
+      if (asks.includes(second)) await server.wake.mayWake(ORG, A3, 1, true);
+      if (more.includes(second)) await h.notes.send(ORG, A3, writer("w9"), `more at ${second}`);
+      if (second % 5 !== 0) continue;
+      await beat(server);
+      await h.drain(server);
+      if (h.typed.length > 0) return second;
+    }
+    return null;
+  }
+
+  it.each([6, 12, 20, 24])("[TC-PDCOORD-409] one that asks first at second %i hears of it, and nothing is typed", async (second) => {
+    expect(await typedAt(1, [second])).toBeNull();
+  });
+
+  it("[TC-PDCOORD-409] a command that never asks puts the sentence off by half a minute and not away, and without one it comes at once", async () => {
+    expect(await typedAt(1, [])).toBe(30);
+    expect(await typedAt(0, [])).toBe(5);
+  });
+
+  // With a wait for each note the sentence did not come as long as the notes did.
+  it("[TC-PDCOORD-409] notes that keep coming do not put it off any longer, and a waiter that asks late still hears of them first", async () => {
+    const more = Array.from({ length: 14 }, (_, index) => 20 * (index + 1) - 1);
+    expect(await typedAt(1, [], more, 290)).toBe(30);
+    expect(await typedAt(1, [24], more)).toBeNull();
+  });
+
+  it("[TC-PDCOORD-409] a session that worked in between may have started another one, which gets its time too", async () => {
+    const h = await callsHarness();
+    open.push(h);
+    const beat = async (since: number): Promise<number> => {
+      await h.beat(HOST_A, [doing(tmux("$3", "w3"), "idle", since, { background: { agents: 0, others: 1 } })]);
+      await h.drain();
+      return h.typed.length;
+    };
+    const first = h.clock.now - MINUTE;
+    await beat(first);
+    await h.notes.send(ORG, A3, writer("w9"), "look");
+    expect(await beat(first)).toBe(0);
+    h.clock.now += 40 * SECOND;
+    const second = h.clock.now;
+    await beat(second);
+    h.clock.now += 35 * SECOND;
+    expect(await beat(second)).toBe(0);
+    h.clock.now += 25 * SECOND;
+    expect(await beat(second)).toBe(1);
+  });
+});

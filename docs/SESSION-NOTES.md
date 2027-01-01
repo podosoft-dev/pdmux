@@ -472,7 +472,9 @@ went to and one of these:
 A note that waits also says when pdmux tried to wake its session (§9) and could not, with the code of that try
 (`PASTE_UNCONFIRMED`, `NOT_READY`, …), and whether the sentence may stand in that session's input box, typed and
 not submitted. pdmux does not take such a sentence out: what it cannot confirm may be a person's text. With
-`--json` it is `wakeFailed` (`at`, `code`, `typed`). A server that does not say leaves it out.
+`--json` it is `wakeFailed` (`at`, `code`, `typed`). A server that does not say leaves it out. Nothing is said of a try that
+failed while the session was told of the note by its own waiter or hook (§9), until it is time to tell it again and the note
+still waits.
 
 It shows only notes this session left: no id brings up another session's note, or others that its
 receiver holds. An id it does not know is said to be unknown. A note is there as long as it is kept (§1),
@@ -672,6 +674,17 @@ CLI heard of by itself can be told up to three times more.
 each count the minutes by a clock of their own, so one of them is always a little early. pdmux therefore types nothing in an
 idle session whose own means asked within the last 90 seconds. Where they stopped, its sentence comes that much later at
 most; where there never were any, it comes as the table says.
+
+After a restart of the server, or when the host was away, pdmux does not know yet whether a waiter is there. Where the idle
+CLI has a command running in the background, which `note wait` is (§4), the sentence for a new note waits up to 25 seconds for
+its first question. A waiter that asks by then takes the turn; otherwise the sentence comes. This wait happens once while the
+session stays idle, so further notes do not make it longer.
+
+**When the two still meet**, and the CLI began a turn by itself right after the paste, the agent still presses Enter if the
+input box holds exactly the sentence, and the CLI takes it after that turn. It presses nothing when that turn already asks
+something, such as a permission, or when somebody typed in the box as well. The sentence then stays there, above the
+question, and its sender is told (`PASTE_UNCONFIRMED`). An agent from before this never presses Enter in such a turn, with the
+same outcome.
 
 **The last telling of a note is always pdmux's sentence.** That the own means asked does not prove that the AI heard. While the
 session has a half-typed text, somebody typed there, or a run holds it, that telling waits until it can go in or the note is read.
