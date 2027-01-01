@@ -8,8 +8,10 @@
  */
 import { describe, expect, it } from "vitest";
 import { TerminalRelay, bannerStatus, defaultRelayUrl, type RelaySocket } from "$lib/dashboard/terminal-relay";
+import { SlotWire } from "./slot-wire";
 
 class FakeSocket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   readonly sent: string[] = [];
   onopen: (() => void) | null = null;
@@ -19,7 +21,7 @@ class FakeSocket implements RelaySocket {
   closed = false;
 
   send(data: string): void {
-    this.sent.push(data);
+    this.sent.push(JSON.stringify(this.wire.fromPage(data)));
   }
 
   close(): void {
@@ -35,7 +37,7 @@ class FakeSocket implements RelaySocket {
 
   /** Deliver a server frame. */
   deliver(frame: unknown): void {
-    this.onmessage?.({ data: JSON.stringify(frame) });
+    this.onmessage?.(this.wire.toPage(frame));
   }
 
   /** Lose the connection the way a network does — without warning (1006) — or as the server closed it. */

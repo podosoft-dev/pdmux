@@ -4,19 +4,21 @@
  */
 import { describe, expect, it } from "vitest";
 import { TerminalRelay, type RelaySocket } from "$lib/dashboard/terminal-relay";
+import { SlotWire } from "./slot-wire";
 
 class Socket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
   readonly sent: Record<string, unknown>[] = [];
-  send(data: string): void { this.sent.push(JSON.parse(data) as Record<string, unknown>); }
+  send(data: string): void { this.sent.push(this.wire.fromPage(data)); }
   close(): void { this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
   drop(): void { this.readyState = 3; this.onclose?.({ code: 1006 }); }
-  deliver(frame: unknown): void { this.onmessage?.({ data: JSON.stringify(frame) }); }
+  deliver(frame: unknown): void { this.onmessage?.(this.wire.toPage(frame)); }
   /** What was sent after the open. */
   input(): Record<string, unknown>[] { return this.sent.filter((frame) => frame.type !== "open"); }
 }

@@ -4,9 +4,14 @@
  * ONE SOCKET PER HOST, MANY PANES PER SOCKET. The server authorises a terminal
  * socket for exactly one host at upgrade time (`/terminal/ws?hostId=…`, session
  * cookie), because a terminal is remote command execution and that gate has to run
- * before any frame can be sent. Within a host, panes multiplex by `termId` — the
- * layout's slot id — so re-splitting a grid from 4-up to 9-up costs no handshakes,
- * which is what a socket per pane would have cost.
+ * before any frame can be sent. Within a host, panes multiplex by `termId`, so
+ * re-splitting a grid from 4-up to 9-up costs no handshakes, which is what a socket
+ * per pane would have cost.
+ *
+ * ⚠ A `termId` IS OF ONE OPEN, NOT OF A SLOT. A terminal that was closed goes on talking for
+ * a moment: its last output, its `exit`, a late `ready`. Under the slot's id those reached the
+ * terminal opened there next: it ended, showed the other session's text, or wrote that
+ * session's id into the layout. So every `open` frame has an id of its own (`nextTermId`).
  *
  * WHY IT LIVES IN THE APP: `@pdmux/ui` takes a `TerminalAdapter` precisely so that
  * transport stays here. The package must be installable by a project whose terminals
@@ -194,6 +199,9 @@ interface PaneEntry {
    */
   size?: TerminalSize;
   sizeListeners: Set<(size: TerminalSize | null) => void>;
+  /** The layout's slot this pane is in: one pane per slot, whatever host it is on. */
+  slotId: string;
+  /** What its frames are addressed by: new with every `open` frame (`sendOpen`), "" before the first. */
   termId: string;
   hostId: string;
   kind: "session" | "shell";
@@ -239,6 +247,7 @@ interface HostConnection {
    * `ended`: that one was refused as well; only the person coming back to the page tries again.
    */
   access: "held" | "asked" | "ended";
+  /** By slot id. */
   panes: Map<string, PaneEntry>;
   /** Last status reported through `onHostStatus`. */
   status: RelayStatus;
@@ -269,6 +278,8 @@ export class TerminalRelay implements TerminalAdapter {
 
   private readonly connections = new Map<string, HostConnection>();
   private disposed = false;
+  /** How many `open` frames were made. */
+  private opens = 0;
 
   status: RelayStatus = "idle";
 
@@ -311,11 +322,12 @@ export class TerminalRelay implements TerminalAdapter {
   open(target: TerminalOpenTarget): TerminalConnection {
     // A slot that is re-targeted keeps its id — possibly onto another host — so the
     // old pane is released wherever it lives before the new one is registered.
-    this.releaseByTermId(target.slotId);
+    this.releaseSlot(target.slotId);
 
     const connection = this.connectionFor(target.hostId);
     const entry: PaneEntry = {
-      termId: target.slotId,
+      slotId: target.slotId,
+      termId: "",
       hostId: target.hostId,
       kind: target.kind,
       ...(target.backend ? { backend: target.backend } : {}),
@@ -340,7 +352,7 @@ export class TerminalRelay implements TerminalAdapter {
       usedAt: null,
       closed: false,
     };
-    connection.panes.set(entry.termId, entry);
+    connection.panes.set(entry.slotId, entry);
     this.ensureSocket(connection);
     this.sendOpen(connection, entry);
 
@@ -416,7 +428,7 @@ export class TerminalRelay implements TerminalAdapter {
         entry.closed = true;
         this.sendFor(connection, entry, { type: "close" });
         this.stopAsking(entry);
-        connection.panes.delete(entry.termId);
+        connection.panes.delete(entry.slotId);
         this.refreshStatus();
         // The socket stays: opening another terminal on this host is the most likely
         // next action, and a live socket makes it instant.
@@ -531,11 +543,24 @@ export class TerminalRelay implements TerminalAdapter {
     return created;
   }
 
-  private releaseByTermId(termId: string): void {
+  private releaseSlot(slotId: string): void {
     for (const connection of this.connections.values()) {
-      const pane = connection.panes.get(termId);
-      if (pane) this.release(connection, pane, null);
+      const pane = connection.panes.get(slotId);
+      if (!pane) continue;
+      // The next terminal of this slot has another id, so nothing else would end this one on its host.
+      if (connection.socket?.readyState === OPEN) this.sendFor(connection, pane, { type: "close" });
+      this.release(connection, pane, null);
     }
+  }
+
+  /**
+   * The id of the next `open` frame, never used before by this relay. The server takes 1 to 32 of
+   * `[A-Za-z0-9_-]` and puts the browser's connection in front of it, so other tabs need no care here. The
+   * slot is in it for whoever reads a log or an audit row; only the number makes it another one.
+   */
+  private nextTermId(slotId: string): string {
+    this.opens += 1;
+    return `${slotId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 16)}-${this.opens}`;
   }
 
   private closeSocket(connection: HostConnection): void {
@@ -734,6 +759,7 @@ export class TerminalRelay implements TerminalAdapter {
   private sendOpen(connection: HostConnection, pane: PaneEntry): void {
     // Another agent, engine or server may answer this time.
     pane.mouse = false;
+    pane.termId = this.nextTermId(pane.slotId);
     this.send(connection, {
       type: "open",
       termId: pane.termId,
@@ -789,7 +815,7 @@ export class TerminalRelay implements TerminalAdapter {
     const parsed = parseTerminalServerFrame(payload);
     if (!parsed.ok) return;
     const frame = parsed.data;
-    const pane = connection.panes.get(frame.termId);
+    const pane = [...connection.panes.values()].find(({ termId }) => termId === frame.termId);
     // Until it is asked for again, only answers to what was sent before the refusal come: "unknown terminal" to a key.
     if (!pane || pane.askHandle !== null) return;
 
@@ -903,7 +929,7 @@ export class TerminalRelay implements TerminalAdapter {
   private release(connection: HostConnection, pane: PaneEntry, code: number | null): void {
     pane.closed = true;
     this.stopAsking(pane);
-    connection.panes.delete(pane.termId);
+    connection.panes.delete(pane.slotId);
     for (const listener of pane.exit) listener(code);
     pane.data.clear();
     pane.exit.clear();

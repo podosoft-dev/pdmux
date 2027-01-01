@@ -11,8 +11,10 @@ import { relayMessages } from "$lib/dashboard/wording";
 import type { Messages } from "$lib/i18n/messages";
 import english from "$lib/i18n/catalogs/app/en.json";
 import korean from "$lib/i18n/catalogs/app/ko.json";
+import { SlotWire } from "./slot-wire";
 
 class FakeSocket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   readonly sent: string[] = [];
   onopen: (() => void) | null = null;
@@ -20,10 +22,10 @@ class FakeSocket implements RelaySocket {
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
   closed = false;
-  send(data: string): void { this.sent.push(data); }
+  send(data: string): void { this.sent.push(JSON.stringify(this.wire.fromPage(data))); }
   close(): void { this.closed = true; this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
-  deliver(frame: unknown): void { this.onmessage?.({ data: JSON.stringify(frame) }); }
+  deliver(frame: unknown): void { this.onmessage?.(this.wire.toPage(frame)); }
   pings(): number { return this.sent.filter((line) => (JSON.parse(line) as { type?: string }).type === "ping").length; }
 }
 

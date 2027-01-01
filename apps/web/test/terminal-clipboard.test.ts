@@ -8,6 +8,7 @@ import ko from "../src/lib/i18n/catalogs/app/ko.json";
 import type { Messages } from "$lib/i18n/messages";
 import { programCopy } from "$lib/dashboard/terminal-clipboard";
 import { TerminalRelay, type RelaySocket } from "$lib/dashboard/terminal-relay";
+import { SlotWire } from "./slot-wire";
 
 interface Shown { text: string; id: string; action: { label: string; onClick: () => void } }
 const toasts = vi.hoisted(() => ({ shown: [] as unknown[], dismissed: [] as unknown[] }));
@@ -19,15 +20,16 @@ vi.mock("svelte-sonner", () => ({
 }));
 
 class Socket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
-  send(): void { /* not read here */ }
+  send(data: string): void { this.wire.fromPage(data); }
   close(): void { this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
-  deliver(frame: unknown): void { this.onmessage?.({ data: JSON.stringify(frame) }); }
+  deliver(frame: unknown): void { this.onmessage?.(this.wire.toPage(frame)); }
 }
 
 function pane() {

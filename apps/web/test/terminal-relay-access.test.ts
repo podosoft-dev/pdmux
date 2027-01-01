@@ -3,6 +3,7 @@ import { TerminalRelay, type RelayMessages, type RelaySocket } from "$lib/dashbo
 import { relayMessages } from "$lib/dashboard/wording";
 import en from "#lib/i18n/catalogs/app/en.json";
 import ko from "#lib/i18n/catalogs/app/ko.json";
+import { SlotWire } from "./slot-wire";
 
 /** What the API closes a terminal with when its person may no longer use it. */
 const ACCESS_ENDED = 4403;
@@ -11,15 +12,16 @@ const REFUSED = 1006;
 const SLOW_READER = 1008;
 
 class FakeSocket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
-  send(): void { /* not read here */ }
+  send(data: string): void { this.wire.fromPage(data); }
   close(): void { this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
-  ready(): void { this.accept(); this.onmessage?.({ data: JSON.stringify({ type: "ready", termId: "t1" }) }); }
+  ready(): void { this.accept(); this.onmessage?.(this.wire.toPage({ type: "ready", termId: "t1" })); }
   drop(code: number): void { this.readyState = 3; this.onclose?.({ code }); }
 }
 

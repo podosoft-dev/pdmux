@@ -29,6 +29,7 @@ const CLIENT_TERM_ID = /^[A-Za-z0-9_-]{1,32}$/;
 
 interface Pane {
   clientTermId: string;
+  /** What the agent knows it by: another one each time an agent is asked to open it (`nextAgentTermId`). */
   agentTermId: string;
   kind: "session" | "shell";
   session: string | null;
@@ -72,10 +73,16 @@ interface Connection {
  *
  * NAMESPACING IS THE SECURITY PROPERTY: the browser picks `termId`, so two tabs
  * (or two users) would otherwise be able to name each other's PTYs on the same
- * host. Every id is rewritten to `<connection>:<termId>` before it reaches the
- * agent and rewritten back on the way out, so a pane is addressable only by the
+ * host. Every id is rewritten to `<connection>:<termId>:<number>` before it reaches
+ * the agent and rewritten back on the way out, so a pane is addressable only by the
  * socket that opened it — no lookup table to get wrong, the id itself carries the
  * ownership.
+ *
+ * ⚠ THE NUMBER IS OF ONE OPEN. An agent still sends the last output and the `exit` of a
+ * terminal after it was told to close it, and an older page opens the next one under the
+ * same `termId`. Without the number those frames ended the new pane and showed the old
+ * session's text in it. The same holds for a pane opened again after its agent was away:
+ * an agent that kept running still speaks of the terminals it ended meanwhile.
  *
  * Temporary host failures close the transport so clients can reconnect with the
  * same targets. An error/exit frame ends a pane permanently and belongs only to
@@ -85,6 +92,8 @@ export class TerminalRelayService {
   private readonly logger = new ProductLogger(TerminalRelayService.name);
   private readonly connections = new Map<string, Connection>();
   private unsubscribe: (() => void)[] = [];
+  /** How many opens were addressed to agents. */
+  private opens = 0;
   /**
    * Hold a brief agent restart on this socket. A longer outage closes the socket
    * and lets the client's existing backoff retry; it must not destroy the pane.
@@ -268,17 +277,17 @@ export class TerminalRelayService {
     void this.audit(connection, pane, "terminal.close", "access-ended");
   }
 
-  /** Frame from the agent, addressed by the namespaced id. */
+  /** Frame from the agent, addressed by the namespaced id. One of an open that is over belongs to nobody. */
   handleAgentFrame(hostId: string, frame: TerminalServerFrame): void {
     const separator = frame.termId.indexOf(":");
     if (separator <= 0) return; // not one of ours (or a malformed echo)
     const connection = this.connections.get(frame.termId.slice(0, separator));
-    const clientTermId = frame.termId.slice(separator + 1);
+    const clientTermId = frame.termId.slice(separator + 1).split(":", 1)[0]!;
     // Defence in depth: the namespace already implies the host, but a mismatched
     // frame must never be delivered to a socket authorised for another host.
     if (!connection || connection.hostId !== hostId) return;
     const pane = connection.panes.get(clientTermId);
-    if (!pane) return;
+    if (pane?.agentTermId !== frame.termId) return;
 
     if (frame.type === "output") {
       this.deliverOutput(connection, pane, frame.data, frame.dropped);
@@ -352,9 +361,8 @@ export class TerminalRelayService {
   /**
    * An agent can be asked to open terminals: open whatever was waiting, on the terms it was opened with.
    *
-   * The namespaced id is derived from the browser connection, so the SAME `open` frame addresses
-   * the same pane again — a `session` target reattaches the multiplexer and the scrollback comes
-   * back with it. A `shell` target cannot be resumed (its process died with the agent), so it
+   * The browser's id of the pane stays and the agent gets a new one. A `session` target
+   * reattaches the multiplexer and the scrollback comes back with it. A `shell` target cannot be resumed (its process died with the agent), so it
    * gets a fresh one rather than a dead pane; the label already warns that a shell is ephemeral.
    */
   private handleHostConnect(hostId: string): void {
@@ -395,6 +403,9 @@ export class TerminalRelayService {
           this.closePane(connection, pane, "agent");
           continue;
         }
+        // What the agent still says of the terminal this pane had is not of the one it opens now.
+        pane.agentTermId = this.nextAgentTermId(connection, pane.clientTermId);
+        pane.open = { ...pane.open, termId: pane.agentTermId };
         // It went away again between the event and this line; the grace timer owns it.
         if (!this.registry.sendToHost(hostId, { type: "terminal", frame: pane.open })) break;
         this.noteOpened(connection, pane);
@@ -465,7 +476,7 @@ export class TerminalRelayService {
       this.send(connection, { type: "error", termId: frame.termId, message: "NATIVE_SESSIONS_UNSUPPORTED" });
       return;
     }
-    const agentTermId = `${connection.id}:${frame.termId}`;
+    const agentTermId = this.nextAgentTermId(connection, frame.termId);
     const forwarded: Extract<TerminalClientFrame, { type: "open" }> = { ...frame, termId: agentTermId };
     const wait = answer === "later" && this.registry.isConnected(connection.hostId);
     if (!wait && !this.registry.sendToHost(connection.hostId, { type: "terminal", frame: forwarded })) {
@@ -490,6 +501,12 @@ export class TerminalRelayService {
     // An agent that has just connected: `handleHostConnect` opens it as soon as it can be asked.
     if (wait) connection.graceHandle ??= setTimeout(() => this.giveUp(connection.id), this.graceMs);
     else this.noteOpened(connection, pane);
+  }
+
+  /** Within the protocol's 64 characters: 12 of the connection, up to 32 of the browser's id, and the number. */
+  private nextAgentTermId(connection: Connection, clientTermId: string): string {
+    this.opens += 1;
+    return `${connection.id}:${clientTermId}:${this.opens}`;
   }
 
   private closePane(connection: Connection, pane: Pane, by: "client" | "agent"): void {

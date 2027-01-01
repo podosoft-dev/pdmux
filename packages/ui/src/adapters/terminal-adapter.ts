@@ -12,7 +12,10 @@ export interface TerminalOpenTarget {
 	sessionId?: string;
  tmuxId?: string;
 	intent?: 'create' | 'attach' | 'ensure';
-	/** Layout slot id — a caller may use it to key its own connections. */
+	/**
+	 * Layout slot id. ⚠ Not an id of the terminal: a slot holds one after another, and a closed one may still be
+	 * heard from. An adapter that addresses terminals by id gives each `open` one of its own.
+	 */
 	slotId: string;
 	hostId: string;
 	kind: 'session' | 'shell';

@@ -44,6 +44,8 @@ class Host {
 
   /** What the relay says to frames that were on their way. */
   deliverLate(): void { for (const frame of this.late.splice(0)) this.socket!.deliver(frame); }
+  /** The id the pane was opened under last: another one each time. */
+  addressOf(): string { return String(this.received.findLast((frame) => frame.type === "open")?.termId); }
   sent(type: string): number { return this.received.filter((frame) => frame.type === type).length; }
 }
 
@@ -108,7 +110,7 @@ describe("[TC-PDWEB-483] a host that says it has no native sessions while its ag
     expect([at.exits, at.relay.status, at.said("RELAY LOST"), at.said("RELAY BACK")]).toEqual([[], "open", 1, 1]);
     expect(at.host.received.at(-1)).toMatchObject({ type: "open", target: { backend: "native", sessionId: SESSION, intent: "attach" } });
     at.pane.send("ls\r");
-    expect(at.host.received.at(-1)).toMatchObject({ type: "input", termId: "t1", data: "ls\r" });
+    expect(at.host.received.at(-1)).toMatchObject({ type: "input", termId: at.host.addressOf(), data: "ls\r" });
     expect(at.pass()).toEqual([]);
   });
 
@@ -116,7 +118,7 @@ describe("[TC-PDWEB-483] a host that says it has no native sessions while its ag
     const at = screen();
     const sizes: unknown[] = [];
     at.pane.onSize?.((size) => { sizes.push(size); });
-    at.sockets[0]!.deliver({ type: "size", termId: "t1", cols: 80, rows: 24, owner: true });
+    at.sockets[0]!.deliver({ type: "size", termId: at.host.addressOf(), cols: 80, rows: 24, owner: true });
     at.pane.resize(90, 30);
     // This key reaches the relay after it passed the refusal on, and before the page has read it.
     const socket = at.sockets[0]!;

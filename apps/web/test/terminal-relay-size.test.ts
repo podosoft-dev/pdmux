@@ -10,20 +10,22 @@
 import { describe, expect, it } from "vitest";
 import type { TerminalSize } from "@pdmux/ui";
 import { TerminalRelay, type RelaySocket } from "$lib/dashboard/terminal-relay";
+import { SlotWire } from "./slot-wire";
 
 const SESSION = "c1a10000-0000-4000-8000-000000000001";
 
 class Socket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   readonly sent: string[] = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
-  send(data: string): void { this.sent.push(data); }
+  send(data: string): void { this.sent.push(JSON.stringify(this.wire.fromPage(data))); }
   close(): void { this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
-  deliver(frame: unknown): void { this.onmessage?.({ data: JSON.stringify(frame) }); }
+  deliver(frame: unknown): void { this.onmessage?.(this.wire.toPage(frame)); }
   frames(type: string): Array<Record<string, unknown>> {
     return this.sent.map((line) => JSON.parse(line) as Record<string, unknown>).filter((frame) => frame.type === type);
   }

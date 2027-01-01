@@ -283,6 +283,10 @@ mouse(termId, button, x, y)                     only after ready(mouse: true)
                                    ← output(termId, data) … exit(code)
 ```
 
+- **Every `open` has a `termId` of its own**, never that of a terminal before it on the same
+  connection. A closed terminal still sends its last output and its `exit`, and a late `ready`;
+  under a reused id those would be applied to the next terminal. The server does the same towards
+  the agent (`<connection>:<termId>:<number>`), so a client that reuses ids is covered there too.
 - The default target is a **persistent session**, because work has to survive a dropped
   connection; the non-persistent (`shell`) case is warned about in the UI.
 - Session names allow `A-Za-z0-9_-` only, **1–32 characters**. This value becomes a command

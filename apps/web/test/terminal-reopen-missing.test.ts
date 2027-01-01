@@ -13,6 +13,7 @@ import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import { readCachedLayout, writeCachedLayout, type LayoutStorage } from "$lib/dashboard/layout-store";
 import { TerminalRelay, type RelaySocket } from "$lib/dashboard/terminal-relay";
 import { uiTranslate } from "$lib/dashboard/ui-i18n";
+import { SlotWire } from "./slot-wire";
 
 const GONE = "d5ac0000-0000-4000-8000-000000000001";
 const FRESH = "d5ac0000-0000-4000-8000-000000000002";
@@ -36,16 +37,17 @@ describe("[TC-PDWEB-057] the reopen offer is worded in both languages", () => {
 });
 
 class Socket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   readonly sent: string[] = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
-  send(data: string): void { this.sent.push(data); }
+  send(data: string): void { this.sent.push(JSON.stringify(this.wire.fromPage(data))); }
   close(): void { this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
-  deliver(frame: unknown): void { this.onmessage?.({ data: JSON.stringify(frame) }); }
+  deliver(frame: unknown): void { this.onmessage?.(this.wire.toPage(frame)); }
   opens(): Array<{ termId: string; target: Record<string, unknown> }> {
     return this.sent.map((line) => JSON.parse(line) as { type: string; termId: string; target: Record<string, unknown> }).filter((frame) => frame.type === "open");
   }

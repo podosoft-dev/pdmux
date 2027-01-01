@@ -5,19 +5,21 @@
  */
 import { describe, expect, it } from "vitest";
 import { TerminalRelay, type RelaySocket } from "$lib/dashboard/terminal-relay";
+import { SlotWire } from "./slot-wire";
 
 class FakeSocket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   readonly sent: Array<Record<string, unknown>> = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
-  send(data: string): void { this.sent.push(JSON.parse(data) as Record<string, unknown>); }
+  send(data: string): void { this.sent.push(this.wire.fromPage(data)); }
   close(): void { this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
   drop(): void { this.readyState = 3; this.onclose?.({ code: 1006 }); }
-  ready(termId: string): void { this.onmessage?.({ data: JSON.stringify({ type: "ready", termId, pid: 1, backend: "tmux" }) }); }
+  ready(termId: string): void { this.onmessage?.(this.wire.toPage({ type: "ready", termId, pid: 1, backend: "tmux" })); }
 }
 
 describe("[TC-PDTERM-290] the relay says whether a pane's input can leave", () => {

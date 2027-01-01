@@ -12,21 +12,23 @@ import english from "$lib/i18n/catalogs/app/en.json";
 import korean from "$lib/i18n/catalogs/app/ko.json";
 import type { Messages } from "$lib/i18n/messages";
 import { load } from "../src/routes/terminal/+page.server";
+import { SlotWire } from "./slot-wire";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const HOST = "22222222-3333-4444-8555-666666666666";
 
 class FakeSocket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   readonly sent: Array<Record<string, unknown>> = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
-  send(data: string): void { this.sent.push(JSON.parse(data) as Record<string, unknown>); }
+  send(data: string): void { this.sent.push(this.wire.fromPage(data)); }
   close(): void { this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
-  deliver(frame: unknown): void { this.onmessage?.({ data: JSON.stringify(frame) }); }
+  deliver(frame: unknown): void { this.onmessage?.(this.wire.toPage(frame)); }
 }
 
 type Target = { backend: "native"; sessionId: string } | { backend: "tmux"; tmuxId: string };

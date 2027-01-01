@@ -250,11 +250,10 @@ describe("one shared native session", () => {
 
 describe("a view share reads only", () => {
   it("[TC-PDTEAM-086] its output arrives as it is written", async () => {
-    const { relay, connect } = setUp({ shares: [hostShare("view")] });
+    const { relay, agent, connect } = setUp({ shares: [hostShare("view")] });
     const { socket, send } = await connect();
     await send(attach("a", S1));
-    const agentTermId = (relay as unknown as { connections: Map<string, unknown> }).connections.keys().next().value as string;
-    relay.handleAgentFrame(HOST, { type: "output", termId: `${agentTermId}:a`, data: "hello", dropped: 0 });
+    relay.handleAgentFrame(HOST, { type: "output", termId: agent.terminal().at(-1)!.termId, data: "hello", dropped: 0 });
     expect(socket.frames).toContainEqual({ type: "output", termId: "a", data: "hello", dropped: 0 });
   });
 
@@ -290,12 +289,12 @@ describe("a view share reads only", () => {
   });
 
   it("[TC-PDTERM-282] the browser is told that a pane takes mouse reports only where the agent says so", async () => {
-    const { relay, connect } = setUp({ shares: [hostShare("operate")] });
+    const { relay, agent, connect } = setUp({ shares: [hostShare("operate")] });
     const { socket, send } = await connect();
     await send(attach("a", S1));
-    const connectionId = (relay as unknown as { connections: Map<string, unknown> }).connections.keys().next().value as string;
-    relay.handleAgentFrame(HOST, { type: "ready", termId: `${connectionId}:a`, pid: 1, backend: "native", sessionId: S1 });
-    relay.handleAgentFrame(HOST, { type: "ready", termId: `${connectionId}:a`, pid: 1, backend: "native", sessionId: S1, mouse: true });
+    const { termId } = agent.terminal().at(-1)!;
+    relay.handleAgentFrame(HOST, { type: "ready", termId, pid: 1, backend: "native", sessionId: S1 });
+    relay.handleAgentFrame(HOST, { type: "ready", termId, pid: 1, backend: "native", sessionId: S1, mouse: true });
     expect(socket.frames.filter((frame) => frame.type === "ready").map((frame) => frame.mouse)).toEqual([undefined, true]);
   });
 

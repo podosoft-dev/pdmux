@@ -11,13 +11,15 @@ export async function verifyDesktopFirstRun(page, screenshot, { fresh = true } =
   let output = "";
   let input = "";
   let terminalReady = false;
+  /** The terminal in slot 1: the page opens each one under an id of its own that begins with its slot. */
+  const first = frame => /^slot-1-\d+$/.test(frame.termId);
   page.on("websocket", socket => {
     if (!socket.url().includes("/terminal/ws")) return;
     socket.on("framesent", ({ payload }) => {
-      try { const frame = JSON.parse(String(payload)); if (frame.type === "input" && frame.termId === "slot-1") input += frame.data; } catch { /* Other transport frames are irrelevant. */ }
+      try { const frame = JSON.parse(String(payload)); if (frame.type === "input" && first(frame)) input += frame.data; } catch { /* Other transport frames are irrelevant. */ }
     });
     socket.on("framereceived", ({ payload }) => {
-      try { const frame = JSON.parse(String(payload)); if (frame.type === "output" || frame.type === "screen") output += frame.data; if (frame.type === "ready" && frame.termId === "slot-1") terminalReady = true; } catch { /* Other transport frames are irrelevant. */ }
+      try { const frame = JSON.parse(String(payload)); if (frame.type === "output" || frame.type === "screen") output += frame.data; if (frame.type === "ready" && first(frame)) terminalReady = true; } catch { /* Other transport frames are irrelevant. */ }
     });
   });
   if (fresh) {

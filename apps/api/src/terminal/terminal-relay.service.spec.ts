@@ -8,10 +8,21 @@ import type { TerminalPrincipal } from "./terminal-auth";
 const HOST = "host-1";
 const OTHER_HOST = "host-2";
 
+/** What an agent was last asked to open each pane as, by `<connection>:<the browser's id>`. */
+const opened = new Map<string, string>();
+/** The id a pane goes by on its agent now: the relay adds a number of its own to every open. */
+function addressOf(pane: string): string {
+  const termId = opened.get(pane);
+  if (!termId) throw new Error(`No agent was asked to open ${pane}`);
+  return termId;
+}
+
 class FakeAgent implements AgentSocket {
   readonly frames: AgentDownstream[] = [];
   send(data: string): void {
-    this.frames.push(JSON.parse(data) as AgentDownstream);
+    const frame = JSON.parse(data) as AgentDownstream;
+    this.frames.push(frame);
+    if (frame.type === "terminal" && frame.frame.type === "open") opened.set(frame.frame.termId.split(":", 2).join(":"), frame.frame.termId);
   }
   close(): void {
     /* unused */
@@ -92,7 +103,7 @@ describe("TerminalRelayService", () => {
       expect(counted(HOST, sessions)).toEqual([0, 0]);
       opens(connection, "t1", { kind: "session", session: "main" });
       expect(counted(HOST, sessions)).toEqual([1, 0]);
-      relay.handleAgentFrame(HOST, { type: "ready", termId: `${connection}:t1`, pid: 1, backend: "tmux", tmuxId: "$2" });
+      relay.handleAgentFrame(HOST, { type: "ready", termId: addressOf(`${connection}:t1`), pid: 1, backend: "tmux", tmuxId: "$2" });
       expect(counted(HOST, sessions)).toEqual([0, 1]);
       relay.handleClientFrame(connection, { type: "close", termId: "t1" });
       expect(counted(HOST, sessions)).toEqual([0, 0]);
@@ -135,26 +146,26 @@ describe("TerminalRelayService", () => {
     const id = connect(browser);
     relay.handleClientFrame(id, { type: "open", termId: "native", target: { kind: "session", backend: "native", intent: "create", session: "same" } });
     const sessionId = "11111111-2222-4333-8444-555555555555";
-    relay.handleAgentFrame(HOST, { type: "ready", termId: `${id}:native`, pid: 42, backend: "native", sessionId });
+    relay.handleAgentFrame(HOST, { type: "ready", termId: addressOf(`${id}:native`), pid: 42, backend: "native", sessionId });
     registry.unregister(HOST, agent);
     const replacement = new FakeAgent();
     registry.register(HOST, replacement, "token-1");
     registry.noteWelcomed(HOST, replacement);
     expect(replacement.terminalFrames()).toHaveLength(0);
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
-    expect(replacement.terminalFrames()).toEqual([{ type: "open", termId: `${id}:native`, target: { kind: "session", backend: "native", intent: "attach", session: "same", sessionId, cols: 80, rows: 24 } }]);
+    expect(replacement.terminalFrames()).toEqual([{ type: "open", termId: addressOf(`${id}:native`), target: { kind: "session", backend: "native", intent: "attach", session: "same", sessionId, cols: 80, rows: 24 } }]);
   });
 
   it("[TC-PDUI-237] reopens a renamed legacy session by ID after the agent reconnects", () => {
     const browser = new FakeBrowser();
     const id = connect(browser);
     relay.handleClientFrame(id, openFrame("legacy"));
-    relay.handleAgentFrame(HOST, { type: "ready", termId: `${id}:legacy`, pid: 42, tmuxId: "$9" });
+    relay.handleAgentFrame(HOST, { type: "ready", termId: addressOf(`${id}:legacy`), pid: 42, tmuxId: "$9" });
     registry.unregister(HOST, agent);
     const replacement = new FakeAgent();
     registry.register(HOST, replacement, "token-1");
     registry.noteWelcomed(HOST, replacement);
-    expect(replacement.terminalFrames()).toEqual([{ type: "open", termId: `${id}:legacy`, target: { kind: "session", backend: "tmux", tmuxId: "$9", session: "main", cols: 120, rows: 40 } }]);
+    expect(replacement.terminalFrames()).toEqual([{ type: "open", termId: addressOf(`${id}:legacy`), target: { kind: "session", backend: "tmux", tmuxId: "$9", session: "main", cols: 120, rows: 40 } }]);
   });
 
   it("[TC-PDTERM-167] a tmux pane the host reopened as native reattaches the native UUID and keeps its name", () => {
@@ -164,7 +175,7 @@ describe("TerminalRelayService", () => {
     relay.handleClientFrame(id, { type: "open", termId: "s12", target: { kind: "session", backend: "tmux", tmuxId: "$0", session: "claude-1", cols: 80, rows: 24 } });
     expect(agent.terminalFrames().at(-1)).toMatchObject({ target: { tmuxId: "$0", session: "claude-1" } });
     const sessionId = "d5ac0000-0000-4000-8000-000000000001";
-    relay.handleAgentFrame(HOST, { type: "ready", termId: `${id}:s12`, pid: 7, backend: "native", sessionId, restored: { reason: "reboot" } });
+    relay.handleAgentFrame(HOST, { type: "ready", termId: addressOf(`${id}:s12`), pid: 7, backend: "native", sessionId, restored: { reason: "reboot" } });
     expect(browser.frames.at(-1)).toEqual({ type: "ready", termId: "s12", pid: 7, backend: "native", sessionId, restored: { reason: "reboot" } });
     registry.unregister(HOST, agent);
     const replacement = new FakeAgent();
@@ -181,7 +192,7 @@ describe("TerminalRelayService", () => {
     const id = connect(browser);
     const gone = "d5ac0000-0000-4000-8000-000000000002";
     relay.handleClientFrame(id, { type: "open", termId: "s14", target: { kind: "session", backend: "native", session: "w2", sessionId: gone, intent: "attach", cols: 80, rows: 24 } });
-    relay.handleAgentFrame(HOST, { type: "error", termId: `${id}:s14`, message: "SESSION_NOT_FOUND" });
+    relay.handleAgentFrame(HOST, { type: "error", termId: addressOf(`${id}:s14`), message: "SESSION_NOT_FOUND" });
     expect(browser.frames.at(-1)).toEqual({ type: "error", termId: "s14", message: "SESSION_NOT_FOUND" });
     const before = agent.terminalFrames().length;
     relay.handleClientFrame(id, { type: "open", termId: "s14", target: { kind: "session", backend: "native", session: "w2", intent: "ensure", cols: 80, rows: 24 } });
@@ -196,10 +207,10 @@ describe("TerminalRelayService", () => {
     const id = connect(browser);
     relay.handleClientFrame(id, { type: "open", termId: "native", target: { backend: "native", intent: "create", session: "same" } });
     browser.bufferedAmount = 100_000;
-    relay.handleAgentFrame(HOST, { type: "screen", termId: `${id}:native`, data: "snapshot", sequence: 1, cols: 40, rows: 12, canvasCols: 120, canvasRows: 40, x: 0, y: 0, follow: true });
+    relay.handleAgentFrame(HOST, { type: "screen", termId: addressOf(`${id}:native`), data: "snapshot", sequence: 1, cols: 40, rows: 12, canvasCols: 120, canvasRows: 40, x: 0, y: 0, follow: true });
     expect(browser.closed).not.toBeNull();
     expect(browser.frames.filter(frame => frame.type === "screen")).toHaveLength(0);
-    expect(agent.terminalFrames().at(-1)).toEqual({ type: "close", termId: `${id}:native` });
+    expect(agent.terminalFrames().at(-1)).toEqual({ type: "close", termId: addressOf(`${id}:native`) });
   });
 
   it("[TC-PDTERM-051] namespaces termIds per browser connection so two tabs cannot address each other", () => {
@@ -215,21 +226,21 @@ describe("TerminalRelayService", () => {
     const forwarded = agent.terminalFrames();
     expect(forwarded).toHaveLength(2);
     const [first, second] = forwarded;
-    expect(first?.termId).toBe(`${aliceId}:t1`);
-    expect(second?.termId).toBe(`${bobId}:t1`);
+    expect(first?.termId).toBe(addressOf(`${aliceId}:t1`));
+    expect(second?.termId).toBe(addressOf(`${bobId}:t1`));
     expect(first?.termId).not.toBe(second?.termId);
     // Every namespaced id still fits the protocol's 64-char cap.
     for (const frame of forwarded) expect(frame.termId.length).toBeLessThanOrEqual(64);
 
     // Output for Alice's pane reaches Alice only, under her own id.
-    relay.handleAgentFrame(HOST, { type: "output", termId: `${aliceId}:t1`, data: "hello", dropped: 0 });
+    relay.handleAgentFrame(HOST, { type: "output", termId: addressOf(`${aliceId}:t1`), data: "hello", dropped: 0 });
     expect(alice.frames).toEqual([{ type: "output", termId: "t1", data: "hello", dropped: 0 }]);
     expect(bob.frames).toEqual([]);
 
     // Bob cannot reach Alice's PTY by guessing her namespaced id either: his frame
     // is rewritten with HIS prefix, so it addresses a pane he owns (or none).
     relay.handleClientFrame(bobId, { type: "input", termId: "t1", data: "whoami\n" });
-    expect(agent.terminalFrames().at(-1)?.termId).toBe(`${bobId}:t1`);
+    expect(agent.terminalFrames().at(-1)?.termId).toBe(addressOf(`${bobId}:t1`));
   });
 
   it("[TC-PDTERM-052] relays input, resize and output both ways", () => {
@@ -242,11 +253,11 @@ describe("TerminalRelayService", () => {
 
     const forwarded = agent.terminalFrames();
     expect(forwarded.map((frame) => frame.type)).toEqual(["open", "input", "resize"]);
-    expect(forwarded[1]).toMatchObject({ type: "input", data: "ls\n", termId: `${id}:pane` });
+    expect(forwarded[1]).toMatchObject({ type: "input", data: "ls\n", termId: addressOf(`${id}:pane`) });
     expect(forwarded[2]).toMatchObject({ type: "resize", cols: 100, rows: 30 });
 
-    relay.handleAgentFrame(HOST, { type: "ready", termId: `${id}:pane`, pid: 4242 });
-    relay.handleAgentFrame(HOST, { type: "output", termId: `${id}:pane`, data: "file.txt\n", dropped: 0 });
+    relay.handleAgentFrame(HOST, { type: "ready", termId: addressOf(`${id}:pane`), pid: 4242 });
+    relay.handleAgentFrame(HOST, { type: "output", termId: addressOf(`${id}:pane`), data: "file.txt\n", dropped: 0 });
     expect(browser.frames).toEqual([
       { type: "ready", termId: "pane", pid: 4242 },
       { type: "output", termId: "pane", data: "file.txt\n", dropped: 0 },
@@ -261,10 +272,10 @@ describe("TerminalRelayService", () => {
 
     const forwarded = agent.terminalFrames();
     expect(forwarded[0]).toMatchObject({ type: "open", target: { passive: true } });
-    expect(forwarded[1]).toEqual({ type: "resize", termId: `${id}:pane`, cols: 100, rows: 30, take: true });
+    expect(forwarded[1]).toEqual({ type: "resize", termId: addressOf(`${id}:pane`), cols: 100, rows: 30, take: true });
 
-    relay.handleAgentFrame(HOST, { type: "ready", termId: `${id}:pane`, pid: 4242 });
-    relay.handleAgentFrame(HOST, { type: "size", termId: `${id}:pane`, cols: 132, rows: 40, owner: false });
+    relay.handleAgentFrame(HOST, { type: "ready", termId: addressOf(`${id}:pane`), pid: 4242 });
+    relay.handleAgentFrame(HOST, { type: "size", termId: addressOf(`${id}:pane`), cols: 132, rows: 40, owner: false });
     expect(browser.frames.at(-1)).toEqual({ type: "size", termId: "pane", cols: 132, rows: 40, owner: false });
   });
 
@@ -280,10 +291,10 @@ describe("TerminalRelayService", () => {
     relay.handleClientFrame(viewerId, openFrame("pane"), grant);
 
     const text = "copied \u{1F389}\n".repeat(20_000); // larger than the output buffer, which does not apply to it
-    for (const id of [userId, viewerId]) relay.handleAgentFrame(HOST, { type: "clipboard", termId: `${id}:pane`, text });
-    relay.handleAgentFrame(OTHER_HOST, { type: "clipboard", termId: `${otherId}:pane`, text: "from another host" });
+    for (const id of [userId, viewerId]) relay.handleAgentFrame(HOST, { type: "clipboard", termId: addressOf(`${id}:pane`), text });
+    relay.handleAgentFrame(OTHER_HOST, { type: "clipboard", termId: addressOf(`${otherId}:pane`), text: "from another host" });
     // The viewer's pane is open and is sent what it may see.
-    relay.handleAgentFrame(HOST, { type: "output", termId: `${viewerId}:pane`, data: "seen", dropped: 0 });
+    relay.handleAgentFrame(HOST, { type: "output", termId: addressOf(`${viewerId}:pane`), data: "seen", dropped: 0 });
 
     expect(user.frames).toEqual([{ type: "clipboard", termId: "pane", text }]);
     expect(other.frames).toEqual([]);
@@ -299,10 +310,10 @@ describe("TerminalRelayService", () => {
       const browser = new FakeBrowser();
       const id = connect(browser);
       relay.handleClientFrame(id, openFrame("pane"));
-      relay.handleAgentFrame(HOST, { type: "clipboard", termId: `${id}:pane`, text: "copied-secret" });
+      relay.handleAgentFrame(HOST, { type: "clipboard", termId: addressOf(`${id}:pane`), text: "copied-secret" });
       expect(browser.types()).toEqual(["clipboard"]);
       browser.send = () => { throw new Error("gone"); };
-      relay.handleAgentFrame(HOST, { type: "clipboard", termId: `${id}:pane`, text: "copied-secret" });
+      relay.handleAgentFrame(HOST, { type: "clipboard", termId: addressOf(`${id}:pane`), text: "copied-secret" });
       relay.handleClientFrame(id, { type: "close", termId: "pane" });
     } finally {
       for (const spy of [...spies, ...streams]) spy.mockRestore();
@@ -358,7 +369,7 @@ describe("TerminalRelayService", () => {
     relay.closeConnection(id);
 
     const closes = agent.terminalFrames().filter((frame) => frame.type === "close");
-    expect(closes.map((frame) => frame.termId).sort()).toEqual([`${id}:a`, `${id}:b`]);
+    expect(closes.map((frame) => frame.termId).sort()).toEqual([addressOf(`${id}:a`), addressOf(`${id}:b`)]);
     expect(relay.connectionCount()).toBe(0);
     // A pane left running on the host after its browser is gone is a leaked shell.
     expect(audits.filter((entry) => entry.action === "terminal.close")).toHaveLength(2);
@@ -414,7 +425,7 @@ describe("TerminalRelayService", () => {
     // session target reattaches the multiplexer and the work comes back with it.
     const opens = returned.terminalFrames().filter((frame) => frame.type === "open");
     expect(opens).toHaveLength(1);
-    expect(opens[0]?.termId).toBe(`${id}:a`);
+    expect(opens[0]?.termId).toBe(addressOf(`${id}:a`));
     expect(relay.paneCount(id)).toBe(1);
     // And the browser is not told anything: from its side the pane simply resumes.
     expect(browser.types()).toEqual([]);
@@ -463,19 +474,19 @@ describe("TerminalRelayService", () => {
     relay.handleClientFrame(id, openFrame("t1"));
 
     // Agent-reported drops are forwarded verbatim — that number is the agent's.
-    relay.handleAgentFrame(HOST, { type: "output", termId: `${id}:t1`, data: "ok", dropped: 77 });
+    relay.handleAgentFrame(HOST, { type: "output", termId: addressOf(`${id}:t1`), data: "ok", dropped: 77 });
     expect(browser.frames.at(-1)).toEqual({ type: "output", termId: "t1", data: "ok", dropped: 77 });
 
     // Browser stops reading: the queue is what grows until the process dies.
     browser.bufferedAmount = 990;
-    relay.handleAgentFrame(HOST, { type: "output", termId: `${id}:t1`, data: "x".repeat(50), dropped: 0 });
-    relay.handleAgentFrame(HOST, { type: "output", termId: `${id}:t1`, data: "y".repeat(30), dropped: 0 });
+    relay.handleAgentFrame(HOST, { type: "output", termId: addressOf(`${id}:t1`), data: "x".repeat(50), dropped: 0 });
+    relay.handleAgentFrame(HOST, { type: "output", termId: addressOf(`${id}:t1`), data: "y".repeat(30), dropped: 0 });
     expect(browser.frames).toHaveLength(1); // nothing queued while over budget
 
     // It drains: one relay-originated notice reports what the RELAY dropped, then
     // normal delivery resumes with the agent's own count intact.
     browser.bufferedAmount = 0;
-    relay.handleAgentFrame(HOST, { type: "output", termId: `${id}:t1`, data: "z", dropped: 5 });
+    relay.handleAgentFrame(HOST, { type: "output", termId: addressOf(`${id}:t1`), data: "z", dropped: 5 });
     expect(browser.frames.slice(1)).toEqual([
       { type: "output", termId: "t1", data: "", dropped: 80 },
       { type: "output", termId: "t1", data: "z", dropped: 5 },
@@ -500,7 +511,7 @@ describe("TerminalRelayService", () => {
 
     relay.handleClientFrame(id, { type: "close", termId: "t1" });
     expect(audits.at(-1)).toMatchObject({ action: "terminal.close", actorId: "user-7", targetId: HOST });
-    expect(agent.terminalFrames().at(-1)).toMatchObject({ type: "close", termId: `${id}:t1` });
+    expect(agent.terminalFrames().at(-1)).toMatchObject({ type: "close", termId: addressOf(`${id}:t1`) });
     expect(relay.paneCount(id)).toBe(0);
   });
 
@@ -518,7 +529,7 @@ describe("TerminalRelayService", () => {
     registry.noteWelcomed(HOST, back);
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
     // The host ends a pane, then the socket drops with one still open.
-    relay.handleAgentFrame(HOST, { type: "exit", termId: `${id}:t2`, code: 0 });
+    relay.handleAgentFrame(HOST, { type: "exit", termId: addressOf(`${id}:t2`), code: 0 });
     relay.handleClientFrame(id, openFrame("t3"));
     relay.closeConnection(id);
 
@@ -547,7 +558,7 @@ describe("TerminalRelayService", () => {
     browser.frames.length = 0;
 
     // Same namespaced id, wrong host — defence in depth behind the namespace.
-    relay.handleAgentFrame(OTHER_HOST, { type: "output", termId: `${id}:t1`, data: "leak", dropped: 0 });
+    relay.handleAgentFrame(OTHER_HOST, { type: "output", termId: addressOf(`${id}:t1`), data: "leak", dropped: 0 });
     // And an id that belongs to no connection at all.
     relay.handleAgentFrame(HOST, { type: "output", termId: "deadbeef:t1", data: "leak", dropped: 0 });
     relay.handleAgentFrame(HOST, { type: "output", termId: "no-prefix", data: "leak", dropped: 0 });

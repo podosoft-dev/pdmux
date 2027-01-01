@@ -10,20 +10,22 @@ import { TerminalRelay, type RelaySocket } from "$lib/dashboard/terminal-relay";
 import { initialLayout, type ShellSeed } from "$lib/dashboard/shell-state.svelte";
 import { FLEET_SETTING_FALLBACK } from "$lib/dashboard/fleet-settings";
 import type { HostView, PrefsView } from "$lib/dashboard/types";
+import { SlotWire } from "./slot-wire";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 
 class FakeSocket implements RelaySocket {
+  private readonly wire = new SlotWire();
   readyState = 0;
   readonly sent: Array<Record<string, unknown>> = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
-  send(data: string): void { this.sent.push(JSON.parse(data) as Record<string, unknown>); }
+  send(data: string): void { this.sent.push(this.wire.fromPage(data)); }
   close(): void { this.readyState = 3; }
   accept(): void { this.readyState = 1; this.onopen?.(); }
-  deliver(frame: unknown): void { this.onmessage?.({ data: JSON.stringify(frame) }); }
+  deliver(frame: unknown): void { this.onmessage?.(this.wire.toPage(frame)); }
 }
 
 function screen() {
