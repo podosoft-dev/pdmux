@@ -1,5 +1,5 @@
 import { AuthenticatedWebSocket } from "./authenticated-websocket";
-import { chooseLayoutChange, DESKTOP_BRIDGE_PATH, DESKTOP_PROTOCOL_VERSION, type SyncChange, type SyncConflict, type SyncRecord, type SyncResult, type BridgeRequest } from "@pdmux/desktop-protocol";
+import { DESKTOP_BRIDGE_PATH, DESKTOP_PROTOCOL_VERSION, type SyncChange, type SyncConflict, type SyncRecord, type SyncResult, type BridgeRequest } from "@pdmux/desktop-protocol";
 import type { Repository } from "typeorm";
 import { z } from "zod";
 import { AppException } from "../common/app-exception";
@@ -15,7 +15,10 @@ import { hostRoute } from "./host-route";
 import type { DesktopAccess } from "./signed-out";
 import { terminalStream } from "./terminal-stream";
 import { serverNoticePageSchema } from "./notice-relay";
-import { comparableLayout, elsewhereSaid, leaveWorkspaces, panePlaces, workspacesOf, type WorkspaceAccount } from "./workspaces";
+import { accountOwner } from "../prefs/prefs.service";
+import { decideLayout, hasPanes, namedAs } from "./layout-merge";
+import { accountFor, isHome, noteServer, outdated, upgradeAccounts, type StoredAccounts } from "./server-accounts";
+import { commonForm, elsewhereSaid, hostKeys, layoutHostIds, leaveWorkspaces, panePlaces, workspacesOf, type WorkspaceAccount, type Workspaces } from "./workspaces";
 
 interface AccountState extends WorkspaceAccount {
   url: string; userId: string; scopeId: string;
@@ -24,8 +27,8 @@ interface AccountState extends WorkspaceAccount {
 }
 /** Who ended the server sign-in: the person, or the server (its answer, or no usable sign-in left at launch). */
 type EndedBy = "person" | "server";
-interface ClientState {
-  deviceId: string; selected: string; accounts: Record<string, AccountState>;
+interface ClientState extends StoredAccounts<AccountState> {
+  deviceId: string;
   /**
    * Whether the desktop is signed in to the selected server; kept across restarts. ⚠ NOT WHETHER IT IS
    * CONNECTED: no network, a deploy and a gateway's 502 leave it, and the server's hosts stay shown as
@@ -36,14 +39,9 @@ interface ClientState {
   endedBy?: EndedBy;
   /** The signed-out layouts were started once (`PrefsService`): when the person deletes them all, they stay deleted. */
   signedOutSeeded?: boolean;
-  /**
-   * The layouts as the last sync left them on both sides, as a hash of `comparableLayout`: person of a
-   * server -> record key -> hash. ⚠ PER PERSON, NOT PER WORKSPACE as `bases` are: one layout is stored
-   * once on each side, and what another workspace left is not an edit in this one.
-   */
-  layouts?: Record<string, Record<string, string>>;
 }
-const contextSchema = z.object({ version: z.literal(DESKTOP_PROTOCOL_VERSION), userId: z.string(), scopeId: z.string(), organizations: z.array(z.object({ id: z.string(), name: z.string() })).optional() });
+const isLayout = (key: string): boolean => key.startsWith("layout:");
+const contextSchema = z.object({ version: z.literal(DESKTOP_PROTOCOL_VERSION), userId: z.string(), scopeId: z.string(), organizations: z.array(z.object({ id: z.string(), name: z.string() })).optional(), server: z.string().min(1).max(128).optional() });
 const cloudUserSchema = z.object({ id: z.string(), name: z.string(), email: z.string(), image: z.string().nullable().optional(), role: z.string().nullable().optional() });
 /**
  * Each server settings operation the desktop forwards, with the body schema of the
@@ -115,7 +113,7 @@ export interface DesktopClientOptions {
 
 export class DesktopClient {
   private readonly logger = new ProductLogger(DesktopClient.name);
-  private state: ClientState = { deviceId: crypto.randomUUID(), selected: "", accounts: {} };
+  private state: ClientState = { deviceId: crypto.randomUUID(), selected: "", accounts: {}, layoutSets: {} };
   private session?: AuthSession;
   private localCookie = "";
   private cloudCookie = "";
@@ -144,8 +142,16 @@ export class DesktopClient {
       this.disconnect();
       await this.idle();
       const saved = await this.store.findOneBy({ userId: session.user.id });
-      if (saved) this.state = saved.state as unknown as ClientState;
-      else { this.state = { deviceId: crypto.randomUUID(), selected: "", accounts: {} }; await this.save(session.user.id); }
+      if (saved) {
+        const updated = outdated(saved.state as unknown as ClientState);
+        this.state = await this.current(session.user.id, saved.state);
+        if (updated) {
+          // Before a screen can change the rows it was decided by.
+          await this.save(session.user.id);
+          if (this.state.layoutHome === null) this.logger.warn("The layouts of the earlier version fit no single server account: they are sent to no server, and the signed-out layouts start from them");
+        }
+      }
+      else { this.state = { deviceId: crypto.randomUUID(), selected: "", accounts: {}, layoutSets: {} }; await this.save(session.user.id); }
     }
     this.session = session; this.localCookie = cookie;
     this.service.origin = this.state.deviceId;
@@ -155,11 +161,22 @@ export class DesktopClient {
   async access(userId: string): Promise<DesktopAccess> {
     const state = await this.stateOf(userId);
     const signedIn = state?.signedIn === true;
-    return { signedIn, deviceId: state?.deviceId ?? "", connectedBefore: Object.keys(state?.accounts ?? {}).length > 0,
-      connection: signedIn ? state.selected : "", turn: this.epoch };
+    const person = state?.accounts[state.selected]?.person;
+    const layouts: DesktopAccess["layouts"] = !state || !person || isHome(state, person) ? { set: "account", key: userId }
+      : { set: `account:${person.slice(0, 16)}`, key: accountOwner(userId, person) };
+    return { signedIn, layouts, deviceId: state?.deviceId ?? "", connectedBefore: Object.keys(state?.accounts ?? {}).length > 0,
+      connection: signedIn ? state.selected : "", unclaimed: state?.layoutHome === null, turn: this.epoch };
+  }
+  /** A stored state as this version keeps it. */
+  private async current(userId: string, stored: unknown): Promise<ClientState> {
+    const state = stored as ClientState;
+    if (outdated(state)) upgradeAccounts(state, await this.service.firstLayouts(userId));
+    return state;
   }
   private async stateOf(userId: string): Promise<ClientState | undefined> {
-    return this.session?.user.id === userId ? this.state : (await this.store.findOneBy({ userId }))?.state as unknown as ClientState | undefined;
+    if (this.session?.user.id === userId) return this.state;
+    const stored = (await this.store.findOneBy({ userId }))?.state;
+    return stored && await this.current(userId, stored);
   }
   async signedOutSeeded(userId: string): Promise<boolean> { return (await this.stateOf(userId))?.signedOutSeeded === true; }
   async noteSignedOutSeeded(userId: string): Promise<void> {
@@ -223,8 +240,9 @@ export class DesktopClient {
     await this.idle();
     if (connectingEpoch !== this.epoch) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
     this.connectionAbort = new AbortController();
-    const key = recordHash([parsed.origin, context.userId, context.scopeId]);
-    this.state.accounts[key] ??= { url: parsed.origin, userId: context.userId, scopeId: context.scopeId, bases: {}, hostIds: {}, conflicts: [] };
+    const key = accountFor(this.state, { origin: parsed.origin, ...context }, (account) => ({ ...account, bases: {}, hostIds: {}, conflicts: [] }));
+    // The first person takes over the set an app without a server used: see `layoutStart` in `syncLayouts`.
+    if (this.state.layoutHome === undefined) this.state.layoutHome = this.state.layoutStart = this.state.accounts[key]!.person;
     this.noteOrganizations(key, context.organizations);
     // The server is there, and the sync below asks it again; what it said an unknown time ago could drop a pane.
     delete this.state.accounts[key]!.elsewhere;
@@ -385,6 +403,8 @@ export class DesktopClient {
     if (!response.ok) throw new AppException("DESKTOP_SERVER_UNAVAILABLE", "The server is temporarily unavailable", 503);
     const context = contextSchema.parse(await response.json());
     if (context.userId !== account.userId || context.scopeId !== account.scopeId) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Reconnect after switching workspace", 409); }
+    if (context.server && account.server && context.server !== account.server) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Another server answers at this address", 409); }
+    noteServer(this.state.accounts, { origin: account.url, ...context });
     this.noteOrganizations(this.state.selected, context.organizations);
     // get-session also works with servers that predate profile information in the
     // desktop protocol. Never expose the synthetic local user's name or role.
@@ -431,54 +451,39 @@ export class DesktopClient {
           if (operation) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
           return;
         }
-        const current = new Map(records.map(record => [record.key, record]));
-        const left = (this.state.layouts ??= {})[recordHash([account.url, account.userId])] ??= {};
-        const comparable = (record: SyncRecord | undefined): string => recordHash(record?.kind === "layout" ? comparableLayout(record.value, workspaces) : record?.value ?? null);
-        // ⚠ A LAYOUT NOBODY CHANGED HERE NAMES ITSELF AS ITS BASE, so the server always keeps its own:
-        // it reads differently in each workspace, and only an edit may be written there.
-        const untouched = (record: SyncRecord): boolean => record.kind === "layout" && record.value !== null && left[record.key] === comparable(record);
-        const changes: SyncChange[] = records.map(record => ({ ...record, base: untouched(record) ? recordHash(record.value) : account.bases[record.key]?.hash ?? null }));
+        const local = new Map(records.map(record => [record.key, record]));
+        // The layouts are not in it: what the server has of them comes with the answer, and decides (`syncLayouts`).
+        const changes: SyncChange[] = records.filter(record => record.kind !== "layout").map(record => ({ ...record, base: account.bases[record.key]?.hash ?? null }));
         for (const [key, base] of Object.entries(account.bases)) {
-          if (!current.has(key)) changes.push({ ...base.record, value: null, base: base.hash });
+          if (!local.has(key) && !isLayout(key)) changes.push({ ...base.record, value: null, base: base.hash });
         }
         if (operation) {
           const change = changes.find(record => record.kind === "host" && record.key === operation.removeHost);
           if (!change || !account.hostIds[change.key]) throw new AppException("HOST_NOT_FOUND", "Unknown server host", 404);
           change.value = null;
         }
-        // A server one version older still holds a layout both sides changed. Settle it here the
-        // way a current server would (chooseLayoutChange), against what this desktop has now.
-        for (const conflict of account.conflicts) {
-          const change = conflict.local.kind === "layout" ? changes.find(item => item.key === conflict.key) : undefined;
-          if (change && !change.resolution) { change.resolution = chooseLayoutChange(change.value, conflict.server.value); change.resolutionBase = conflict.serverHash; }
-        }
         if (resolution) {
           const conflict = account.conflicts.find(item => item.key === resolution.key);
           const change = changes.find(item => item.key === resolution.key);
           if (change && conflict) { account.history = [...(account.history ?? []), { at: new Date().toISOString(), conflict, choice: resolution.choice }].slice(-20); await this.save(); change.resolution = resolution.choice; change.resolutionBase = conflict.serverHash; }
         }
-        const response = await fetch(`${account.url}/api/desktop/sync`, {
-          method: "POST", headers: { cookie: this.cloudCookie, origin: account.url, "content-type": "application/json" }, redirect: "error",
-          body: JSON.stringify({ version: DESKTOP_PROTOCOL_VERSION, deviceId: this.state.deviceId, name: "PDMux Desktop", changes }), signal: AbortSignal.any([AbortSignal.timeout(30_000), this.connectionAbort.signal, ...(operation ? [operation.signal] : [])]),
-        });
-        if (!response.ok) throw new AppException("DESKTOP_SYNC_FAILED", "Synchronization failed", response.status);
-        const result = await response.json() as SyncResult;
-        if (epoch !== this.epoch) {
+        const result = await this.exchange(account, changes, epoch, operation?.signal);
+        if (!result) {
           if (operation) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
           return;
         }
-        if (result.version !== DESKTOP_PROTOCOL_VERSION || result.userId !== account.userId || result.scopeId !== account.scopeId || !Array.isArray(result.records)) throw new Error("Invalid sync response");
         account.removed = removedHosts(account, result);
         account.hostIds = result.hostIds;
         account.elsewhere = elsewhereSaid(result);
         for (const record of [...result.records].sort((a, b) => Number(b.kind === "host") - Number(a.kind === "host"))) {
           if (epoch !== this.epoch) return;
-          if (result.conflicts.some(conflict => conflict.key === record.key)) continue;
-          if (!current.has(record.key) || comparable(current.get(record.key)) !== comparable(record)) await this.service.apply(this.session, record, workspaces);
+          if (record.kind === "layout" || result.conflicts.some(conflict => conflict.key === record.key)) continue;
+          if (!local.has(record.key) || recordHash(local.get(record.key)?.value ?? null) !== recordHash(record.value)) await this.service.apply(this.session, record, workspaces);
           account.bases[record.key] = { hash: record.hash, record };
-          if (record.kind === "layout") { if (record.value) left[record.key] = comparable(record); else delete left[record.key]; }
         }
-        account.conflicts = result.conflicts;
+        account.conflicts = result.conflicts.filter(conflict => !isLayout(conflict.key));
+        // A person waits for the host to go: an edited layout is the next period's.
+        if (!await this.syncLayouts(account, local, result, workspaces, epoch, !operation)) return;
         this.lastSync = new Date().toISOString(); this.error = null;
         await this.save();
         // The one extra request of a sync period, and never the reason a sync fails.
@@ -492,6 +497,91 @@ export class DesktopClient {
       this.error = error instanceof AppException ? error.code : "DESKTOP_SYNC_FAILED";
       throw error;
     } finally { this.running = false; for (const resolve of this.idleWaiters.splice(0)) resolve(); }
+  }
+  /** One request of a sync. Undefined when the connection ended meanwhile: its answer is nobody's any more. */
+  private async exchange(account: AccountState, changes: SyncChange[], epoch: number, signal?: AbortSignal): Promise<SyncResult | undefined> {
+    const response = await fetch(`${account.url}/api/desktop/sync`, {
+      method: "POST", headers: { cookie: this.cloudCookie, origin: account.url, "content-type": "application/json" }, redirect: "error",
+      body: JSON.stringify({ version: DESKTOP_PROTOCOL_VERSION, deviceId: this.state.deviceId, name: "PDMux Desktop", changes }), signal: AbortSignal.any([AbortSignal.timeout(30_000), this.connectionAbort.signal, ...(signal ? [signal] : [])]),
+    });
+    if (!response.ok) throw new AppException("DESKTOP_SYNC_FAILED", "Synchronization failed", response.status);
+    const result = await response.json() as SyncResult;
+    if (epoch !== this.epoch) return undefined;
+    if (result.version !== DESKTOP_PROTOCOL_VERSION || result.userId !== account.userId || result.scopeId !== account.scopeId || !Array.isArray(result.records)) throw new Error("Invalid sync response");
+    return result;
+  }
+  /**
+   * The layouts of a sync. The server's are in its answer; `decideLayout` holds them against what both sides had
+   * after the last sync, and only a layout changed here is sent, as the answer to the very value the server has.
+   * When that moved meanwhile the server says so, nothing is taken for done, and the next period does it again.
+   * False when the connection ended meanwhile.
+   */
+  private async syncLayouts(account: AccountState, local: ReadonlyMap<string, SyncRecord>, result: SyncResult, workspaces: Workspaces, epoch: number, send: boolean): Promise<boolean> {
+    const session = this.session!;
+    const synced = (this.state.layoutSets ??= {})[account.person] ??= {};
+    const pending = (this.state.layoutPending ??= {})[account.person] ??= {};
+    const keys = hostKeys(this.state.accounts, account);
+    const { [this.state.selected]: _here, ...others } = this.state.accounts;
+    const keysElsewhere = hostKeys(others, account);
+    // A host that has a row here is named by it, not by the one of another workspace or of the server's old address:
+    // the screens would say of such a pane that its host is in another workspace.
+    const namesAnotherRow = (layout: SyncRecord["value"] | undefined): boolean =>
+      [...layoutHostIds(layout?.payload)].some((id) => { const key = keysElsewhere.get(id); return key !== undefined && account.hostIds[key] !== undefined; });
+    const theirs = new Map(result.records.flatMap(record => (record.kind === "layout" ? [[record.key, record] as const] : [])));
+    const take = async (record: SyncRecord & { hash: string }): Promise<void> => {
+      const value = commonForm(record.value, keys);
+      // ⚠ NOT BY `keys`: a pane stored under the server's id of a host is stored again once this workspace has its row.
+      const stored = (layout: SyncRecord["value"] | undefined): string => recordHash(commonForm(layout ?? null, keysElsewhere));
+      if (stored(record.value) !== stored(local.get(record.key)?.value) || namesAnotherRow(local.get(record.key)?.value)) await this.service.apply(session, record, workspaces);
+      account.bases[record.key] = { hash: record.hash, record };
+      delete pending[record.key];
+      if (value) synced[record.key] = value; else delete synced[record.key];
+    };
+    // ⚠ THE FIRST SIGN-IN OF THIS COMPUTER: what it had is no edit of the account's layouts. They stay as they are on the
+    // server, and this computer's become the signed-out ones. Only an account without a pane gets them.
+    const starting = this.state.layoutStart === account.person;
+    const replaced = starting && [...theirs.values()].some(({ value }) => value !== null && hasPanes(value));
+    if (starting) await this.service.pdmux.prefs.startSignedOut(session.user.id);
+    const edits: SyncChange[] = [];
+    // A deletion first: the person may have made room for the layout that comes next.
+    const all = [...new Set([...local.keys(), ...Object.keys(synced), ...theirs.keys()])].filter(isLayout)
+      .sort((a, b) => Number(!!theirs.get(a)?.value) - Number(!!theirs.get(b)?.value));
+    for (const key of all) {
+      if (epoch !== this.epoch) return false;
+      const mine = local.get(key)?.value ?? null, record = theirs.get(key);
+      if (replaced) {
+        if (record) await take(record); else await this.service.apply(session, { key, kind: "layout", origin: "personal", value: null }, workspaces);
+        continue;
+      }
+      const ours = commonForm(mine, keys), theirsNow = commonForm(record?.value ?? null, keys);
+      // The server has the edit whose answer was lost: only what changed here since is a new one.
+      const arrived = pending[key] && recordHash(theirsNow) === recordHash(commonForm(pending[key].sent, keys));
+      const base = commonForm((arrived ? pending[key]!.mine : synced[key]) ?? null, keys) ?? undefined;
+      const decision = decideLayout({ base, mine: ours, theirs: theirsNow, deleted: record !== undefined });
+      if (decision.take === "wait") continue;
+      if (decision.take === "same" || decision.take === "theirs") {
+        if (record) await take(record); else { delete synced[key]; delete pending[key]; }
+        continue;
+      }
+      const value = decision.take === "merged" ? namedAs(decision.value, [record?.value, mine], keys) : mine;
+      const sent = commonForm(value, keys);
+      if (send && sent && ours) pending[key] = { sent, mine: ours }; else if (send) delete pending[key];
+      edits.push({ key, kind: "layout", origin: "personal", value, base: null, resolution: "local", resolutionBase: recordHash(record?.value ?? null) });
+    }
+    if (starting) delete this.state.layoutStart;
+    if (!send || edits.length === 0) return true;
+    await this.save();
+    edits.sort((a, b) => Number(a.value !== null) - Number(b.value !== null));
+    const answer = await this.exchange(account, edits, epoch);
+    if (!answer) return false;
+    for (const { key } of edits) {
+      if (epoch !== this.epoch) return false;
+      if (answer.conflicts.some(conflict => conflict.key === key)) continue;
+      const record = answer.records.find(item => item.key === key);
+      if (record) await take(record); else { delete synced[key]; delete pending[key]; }
+    }
+    account.elsewhere = elsewhereSaid(answer);
+    return true;
   }
   /**
    * Reads the server's personal feed after the last cursor and hands new items to the local

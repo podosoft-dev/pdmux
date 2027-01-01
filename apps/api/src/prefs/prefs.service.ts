@@ -17,15 +17,22 @@ export interface LayoutView {
 }
 
 /**
- * A desktop app keeps two sets of layouts: the account's, which synchronizes with the server, and
- * the one it shows while it is signed out of that server.
+ * A desktop app keeps a set of layouts for each person on each server it was signed in to, which
+ * synchronizes with that server, and the one it shows while it is signed out. `account` is the set
+ * of the first person, `account:<id>` that of any other.
  */
-export type LayoutSet = "account" | "signed-out";
+export type LayoutSet = "account" | "signed-out" | `account:${string}`;
+/** A set, and the owner its rows are stored under. */
+export interface LayoutRows { set: LayoutSet; key: string }
 
 /** Which set a person's screens use now. Injected by the desktop runtime; a server has one set. */
 export interface LayoutSets {
   /** ⚠ Asked once per operation: what it answers names the rows of the whole operation. */
-  current(userId: string): Promise<LayoutSet>;
+  current(userId: string): Promise<LayoutRows>;
+  /** The set that synchronizes: of the person signed in to the server now, or last. */
+  account(userId: string): Promise<LayoutRows>;
+  /** The set the signed-out one starts from: the account's, or the one an update could give to nobody. */
+  start(userId: string): Promise<LayoutRows>;
   /** Whether the signed-out set was started once. Kept apart from its rows: the person may delete them all. */
   seeded(userId: string): Promise<boolean>;
   noteSeeded(userId: string): Promise<void>;
@@ -42,6 +49,7 @@ interface LayoutOwner {
   set?: LayoutSet;
 }
 
+export const accountOwner = (userId: string, person: string): string => `${userId}:account:${person}`;
 export const signedOutOwner = (userId: string): string => `${userId}:signed-out`;
 /** How far a seeded row's creation time is kept from its source's (`layoutRevisionOf`): no write count closes it. */
 const SEED_GAP_MS = 60_000;
@@ -182,12 +190,12 @@ export class PrefsService {
    */
   private async owner(userId: string, madeOn: string | null = null): Promise<LayoutOwner> {
     if (!this.sets) return { userId, key: userId };
-    const set = await this.sets.current(userId);
+    const { set, key } = await this.sets.current(userId);
     if (madeOn !== null && madeOn !== set) {
       throw new AppException("LAYOUT_SET_CHANGED", "The server sign-in changed since this layout was read; read the layouts again", 409, { layoutSet: set });
     }
-    if (set === "account") return { userId, key: userId, set };
-    const owner: LayoutOwner = { userId, key: signedOutOwner(userId), set };
+    const owner: LayoutOwner = { userId, key, set };
+    if (set !== "signed-out") return owner;
     await this.seedSignedOut(owner, this.sets);
     return owner;
   }
@@ -205,9 +213,15 @@ export class PrefsService {
     await sets.noteSeeded(owner.userId);
   }
 
-  /** False when the account has no layout to start from. */
+  /** Starts the signed-out set now, unless it was started before: what the account's set holds is about to change. */
+  async startSignedOut(userId: string): Promise<void> {
+    if (this.sets) await this.seedSignedOut({ userId, key: signedOutOwner(userId), set: "signed-out" }, this.sets);
+  }
+
+  /** False when there is no layout to start from. */
   private async insertSeed(owner: LayoutOwner, sets: LayoutSets): Promise<boolean> {
-    const rows = await this.layouts.find({ where: { userId: owner.userId }, order: { name: "ASC" } });
+    const { key } = await sets.start(owner.userId);
+    const rows = await this.layouts.find({ where: { userId: key }, order: { name: "ASC" } });
     if (rows.length === 0) return false;
     const payloads = await sets.seed(owner.userId, rows.map((row) => withoutSaves(row.payload)));
     // Apart from every source row, so a revision of one set never fits a row of the other.
@@ -237,13 +251,20 @@ export class PrefsService {
   async read(userId: string): Promise<PrefsView> {
     const owner = await this.owner(userId);
     const rows = await this.rowsOf(owner);
-    const elsewhere = owner.set === "account" ? await this.sets?.elsewhere(userId, rows.layouts) : undefined;
+    const elsewhere = owner.set && owner.set !== "signed-out" ? await this.sets?.elsewhere(userId, rows.layouts) : undefined;
     return { ...(owner.set ? { layoutSet: owner.set } : {}), ...rows, ...(elsewhere ? { elsewhere } : {}) };
   }
 
   /** The account's own set whatever the screens show now: what the desktop sync compares and sends. */
-  readAccount(userId: string): Promise<PrefsView> {
-    return this.rowsOf({ userId, key: userId });
+  async readAccount(userId: string): Promise<PrefsView> {
+    return this.rowsOf(await this.account(userId));
+  }
+
+  /** The set that was there before every person had their own, whoever is signed in. */
+  readFirst(userId: string): Promise<PrefsView> { return this.rowsOf({ userId, key: userId }); }
+
+  private async account(userId: string): Promise<LayoutOwner> {
+    return { userId, key: this.sets ? (await this.sets.account(userId)).key : userId };
   }
 
   private async rowsOf({ userId, key }: LayoutOwner): Promise<PrefsView> {
@@ -270,7 +291,7 @@ export class PrefsService {
    *
    * ⚠ THE ACCOUNT'S SET, ALWAYS: this is the desktop sync's write. Screens save through `saveScreenLayout`.
    */
-  putLayout(
+  async putLayout(
     userId: string,
     name: string,
     payload: Record<string, unknown>,
@@ -279,7 +300,7 @@ export class PrefsService {
     createMissing = true,
     baseRevision?: number,
   ): Promise<LayoutView> {
-    return this.store({ userId, key: userId }, name, payload, isDefault, writer, createMissing, baseRevision);
+    return this.store(await this.account(userId), name, payload, isDefault, writer, createMissing, baseRevision);
   }
 
   private async store(
@@ -439,8 +460,8 @@ export class PrefsService {
   }
 
   /** Delete by name with no guard, from the account's set: the desktop sync replaying a deletion made elsewhere. */
-  deleteLayout(userId: string, name: string, writer: string | null = null): Promise<{ name: string }> {
-    return this.drop({ userId, key: userId }, name, writer);
+  async deleteLayout(userId: string, name: string, writer: string | null = null): Promise<{ name: string }> {
+    return this.drop(await this.account(userId), name, writer);
   }
 
   private async drop({ userId, key }: LayoutOwner, name: string, writer: string | null): Promise<{ name: string }> {

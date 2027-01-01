@@ -360,6 +360,30 @@ describe("[TC-PDDESKTOP-079] an open screen follows a sign-out and a sign-in", (
     expect(sessions(state)).toEqual(["remote", "mine"]);
   });
 
+  it("[TC-PDDESKTOP-092] shows another person's layouts as a set of its own: nothing of the first one's is saved into it", async () => {
+    vi.stubGlobal("location", { origin: "http://127.0.0.1" });
+    vi.stubGlobal("fetch", async () => Response.json([LOCAL], { headers: { "x-pdmux-layout-set": "account:0123456789abcdef", "x-pdmux-connection": "other" } }));
+    const { hostsApi: real } = await vi.importActual<typeof import("../src/lib/dashboard/api")>("../src/lib/dashboard/api");
+    let told: HostsFrom | null = null;
+    await real.list((from) => { told = from; });
+    expect(told!).toEqual({ set: "account:0123456789abcdef", connection: "other" });
+
+    const state = screen(memoryStorage(), ACCOUNT);
+    read.mockResolvedValue(ACCOUNT);
+    await state.switchLayout("layout-1");
+    state.layout = assignSlot(state.layout, firstEmptyIndex(state.layout), { hostId: "local", kind: "attach", session: "late" } as never);
+    read.mockResolvedValue(prefs("account:0123456789abcdef", [row("default", [pane("x", "local", "theirs")], 5), row("layout-1", [], 6)]));
+    listed([LOCAL], told);
+    await state.followConnection(false, async () => undefined);
+    expect([state.activeName, sessions(state)]).toEqual(["default", ["theirs"]]);
+    await vi.advanceTimersByTimeAsync(5_000).catch(() => undefined);
+    expect(putLayout.mock.calls.filter((call) => JSON.stringify(call).includes("late"))).toEqual([]);
+    read.mockResolvedValue(ACCOUNT);
+    listed([LOCAL, SERVER], HERE);
+    await state.followConnection(false, async () => undefined);
+    expect(state.activeName).toBe("layout-1");
+  });
+
   it("remembers the layout chosen on this device for each set", async () => {
     const state = screen(memoryStorage(), ACCOUNT);
     read.mockResolvedValue(ACCOUNT);

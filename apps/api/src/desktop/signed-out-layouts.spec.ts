@@ -96,7 +96,7 @@ describe("[TC-PDDESKTOP-077] where the signed-out layouts start", () => {
     await world.control("disconnect");
     expect(panesOf(payloadOf((await world.read()).layouts))).toEqual([null, world.local]);
   });
-  it("is nothing new for an app that never had a server: it keeps its layout, which the first sign-in merges", async () => {
+  it("is nothing new for an app that never had a server: it keeps its layout, which the first sign-in leaves for when it is signed out", async () => {
     world = await World.open();
     await world.control("signed-out");
     await world.control("disconnect");
@@ -104,8 +104,10 @@ describe("[TC-PDDESKTOP-077] where the signed-out layouts start", () => {
     const own = await world.desktop.prefs.createLayout("local", "Mine", { mode: "tab", slots: [pane("m", world.local)] });
     expect(await world.read()).toMatchObject({ layoutSet: "account" });
     await world.signIn();
-    expect((await world.read()).layouts.map((row) => row.name).sort()).toEqual(["default", own.name].sort());
-    expect((await serverLayouts()).map((row) => row.name)).toContain(own.name);
+    expect((await world.read()).layouts.map((row) => row.name)).toEqual(["default"]);
+    expect((await serverLayouts()).map((row) => row.name)).toEqual(["default"]);
+    await world.control("disconnect");
+    expect((await world.read()).layouts.map((row) => row.name)).toContain(own.name);
   });
 });
 

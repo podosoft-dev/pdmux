@@ -447,8 +447,10 @@ revision, writer) on the owner's own `/fleet/events` stream; an open screen re-r
 takes its **arrangement** (grid mode, cells with their names and tags, host cards, click action)
 while keeping its own **view state** (focus, zoom, page, host list, docks and their widths) —
 `mergeRemoteLayout` in `@pdmux/core`. The writer ignores its own notice, and an edit it has not
-saved yet wins by being saved after. The desktop sync never holds a layout as a conflict: the
-write with the newer `payload.revision` wins (`chooseLayoutChange`), and an edit wins over a deletion.
+saved yet wins by being saved after. The desktop sync never holds a layout for a person to choose: the
+desktop app puts its edit on top of the server's layout (`decideLayout`, [DESKTOP.md](DESKTOP.md)), and an edit wins
+over a deletion. For a desktop app of 0.34.0 or before the server still keeps the write with the newer
+`payload.revision` (`chooseLayoutChange`).
 
 Layouts belong to the person and hosts to a scope, so a layout can hold panes of hosts that `GET /hosts`
 does not list. `GET /prefs` says which of those exist in another scope the person is in now, one of their

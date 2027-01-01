@@ -102,8 +102,8 @@ export function layoutPresets(prefs: PrefsView | null | undefined): LayoutPreset
  * would then be torn down and opened again on the chosen layout.
  */
 export function activeLayoutCookie(userId: string, set?: LayoutSet): string {
-  // The signed-out set has its own choice: both sets use the same layout names.
-  return `pdmux_layout_${userId.replace(/[^A-Za-z0-9_-]/g, "")}${set === "signed-out" ? ".signed-out" : ""}`;
+  // Every set but the first has its own choice: all of them use the same layout names.
+  return `pdmux_layout_${userId.replace(/[^A-Za-z0-9_-]/g, "")}${set && set !== "account" ? `.${set.replace(/^account:/, "").replace(/[^A-Za-z0-9_-]/g, "")}` : ""}`;
 }
 
 export function rememberActiveLayout(userId: string, name: string, set?: LayoutSet): void {

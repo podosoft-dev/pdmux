@@ -308,8 +308,11 @@ export interface LayoutView {
   revision?: number;
 }
 
-/** Which layouts the desktop app is showing: the account's, or those of the signed-out app. A server has one set and names none. */
-export type LayoutSet = "account" | "signed-out";
+/**
+ * Which layouts the desktop app is showing: the account's, or those of the signed-out app. Each person on each
+ * server has their own: `account:<id>` for everybody but the first. A server has one set and names none.
+ */
+export type LayoutSet = "account" | "signed-out" | `account:${string}`;
 
 export interface PrefsView {
   layoutSet?: LayoutSet;

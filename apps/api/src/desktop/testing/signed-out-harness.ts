@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { expect, spyOn } from "bun:test";
 import { Elysia } from "elysia";
 import type { DataSource } from "typeorm";
@@ -24,6 +25,7 @@ import { UserHostPref } from "../../prefs/user-host-pref.entity";
 import { UserLayout } from "../../prefs/user-layout.entity";
 import { fakeAgentReleases } from "../../testing/fake-agent-releases";
 import { DesktopClient } from "../desktop-client";
+import { DesktopConnection } from "../desktop-connection.entity";
 import { DesktopRecord } from "../desktop-record.entity";
 import { DESKTOP, desktopModule } from "../desktop.module";
 import type { DesktopRouter } from "../desktop-router";
@@ -95,6 +97,16 @@ export const panesOf = (payload: Record<string, unknown> | undefined): Array<str
   ((payload?.slots ?? []) as Array<{ hostId: string } | null>).map((slot) => slot?.hostId ?? null);
 export const codeOf = (work: Promise<unknown>): Promise<string> => work.then(() => "accepted", (error: unknown) => String((error as { code?: unknown }).code));
 
+type Rows = Record<string, Array<Record<string, unknown>>>;
+/** Both databases as a release left them: table -> its rows as SQLite holds them (`how` says what was done). */
+interface Left { how: string; desktop: Rows; server: Rows }
+async function fill(source: DataSource, rows: Rows): Promise<void> {
+  for (const [table, list] of Object.entries(rows)) for (const row of list) {
+    const columns = Object.keys(row);
+    await source.query(`INSERT INTO "${table}" (${columns.map((column) => `"${column}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`, Object.values(row));
+  }
+}
+
 export class World {
   /** This computer's host, the server's, and the id the desktop gave its mirror of that one. */
   local = "";
@@ -114,7 +126,22 @@ export class World {
 
   private constructor(readonly server: Side, private readonly serverData: DataSource, readonly desktopData: DataSource) {}
 
-  static async open(): Promise<World> {
+  /**
+   * A computer and its server as the real 0.34.0 left them, both started now with this code. The states were written
+   * by running that release's own API modules in this harness, and are not edited (`how` says what was done).
+   */
+  static async left(name: string): Promise<World> {
+    const left = await Bun.file(join(__dirname, "left-by-0.34.0", `${name}.json`)).json() as Left;
+    const world = await World.open(left);
+    const { selected, accounts } = (await world.desktopData.getRepository(DesktopConnection).findOneByOrFail({ userId: "local" })).state as { selected: string; accounts: Record<string, { url: string; userId: string }> };
+    const { url, userId } = accounts[selected]!;
+    world.url = url; world.addresses.clear(); world.addresses.add(url);
+    world.server.session.user.id = userId;
+    world.organizations = [{ id: "org-b", name: "B" }];
+    return world;
+  }
+
+  static async open(left?: Left): Promise<World> {
     const serverData = await database();
     const member = { of: async (_organizationId: string): Promise<boolean> => true };
     const world = new World(side(serverData, "remote", COOKIE, new LayoutHosts(serverData.getRepository(Host), serverData.getRepository(DesktopRecord), (_userId, organizationId) => member.of(organizationId))), serverData, await database());
@@ -124,6 +151,14 @@ export class World {
     await initializeDesktopRuntime(async () => undefined);
     spyOn(DesktopClient.prototype as unknown as { openBridge(): void }, "openBridge").mockImplementation(() => undefined);
     spyOn(globalThis, "fetch").mockImplementation(Object.assign((input: Parameters<typeof fetch>[0], init?: RequestInit) => world.answer(new URL(String(input)), init), { preconnect: (): void => {} }));
+    if (left) {
+      await fill(serverData, left.server); await fill(world.desktopData, left.desktop);
+      world.local = (await world.desktopData.getRepository(Host).findOneByOrFail({ label: "this-computer" })).id;
+      world.remote = (await serverData.getRepository(Host).findOneByOrFail({ label: "server-box" })).id;
+      world.mirror = (await world.desktopData.getRepository(DesktopRecord).findOneBy({ key: `host:server:${world.remote}` }))?.hostId ?? "";
+      await world.start();
+      return world;
+    }
     await world.start();
     world.local = (await world.desktop.hosts.create(world.desktop.scope, { label: "this-computer" })).id;
     world.remote = (await world.server.hosts.create(world.server.scope, { label: "server-box" })).id;
@@ -148,6 +183,11 @@ export class World {
   member: (organizationId: string) => boolean = () => true;
   /** A server from before it said where the hosts of a layout are. */
   older = false;
+  /** The addresses this one server answers at, and where the next sign-in goes. */
+  readonly addresses = new Set([SERVER]);
+  url = SERVER;
+  /** What the server says it is; undefined: a server from before it said so. */
+  serverId: string | undefined = "server-one";
   /** The workspaces the server says the person is in, besides their own. */
   organizations: Array<{ id: string; name: string }> = [];
   /** The scope of the session the server has now. */
@@ -170,6 +210,9 @@ export class World {
     this.server.session.user.id = userId;
     await this.move(null);
   }
+
+  /** A server whose database is from before it heard of a record. */
+  async forgetOnServer(key: string): Promise<void> { await this.serverData.getRepository(DesktopRecord).delete({ key }); }
 
   /** The layouts the screens show, and the account's own whatever they show. */
   read(): Promise<PrefsView> { return this.desktop.prefs.read("local"); }
@@ -201,7 +244,7 @@ export class World {
     }));
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   }
-  signIn(): Promise<{ status: number; body: Record<string, unknown> }> { return this.control("connect", { url: SERVER, cookie: COOKIE }); }
+  signIn(): Promise<{ status: number; body: Record<string, unknown> }> { return this.control("connect", { url: this.url, cookie: COOKIE }); }
   sync(): Promise<void> { return this.desktop.router.client!.sync(); }
   async status(): Promise<Record<string, unknown>> {
     return await (await this.desktop.app.handle(new Request("http://127.0.0.1/desktop/status"))).json() as Record<string, unknown>;
@@ -224,7 +267,7 @@ export class World {
   }
 
   private async answer(url: URL, init?: RequestInit): Promise<Response> {
-    if (url.origin !== SERVER) throw new Error(`Unexpected request to ${url.origin}`);
+    if (!this.addresses.has(url.origin)) throw new Error(`Unexpected request to ${url.origin}`);
     const path = url.pathname.replace(/^\/api/, "");
     if (this.during?.path === path) { const { run } = this.during; this.during = null; await run(); }
     init?.signal?.throwIfAborted();
@@ -232,7 +275,7 @@ export class World {
     if (this.mood !== "up") return Response.json({ error: { code: "REFUSED" } }, { status: this.mood });
     const headers = new Headers(init?.headers);
     if (headers.get("cookie") !== COOKIE) return Response.json({ error: { code: "AUTH_REQUIRED" } }, { status: 401 });
-    if (path === "/desktop/context") return Response.json({ version: 1, userId: this.server.session.user.id, scopeId: this.here, organizations: this.organizations, ...this.context });
+    if (path === "/desktop/context") return Response.json({ version: 1, userId: this.server.session.user.id, scopeId: this.here, organizations: this.organizations, ...(this.serverId ? { server: this.serverId } : {}), ...this.context });
     // The other workspace is empty, and this server side is the first one's alone.
     if (path === "/desktop/sync" && this.context.scopeId) return Response.json({ version: 1, userId: "remote", scopeId: this.context.scopeId, hostIds: {}, conflicts: [], records: [] });
     if (path === "/auth/get-session") return this.identity?.() ?? Response.json({ user: { id: this.server.session.user.id, name: "Remote user", email: "remote@example.test" } });

@@ -15,11 +15,13 @@ export interface HostsFrom {
   connection: string;
 }
 
+const isLayoutSet = (set: string | null): set is LayoutSet => set === "account" || set === "signed-out" || set?.startsWith("account:") === true;
+
 /** `GET /hosts` answers with these. Absent from a server before them, and when a desktop's sign-in changed during the read. */
 export function hostsFrom(headers: Headers): HostsFrom | null {
   const set = headers.get("x-pdmux-layout-set");
   const connection = headers.get("x-pdmux-connection");
-  if (set === "account" || set === "signed-out") return { set, connection: connection ?? "" };
+  if (isLayoutSet(set)) return { set, connection: connection ?? "" };
   return connection === null ? null : { connection };
 }
 

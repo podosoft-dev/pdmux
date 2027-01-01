@@ -20,8 +20,9 @@ const writes = (): string[] => world.server.announced.splice(0).map((change) => 
 const sent = (): string => JSON.stringify(world.sent.splice(0));
 /** A grid saved on the desktop's screen, in the workspace it is in now. */
 const arrange = async (slots: unknown[], more: Record<string, unknown> = {}): Promise<void> => {
-  const now = (await world.read()).layouts.find((row) => row.name === "default")!;
-  await world.save({ ...now.payload, slots, ...more }, "account", now.revision);
+  const { layouts, layoutSet } = await world.read();
+  const now = layouts.find((row) => row.name === "default");
+  await world.save({ ...now?.payload, slots, ...more }, layoutSet!, now?.revision);
 };
 /** A screen on the web saves the account's layout, which the server notes in the row (`saves`). */
 const arrangeOnWeb = async (slots: unknown[], more: Record<string, unknown> = {}): Promise<void> => {
@@ -79,10 +80,10 @@ describe("[TC-PDDESKTOP-081] a workspace switch and back changes no stored layou
     expect(panesOf(await onServer())[0]).toBe(world.remote);
   });
 
-  it("with a layout without a revision, and the state an older app stored", async () => {
+  it("with a layout without a revision, and without what the last sync left", async () => {
     await world.server.prefs.putLayout("remote", "default", { mode: "tab", slots: [pane("a", world.remote)] }, true);
     await world.sync();
-    delete (world.desktop.router.client as unknown as { state: { layouts?: unknown } }).state.layouts;
+    delete (world.desktop.router.client as unknown as { state: { layoutSets?: unknown } }).state.layoutSets;
     await world.sync(); writes();
     expect(panesOf(await onDesktop())).toEqual([world.mirror]);
     await expectUntouchedThrough([B, null]);
@@ -191,7 +192,8 @@ describe("[TC-PDDESKTOP-084] nothing of another account leaves the computer with
     sent();
     await world.become("second");
     await settle();
-    await arrange([...((await onDesktop()).slots as unknown[]), pane("e", world.local)]);
+    // As the one set an older app kept for both of them could hold.
+    await arrange([pane("a", world.mirror), pane("c", mirrorB), pane("d", unopened), pane("e", world.local)], { cards: { [world.mirror]: { order: 1 } } });
     await settle();
     const all = sent();
     expect(all).toContain("layout:default");
@@ -219,10 +221,13 @@ describe("[TC-PDDESKTOP-084] nothing of another account leaves the computer with
 
   it("sends a server nothing of another server's hosts", async () => {
     await world.move(B); await settle();
-    const { state } = world.desktop.router.client as unknown as { state: { accounts: Record<string, { url: string }> } };
-    for (const account of Object.values(state.accounts)) account.url = "https://other.example.test";
+    await world.server.prefs.deleteLayout("remote", "default");
+    const { state } = world.desktop.router.client as unknown as { state: { layoutHome: string; accounts: Record<string, { url: string; person: string; server?: string }> } };
+    for (const account of Object.values(state.accounts)) Object.assign(account, { url: "https://other.example.test", person: "other", server: "server-other" });
+    state.layoutHome = "other";
     sent();
     await world.move("org-c"); await settle();
+    await arrange([pane("a", world.mirror), pane("e", world.local)]); await settle();
     const all = sent();
     expect(all).toContain("layout:default");
     for (const id of [world.remote, world.mirror, remoteB]) expect(all).not.toContain(id);

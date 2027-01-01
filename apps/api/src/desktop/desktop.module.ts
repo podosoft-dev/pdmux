@@ -15,6 +15,7 @@ import { DesktopLinks, fleetManagerCheck } from "./desktop-links";
 import { DesktopService, hostsLockKey, prefsLockKey } from "./desktop.service";
 import { DesktopClient, isServerIconPath } from "./desktop-client";
 import { relayedNotice, RelayedNotices, relayPage } from "./notice-relay";
+import { serverIdentity } from "./server-identity";
 import { SignedOutView } from "./signed-out";
 import { refuseKeyOnBridge } from "../auth/key-surface";
 import { DesktopBridge } from "./bridge";
@@ -104,7 +105,7 @@ export const desktopModule: PodokitModule = {
         const auth = await getAuth().$context;
         const members = await auth.adapter.findMany<{ organizationId: string }>({ model: "member", where: [{ field: "userId", value: session.user.id }], limit: 100 });
         const organizations = await Promise.all(members.map(member => auth.adapter.findOne<{ id: string; name: string }>({ model: "organization", where: [{ field: "id", value: member.organizationId }] })));
-        return { version: DESKTOP_PROTOCOL_VERSION, userId: session.user.id, scopeId: resolveScopeId(session), organizations: organizations.filter((value): value is { id: string; name: string } => value !== null).map(({ id, name }) => ({ id, name })) };
+        return { version: DESKTOP_PROTOCOL_VERSION, server: serverIdentity(session), userId: session.user.id, scopeId: resolveScopeId(session), organizations: organizations.filter((value): value is { id: string; name: string } => value !== null).map(({ id, name }) => ({ id, name })) };
       })
       .post("/desktop/sync", async ({ request, body }) => {
         const session = await pdmux.auth.requireSession(request); await requireCurrentScope(session);

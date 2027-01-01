@@ -11,7 +11,8 @@ import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRecord } from "./desktop-record.entity";
 import { KeyedMutex } from "./keyed-mutex";
-import { NO_WORKSPACES, type Workspaces } from "./workspaces";
+import type { StoredLayout } from "./server-accounts";
+import { commonForm, NO_WORKSPACES, type Workspaces } from "./workspaces";
 import { appearanceSchema, hostSchema, layoutSchema, widgetsSchema } from "./record-schema";
 
 /** The first few things wrong with a sync body, each as `where: what`; the body itself is never quoted. */
@@ -117,7 +118,16 @@ export class DesktopService {
       if (row.kind === "appearance") records.push({ key: row.key, kind: row.kind, origin: row.origin, value: row.value });
       else if (row.kind !== "host" && !records.some(record => record.key === row.key)) records.push({ key: row.key, kind: row.kind, origin: row.origin, value: null });
     }
+    // A layout is the person's in every workspace, and so is its deletion: a desktop hears of it in the one it is in.
+    const everywhere = this.origin === "server" ? await this.records.find({ where: { userId: session.user.id, kind: "layout" } }) : [];
+    for (const row of everywhere) if (!records.some(record => record.key === row.key)) records.push({ key: row.key, kind: row.kind, origin: row.origin, value: null });
     return records;
+  }
+
+  /** The computer's first set of layouts as records, each host by its sync key (`upgradeAccounts`). */
+  async firstLayouts(userId: string): Promise<StoredLayout[]> {
+    const keys = new Map((await this.records.find({ where: { userId, kind: "host" } })).flatMap(row => row.hostId ? [[row.hostId, row.key] as const] : []));
+    return (await this.pdmux.prefs.readFirst(userId)).layouts.map(({ name, isDefault, payload }) => [`layout:${name}`, commonForm({ name, isDefault, payload }, keys)!] as const);
   }
 
   /** Host rows of the person's other workspaces on the connected server. */
@@ -143,8 +153,9 @@ export class DesktopService {
         if (!prior && change.kind === "host" && (change.origin !== batch.deviceId || !change.key.startsWith(`host:${batch.deviceId}:`))) throw new AppException("DESKTOP_RECORD_INVALID", "Cannot claim this host", 403);
         const remote: SyncRecord = prior ?? { key: change.key, kind: change.kind, origin: change.origin, value: null };
         let decision = change.resolution && change.resolutionBase !== recordHash(remote.value) ? "conflict" : chooseChange(change.base, recordHash(change.value), recordHash(remote.value), current.has(change.key), change.resolution);
-        // A layout is never held for a person to choose: the newer write wins (chooseLayoutChange).
-        if (decision === "conflict" && change.kind === "layout") decision = chooseLayoutChange(change.value, remote.value);
+        // A layout is never held for a person to choose: the newer write wins (chooseLayoutChange). ⚠ BUT A DESKTOP
+        // THAT SAYS WHICH VALUE IT SAW (`resolutionBase`) is answered: it puts its edit on top of the newer one.
+        if (decision === "conflict" && change.kind === "layout" && !change.resolution) decision = chooseLayoutChange(change.value, remote.value);
         if (decision === "conflict") { conflicts.push({ key: change.key, local: change, server: remote, serverHash: recordHash(remote.value) }); continue; }
         if (decision === "local") {
           const record: SyncRecord = { key: change.key, kind: change.kind, origin: change.origin, value: change.value };
@@ -198,7 +209,10 @@ export class DesktopService {
       const value = hostSchema.parse(record.value);
       if (record.origin !== this.origin) {
         if (!binding?.hostId) {
-          const host = await this.pdmux.hosts.create(scope, { label: `desktop:${recordHash(record.key).slice(0, 48)}`, enabled: value.enabled });
+          // ⚠ A ROW OF ITS OWN IN EVERY CONNECTION: one host has one key in two workspaces, for two people, and at two
+          // addresses of a server that does not say who it is, and labels are unique in the scope.
+          const name = this.connectionKey ? [this.connectionKey, record.key] : record.key;
+          const host = await this.pdmux.hosts.create(scope, { label: `desktop:${recordHash(name).slice(0, 48)}`, enabled: value.enabled });
           binding = await this.remember(session, record, host.id);
         } else await this.pdmux.hosts.update(scope, binding.hostId, { enabled: value.enabled, sortOrder: value.sortOrder });
         // On the server, a shared row keeps the desktop's services and Git roots in its own rows, so

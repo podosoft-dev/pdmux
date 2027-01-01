@@ -93,7 +93,8 @@ or inbound desktop port is opened. Hosts keep their original agent connection an
 The original backend remains responsible for agent configuration and update verification.
 
 Host settings, service definitions, Git scan roots, dashboard layouts, widget preferences,
-language and theme synchronize. Unrelated changes merge automatically. Concurrent changes appear
+language and theme synchronize. Unrelated changes merge automatically, and so do two edits of one layout
+([below](#whose-layouts-and-which-side)). Other concurrent changes appear
 in **Synchronization conflicts** for a local/server choice; first-connection backups preserve the
 original workspace. Agent credentials, global server authentication/provider secrets, files,
 terminal output and running sessions are not automatically replicated. Explicit file transfers
@@ -157,8 +158,8 @@ as `signedIn`, which is not `connected`.
   deleted: signing in again shows the same hosts under the same ids.
 - **The signed-out layouts** start, the first time they are needed, as the account's layouts without the
   panes of server hosts. From then on the two sets are separate, and a change to one never reaches the
-  other or the server; a person who deletes every signed-out layout does not get the account's again. An app that never had a server account keeps the one set it uses, and its first
-  sign-in merges that into the account. Host card settings are one set.
+  other or the server; a person who deletes every signed-out layout does not get the account's again. An app that never
+  had a server account has one set, which becomes the signed-out one at its first sign-in. Host card settings are one set.
 - **Only a deleted host takes its panes out of a saved layout.** `GET /hosts` names the layout set and the
   connection its list belongs to (`x-pdmux-layout-set`, `x-pdmux-connection`), and neither when the sign-in changed
   while it was read. `GET /prefs` names, for that connection, the hosts of the layouts that are in another workspace
@@ -178,6 +179,46 @@ as `signedIn`, which is not `connected`.
   its host is in another workspace.
 - **A layout save names the set it was made on** (`x-pdmux-layout-set`, the `layoutSet` of `GET /prefs`). One
   that arrives after the sign-in changed is refused with 409 `LAYOUT_SET_CHANGED` and stored nowhere.
+
+### Whose layouts, and which side
+
+- **Each person on each server has their own account layouts** on this computer. Somebody else who signs in starts with
+  the layouts their server has, and a layout of one person is neither shown nor sent for another. `layoutSet` is
+  `account` for the first person and `account:<id>` for any other, so a save that was still waiting when somebody
+  else signed in is refused like one of the signed-out set. The sets stay on the computer, at most 12 layouts each.
+- **The first sign-in of a computer leaves the account's layouts as they are on the server.** What this computer had
+  until then, the layout the app started with or one the person arranged, becomes its signed-out layouts: it is not merged
+  into the account and not sent. Only when the account has no layout with a pane does it get this computer's.
+- **An update from 0.34.0 or before finds one set for everybody.** It goes to the selected account's person
+  only where it fits them: they are the only one who ever synchronized, or the set holds something that only their last
+  synchronization left and nothing that only another person's left. Being selected says nothing, because 0.34.0 selected an
+  account before its first synchronization. Otherwise the set is nobody's: it is sent to no server, everybody starts with
+  their server's layouts, the log says so, and the signed-out layouts start from it without the panes of server hosts.
+  The rows themselves stay in the database. An app that went back to 0.34.0 for a while is asked the same question again when somebody
+  new signed in there.
+- **When the server moved before that update**, 0.34.0 selected its new address and could not synchronize there. An
+  address that never synchronized is taken for the new one of the only other address the same user id did
+  synchronize at. The set, what both sides last had and the edits since the move go on at the new address. 0.34.0 sent its
+  layouts there without the panes of server hosts before it failed; those panes come back to the server, also one that was
+  closed on the web since. When another server answers at the old address later, it is a new one.
+- **A server is known by what it says it is** (`server` in `GET /desktop/context`, made from its authentication
+  secret and the person's user id, and told only to that person's own sessions, not to an API key). It is a claim and not a proof:
+  a server that learned the value can say it too, so the address a person signs in at still has to be one they trust. A server
+  without a secret of its own (none set, or the example's placeholder) does not say it. At a new address it keeps its workspaces, hosts and layouts
+  here. Another server at a known address is a new one, also when it is a copy with the same accounts but a secret of its
+  own. A copy that has the same secret cannot be told apart. After the secret was changed, the server is a new one too.
+  A server from before this word is known by its address: at a new one it is a server of its own, which
+  synchronizes and starts with the layouts it has. What was not sent to the old address yet stays with that address.
+- **What both sides last had decides, not a time.** The two clocks are never compared. A layout changed on one side only is taken from
+  that side, also after a workspace switch. Changed on both, it gets both edits, as when two web screens save at once: every added pane stays.
+  An edit wins over a deletion.
+- **The desktop sends a layout only as the answer to the value the server has**, in a second request of the same
+  synchronization. A server whose layout moved in between answers with a conflict, and the next synchronization
+  merges again. The edit is stored before it is sent: when the answer is lost and the server already has it, it is
+  taken as done and not merged a second time. A server of 0.34.0 or before settles that one moment by the time of the two writes.
+- **A layout deleted on the web goes from the desktop** at its next synchronization, in any workspace. The server says that it was
+  deleted; a layout the server only does not know (a restored database) stays. One made here and not sent yet is
+  sent. A server of 0.34.0 or before says it only in the workspaces the desktop had opened.
 
 An app updated from a version that did not store the state counts as signed in when it holds a saved sign-in it
 can use, before its first connect and without a network. Otherwise the server ended the sign-in.

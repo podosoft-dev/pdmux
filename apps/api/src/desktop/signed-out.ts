@@ -1,6 +1,7 @@
 import { omitHostReferences } from "@pdmux/desktop-protocol";
 import type { Repository } from "typeorm";
-import type { LayoutSet, LayoutSets, LayoutView, PrefsView } from "../prefs/prefs.service";
+import type { LayoutRows, LayoutSets, LayoutView, PrefsView } from "../prefs/prefs.service";
+import { signedOutOwner } from "../prefs/prefs.service";
 import type { DesktopClient } from "./desktop-client";
 import type { DesktopRecord } from "./desktop-record.entity";
 import type { DesktopService } from "./desktop.service";
@@ -14,13 +15,17 @@ export interface DesktopAccess {
   connectedBefore: boolean;
   /** The server, account and workspace it is signed in to; empty when it is not. */
   connection: string;
+  /** The account's layouts of the person signed in now or last: each person on each server has their own. */
+  layouts: LayoutRows;
+  /** The computer's first set is nobody's (`StoredAccounts.layoutHome`). */
+  unclaimed: boolean;
   /** Moves whenever a connection starts or ends. */
   turn: number;
 }
 
 /** An app that never had a server account keeps the one set it uses: the first sign-in merges it into the account. */
-export function layoutSetOf({ signedIn, connectedBefore }: DesktopAccess): LayoutSet {
-  return signedIn || !connectedBefore ? "account" : "signed-out";
+export function layoutRowsOf(userId: string, { signedIn, connectedBefore, layouts }: DesktopAccess): LayoutRows {
+  return signedIn || !connectedBefore ? layouts : { set: "signed-out", key: signedOutOwner(userId) };
 }
 
 const NONE: ReadonlySet<string> = new Set();
@@ -51,7 +56,12 @@ export class SignedOutView implements LayoutSets {
     }));
   }
 
-  async current(userId: string): Promise<LayoutSet> { return layoutSetOf(await this.client.access(userId)); }
+  async current(userId: string): Promise<LayoutRows> { return layoutRowsOf(userId, await this.client.access(userId)); }
+  async account(userId: string): Promise<LayoutRows> { return (await this.client.access(userId)).layouts; }
+  async start(userId: string): Promise<LayoutRows> {
+    const { unclaimed, layouts } = await this.client.access(userId);
+    return unclaimed ? { set: "account", key: userId } : layouts;
+  }
 
   seeded(userId: string): Promise<boolean> { return this.client.signedOutSeeded(userId); }
   noteSeeded(userId: string): Promise<void> { return this.client.noteSignedOutSeeded(userId); }

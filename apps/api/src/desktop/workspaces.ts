@@ -20,6 +20,10 @@ export interface WorkspaceAccount {
   url: string;
   userId: string;
   scopeId: string;
+  /** Which person of which server this is; the same in all their workspaces, and kept when the server's address changes. */
+  person: string;
+  /** What the server says it is; absent from one before it said so. */
+  server?: string;
   /** Absent until a sync in this connection, and from a server that does not say it. */
   elsewhere?: ElsewhereSaid;
   /** Sync key of a host -> the server's id of it, in this workspace. */
@@ -61,7 +65,7 @@ function namedBy(account: WorkspaceAccount): Set<string> {
   return ids;
 }
 
-const samePerson = (a: WorkspaceAccount, b: WorkspaceAccount): boolean => a.url === b.url && a.userId === b.userId;
+const samePerson = (a: WorkspaceAccount, b: WorkspaceAccount): boolean => a.person === b.person;
 
 /** What the connected account (`selected`) may know of the other accounts stored here. */
 export function workspacesOf(accounts: Readonly<Record<string, WorkspaceAccount>>, selected: string): Workspaces {
@@ -146,17 +150,21 @@ export function leaveWorkspaces(accounts: Record<string, WorkspaceAccount>, sele
   }
 }
 
+/** The server's id of a host -> its sync key, in every workspace of the person of `here`. */
+export function hostKeys(accounts: Readonly<Record<string, WorkspaceAccount>>, here: WorkspaceAccount): ReadonlyMap<string, string> {
+  return new Map(Object.values(accounts).filter((account) => samePerson(account, here)).flatMap(({ hostIds }) => Object.entries(hostIds).map(([key, id]) => [id, key] as const)));
+}
+
 /**
- * A layout record's value as it reads in every workspace: each host by its sync key, and without the
+ * A layout record's value as it reads in every workspace: each host by its sync key (`keys`), and without the
  * list of saves, which only the server keeps (`LAYOUT_SAVES_KEY`).
  *
  * ⚠ TWO STORED LAYOUTS ARE COMPARED BY THIS, NEVER AS THEY ARE. One pane is a sync key in its own
  * workspace and a server id in the others, and this computer's own host is a different row of the
  * server in each. Compared as they are, every switch read as an edit made on the desktop.
  */
-export function comparableLayout(value: Record<string, unknown> | null, { others }: Workspaces): Record<string, unknown> | null {
+export function commonForm(value: Record<string, unknown> | null, keys: ReadonlyMap<string, string>): Record<string, unknown> | null {
   if (!value) return null;
-  const keys = new Map([...others.values()].flatMap((hostIds) => Object.entries(hostIds).map(([key, id]) => [id, key] as const)));
   const payload = { ...(value.payload as Record<string, unknown>) };
   delete payload[LAYOUT_SAVES_KEY];
   return { ...value, payload: mapHostIds(payload, keys) };

@@ -12,7 +12,7 @@ import type { DesktopService } from "./desktop.service";
 import type { DesktopRecord } from "./desktop-record.entity";
 import { hostRoute, metadataWrite } from "./host-route";
 import type { LayoutSet } from "../prefs/prefs.service";
-import { layoutSetOf } from "./signed-out";
+import { layoutRowsOf } from "./signed-out";
 import { hostPathsFor, hostViewForBrowser, type HostPathsShown } from "../hosts/host-view";
 
 interface Peer { bridge: DesktopBridge; close: () => void }
@@ -134,7 +134,7 @@ export class DesktopRouter {
   async shownFrom(session: AuthSession): Promise<ShownFrom | null> {
     if (!this.client) return null;
     const access = await this.client.access(session.user.id);
-    return { layoutSet: layoutSetOf(access), connection: access.connection, turn: access.turn };
+    return { layoutSet: layoutRowsOf(session.user.id, access).set, connection: access.connection, turn: access.turn };
   }
   private clientHostId(key: string): string | undefined { return this.client?.hostId(key); }
   /** `origin.link` on the server: whether the row can be, is, or may not be linked. */
