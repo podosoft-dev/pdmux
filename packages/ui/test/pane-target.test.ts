@@ -239,3 +239,15 @@ describe('[TC-PDDESKTOP-098] a pane types into the session its title names, what
 		expect(reached(opened[2]!)).toEqual(['server', CHECKOUT]);
 	});
 });
+
+describe('[TC-PDDESKTOP-099] a server host pane connects after the first sign-in', () => {
+	it('dials the row the host has now when the same session is named under another host id', async () => {
+		// Signed in, the personal space names a host of an organization by the server's own id, which nothing here can
+		// dial. The organization opens: the same pane and session, under the row this computer made for the host.
+		const elsewhere: GridHost[] = [HOSTS[0]!, { id: 'server-row', name: 'build box', online: false, elsewhere: true }];
+		const { opened, show } = await grid(layoutOf(native('slot-1', 'server-row', 'checkout-api', CHECKOUT)), { hosts: elsewhere });
+		await show(layoutOf(native('slot-1', 'server', 'checkout-api', CHECKOUT)), { hosts: HOSTS });
+		expect(opened.map(reached)).toEqual([['server-row', CHECKOUT], ['server', CHECKOUT]]);
+		expect(opened[0]!.closed).toBe(true);
+	});
+});
