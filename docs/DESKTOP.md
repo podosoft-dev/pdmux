@@ -122,6 +122,14 @@ handshake that stalls is bounded to 15 seconds. Session rejection (401/403), wor
 and signing out end the sign-in. Persistent multiplexer sessions can reattach;
 an ephemeral plain shell cannot preserve its process across a disconnect.
 
+When a process of the local runtime ends by itself, the app starts the runtime again (three attempts in one run of
+the app, after 1, 2 and 4 seconds) and loads the window at its new address. That never waits for the server: a
+saved sign-in reconnects in the background, as at launch. Nor does it wait for the local agent, which is started after
+the window is open. A step that fails on the way is logged and does not stop the next one. One start runs at a time: a
+second request joins it, and a start waits for the stop before it. A process that ends while the runtime is starting
+again counts as one more attempt. Quitting also ends a start or a database migration under way, and nothing starts
+after it.
+
 ### Before and after sign-in
 
 What the app shows follows one question: is it signed in to its server? `GET /desktop/status` answers it

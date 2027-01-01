@@ -190,3 +190,147 @@ describe("[TC-PDDESKTOP-005] prompt and complete shutdown", () => {
     expect(completed).toBe(true);
   }, 10_000);
 });
+
+/** A stack whose schema step and health checks end when the test says so; `live` are the processes left. */
+async function heldStack() {
+  root = await mkdtemp(join(tmpdir(), "pdmux-stack-restart-"));
+  const live = new Set<FakeProcess>();
+  const migrations: FakeProcess[] = [];
+  const unexpected: string[] = [];
+  const held = { migration: false, health: undefined as Promise<void> | undefined, gateway: undefined as Promise<void> | undefined };
+  let gateways = 0;
+  const manager = new StackManager({
+    bunExecutable: "/runtime/bun", apiEntry: "/api/main.js", migrateEntry: "/api/migrate.js",
+    webEntry: "/web/index.js", dataDirectory: root, filesDirectory: join(root, "files"),
+    databasePath: join(root, "pdmux.sqlite"), secretPath: join(root, "auth.secret"),
+    agentReleaseDirectory: "/agent",
+  }, {
+    allocatePort: async () => 0,
+    waitForUrl: async () => held.health,
+    startGateway: async () => { gateways += 1; await held.gateway; return { url: "http://127.0.0.1", close: async () => { gateways -= 1; } }; },
+    spawn: (_command, args) => {
+      const entry = args.at(-1)!;
+      const child = new FakeProcess(entry, [], entry.endsWith("migrate.js") && !held.migration ? 0 : undefined);
+      if (entry.endsWith("migrate.js")) migrations.push(child);
+      live.add(child);
+      child.once("exit", () => live.delete(child));
+      return child;
+    },
+  }, (name) => unexpected.push(name));
+  const names = (): string[] => [...live].map((child) => child.name).sort();
+  const until = async (done: () => boolean): Promise<void> => { while (!done()) await Bun.sleep(1); };
+  return { manager, migrations, held, live, unexpected, names, until, gateways: () => gateways };
+}
+const PAIR = ["/api/main.js", "/web/index.js"];
+const outcome = (work: Promise<unknown>): Promise<string> => work.then(() => "started", () => "refused");
+
+describe("[TC-PDDESKTOP-090] a restart leaves one pair of processes, and a stop leaves none", () => {
+  it("when the app quits while the restart runs the schema step", async () => {
+    const { manager, migrations, held, names, until } = await heldStack();
+    await manager.start();
+    held.migration = true;
+    const restarted = outcome(manager.restart());
+    await until(() => migrations.length === 2);
+    await manager.stop();
+    expect(names()).toEqual([]);
+    expect(await restarted).toBe("refused");
+    await Bun.sleep(5);
+    expect(names()).toEqual([]);
+  }, 2_000);
+
+  it("when it quits while the restart is still ending the old pair", async () => {
+    const { manager, names, live } = await heldStack();
+    await manager.start();
+    const old = [...live];
+    for (const child of old) child.onKill = () => undefined;
+    const restarted = outcome(manager.restart());
+    const quit = manager.stop();
+    for (const child of old) child.exit(0);
+    await quit;
+    expect(await restarted).toBe("refused");
+    await Bun.sleep(5);
+    expect(names()).toEqual([]);
+  }, 2_000);
+
+  it("when it quits while the new pair is not ready yet, without waiting for its health", async () => {
+    const { manager, held, names, until, gateways, unexpected } = await heldStack();
+    held.health = new Promise(() => undefined);
+    const started = outcome(manager.start());
+    await until(() => names().length === 2 && gateways() === 1);
+    await manager.stop();
+    expect(await started).toBe("refused");
+    expect([names(), gateways(), unexpected]).toEqual([[], 0, []]);
+  }, 2_000);
+
+  it("when the local agent starts the stack during a restart", async () => {
+    const { manager, migrations, held, names, until } = await heldStack();
+    await manager.start();
+    held.migration = true;
+    const restarted = manager.restart();
+    await until(() => migrations.length === 2);
+    const joined = manager.start();
+    await Bun.sleep(5);
+    for (const migration of migrations) if (migration.exitCode === null) migration.exit(0);
+    expect(await joined).toBe(await restarted);
+    expect([names(), migrations.length]).toEqual([PAIR, 2]);
+    await manager.stop();
+    expect(names()).toEqual([]);
+  }, 2_000);
+
+  it("when two restarts overlap, or a start comes while the old pair ends", async () => {
+    const { manager, names } = await heldStack();
+    await manager.start();
+    expect(await Promise.all([outcome(manager.restart()), outcome(manager.restart())])).toEqual(["refused", "started"]);
+    expect(names()).toEqual(PAIR);
+    const stopped = manager.stop();
+    await Promise.all([stopped, manager.start()]);
+    expect(names()).toEqual(PAIR);
+  }, 2_000);
+
+  it("when a start comes while the old pair or a stopped start is not over: it waits", async () => {
+    const { manager, held, live, names, until, migrations, gateways } = await heldStack();
+    await manager.start();
+    const old = [...live];
+    for (const child of old) child.onKill = () => undefined;
+    const ended = manager.stop();
+    let open = (): void => undefined;
+    held.gateway = new Promise((resolve) => { open = resolve; });
+    const second = outcome(manager.start());
+    await Bun.sleep(5);
+    expect(migrations).toHaveLength(1);
+    for (const child of old) child.exit(0);
+    await ended;
+    await until(() => gateways() === 1 && names().length === 2);
+    await manager.stop();
+    held.gateway = undefined;
+    const third = manager.start();
+    await Bun.sleep(5);
+    expect(migrations).toHaveLength(2);
+    open();
+    expect(await second).toBe("refused");
+    await third;
+    expect([names(), gateways()]).toEqual([PAIR, 1]);
+  }, 2_000);
+
+  it("and after the app quit, nobody starts it again", async () => {
+    const { manager, names } = await heldStack();
+    await manager.start();
+    await manager.close();
+    expect(await outcome(manager.start())).toBe("refused");
+    expect(names()).toEqual([]);
+  });
+
+  it("fails a start at once when a process ends before it is ready, and reports that end only once", async () => {
+    const { manager, held, live, names, until, unexpected } = await heldStack();
+    held.health = new Promise(() => undefined);
+    const started = outcome(manager.start());
+    await until(() => live.size === 2);
+    [...live][0]!.exit(1);
+    expect(await started).toBe("refused");
+    expect([names(), unexpected]).toEqual([[], []]);
+    held.health = undefined;
+    await manager.start();
+    [...live][0]!.exit(1);
+    expect(unexpected).toEqual(["api"]);
+  }, 2_000);
+});

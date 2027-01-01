@@ -168,7 +168,10 @@ export class CloudConnection {
         }
       } catch { this.client = undefined; /* An unreadable keychain never prevents local use. */ }
     }
-    if (!usable) { await this.withoutSession(); return; }
+    await (usable ? this.resume() : this.withoutSession());
+  }
+  /** Uses the sign-in this shell holds: at launch, and after the local API was started again. Never waits for the server. */
+  private async resume(): Promise<void> {
     // Before the first connect, which may find no network: an app updated from one that did not store
     // whether it is signed in learns it from this.
     await this.stack.control("saved-session").catch((error: unknown) => logError("Tell the local API there is a server sign-in", error));
@@ -220,10 +223,14 @@ export class CloudConnection {
     this.persist();
     this.window.webContents.send("pdmux:connection:changed");
   }
+  /**
+   * The local runtime was started again at another address: it is told whether there is a sign-in, as at
+   * launch. ⚠ IT DOES NOT FAIL WHILE THE SERVER IS AWAY: the window is opened after this, and local use
+   * never depends on the server. `reconnect` keeps trying.
+   */
   async setAppUrl(url: string): Promise<void> {
     this.appUrl = url;
-    if (!this.client?.getCookie()) { await this.withoutSession(); return; }
-    await this.connected();
+    await (this.client?.getCookie() ? this.resume() : this.withoutSession());
   }
   close(): void {
     this.generation += 1; clearTimeout(this.reconnectTimer);

@@ -12,7 +12,6 @@ import {
   session,
   shell,
   Tray,
-  type WebContents,
 } from "electron";
 import electronUpdater from "electron-updater";
 import { dirname, join, resolve } from "node:path";
@@ -24,7 +23,8 @@ import { BackupService } from "./backup.js";
 import { desktopStartUrl, loadDesktopConfig, type DesktopConfig } from "./config.js";
 import { desktopMessages } from "./i18n.js";
 import { logError } from "./log.js";
-import { certificateMatches, isAllowedAppNavigation, isAllowedClipboardWrite, isAllowedExternalUrl, isAllowedFontPermission } from "./security.js";
+import { RuntimeRecovery, recoverySteps } from "./runtime-recovery.js";
+import { appPermission, certificateMatches, guardNavigation } from "./security.js";
 import { StackManager, type RuntimeLayout } from "./stack-manager.js";
 import { UpdateCoordinator } from "./updater.js";
 import { UpdateWindow } from "./update-window.js";
@@ -44,7 +44,6 @@ let serverLink: ServerLink | undefined;
 let linkTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingDeepLink: string | undefined;
 let quitting = false;
-let restartAttempts = 0;
 let runtimeStop: Promise<void> | undefined;
 
 function stopRuntime(): Promise<void> {
@@ -60,7 +59,7 @@ function stopRuntime(): Promise<void> {
   for (const name of ["pdmux:desktop:action", "pdmux:local-agent:status", "pdmux:local-agent:retry", "pdmux:preferences:read", "pdmux:preferences:save", "pdmux:server-link:status", "pdmux:server-link:set"]) ipcMain.removeHandler(name);
   runtimeStop = Promise.resolve(transfers?.close())
     .finally(() => agent?.stop())
-    .finally(() => running?.stop())
+    .finally(() => running?.close())
     .finally(() => { runtimeStop = undefined; });
   return runtimeStop;
 }
@@ -96,7 +95,7 @@ function backupService(layout: RuntimeLayout, retention: number): BackupService 
   }, retention);
 }
 
-function secureWindow(appUrl: string): BrowserWindow {
+function secureWindow(appUrl: () => string): BrowserWindow {
   const window = new BrowserWindow({
     title: "PDMux",
     width: 1440,
@@ -114,15 +113,7 @@ function secureWindow(appUrl: string): BrowserWindow {
       webSecurity: true,
     },
   });
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedExternalUrl(url, appUrl)) void shell.openExternal(url);
-    return { action: "deny" };
-  });
-  window.webContents.on("will-navigate", (event, url) => {
-    if (isAllowedAppNavigation(url, appUrl)) return;
-    event.preventDefault();
-    if (isAllowedExternalUrl(url, appUrl)) void shell.openExternal(url);
-  });
+  guardNavigation(window.webContents, appUrl, (url) => void shell.openExternal(url));
   window.once("ready-to-show", () => window.show());
   return window;
 }
@@ -215,27 +206,26 @@ async function initialize(): Promise<void> {
   if (config.mode === "local") {
     try { await stat(layout.databasePath); await backup.create("update"); }
     catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
+    const recovery = new RuntimeRecovery({
+      restart: async () => {
+        if (!stack) throw new Error("Desktop runtime is not running");
+        return (await stack.restart()).webUrl;
+      },
+      steps: (webUrl) => recoverySteps({
+        follow: () => { appUrl = webUrl; fileTransfers?.setAppUrl(webUrl); },
+        signIn: () => authenticateLocal(webUrl, userData),
+        resumeServer: () => cloud?.setAppUrl(webUrl),
+        openWindow: () => mainWindow?.loadURL(desktopStartUrl(webUrl, "local")),
+        startAgent: () => localAgent?.start(),
+        reconcileLink: () => reconcileLink(),
+      }),
+      gaveUp: () => { dialog.showErrorBox("PDMux", messages.runtimeFailed); },
+      quitting: () => quitting,
+      failed: logError,
+    });
     stack = new StackManager(layout, {}, (name, code) => {
       logError("Handle desktop runtime exit", "Desktop runtime exited unexpectedly", { name, code });
-      if (quitting || restartAttempts >= 3) {
-        void dialog.showErrorBox("PDMux", messages.runtimeFailed);
-        return;
-      }
-      const delay = 1_000 * 2 ** restartAttempts;
-      restartAttempts += 1;
-      setTimeout(() => {
-        void stack?.restart().then(async ({ webUrl }) => {
-          await authenticateLocal(webUrl, userData);
-          appUrl = webUrl;
-          await localAgent?.start();
-          reconcileLink();
-          fileTransfers?.setAppUrl(webUrl);
-          await cloud?.setAppUrl(webUrl);
-          return mainWindow?.loadURL(desktopStartUrl(webUrl, "local"));
-        }).catch((error: unknown) => {
-          logError("Restart desktop runtime", error);
-        });
-      }, delay);
+      void recovery.exited();
     });
     appUrl = (await stack.start()).webUrl;
     localProfileId = await authenticateLocal(appUrl, userData);
@@ -248,13 +238,9 @@ async function initialize(): Promise<void> {
     configureRemoteCertificatePin(config);
   }
 
-  const window = secureWindow(appUrl);
+  const window = secureWindow(() => appUrl);
   mainWindow = window;
-  const allowed = (contents: WebContents | null, permission: string, details: { isMainFrame: boolean; requestingUrl?: string }): boolean => {
-    const ownWindow = contents === window.webContents;
-    return isAllowedFontPermission(permission, Boolean(stack), ownWindow, details.isMainFrame, details.requestingUrl, appUrl) ||
-      isAllowedClipboardWrite(permission, ownWindow, details.isMainFrame, details.requestingUrl, appUrl);
-  };
+  const allowed = appPermission(window.webContents, () => Boolean(stack), () => appUrl);
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => allowed(contents, permission, details));
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details)));
   fileTransfers = new DesktopFileTransfers(window, session.defaultSession, appUrl, userData);

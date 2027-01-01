@@ -113,11 +113,32 @@ interface NamedProcess {
   process: RuntimeProcess;
 }
 
+function stoppedError(): Error { return new Error("Desktop runtime was stopped while it was starting"); }
+
+/** `work`, or a rejection as soon as `signal` aborts: a start that was stopped does not wait out a health check. */
+function unlessStopped<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = (): void => reject(stoppedError());
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
 export class StackManager {
   private readonly dependencies: StackDependencies;
   private children: NamedProcess[] = [];
-  private stopping = false;
+  /** The schema step of a start under way: a process of ours like the other two. */
+  private migration?: RuntimeProcess;
+  /** Ends the start under way, and tells an exit we asked for from one we did not. */
+  private run = new AbortController();
+  private startTask?: Promise<StackAddresses>;
+  /** The last start, also one that was stopped: the next one begins when it is over. */
+  private lastStart: Promise<unknown> = Promise.resolve();
+  /** Moves with every `stop()`: a restart goes on only after its own. */
+  private stops = 0;
   private stopTask?: Promise<void>;
+  private closed = false;
   private addresses?: StackAddresses;
   private gateway?: DesktopGateway;
   private capability = "";
@@ -137,9 +158,31 @@ export class StackManager {
     this.dependencies = { ...defaultDependencies, ...dependencies };
   }
 
-  async start(): Promise<StackAddresses> {
-    if (this.addresses) return this.addresses;
-    this.stopping = false;
+  /**
+   * Every caller gets the same runtime: one that comes while another start is under way joins it (the local
+   * agent starts the stack too), and one that comes during a stop starts after it.
+   *
+   * ⚠ A SECOND START BESIDE THE FIRST LEFT TWO PAIRS OF PROCESSES, of which only one could be stopped.
+   */
+  start(): Promise<StackAddresses> {
+    if (this.addresses) return Promise.resolve(this.addresses);
+    if (this.startTask) return this.startTask;
+    if (this.closed) return Promise.reject(stoppedError());
+    const run = this.run = new AbortController();
+    const before = Promise.allSettled([this.stopTask, this.lastStart]);
+    const task: Promise<StackAddresses> = (async () => {
+      await before;
+      return this.launch(run.signal);
+    })().finally(() => { if (this.startTask === task) this.startTask = undefined; });
+    this.startTask = task;
+    this.lastStart = task.catch(() => undefined);
+    return task;
+  }
+
+  /** ⚠ `run` IS LOOKED AT RIGHT BEFORE EVERY SPAWN, with no wait in between: `stop()` ends only what it can see. */
+  private async launch(run: AbortSignal): Promise<StackAddresses> {
+    const goOn = (): void => { if (run.aborted) throw stoppedError(); };
+    goOn();
     await Promise.all([
       mkdir(this.layout.dataDirectory, { recursive: true, mode: 0o700 }),
       mkdir(this.layout.filesDirectory, { recursive: true, mode: 0o700 }),
@@ -173,12 +216,15 @@ export class StackManager {
       HOST: "127.0.0.1",
     };
 
-    const migration = this.dependencies.spawn(
+    goOn();
+    const migration = this.migration = this.dependencies.spawn(
       this.layout.bunExecutable,
       ["--no-install", this.layout.migrateEntry],
       { cwd: dirname(this.layout.apiEntry), env: common, stdio: "inherit", windowsHide: true },
     );
     const migrationCode = await exited(migration);
+    goOn();
+    this.migration = undefined;
     if (migrationCode !== 0) throw new Error(`Desktop database migration exited with code ${migrationCode}`);
 
     this.capability = randomBytes(32).toString("base64url");
@@ -212,20 +258,36 @@ export class StackManager {
       },
     );
     this.children = [{ name: "api", process: api }, { name: "web", process: web }];
-    for (const child of this.children) {
-      child.process.once("exit", (code) => {
-        if (!this.stopping) this.onUnexpectedExit(child.name, code);
-      });
-    }
+    let ready = false;
+    // An exit before the runtime is ready is this start's failure, and not also an unexpected exit:
+    // both at once made two restarts of one runtime.
+    const died = new Promise<never>((_resolve, reject) => {
+      for (const child of this.children) {
+        child.process.once("exit", (code) => {
+          if (run.aborted) return;
+          if (ready) this.onUnexpectedExit(child.name, code);
+          else reject(new Error(`Desktop runtime ${child.name} exited with code ${code} while it was starting`));
+        });
+      }
+    });
+    died.catch(() => undefined);
     try {
-      this.gateway = await this.dependencies.startGateway(apiUrl, internalWebUrl, gatewayPort);
-      await this.dependencies.waitForUrl(`${apiUrl}/health/ready`);
-      // The local session is created after startup; probe an asset that needs no session.
-      await this.dependencies.waitForUrl(`${webUrl}/favicon.svg`);
+      const gateway = await this.dependencies.startGateway(apiUrl, internalWebUrl, gatewayPort);
+      if (run.aborted) { await gateway.close(); throw stoppedError(); }
+      this.gateway = gateway;
+      const healthy = (async () => {
+        await this.dependencies.waitForUrl(`${apiUrl}/health/ready`);
+        // The local session is created after startup; probe an asset that needs no session.
+        await this.dependencies.waitForUrl(`${webUrl}/favicon.svg`);
+      })();
+      await unlessStopped(run, Promise.race([healthy, died]));
     } catch (error) {
-      await this.stop();
+      // Stopped: whoever stopped it ends the processes.
+      if (!run.aborted) await this.stop();
       throw error;
     }
+    goOn();
+    ready = true;
     this.addresses = { apiUrl, webUrl };
     return this.addresses;
   }
@@ -262,16 +324,31 @@ export class StackManager {
   }
 
   async restart(): Promise<StackAddresses> {
-    await this.stop();
+    const stopped = this.stop();
+    const own = this.stops;
+    await stopped;
+    // The app quit meanwhile, or another restart took over: this one may not start anything.
+    if (own !== this.stops) throw stoppedError();
     return this.start();
   }
 
+  /** The app quits: as `stop`, and nobody starts it again (the local agent's own start may still be running). */
+  close(): Promise<void> {
+    this.closed = true;
+    return this.stop();
+  }
+
+  /** Ends the runtime, and a start that is under way at any point of it. */
   stop(): Promise<void> {
+    this.stops += 1;
+    this.run.abort();
+    this.startTask = undefined;
     if (this.stopTask) return this.stopTask;
-    this.stopping = true;
-    const children = [...this.children].reverse();
+    const children = [...this.children].reverse().map(child => child.process);
+    if (this.migration) children.push(this.migration);
     const gateway = this.gateway;
     this.children = [];
+    this.migration = undefined;
     this.gateway = undefined;
     this.addresses = undefined;
     this.stopTask = (async () => {
@@ -279,7 +356,7 @@ export class StackManager {
         await gateway?.close();
       } finally {
         // Both services can drain independently once the gateway stops ingress.
-        const results = await Promise.allSettled(children.map(child => this.terminate(child.process)));
+        const results = await Promise.allSettled(children.map(child => this.terminate(child)));
         const failure = results.find(result => result.status === "rejected");
         if (failure?.status === "rejected") throw failure.reason;
       }

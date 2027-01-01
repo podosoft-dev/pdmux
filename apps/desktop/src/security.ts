@@ -45,6 +45,37 @@ export function isAllowedExternalUrl(target: string, appUrl: string): boolean {
   }
 }
 
+/** The part of Electron's `WebContents` the guards below use. */
+export interface GuardedContents {
+  setWindowOpenHandler(handler: (details: { url: string }) => { action: "deny" }): void;
+  on(event: "will-navigate", listener: (event: { preventDefault(): void }, url: string) => void): unknown;
+}
+
+/**
+ * Keeps the window on the app's own address and hands HTTPS links to the browser.
+ *
+ * ⚠ `appUrl` IS ASKED EACH TIME. A local runtime that was started again has another address; guards made
+ * with the first one refused every navigation inside the app from then on.
+ */
+export function guardNavigation(contents: GuardedContents, appUrl: () => string, openExternal: (url: string) => void): void {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalUrl(url, appUrl())) openExternal(url);
+    return { action: "deny" };
+  });
+  contents.on("will-navigate", (event, url) => {
+    if (isAllowedAppNavigation(url, appUrl())) return;
+    event.preventDefault();
+    if (isAllowedExternalUrl(url, appUrl())) openExternal(url);
+  });
+}
+
+/** Whether the app's own window may use a permission, at the address the app has when it asks. */
+export function appPermission(own: unknown, local: () => boolean, appUrl: () => string) {
+  return (contents: unknown, permission: string, details: { isMainFrame: boolean; requestingUrl?: string }): boolean =>
+    isAllowedFontPermission(permission, local(), contents === own, details.isMainFrame, details.requestingUrl, appUrl()) ||
+    isAllowedClipboardWrite(permission, contents === own, details.isMainFrame, details.requestingUrl, appUrl());
+}
+
 export function certificateMatches(
   requestHost: string,
   certificateFingerprint: string,

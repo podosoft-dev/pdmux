@@ -96,6 +96,38 @@ describe("[TC-PDDESKTOP-075] the shell says at launch whether there is a sign-in
   });
 });
 
+describe("[TC-PDDESKTOP-086] the server connection after the local runtime was started again", () => {
+  it("does not hold the window back while the server is away, and keeps trying", async () => {
+    await save({ url: SERVER, values: [["better-auth.cookie", signedInJar()]] });
+    await cloud.initialize();
+    await Bun.sleep(0);
+    const timers: Array<() => void> = [];
+    spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => { timers.push(run); return 0; }) as unknown as typeof setTimeout);
+    told.length = 0; refuse = { connect: 409 };
+    await cloud.setAppUrl("http://127.0.0.1:4200");
+    await Promise.resolve(); await Promise.resolve();
+    // As at launch: the new local API first hears that there is a sign-in.
+    expect(told).toEqual(["saved-session", "connect"]);
+    for (const attempt of [3, 4]) {
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+      expect(timers).toHaveLength(1);
+      timers.splice(0)[0]!();
+      expect(told).toHaveLength(attempt);
+    }
+    refuse = {};
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    timers.splice(0)[0]!();
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect(timers).toEqual([]);
+    expect(endings).toBe(0);
+  });
+  it("answers the page at the new address, and no longer at the old one", async () => {
+    await cloud.initialize();
+    await cloud.setAppUrl("http://127.0.0.1:4200");
+    await expect(handlers.get("pdmux:connection:open")!(event, "account") as Promise<unknown>).rejects.toThrow("Desktop origin required");
+  });
+});
+
 it.each([
   ["refused", async (): Promise<Response> => Response.json({ message: "deploying" }, { status: 503 })],
   ["could not be sent", async (): Promise<Response> => { throw new TypeError("fetch failed"); }],
