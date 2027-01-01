@@ -300,9 +300,10 @@
   });
 
   async function ask(): Promise<void> {
-    source.chat.asking.set(key, nudge);
+    const { asking } = source.chat;
+    asking.set(key, nudge);
     await nudge.ask();
-    source.chat.asking.delete(key);
+    asking.delete(key);
     // "No unread note waits" may be news here too.
     await Promise.all([source.notes.refresh(), thread.refresh()]);
   }

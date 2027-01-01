@@ -59,7 +59,7 @@ class Fleet {
   }
 }
 
-type Told = "focus" | "show" | "open" | "away" | "saved" | "report";
+type Told = "focus" | "show" | "open" | "away" | "saved" | "report" | "person";
 const tell = (page: Page, what: Told, ...given: unknown[]): Promise<unknown> =>
   page.evaluate(([name, values]) => (window as never as { panel: Record<string, (...all: unknown[]) => unknown> }).panel[name]!(...values), [what, given] as [string, unknown[]]);
 
@@ -219,3 +219,16 @@ for (const how of ["followed", "opened", "pinned"]) {
     expect(fleet.writes).toEqual([]);
   });
 }
+
+test("[TC-PDDESKTOP-101] the box of a session both people can see is each one's own", async ({ page }) => {
+  await open(page);
+  await write(page);
+  await tell(page, "person", "second");
+  await expect(thread(page)).toContainText("The answer of deploy");
+  await expect(box(page)).toHaveValue("");
+  await box(page).fill("the second one's");
+  await tell(page, "person", "first");
+  await expect(box(page)).toHaveValue(WORDS);
+  await tell(page, "person", "second");
+  await expect(box(page)).toHaveValue("the second one's");
+});

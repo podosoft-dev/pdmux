@@ -27,11 +27,13 @@
     id: HOST, label: "build-01", enabled: true, online: true, connected: true, sharing: null,
     sessions: sessions.map((one) => ({ backend: "tmux", attached: 0, windows: 1, ...one, activity: { state: "idle", profile: "claude" } })),
   }]);
-  const chat = new ChatPanel();
+  /** Each person signed in to the desktop app has a panel (`ShellState.chat`). */
+  const people: Record<string, ChatPanel> = { first: new ChatPanel() };
+  let chat = $state.raw(people.first!);
   const source: ChatSource = {
     notes: new NoteCounts(),
     inbox: new ChatInbox(),
-    chat,
+    get chat() { return chat; },
     feed: { get hosts() { return hosts as never; }, now: Date.parse("2026-12-25T06:00:00Z"), onNotesChanged: none, onConversationsChanged: none, onChatSeen: none },
   };
   // From here on as the shell's layout and the terminals' page do it.
@@ -51,7 +53,8 @@
   $effect(() => {
     if (away) return;
     const target = session(pane, sessions.find((one) => one.tmuxId === pane)?.name ?? panes[pane]!);
-    untrack(() => chat.follow(target));
+    const following = chat;
+    untrack(() => following.follow(target));
   });
   Object.assign(window, {
     panel: {
@@ -60,6 +63,7 @@
       show: (key: string, name: string) => chat.show(session(key, name)),
       open: () => chat.openHere(),
       away: (now: boolean) => void (away = now),
+      person: (name: string) => void (chat = people[name] ??= new ChatPanel()),
       saved: () => saved.pin && [saved.pin.sessionKey, saved.pin.createdAt],
     },
   });

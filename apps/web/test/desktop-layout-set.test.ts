@@ -414,3 +414,36 @@ describe("[TC-PDDESKTOP-079] an open screen follows a sign-out and a sign-in", (
     expect(sessions(state)).toEqual(["other"]);
   });
 });
+
+describe("[TC-PDDESKTOP-101] what a person wrote in a chat and did not send is that person's", () => {
+  const OTHER = prefs("account:2", [row("default", [pane("b", "local", "mine")], 50)]);
+  const to = { hostId: "local", backend: "tmux", sessionKey: "$1", name: "mine", host: "local" } as Parameters<Shell["chat"]["boxOf"]>[0];
+  /** The app says it is signed in to another account, or to none. */
+  const become = async (state: Shell, next: PrefsView, from: HostsFrom): Promise<void> => {
+    listed([LOCAL], from);
+    read.mockResolvedValue(next);
+    await state.signInChanged();
+  };
+
+  it("is not shown to who signs in next, and is there again with its writer", async () => {
+    const state = screen(memoryStorage(), ACCOUNT);
+    state.chat.show(to);
+    state.chat.boxOf(to).write("for the first person only", "ai");
+    await become(state, SIGNED_OUT, OUT);
+    expect([state.chat.open, state.chat.drafts.size, state.chat.boxOf(to).text]).toEqual([false, 0, ""]);
+    await become(state, OTHER, { set: "account:2", connection: "other" });
+    expect([state.chat.drafts.size, state.chat.boxOf(to).text]).toEqual([0, ""]);
+    state.chat.boxOf(to).write("the second one's", "note");
+    await become(state, ACCOUNT, HERE);
+    expect([state.chat.open, state.chat.boxOf(to).text, state.chat.boxOf(to).to]).toEqual([false, "for the first person only", "ai"]);
+    await become(state, OTHER, { set: "account:2", connection: "other" });
+    expect(state.chat.boxOf(to).text).toBe("the second one's");
+  });
+
+  it("is kept through a read of the same person's layouts", async () => {
+    const state = screen(memoryStorage(), ACCOUNT);
+    state.chat.boxOf(to).write("half a sentence", "ai");
+    await become(state, ACCOUNT, ELSEWHERE);
+    expect(state.chat.boxOf(to).text).toBe("half a sentence");
+  });
+});

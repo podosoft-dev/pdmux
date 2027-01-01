@@ -28,7 +28,10 @@
 
 <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-testid="chat-view" data-session={target.sessionKey}>
   <!-- Another session is another thread: its place, filter and late answers belong to it alone. -->
-  {#key key}
-    <ChatSession {source} {target} {head} {lead} {actions} {filterEnd} {onTerminal} />
+  <!-- So is the same session to another person: the box is that person's. -->
+  {#key source.chat}
+    {#key key}
+      <ChatSession {source} {target} {head} {lead} {actions} {filterEnd} {onTerminal} />
+    {/key}
   {/key}
 </div>

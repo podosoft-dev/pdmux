@@ -204,7 +204,9 @@
     const host = chatSlot ? hostById.get(chatSlot.hostId) : undefined;
     const target = paneTarget(chatSlot, host?.label ?? null, i18n.t.pdmux.pane.shell, host?.sessions);
     const focused = chatSlot !== null;
-    untrack(() => shell.chat.follow(target, focused));
+    // Read here: the panel of who signed in next follows the same pane from the start.
+    const chat = shell.chat;
+    untrack(() => chat.follow(target, focused));
   });
   /** The pane on screen when the session list has no row for it (a session shared on its own): named, not "no terminal". */
   const phoneHostNames = new HostNames();
