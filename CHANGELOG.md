@@ -1,5 +1,50 @@
 # CHANGELOG
 
+## 0.34.1
+
+### Upgrade notes
+
+- The host agent moves to **0.1.68**. Hosts update by themselves unless that is switched off. There
+  is no database migration.
+- A `workflow:approve` key whose owner was an administrator when it was made, and is not one any
+  more, works again, for that person's own workflows only. Delete such keys if that is not wanted.
+- Where several people signed in to one desktop app, its layouts go to the signed-in person if they
+  are surely theirs. Otherwise they are sent to no server and appear while signed out.
+
+### Desktop app
+
+- Keep the panes of other workspaces when you switch workspaces or load a page in another one. They
+  say that their host is in another workspace.
+- Keep the server's layouts when somebody signs in on a new computer. Its start layout used to
+  replace them. Panes arranged there before signing in stay in the layouts shown while signed out.
+- Keep the layouts of two people who sign in on one computer apart.
+- List an organization's hosts also for a member who may not manage them. Their own computer is not
+  added to that organization, and Settings > Server connection says so.
+- Recognise a server again at a new address, and keep synchronizing there. Keep synchronizing too
+  when two computers of one person open the same workspaces.
+- Keep a layout change that was made just before switching workspaces.
+- Remove a layout that was deleted in the web edition also in workspaces that were not opened yet.
+- Show only this computer's hosts and sessions while signed out of the server.
+- Open the window again after the app's local server restarted, also while the remote server is
+  away. When it keeps stopping, say so and offer to try again.
+
+### Hosts and sessions
+
+- Keep the panes of a person's other organizations in the web edition too.
+- Keep the whole name of a host that is not connected.
+
+### Notes between sessions
+
+- Submit the sentence that wakes a session also in a narrow pane with a named session, and when the
+  session starts working by itself at the same moment. It used to stay in the input box.
+- Show in `pdmux-agent note sent` when a session could not be woken, and why.
+
+### Workflows
+
+- Let people who were given the `workflow:approve` scope turn on and approve their own workflows
+  with their own API key, without being a server administrator. A key cannot approve a run it
+  started itself. It can approve runs of a schedule that it turned on.
+
 ## 0.34.0
 
 ### Upgrade notes
