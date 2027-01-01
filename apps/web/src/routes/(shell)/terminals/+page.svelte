@@ -55,6 +55,7 @@
     toggleZoom,
     adoptNativeSession,
     renameSlotSessions,
+    paneCellOf,
   } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import { errorCode, terminalApi } from "#lib/dashboard/api.js";
@@ -104,11 +105,11 @@
   const fileLinks = useFileLinks();
 
   const layout = $derived(shell.layout);
-  let editingSlotId = $state<string | null>(null);
+  let editing = $state.raw<TerminalSlot | null>(null);
   let presentationOpen = $state(false);
   let renameOpen = $state(false);
   let renaming = $state<TerminalSlot | null>(null);
-  const editingSlot = $derived(layout.slots.find(slot => slot?.id === editingSlotId) ?? null);
+  const editingSlot = $derived((editing && layout.slots[paneCellOf(layout, editing)]) ?? null);
   /**
    * The native sessions a team shares on their own, read with every host read (`ShellState.sharedSessions`),
    * so a host share taken back while its session stays shared never leaves an operating pane unreachable.
@@ -482,19 +483,21 @@
   // (the session survives on the host) but not free, so it asks — and the wording says
   // what does NOT happen, which is what the user actually worries about.
   let closeOpen = $state(false);
-  let closing = $state<{ index: number; label: string } | null>(null);
+  let closing = $state.raw<{ slot: TerminalSlot; label: string } | null>(null);
 
   function askClose(index: number): void {
     const slot = layout.slots[index];
     if (!slot) return;
     const host = paneHosts.find((entry) => entry.id === slot.hostId);
-    closing = { index, label: slotLabel(slot, host?.name ?? slot.hostId, i18n.t.pdmux.pane.shell) };
+    closing = { slot, label: slotLabel(slot, host?.name ?? slot.hostId, i18n.t.pdmux.pane.shell) };
     closeOpen = true;
   }
 
   function confirmClose(): void {
     if (!closing) return;
-    shell.apply(clearSlot(layout, closing.index));
+    // Another device's edit, or a sign-in, may have put another terminal there since the question.
+    const index = paneCellOf(layout, closing.slot);
+    if (index >= 0) shell.apply(clearSlot(layout, index));
     closing = null;
   }
 
@@ -587,7 +590,7 @@
     gates={{ enabled: data.automationEnabled, paused: data.fleet.automationPaused }}
     now={shell.feed.now}
     onRenameSession={(slot) => { renaming = slot; renameOpen = true; }}
-    onEditPresentation={(slot) => { editingSlotId = slot.id; presentationOpen = true; }}
+    onEditPresentation={(slot) => { editing = slot; presentationOpen = true; }}
   />
 {/snippet}
 
@@ -641,6 +644,7 @@
   <TerminalGrid
     createSurface={desktopTerminalSurface}
     layout={viewLayout}
+    owner={shell.paneOwner}
     slab={stacked.current ? false : slabTheme}
     onScreen={!stacked.current || shell.view === "terminal"}
     keyBar={coarse.current}
@@ -760,7 +764,7 @@
 
 <SessionTerminateDialog bind:open={terminateOpen} slot={terminating} onTerminated={(slot) => shell.sessionTerminated(slot)} />
 <SessionRenameDialog bind:open={renameOpen} slot={renaming} onRenamed={(renamed) => { const next = renameSlotSessions(layout, renamed.hostId, renamed, renamed.name); if (next !== layout) shell.apply(next); return shell.feed.refresh(); }} />
-<TerminalPresentationDialog bind:open={presentationOpen} value={editingSlot} onSave={(value) => { if (editingSlotId) shell.apply(setSlotPresentation(layout, editingSlotId, value)); }} />
+<TerminalPresentationDialog bind:open={presentationOpen} value={editingSlot} onSave={(value) => { if (editingSlot) shell.apply(setSlotPresentation(layout, editingSlot.id, value)); }} />
 
 <ConfirmDialog
   bind:open={closeOpen}

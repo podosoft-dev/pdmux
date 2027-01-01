@@ -180,6 +180,22 @@ describe("[TC-PDDESKTOP-078] a late layout save never reaches the other set", ()
     expect(kept(storage)).toEqual([]);
   });
 
+  it("[TC-PDDESKTOP-098] says whose terminals the panes are as the layout of another person comes", async () => {
+    const other = { ...ACCOUNT, layoutSet: "account:0123456789abcdef" } as PrefsView;
+    const state = screen(memoryStorage(), ACCOUNT);
+    const mine = state.paneOwner;
+    read.mockResolvedValue(ACCOUNT);
+    layoutChanged(state);
+    await settle();
+    expect(state.paneOwner).toBe(mine);
+    // The same hosts and sessions, and still other terminals (`TerminalGrid` `owner`).
+    read.mockResolvedValue(other);
+    layoutChanged(state);
+    await settle();
+    expect(state.paneOwner).not.toBe(mine);
+    expect(sessions(state)).toEqual(["remote", "mine"]);
+  });
+
   it("does not prune a hidden server pane when the app signed out between the layout and the host read", async () => {
     const state = screen(memoryStorage(), SIGNED_OUT, [LOCAL]);
     // Signing in: the account's layouts are read, and the app is signed out again before the hosts are.

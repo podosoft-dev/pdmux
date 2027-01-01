@@ -321,6 +321,36 @@ export function adoptNativeSession(layout: TerminalLayout, slotId: string, sessi
 	return changed ? { ...layout, slots } : layout;
 }
 
+/**
+ * Whether the terminal opened for `opened` is still the one `now` names: the same host, kind and session.
+ *
+ * ⚠ THE SLOT ID IS NOT ENOUGH. Every layout counts its panes from the same first id, so a layout that
+ * takes the place of another one (a sign-in, a workspace, an edit of another device) has the same ids
+ * on other sessions. `opened` is the slot with what is known of its terminal since (`adoptNativeSession`).
+ *
+ * The same terminal: another label, a rename of the session or of the host, an id learnt for the name
+ * that was opened (what the host then answers may be another one: that is the caller's to compare).
+ * Another one: another host id, also for the same machine, because a row that left cannot be dialled,
+ * and another session id.
+ */
+export function samePaneTarget(opened: TerminalSlot, now: TerminalSlot): boolean {
+	if (opened.hostId !== now.hostId || (opened.kind === 'shell') !== (now.kind === 'shell')) return false;
+	// A pane without an identity of its own has its birth: another one was opened under the id of a closed
+	// one. An older client saves a layout without births, and that must not end a shell.
+	if (paneHasNoIdentity(opened) && paneHasNoIdentity(now) && opened.born && now.born && opened.born !== now.born) return false;
+	if (opened.kind === 'shell') return true;
+	if ((opened.backend === 'native') !== (now.backend === 'native')) return false;
+	const [before, after] = now.backend === 'native' ? [opened.sessionId, now.sessionId] : [opened.tmuxId, now.tmuxId];
+	if (before && after) return before === after;
+	return (opened.session ?? null) === (now.session ?? null);
+}
+
+/** The cell of the pane a dialog was opened on, or -1 once its slot is gone or shows another terminal. */
+export function paneCellOf(layout: TerminalLayout, pane: TerminalSlot): number {
+	// The dialog may have been opened before the host gave the session its id: asked from the present side.
+	return layout.slots.findIndex((slot) => slot?.id === pane.id && samePaneTarget(slot, pane));
+}
+
 /** Carry a rename made through pdmux into every slot that points at that session. */
 export function renameSlotSessions(layout: TerminalLayout, hostId: string, target: { sessionId?: string; tmuxId?: string }, name: string): TerminalLayout {
 	let changed = false;

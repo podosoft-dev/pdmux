@@ -45,6 +45,8 @@ import {
 	setDockDetailHeight,
 	setDockTarget,
 	soloIndex,
+	paneCellOf,
+	samePaneTarget,
 	soloLayout,
 	soloStep,
 	setDockWidth,
@@ -801,6 +803,35 @@ describe('[TC-PDCORE-022] a pane whose cell is gone is released at once', () => 
 		expect(orphanPaneIds(mounted, cleared.slots)).toEqual([base.slots[1]!.id]);
 		expect(orphanPaneIds(mounted, removeSlot(cleared, 1).slots)).toEqual([base.slots[1]!.id]);
 		expect(orphanPaneIds([base.slots[0]!.id], cleared.slots)).toEqual([]);
+	});
+});
+
+describe('[TC-PDDESKTOP-098] a terminal is its host, kind and session, not the id of its slot', () => {
+	const pane = (more: Partial<TerminalSlot> = {}): TerminalSlot => ({ id: 's1', hostId: 'h1', kind: 'attach', session: 'main', backend: 'native', sessionId: 'a', ...more });
+	const shell = (born?: string): TerminalSlot => ({ id: 's1', hostId: 'h1', kind: 'shell', session: null, ...(born ? { born } : {}) });
+
+	it.each<[string, boolean, TerminalSlot, TerminalSlot]>([
+		['a label', true, pane(), pane({ label: 'API' })],
+		['a rename', true, pane(), pane({ session: 'deploys' })],
+		['a layout without the id', true, pane(), pane({ sessionId: undefined })],
+		['another host', false, pane(), pane({ hostId: 'h2' })],
+		['another session of the same name', false, pane(), pane({ sessionId: 'b' })],
+		['an id for a terminal opened by its name', true, pane({ sessionId: undefined }), pane()],
+		['another backend', false, pane(), pane({ backend: 'tmux', sessionId: undefined })],
+		['a tmux id learnt for the name', true, pane({ backend: undefined, sessionId: undefined }), pane({ backend: 'tmux', sessionId: undefined, tmuxId: '$1' })],
+		['another name without ids', false, pane({ backend: 'tmux', sessionId: undefined }), pane({ backend: 'tmux', sessionId: undefined, session: 'other' })],
+		['the same shell', true, shell('aaaaaaaaaaaaaaaa'), shell('aaaaaaaaaaaaaaaa')],
+		['a shell saved without its birth', true, shell('aaaaaaaaaaaaaaaa'), shell()],
+		['another shell under a closed id', false, shell('aaaaaaaaaaaaaaaa'), shell('bbbbbbbbbbbbbbbb')],
+		['a shell for a session', false, pane(), shell()],
+	])('%s', (_name, same, opened, now) => expect(samePaneTarget(opened, now)).toBe(same));
+
+	it('finds the cell of the pane a dialog was opened on, and none once it shows another terminal', () => {
+		const of = (...slots: (TerminalSlot | null)[]): TerminalLayout => ({ ...defaultLayout(), slots });
+		expect(paneCellOf(of(null, pane()), pane())).toBe(1);
+		expect(paneCellOf(of(pane()), pane({ kind: 'new', sessionId: undefined }))).toBe(0);
+		expect(paneCellOf(of(pane({ hostId: 'h2' })), pane())).toBe(-1);
+		expect(paneCellOf(of(pane({ id: 's2' })), pane())).toBe(-1);
 	});
 });
 

@@ -21,8 +21,10 @@
 		type GridHost,
 		type TerminalLayout,
 		type TerminalSlot,
+		adoptNativeSession,
 		normalizeTerminalPresentation,
 		resolveSessionSlot,
+		samePaneTarget,
 		dropTargetIndex,
 		emptyCellKind,
 		isSlotReachable,
@@ -115,6 +117,11 @@
 		 * terminal whatever the page's theme.
 		 */
 		slab?: false | { background: string; foreground: string; dark: boolean };
+		/**
+		 * Whose terminals these are. Another value is another person: every pane is made anew, also one whose host
+		 * and session both of them have, so nothing one of them read or started to type is there for the other.
+		 */
+		owner?: string;
 		/** The same per host, when the app can tell hosts apart; it wins over `connectionLost`. */
 		connectionLostFor?: (hostId: string) => boolean;
 		/** Panes the person reaches at view level only (`TerminalPane.readOnly`): no input, no key row. */
@@ -170,6 +177,7 @@
 		connectionLostFor,
 		readOnlyFor,
 		slab = false,
+		owner,
 	}: Props = $props();
 
 	const tr = $derived(translator(t));
@@ -198,7 +206,13 @@
 	const visibleIds = $derived(new Set(cells.filter(Boolean).map((slot) => (slot as TerminalSlot).id)));
 
 	/**
-	 * Slots with a live pane element, in mount order.
+	 * The live pane elements, in mount order.
+	 *
+	 * ⚠ A PANE IS OF ONE TERMINAL, NOT OF A SLOT ID. Kept by the id alone, a pane went on showing, and
+	 * typing into, the terminal of the layout before: signed in, the title said a server's host and the
+	 * keys went to this computer's shell, because both layouts start with the same id. A slot that names
+	 * another terminal (`samePaneTarget`) gets another pane, under a key of its own: the old one is torn
+	 * down with all it held (its socket, latched keys, a paste, pictures, size) and nothing is typed on.
 	 *
 	 * ⚠ SEEDED FROM THE FIRST WINDOW, NOT EMPTY. The `$effect` below is what maintains
 	 * this list, and an effect runs AFTER the first render (and never during SSR). So an
@@ -215,29 +229,58 @@
 	 */
 	// `untrack`: capturing the FIRST window is the whole point — this is a seed, not a
 	// subscription. The effect below owns every update after it.
-	let mounted = $state<TerminalSlot[]>(
-		untrack(() => cells.filter((slot): slot is TerminalSlot => Boolean(slot))),
+	interface MountedPane {
+		key: number;
+		/** What its terminal was opened for. Frozen: an id learnt since does not open it again. */
+		slot: TerminalSlot;
+		/** The same terminal as it is named now, with the id its host gave it. */
+		known: TerminalSlot;
+		/** The host has named its session, so an id in `known` is not only the layout's word. */
+		told: boolean;
+	}
+	let nextPaneKey = 0;
+	const paneFor = (slot: TerminalSlot): MountedPane => ({ key: nextPaneKey++, slot, known: slot, told: false });
+	let mounted = $state.raw<MountedPane[]>(
+		untrack(() => cells.filter((slot): slot is TerminalSlot => Boolean(slot)).map(paneFor)),
 	);
 	/** slot id -> epoch ms it went off screen (absent while visible). */
 	let hiddenAt = $state<Record<string, number>>({});
+	/** The `owner` the mounted panes were made for. */
+	let madeFor = untrack(() => owner);
 
-	$effect(() => {
+	/** A pane's terminal as the layout names it `now`; an id it already has is not lost to a layout without one. */
+	function learn(known: TerminalSlot, now: TerminalSlot): TerminalSlot {
+		const id = now.backend === 'native' ? { sessionId: now.sessionId ?? known.sessionId } : { tmuxId: now.tmuxId ?? known.tmuxId };
+		return resolveSessionSlot({ ...now, ...id }, hosts);
+	}
+
+	// `pre`: a pane whose terminal is another one now goes before it is drawn, or its adapter is told of that other one.
+	$effect.pre(() => {
 		const ids = visibleIds;
-		const slots = layout.slots;
 		const current = untrack(() => mounted);
-		const next = [...current];
-		for (const slot of cells) {
-			if (slot && !next.some((m) => m.id === slot.id)) next.push(slot);
-		}
+		const samePerson = madeFor === owner;
+		madeFor = owner;
+		const orphans = new Set(orphanPaneIds(current.map(({ slot }) => slot.id), layout.slots));
 		// A cell that no longer exists can never come back: release it now rather than
-		// after the TTL, so its session client detaches when the user expects it to.
-		const orphans = new Set(orphanPaneIds(next.map((m) => m.id), slots));
-		const kept = next.filter((m) => !orphans.has(m.id));
-		if (kept.length !== current.length || kept.some((m, i) => m.id !== current[i]?.id)) mounted = kept;
+		// after the TTL, so its session client detaches when the user expects it to. One
+		// that names another terminal now is another pane, made when it is on screen.
+		const kept = current.flatMap((pane) => {
+			const now = layout.slots.find((slot) => slot?.id === pane.slot.id);
+			if (!now || orphans.has(now.id)) return [];
+			if (samePerson && samePaneTarget(pane.known, now)) {
+				pane.known = learn(pane.known, now);
+				return [pane];
+			}
+			return ids.has(now.id) ? [paneFor(now)] : [];
+		});
+		for (const slot of cells) {
+			if (slot && !kept.some((pane) => pane.slot.id === slot.id)) kept.push(paneFor(slot));
+		}
+		if (kept.length !== current.length || kept.some((pane, i) => pane !== current[i])) mounted = kept;
 
 		const stamps = untrack(() => hiddenAt);
 		const updated: Record<string, number> = {};
-		for (const slot of kept) {
+		for (const { slot } of kept) {
 			if (ids.has(slot.id)) continue;
 			updated[slot.id] = stamps[slot.id] ?? Date.now();
 		}
@@ -248,13 +291,28 @@
 	function sweep(): void {
 		const stale = new Set(
 			stalePaneIds(
-				mounted.map((slot) => ({ id: slot.id, hiddenSince: hiddenAt[slot.id] ?? null })),
+				mounted.map(({ slot }) => ({ id: slot.id, hiddenSince: hiddenAt[slot.id] ?? null })),
 				Date.now(),
 				{ ttlMs: idleTtlMs, max: maxPanes },
 			),
 		);
 		if (!stale.size) return;
-		mounted = mounted.filter((slot) => !stale.has(slot.id));
+		mounted = mounted.filter(({ slot }) => !stale.has(slot.id));
+	}
+
+	/** The host named the pane's session: noted first, so the layout that takes the id in opens nothing. */
+	function sessionResolved(pane: MountedPane, sessionId: string): void {
+		const now = layout.slots.find((slot) => slot?.id === pane.slot.id);
+		if (!now) return;
+		// Opened by its name, and the layout has since named another session by that name: that one is shown.
+		const other = !pane.told && !pane.slot.sessionId && now.sessionId && now.sessionId !== sessionId;
+		pane.told = true;
+		if (other) {
+			mounted = mounted.map((entry) => (entry === pane ? paneFor(now) : entry));
+			return;
+		}
+		pane.known = adoptNativeSession({ ...layout, slots: [pane.known] }, pane.slot.id, sessionId).slots[0] ?? pane.known;
+		onSessionResolved?.(pane.slot.id, sessionId);
 	}
 
 	$effect(() => {
@@ -308,7 +366,8 @@
 	data-pdmux-mode={layout.mode}
 	aria-label={tr('pdmux.grid.label', 'terminals')}
 >
-	{#each mounted as slot (slot.id)}
+	{#each mounted as pane (pane.key)}
+		{@const slot = pane.slot}
 		{@const sessionHost = hosts.find((host) => host.id === slot.hostId)}
 		{@const session = slotSession(slot, hosts)}
 		<TerminalPane
@@ -352,7 +411,7 @@
 			{onClose}
 			{onDetach}
 			{onExit}
-			{onSessionResolved}
+			onSessionResolved={(_slotId, sessionId) => sessionResolved(pane, sessionId)}
 			{onTerminateSession}
 			{onScrollback}
 			{onReadHistory}

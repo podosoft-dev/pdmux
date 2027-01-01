@@ -208,12 +208,15 @@ moment the pointer enters the terminal (measured).
 | `hosts` | `GridHost[]` | labels and reachability |
 | `adapter` | `TerminalAdapter` | **required**. See §3 |
 | `createSurface` | `TerminalSurfaceFactory` | defaults to xterm. Injected in tests |
+| `owner?` | `string` | whose terminals these are. Another value is another person: every pane is made anew |
 | `idleTtlMs` (600000), `maxPanes` (12), `sweepMs` (30000) | `number` | the hidden-pane reclamation policy. `sweepMs=0` means no timer |
 | `paneClickAction` | `ClickAction` | optional consumer override for inactive body clicks only; header clicks still toggle zoom, and the serialized `layout.clickAction` stays intact |
 | `paneActions` | `Snippet<[TerminalPaneActionContext]>` | optional app-owned header controls. The context exposes target, output, scrollback, zoom, detach and close operations |
 | **callbacks** | `onAssign(index, anchor)` · `onClose(index)` · `onRemove(index)` · `onZoom(slotId)` · `onFocus(slotId)` · `onDetach(slot)` · `onSwap(from, to)` · `onExit(slotId, code)` | |
 
-Behaviour: an off-page pane stays **mounted and `hidden`** (moving it reconnects the terminal), a pane
+Behaviour: a pane belongs to **one host, one session and one kind**, not to its slot id. A slot that names another
+one (`samePaneTarget`) gets a new pane and the old terminal is closed; a label, a rename or an id learnt for the
+session that is open keeps it. An off-page pane stays **mounted and `hidden`** (moving it reconnects the terminal), a pane
 whose cell disappeared is released immediately, and hidden panes are reclaimed by TTL and count cap.
 Clicking a pane header toggles `onZoom` independently of the body click preference. The core
 `toggleZoom` reducer restores the previous split, slot order, and page on the second click without

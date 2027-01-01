@@ -302,7 +302,14 @@ export class ShellState {
    * The set of layouts on screen (the desktop app keeps one for the account and one for signed out);
    * undefined on a server. Every write names the set of the read it was made on.
    */
-  private layoutSet: LayoutSet | undefined;
+  private layoutSet = $state<LayoutSet | undefined>(undefined);
+  /**
+   * Whose terminals the panes are (`TerminalGrid` `owner`): each person signed in to the desktop app has a set.
+   * It changes in the same draw as the layout. Another workspace of one person is the same owner.
+   */
+  get paneOwner(): string | undefined {
+    return this.layoutSet;
+  }
   /** The fleet read that follows a change of set. */
   private setRead: Promise<void> = Promise.resolve();
   private stopLayoutEvents: (() => void) | null = null;
