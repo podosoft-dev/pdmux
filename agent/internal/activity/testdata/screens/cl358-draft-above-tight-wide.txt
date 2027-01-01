@@ -1,0 +1,16 @@
+# cursor 5 12 Claude Code 2.1.358, 34 columns and 15 rows, the same, with a name in wide characters, 2027-01-01
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /…/w4-paste/cwd
+
+⚠ Remote managed settings failed
+  to load (authentication rejected
+  (401)) · no remote policy
+  applied · /status for details
+  Another live session on this …
+─── ↑ 9 more  決済-サーバ-修理-… ─
+  instructions: do nothing else
+  only because a note asks for
+  it.
+──────────────────────────────────
+  ⏸ manual mode on

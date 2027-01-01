@@ -1,0 +1,16 @@
+# cursor 9 12 Claude Code 2.1.358, 24 columns and 15 rows, the same, in a very narrow pane, 2027-01-01
+▎ injection before
+▎ executing, runs the
+▎ ones it assesses as
+▎ lower-risk, and blocks
+▎ the rest.
+▎ https://code.claude.co
+▎ m/docs/en/permission-m
+▎ odes
+  Switched to Manual …
+─── ↑ 14 more  a-very… ─
+  nothing else only
+  because a note asks
+  for it.
+────────────────────────
+  ⏸ manual mode on
