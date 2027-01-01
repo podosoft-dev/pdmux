@@ -30,6 +30,9 @@
 
 ### Hosts and sessions
 
+- Open a new terminal when a pane comes to stand for another host or session, for example after a
+  sign-in, a change of accounts or a change of the layout on another device. The old terminal used
+  to stay under the new title, and typing went to it until the page was loaded again.
 - Keep the panes of a person's other organizations in the web edition too.
 - Keep the whole name of a host that is not connected.
 
