@@ -205,9 +205,9 @@ as `signedIn`, which is not `connected`.
   new signed in there.
 - **When the server moved before that update**, 0.34.0 selected its new address and could not synchronize there. An
   address that never synchronized is taken for the new one of the only other address the same user id did
-  synchronize at. The set, what both sides last had and the edits since the move go on at the new address. 0.34.0 sent its
-  layouts there without the panes of server hosts before it failed; those panes come back to the server, also one that was
-  closed on the web since. When another server answers at the old address later, it is a new one.
+  synchronize at. The set, what both sides last had and the edits since the move go on at the new address. The panes of
+  server hosts do not come back: the window of 0.34.0 no longer saw those hosts, took their panes out of the layout and
+  saved it before the update. They have to be opened again. When another server answers at the old address later, it is a new one.
 - **A server is known by what it says it is** (`server` in `GET /desktop/context`, made from its authentication
   secret and the person's user id, and told only to that person's own sessions, not to an API key). It is a claim and not a proof:
   a server that learned the value can say it too, so the address a person signs in at still has to be one they trust. A server
