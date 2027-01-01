@@ -649,6 +649,32 @@
 			}
 		},
 		{
+			"id": "local-result-note-sent-wake-failed",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A waiting note says that waking its session failed. The code is open: a later one is printed as it is.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSent",
+					"code": "ok",
+					"noteSent": {
+						"notes": [
+							{
+								"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"toName": "web",
+								"toHost": "build-02",
+								"createdAt": "2027-01-01T10:00:00.000Z",
+								"fate": "waiting",
+								"wakeFailed": { "at": "2027-01-01T10:01:00.000Z", "code": "PASTE_UNCONFIRMED", "typed": true }
+							}
+						]
+					}
+				}
+			}
+		},
+		{
 			"id": "local-result-note-sent-none",
 			"direction": "downstream",
 			"expect": "accept",

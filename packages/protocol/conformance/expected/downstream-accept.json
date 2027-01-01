@@ -536,6 +536,32 @@
 			},
 			"type": "localResult"
 		},
+		"local-result-note-sent-wake-failed": {
+			"result": {
+				"code": "ok",
+				"message": "",
+				"noteSent": {
+					"more": 0,
+					"notes": [
+						{
+							"createdAt": "2027-01-01T10:00:00.000Z",
+							"fate": "waiting",
+							"id": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+							"toHost": "build-02",
+							"toName": "web",
+							"wakeFailed": {
+								"at": "2027-01-01T10:01:00.000Z",
+								"code": "PASTE_UNCONFIRMED",
+								"typed": true
+							}
+						}
+					]
+				},
+				"op": "noteSent",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
 		"local-result-note-sent-none": {
 			"result": {
 				"code": "ok",

@@ -1875,6 +1875,16 @@ type LocalNoteFate struct {
 	CreatedAt string  `json:"createdAt"`
 	Fate      string  `json:"fate"`
 	At        *string `json:"at,omitempty"`
+	// WakeFailed: pdmux's last try to wake the session of a note that waits did not succeed.
+	WakeFailed *LocalNoteFateWakeFailed `json:"wakeFailed,omitempty"`
+}
+
+// LocalNoteFateWakeFailed is that try: when, its code, and whether the sentence may stand in
+// the session's input box, typed and not submitted.
+type LocalNoteFateWakeFailed struct {
+	At    string `json:"at"`
+	Code  string `json:"code"`
+	Typed bool   `json:"typed"`
 }
 
 // LocalNoteSentResult answers `noteSent`, newest first; More counts the rest. An

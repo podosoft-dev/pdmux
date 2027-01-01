@@ -625,7 +625,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   registerClaimOperations(agentLocal, claims, recordAudit);
   registerGrantOperations(agentLocal, automationSlots);
   registerNoteOperations(agentLocal, notes, claims, recordAudit, (hostId) => agentRegistry.isConnected(hostId), (organizationId, to, noteId) => noteWake.wakesFor(organizationId, to, noteId),
-    (organizationId, ref, unread, counted) => noteWake.mayWake(organizationId, ref, unread, counted));
+    (organizationId, ref, unread, counted) => noteWake.mayWake(organizationId, ref, unread, counted),
+    (organizationId, noteIds) => noteWake.failedFor(organizationId, noteIds));
   agentIngest.setLocal(agentLocal);
   agentIngest.setNotices(new SessionNotices(notices, desktop
     // No usage alerts on the desktop: they are an operator event, and it has no notifier.

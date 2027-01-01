@@ -1,5 +1,5 @@
 import { backgroundLeft } from "@pdmux/core";
-import type { MuxActivity, MuxSession } from "@pdmux/protocol";
+import type { LocalNoteFate, MuxActivity, MuxSession } from "@pdmux/protocol";
 import { createHash } from "node:crypto";
 import { In, IsNull, LessThanOrEqual, MoreThanOrEqual, Not, type Repository } from "typeorm";
 
@@ -67,6 +67,12 @@ interface IdleSession {
   /** The session's newest note, once it was told: until a newer one comes, or `until`, nothing has to be read. */
   told: { newest: string; until: number } | undefined;
 }
+
+/** A wake that did not succeed, for the one whose note it was made for. */
+export type WakeFailure = NonNullable<LocalNoteFate["wakeFailed"]>;
+
+/** How a wake ends that did not reach its session, or may not have. */
+const FAILED: ReadonlySet<SessionDispatch["status"]> = new Set(["refused", "failed", "needs-attention"]);
 
 /** What a session's CLI heard of its notes by its own means. */
 interface Heard {
@@ -255,6 +261,38 @@ export class NoteWake {
     } catch (error: unknown) {
       this.logger.warn(`Whether a note wakes its session could not be read host=${ref.hostId}: ${error instanceof Error ? error.name : "unknown"}`);
       return undefined;
+    }
+  }
+
+  /**
+   * Which of these notes still wait after pdmux's last try to wake their session failed, for the one who left them
+   * (`LocalNoteFate.wakeFailed`). A try counts from when the note came: an earlier one was for another. One that was taken back
+   * (`expired`) or met another session under the number (`forAnother`) is passed over, and one still on its way says nothing.
+   * Empty when it could not be read: what became of the notes is answered all the same.
+   */
+  async failedFor(organizationId: string, noteIds: readonly string[]): Promise<Map<string, WakeFailure>> {
+    const failed = new Map<string, WakeFailure>();
+    if (noteIds.length === 0) return failed;
+    try {
+      const notes = await this.repos.notes.find({
+        where: { id: In([...noteIds]), organizationId },
+        select: { id: true, hostId: true, backend: true, sessionKey: true, sessionCreatedAt: true, createdAt: true },
+      });
+      const tried = new Map<string, SessionDispatch[]>();
+      for (const note of notes) {
+        const ref: NoteSessionRef = { hostId: note.hostId, backend: note.backend, sessionKey: note.sessionKey };
+        const made = note.sessionCreatedAt === null ? null : Number(note.sessionCreatedAt);
+        const key = `${sessionSenderKey(ref)}|${made ?? ""}`;
+        const rows = tried.get(key) ?? (await this.wakes(ref, made));
+        tried.set(key, rows);
+        const last = rows.find((row) => row.createdAt >= note.createdAt && row.status !== "expired" && !forAnother(row));
+        if (!last || !FAILED.has(last.status)) continue;
+        failed.set(note.id, { at: (last.finishedAt ?? last.createdAt).toISOString(), code: last.code || "UNKNOWN", typed: last.status === "needs-attention" });
+      }
+      return failed;
+    } catch (error: unknown) {
+      this.logger.warn(`Whether waking a session failed could not be read: ${error instanceof Error ? error.name : "unknown"}`);
+      return new Map();
     }
   }
 

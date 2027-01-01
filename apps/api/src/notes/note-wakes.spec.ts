@@ -270,3 +270,73 @@ describe("[TC-PDAUTO-573] a wake is for the session the report showed idle", () 
     expect([wakeId("n", null), wakeId("n", T1)]).toEqual([wakeId("n"), wakeId("n", T1)]);
   });
 });
+
+describe("[TC-PDCOORD-408] who left a note is told that its session could not be woken", () => {
+  /** What `noteSent` answers `$9` of `HOST_B`, by note, newest first. */
+  async function told(h: CallsHarness, wired = true): Promise<unknown[]> {
+    const local = new AgentLocalService({ getById: (id) => h.db.getRepository(Host).findOne({ where: { id } }) }, () => true, undefined, () => h.clock.now);
+    registerNoteOperations(local, h.notes, h.service, async () => undefined, () => h.state.connected, (organizationId, to, noteId) => h.wake.wakesFor(organizationId, to, noteId),
+      undefined, wired ? (organizationId, noteIds) => h.wake.failedFor(organizationId, noteIds) : undefined);
+    const answer = agentLocalResultSchema.parse(await local.handle(HOST_B, { requestId: crypto.randomUUID(), session: { backend: "tmux", tmuxId: "$9" }, op: "noteSent", noteSent: {} }));
+    expect(answer.code).toBe("ok");
+    return (answer.noteSent?.notes ?? []).map((note) => (note.wakeFailed ? [note.fate, note.wakeFailed.code, note.wakeFailed.typed] : [note.fate]));
+  }
+  const fail = async (h: CallsHarness, code: string): Promise<void> => {
+    h.typeSays.push({ code });
+    await idle(h);
+    await h.drain();
+  };
+
+  it.each<[string, string, boolean]>([
+    ["the text was not confirmed: it may stand there", "PASTE_UNCONFIRMED", true],
+    ["Enter was not confirmed: it may stand there", "SUBMIT_UNCONFIRMED", true],
+    ["the agent refused and typed nothing", "NOT_READY", false],
+  ])("[TC-PDCOORD-408] %s", async (_name, code, typed) => {
+    const { h, leave } = await harness();
+    await leave();
+    expect(await told(h)).toEqual([["waiting"]]);
+    await fail(h, code);
+    expect(await told(h)).toEqual([["waiting", code, typed]]);
+    expect(await told(h, false)).toEqual([["waiting"]]);
+  });
+
+  it("[TC-PDCOORD-408] nothing of a wake that worked, nor once the note is marked read", async () => {
+    const worked = await harness();
+    await worked.leave();
+    await idle(worked.h);
+    await worked.h.drain();
+    expect(worked.h.typed).toHaveLength(1);
+    expect(await told(worked.h)).toEqual([["waiting"]]);
+
+    const { h, leave } = await harness();
+    await leave();
+    await fail(h, "PASTE_UNCONFIRMED");
+    await h.notes.ackAll(ORG, A3);
+    expect(await told(h)).toEqual([["marked"]]);
+  });
+
+  it("[TC-PDCOORD-408] a later wake that works takes it back, and a failure before a note came is not that note's", async () => {
+    const { h, leave } = await harness();
+    await leave();
+    await fail(h, "PASTE_UNCONFIRMED");
+    h.clock.now += MINUTE;
+    await leave("a second one");
+    expect(await told(h)).toEqual([["waiting"], ["waiting", "PASTE_UNCONFIRMED", true]]);
+    h.clock.now += WAKE_LIMITS.apartMs;
+    await idle(h);
+    await h.drain();
+    expect(h.typed).toHaveLength(1);
+    expect(await told(h)).toEqual([["waiting"], ["waiting"]]);
+  });
+
+  it("[TC-PDCOORD-408] what could not be read is left out, and the notes are answered all the same", async () => {
+    const { h, leave } = await harness();
+    await leave();
+    await fail(h, "PASTE_UNCONFIRMED");
+    const read = spyOn(h.db.getRepository(SessionNote), "find").mockRejectedValue(new Error("database is locked"));
+    const answered = await told(h);
+    expect(read).toHaveBeenCalled();
+    read.mockRestore();
+    expect(answered).toEqual([["waiting"]]);
+  });
+});

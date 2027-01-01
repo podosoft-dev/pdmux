@@ -234,7 +234,13 @@ describe('[TC-PDPROTO-065] a session asks what became of the notes it sent', () 
 		expect(localNoteSentResultSchema.parse({ notes })).toEqual({ notes, more: 0 });
 		expect(localNoteSentResultSchema.parse({ notes: [] })).toEqual({ notes: [], more: 0 });
 		expect(localNoteSentResultSchema.safeParse({ more: 0 }).success).toBe(false);
-		expect(Object.keys(localNoteFateSchema.shape).sort()).toEqual(['at', 'createdAt', 'fate', 'id', 'toHost', 'toName']);
+		expect(Object.keys(localNoteFateSchema.shape).sort()).toEqual(['at', 'createdAt', 'fate', 'id', 'toHost', 'toName', 'wakeFailed']);
+	});
+
+	it('[TC-PDCOORD-408] a waiting note may say that its session could not be woken, with a code it does not know too', () => {
+		const wakeFailed = { at: '2026-12-19T01:05:00.000Z', code: 'A_LATER_CODE', typed: true };
+		expect(localNoteFateSchema.parse({ ...fate, fate: 'waiting', wakeFailed })).toEqual({ ...fate, fate: 'waiting', wakeFailed });
+		expect(localNoteFateSchema.safeParse({ ...fate, fate: 'waiting', wakeFailed: { at: wakeFailed.at, code: wakeFailed.code } }).success).toBe(false);
 	});
 
 	it('[TC-PDPROTO-065] reads how the receiver was, and an older server that does not say', () => {

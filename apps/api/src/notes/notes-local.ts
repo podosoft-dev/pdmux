@@ -6,6 +6,7 @@ import type { AgentLocalService, LocalAnswer, LocalCaller } from "../agents/agen
 import type { AuditEntry } from "../audit/audit-events";
 import { sessionIdOf } from "../terminal/session-id";
 import type { SentNote } from "./note-sent";
+import type { WakeFailure } from "./note-wake";
 import type { NoteSessionRef, NoteTarget, NoteView, SessionNotesService } from "./session-notes.service";
 
 /**
@@ -40,9 +41,9 @@ function noteOf(view: NoteView): LocalNote {
   return { id: view.id, from: { kind: view.from.kind, name: view.from.name }, kind: view.kind, text: view.text, createdAt: view.createdAt };
 }
 
-function fateOf(note: SentNote): LocalNoteFate {
+function fateOf(note: SentNote, wakeFailed: WakeFailure | undefined): LocalNoteFate {
   const { at, ...rest } = note;
-  return { ...rest, ...(at === null ? {} : { at }) };
+  return { ...rest, ...(at === null ? {} : { at }), ...(wakeFailed ? { wakeFailed } : {}) };
 }
 
 /** A session as `noteTargets` lists it: its address is what `noteSend.to` takes (`targetOf`). */
@@ -85,6 +86,7 @@ function invalidTarget(): AppException {
  * Registers `noteList`, `noteAck`, `noteTargets`, `noteSend` and `noteSent`. `connected` says whether a host's agent is
  * connected now; `wakes` whether pdmux wakes a session for a note by itself (`NoteWake.wakesFor`), and `mayWake` whether
  * notes may wake the session that asks (`NoteWake.mayWake`). `counted`: it asked for the count alone, as the CLI's own means do.
+ * `failedWakes` names the waiting notes whose session pdmux tried to wake and could not (`NoteWake.failedFor`).
  */
 export function registerNoteOperations(
   local: AgentLocalService,
@@ -94,6 +96,7 @@ export function registerNoteOperations(
   connected: (hostId: string) => boolean,
   wakes: (organizationId: string, to: NoteSessionRef, noteId: string) => Promise<boolean | undefined>,
   mayWake?: (organizationId: string, ref: NoteSessionRef, unread: number, counted: boolean) => Promise<boolean | undefined>,
+  failedWakes?: (organizationId: string, noteIds: readonly string[]) => Promise<Map<string, WakeFailure>>,
 ): void {
   local.register("noteList", async (caller, request: AgentLocalRequest): Promise<LocalAnswer> => {
     const input = payload(request.noteList, "noteList");
@@ -148,6 +151,8 @@ export function registerNoteOperations(
   local.register("noteSent", async (caller, request) => {
     const input = payload(request.noteSent, "noteSent");
     const found = await notes.sent(caller.organizationId, refOf(caller), input.ids, LOCAL_NOTES_SENT_MAX);
-    return { code: "ok", message: "", noteSent: { notes: found.notes.map(fateOf), more: found.more } };
+    const waiting = found.notes.filter((note) => note.fate === "waiting").map((note) => note.id);
+    const failed = waiting.length > 0 ? await failedWakes?.(caller.organizationId, waiting) : undefined;
+    return { code: "ok", message: "", noteSent: { notes: found.notes.map((note) => fateOf(note, failed?.get(note.id))), more: found.more } };
   });
 }
