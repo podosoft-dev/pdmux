@@ -386,6 +386,8 @@
       "runTags": "Run tags: {tags}",
       "openRun": "Open the run",
       "unreachable": "This host is not reachable",
+      "elsewhere": "This host is in another workspace.",
+      "elsewhereHost": "Another workspace",
       "reconnecting": "Reconnecting…",
       "zoom": "Toggle zoom",
       "zoomIn": "Zoom pane",

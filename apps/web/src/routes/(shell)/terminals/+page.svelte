@@ -117,6 +117,9 @@
   const hostById = $derived(new Map(shell.feed.hosts.map((host) => [host.id, host])));
   /** With the hosts a team reaches me only through a shared session: named, and not drawn as unreachable. */
   const grid = $derived(shell.gridHosts);
+  /** With the hosts of the account's other workspaces its panes are on: named, and not "unreachable". */
+  const paneHosts = $derived([...grid, ...shell.elsewhereHosts.map((host) => ({ ...host, name: host.name || i18n.t.pdmux.pane.elsewhereHost }))]);
+  const elsewhere = $derived(new Set(shell.elsewhereHosts.map((host) => host.id)));
   // A host that was away and is reachable again is dialled at once, not after the backoff
   // its absence grew to (see `TerminalRelay.noteReachable`).
   // The layout on screen was deleted elsewhere (or a save found it gone): the shell already moved
@@ -204,7 +207,7 @@
   });
   /** The pane on screen when the session list has no row for it (a session shared on its own): named, not "no terminal". */
   const phoneHostNames = new HostNames();
-  const phoneHostName = $derived(phoneHostNames.read(grid));
+  const phoneHostName = $derived(phoneHostNames.read(paneHosts));
   const phonePane = $derived(phonePaneTitle(phoneCurrent, phoneSlot, phoneHostName, i18n.t.pdmux.pane.shell));
   /**
    * `?gesture=1` draws the gesture readout over every pane.
@@ -484,7 +487,7 @@
   function askClose(index: number): void {
     const slot = layout.slots[index];
     if (!slot) return;
-    const host = grid.find((entry) => entry.id === slot.hostId);
+    const host = paneHosts.find((entry) => entry.id === slot.hostId);
     closing = { index, label: slotLabel(slot, host?.name ?? slot.hostId, i18n.t.pdmux.pane.shell) };
     closeOpen = true;
   }
@@ -594,7 +597,7 @@
 {/snippet}
 
 {#snippet paneVeil(actions: TerminalPaneActionContext)}
-  <VmPaneVeil host={hostById.get(actions.slot.hostId)} canManage={data.canManage} now={shell.feed.now} compact={stacked.current} />
+  <VmPaneVeil host={hostById.get(actions.slot.hostId)} elsewhere={elsewhere.has(actions.slot.hostId)} canManage={data.canManage} now={shell.feed.now} compact={stacked.current} />
 {/snippet}
 
 {#if stacked.current}
@@ -605,7 +608,7 @@
     tags={phoneSlot?.tags ?? []}
     sessions={phoneSessions}
     view={shell.view}
-    notice={shell.feed.error ? i18n.t.dash.feedError : shell.relayStatus === "reconnecting" ? i18n.t.dash.terminal.reconnecting : null}
+    notice={shell.feed.error ? i18n.t.dash.feedError : shell.reconnecting ? i18n.t.dash.terminal.reconnecting : null}
     onView={(next) => selectView(shell, next)}
     onPick={(session) => void revealSession(shell, session.slot, true)}
     onAdd={(element: HTMLElement) => openPicker(null, element)}
@@ -643,7 +646,7 @@
     keyBar={coarse.current}
     onKeyRow={(height: number) => (shell.keyRowHeight = height)}
     keyboard={shell.keyboardOpen}
-    hosts={grid}
+    hosts={paneHosts}
     adapter={shell.relay}
     {t}
     paneClickAction="focus"

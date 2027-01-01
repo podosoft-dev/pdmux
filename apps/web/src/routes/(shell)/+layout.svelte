@@ -157,11 +157,7 @@
 
   /** The desktop app's connection to a server; on the web it is never read. */
   const desktopSession = provideDesktopSession(new DesktopSession(untrack(() => data.desktopStatus), {
-    reload: async (signInChanged) => {
-      if (signInChanged) await shell.signInChanged();
-      await invalidateAll();
-      await shell.feed.refresh();
-    },
+    reload: (signInChanged) => shell.followConnection(signInChanged, invalidateAll),
     failed: () => toast.error(i18n.t.desktop.failed),
   }));
   onMount(() => (untrack(() => data.desktopStatus.local) ? desktopSession.start() : undefined));

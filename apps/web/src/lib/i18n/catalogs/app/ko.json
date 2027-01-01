@@ -386,6 +386,8 @@
       "runTags": "실행의 태그: {tags}",
       "openRun": "실행 열기",
       "unreachable": "이 호스트에 연결할 수 없습니다",
+      "elsewhere": "이 호스트는 다른 작업공간에 있습니다.",
+      "elsewhereHost": "다른 작업공간",
       "reconnecting": "다시 연결하는 중…",
       "zoom": "확대 전환",
       "zoomIn": "패널 확대",

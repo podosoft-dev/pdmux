@@ -315,6 +315,19 @@ export interface PrefsView {
   layoutSet?: LayoutSet;
   layouts: LayoutView[];
   hostPrefs: Record<string, Record<string, unknown>>;
+  /** See `ElsewhereHosts`; absent from a server before it and from a signed-out desktop app. */
+  elsewhere?: ElsewhereHosts;
+}
+
+/**
+ * The hosts the layouts have panes on that are in another workspace of the same account: the host list
+ * of `connection` leaves them out, and they are not deleted. `unsure` are hosts nobody could be asked about:
+ * their panes stay, and say nothing of where the host is.
+ */
+export interface ElsewhereHosts {
+  connection: string;
+  hosts: Array<{ id: string; name: string | null }>;
+  unsure?: string[];
 }
 
 export interface AgentTokenView {

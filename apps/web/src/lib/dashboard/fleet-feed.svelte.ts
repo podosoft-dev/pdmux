@@ -45,8 +45,10 @@ export interface FleetFeedOptions {
    * to what applies it; it must not reject. Applied only when the host read succeeded.
    */
   alongside?: () => Promise<() => void>;
-  /** What `initialHosts` belongs to, on the desktop app. */
+  /** What `initialHosts` belongs to. */
   initialFrom?: HostsFrom | null;
+  /** The list read is of another organization than the layouts on screen were read in (`ListedHosts.organizationMoved`). */
+  onOrganizationMoved?: () => void;
 }
 
 export class FleetFeed {
@@ -67,6 +69,7 @@ export class FleetFeed {
   private readonly pollMs: number;
   private readonly includeHistory: boolean;
   private readonly alongside: (() => Promise<() => void>) | null;
+  private readonly onOrganizationMoved: (() => void) | undefined;
   private hostTimer: ReturnType<typeof setInterval> | null = null;
   private historyTimer: ReturnType<typeof setInterval> | null = null;
   private historyBusy = false;
@@ -121,6 +124,7 @@ export class FleetFeed {
     this.includeHistory = options.includeHistory !== false;
     this.alongside = options.alongside ?? null;
     this.hosts = options.initialHosts ?? [];
+    this.onOrganizationMoved = options.onOrganizationMoved;
     this.listed.note(this.hosts, options.initialFrom ?? null);
     this.windowSec = options.windowSec ?? 3600;
     this.pollMs = Math.max(MIN_POLL_MS, (options.heartbeatSec ?? 5) * 1000);
@@ -306,6 +310,7 @@ export class FleetFeed {
       this.listed.note(hosts, from);
       this.hosts = this.ended.apply(hosts, Date.now());
       land?.();
+      if (this.listed.organizationMoved()) this.onOrganizationMoved?.();
       this.lastSuccessAt = Date.now();
       this.error = null;
       this.connection.alive();

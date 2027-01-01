@@ -69,7 +69,7 @@ import type { LayoutNotice } from "./fleet-events";
 import { type HostsFrom, sameSet } from "./listed-hosts";
 import { TerminalRelay, defaultRelayUrl, type RelayMessages, type RelayStatus } from "./terminal-relay";
 import { TransportLoss } from "./server-connection.svelte";
-import type { FleetSettingsView, HostView, LayoutSet, PrefsView } from "./types";
+import type { ElsewhereHosts, FleetSettingsView, HostView, LayoutSet, PrefsView } from "./types";
 
 /** What the server load hands the shell, plus the wording the app owns. */
 export interface ShellSeed {
@@ -115,6 +115,12 @@ export function layoutHosts(hosts: readonly HostView[], sharedSessions: readonly
   return [...gridHosts(hosts), ...sharedSessionHosts(sharedSessions, new Set(hosts.map((host) => host.id)))];
 }
 
+/** The hosts of other workspaces as the grid draws them: named, not reachable from here, and not broken. */
+function elsewhereHosts(elsewhere: ElsewhereHosts | undefined, listed: readonly HostView[]): GridHost[] {
+  const known = new Set(listed.map((host) => host.id));
+  return (elsewhere?.hosts ?? []).flatMap(({ id, name }) => (known.has(id) ? [] : [{ id, name: name ?? "", online: false, elsewhere: true }]));
+}
+
 /**
  * The first layout: what the server has for this user, else the cached one, else the
  * starter arrangement seeded from the fleet. `normalizeLayout` is what makes this safe —
@@ -143,8 +149,12 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
    * the first interaction afterwards saves the emptied grid. See `normalizeLayout`.
    */
   // Nor the list of a signed-out desktop app with the account's layouts: both were asked at once.
-  const fleetKnown = seed.hostsOk !== false && sameSet(seed.hostsFrom ?? null, seed.prefs?.layoutSet);
-  const hydrated = normalizeLayout(stored ?? defaultLayout(), layoutHosts(seed.hosts, seed.sharedSessions ?? []), {
+  const elsewhere = seed.prefs?.elsewhere;
+  // Nor the list of one workspace with what another one says is elsewhere.
+  const oneConnection = !elsewhere || elsewhere.connection === seed.hostsFrom?.connection;
+  const fleetKnown = seed.hostsOk !== false && sameSet(seed.hostsFrom ?? null, seed.prefs?.layoutSet) && oneConnection;
+  const unsure = (elsewhere?.unsure ?? []).map((id): GridHost => ({ id, name: id, online: false }));
+  const hydrated = normalizeLayout(stored ?? defaultLayout(), [...layoutHosts(seed.hosts, seed.sharedSessions ?? []), ...elsewhereHosts(elsewhere, seed.hosts), ...unsure], {
     fleetKnown: fleetKnown && seed.sharedSessionsOk !== false,
   });
   return {
@@ -178,6 +188,17 @@ export class ShellState {
   /** The hosts the grid and the layout know: my host list and the hosts reached only through shared sessions. */
   get gridHosts(): GridHost[] {
     return layoutHosts(this.feed.hosts, this.sharedSessions);
+  }
+
+  private elsewhere = $state<ElsewhereHosts | undefined>(undefined);
+  /** The hosts of the account's other workspaces that the layouts have panes on. */
+  get elsewhereHosts(): GridHost[] {
+    return elsewhereHosts(this.elsewhere, this.feed.hosts);
+  }
+
+  private noteElsewhere(prefs: PrefsView | undefined): void {
+    this.elsewhere = prefs?.elsewhere;
+    this.feed.listed.noteLayouts(prefs);
   }
 
   /** Read the shared sessions now (the picker opening), outside the feed's own cadence. */
@@ -308,9 +329,11 @@ export class ShellState {
     this.feed = new FleetFeed({
       initialHosts: seed.hosts,
       initialFrom: seed.hostsFrom ?? null,
+      onOrganizationMoved: () => void this.rereadLayouts(null),
       heartbeatSec: seed.fleet.heartbeatSec,
       ...(this.teamSharing ? { alongside: () => this.readSharedSessions() } : {}),
     });
+    this.noteElsewhere(seed.prefs);
     this.providers = seed.fleet.usageProviders;
     this.relay = new TerminalRelay({
       url: browser ? defaultRelayUrl(window.location) : "",
@@ -372,7 +395,14 @@ export class ShellState {
    * socket has been away past the grace. Either way a keystroke would go nowhere.
    */
   paneCutOff(hostId: string): boolean {
-    return !this.feed.connection.online || this.transportLoss.lost[hostId] === true;
+    // No terminal of another workspace opens from here, and its pane says why: nothing was lost.
+    return !this.feed.connection.online || (this.transportLoss.lost[hostId] === true && !this.elsewhereHosts.some((host) => host.id === hostId));
+  }
+
+  /** Whether a terminal that can open from here is reconnecting; one of another workspace never opens, and is no fault. */
+  get reconnecting(): boolean {
+    const elsewhere = new Set(this.elsewhereHosts.map((host) => host.id));
+    return Object.entries(this.hostTransports).some(([hostId, status]) => status === "reconnecting" && !elsewhere.has(hostId));
   }
 
   /** Every layout mutation goes through here so persistence can never be forgotten. */
@@ -414,6 +444,7 @@ export class ShellState {
   /** Answers the names of the credentials that may still be on the machine. */
   async removeHost(hostId: string): Promise<string[]> {
     const { credentialsLeft } = await hostsApi.remove(hostId);
+    this.feed.listed.noteRemoved(hostId);
     await this.feed.refresh();
     this.pruneLayout();
     return credentialsLeft ?? [];
@@ -552,6 +583,7 @@ export class ShellState {
     if (epoch !== this.layoutEpoch) return;
     // Before anything is compared by name: both sets use the same names.
     if (prefs.layoutSet !== this.layoutSet) return this.showSet(prefs);
+    this.noteElsewhere(prefs);
     this.presets = layoutPresets(prefs);
     const current = prefs.layouts.find((entry) => entry.name === this.activeName);
     if (!current && this.activeName !== LAYOUT_NAME) {
@@ -584,6 +616,7 @@ export class ShellState {
   /** Take the arrangement of `payload` and keep this screen's view state. */
   private adopt(payload: unknown, prefs: PrefsView, revision: number | null): void {
     this.hostPrefs = prefs.hostPrefs;
+    this.noteElsewhere(prefs);
     const remote = this.remoteLayout(payload);
     const adoption = ++this.adoptions;
     if (namesUnknownHost(remote, this.gridHosts)) void this.pruneAfterHostRead(adoption);
@@ -648,6 +681,17 @@ export class ShellState {
     await this.rereadLayouts(null);
     // A change of set reads them itself (`showSet`); the account's own first sign-in keeps the set.
     await (set === this.layoutSet ? this.readFleetAgain() : this.setRead);
+  }
+
+  /**
+   * What is on screen belongs to another connection of the desktop app (`DesktopSession` `reload`). Without a
+   * sign-in or a sign-out that is another workspace, or its server is back: which hosts are only elsewhere is
+   * then another answer, and ⚠ THE LAYOUTS ARE READ BEFORE THE HOSTS, or the new list is held against the old one.
+   */
+  async followConnection(signInChanged: boolean, reloadPage: () => Promise<unknown>): Promise<void> {
+    await (signInChanged ? this.signInChanged() : this.rereadLayouts(null));
+    await reloadPage();
+    await this.feed.refresh();
   }
 
   private async readFleetAgain(): Promise<void> {

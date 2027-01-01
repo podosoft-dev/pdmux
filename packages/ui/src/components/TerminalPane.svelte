@@ -96,6 +96,8 @@
 		/** Injectable so the wiring is testable without a canvas. */
 		createSurface?: TerminalSurfaceFactory;
 		reachable?: boolean;
+		/** The host is in another workspace: the pane is not reachable from here, and says that instead. */
+		elsewhere?: boolean;
 		zoomed?: boolean;
 		focused?: boolean;
 		visible?: boolean;
@@ -296,6 +298,7 @@
 		adapter,
 		createSurface = createXtermSurface,
 		reachable = true,
+		elsewhere = false,
 		zoomed = false,
 		focused = false,
 		visible = true,
@@ -663,6 +666,9 @@
 	/** The server closed this pane because the team share that let it open ended (`onAccess`); not `accessEnded`, the whole terminal's end. */
 	let shareEnded = $state(false);
 	const viewOnly = $derived(readOnly || heldReadOnly);
+	const unreachableText = $derived(elsewhere
+		? tr('pdmux.pane.elsewhere', 'This host is in another workspace.')
+		: tr('pdmux.pane.unreachable', 'This host is not reachable'));
 	/**
 	 * "Fit to this screen" only where it can do something: the host takes no size from a view pane (a viewer
 	 * never owns the size), so the control there would be a button that does nothing.
@@ -1374,7 +1380,7 @@
 		aria-label={[label, slot.label ? identityLabel : '', tagsText].filter(Boolean).join(' · ')}
 		title={(reachable
 			? tr('pdmux.pane.headerHintZoom', 'Click to zoom or restore · drag to move')
-			: tr('pdmux.pane.unreachable', 'This host is not reachable')) + [slot.label ? `\n${identityLabel}` : '', tagsText ? `\n${tagsText}` : ''].join('')}
+			: unreachableText) + [slot.label ? `\n${identityLabel}` : '', tagsText ? `\n${tagsText}` : ''].join('')}
 		onpointerdown={headerDown}
 	>
 		<span class="pdmux-pane-heading" data-pdmux-unmarked={headFit?.unmarked ? 'true' : undefined} bind:this={headingBox}>
@@ -1628,7 +1634,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="pdmux-pane-body"
-		data-message={tr('pdmux.pane.unreachable', 'This host is not reachable')}
+		data-message={unreachableText}
 		onpointerdown={paneDown}
 	>
 		{#if guarded}

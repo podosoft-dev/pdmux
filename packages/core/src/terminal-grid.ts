@@ -254,6 +254,8 @@ export interface GridHost {
 	name: string;
 	/** Reachable right now. A slot on an offline host is kept — it works again later. */
 	online: boolean;
+	/** In another workspace than the one on screen: `online` is false, and nothing is wrong with the host. */
+	elsewhere?: boolean;
 	nativeSessions?: boolean;
 	sessions?: readonly GridSession[];
 	/** When the host made the report `sessions` is from, in epoch seconds by its own clock (`hostNow`). */

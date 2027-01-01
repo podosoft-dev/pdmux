@@ -321,6 +321,7 @@
 			{createSurface}
 			{t}
 			reachable={isSlotReachable(slot, hosts)}
+			elsewhere={sessionHost?.elsewhere ?? false}
 			agentUpdate={slotAgentUpdate(slot, hosts)}
 			activity={session?.activity ?? null}
 			sessionIcon={sessionIconKey(session, sessionHost?.online ?? false)}

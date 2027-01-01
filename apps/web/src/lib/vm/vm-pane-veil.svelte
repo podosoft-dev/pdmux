@@ -24,11 +24,14 @@
     canManage,
     now,
     compact = false,
+    elsewhere = false,
   }: {
     host: HostView | undefined;
     canManage: boolean;
     now: number;
     compact?: boolean;
+    /** The host is in another workspace of the account: not listed here, and nothing is wrong with it. */
+    elsewhere?: boolean;
   } = $props();
 
   const i18n = getI18n();
@@ -39,6 +42,7 @@
   const sending = $derived(Boolean(host && power?.sending[host.id]));
 
   const message = $derived.by(() => {
+    if (elsewhere) return i18n.t.pdmux.pane.elsewhere;
     if (!vm) return i18n.t.pdmux.pane.unreachable;
     switch (phase) {
       case "asleep": return i18n.t.vm.veil.asleep;
