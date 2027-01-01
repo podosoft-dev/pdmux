@@ -80,7 +80,7 @@ function application(asked: Asked[]): Elysia {
   }) as unknown as PdmuxServices);
   services.register(SHARES, anything("shares") as never);
   services.register(VM, anything("vm") as never);
-  services.register(WORKFLOWS, { service: anything("service"), engine: anything("engine"), enabled: async () => true, isServerAdmin: async () => false } as unknown as WorkflowServices);
+  services.register(WORKFLOWS, { service: anything("service"), engine: anything("engine"), enabled: async () => true } as unknown as WorkflowServices);
   const context = { services } as AppContext;
   return new Elysia()
     .onError(({ error, set }) => {

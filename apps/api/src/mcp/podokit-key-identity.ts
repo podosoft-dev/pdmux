@@ -26,12 +26,12 @@ export function looksLikePodokitKey(plaintext: string): boolean {
 
 /** The app scopes pdmux offers on the account page, and the label each is shown with. */
 export function registerPdmuxKeyScopes(registry: ApiKeyScopeRegistry): void {
-  registry.register({ id: WORKFLOW_APPROVE_SCOPE, labelKey: "workflows.scopes.approve", adminOnly: true });
+  registry.register({ id: WORKFLOW_APPROVE_SCOPE, labelKey: "workflows.scopes.approve", adminOnly: false });
 }
 
 export class PodokitKeyIdentities {
   constructor(
-    private readonly authority: Pick<McpAuthorityService, "ceilingFor" | "isServerAdmin">,
+    private readonly authority: Pick<McpAuthorityService, "ceilingFor">,
     private readonly verify: PodokitKeyVerifier = verifyApiKey,
   ) {}
 
@@ -68,13 +68,8 @@ export class PodokitKeyIdentities {
       tier,
       effectiveTier: minTier(tier, ceiling),
       keyName: key.name ?? key.keyId,
-      canApprove: await this.canApprove(key),
+      canApprove: keyMayApprove(key),
       credential: "api-key",
     };
-  }
-
-  /** The rule the REST API asks too (`approval-right.ts`): the scope, while its giver still is a server administrator. */
-  private async canApprove(key: ApiKeyIdentity): Promise<boolean> {
-    return keyMayApprove(key, (userId) => this.authority.isServerAdmin(userId));
   }
 }

@@ -38,7 +38,7 @@ export interface Fixture {
   db: DataSource;
   root: string;
   service: WorkflowsService;
-  /** `admins`: who is a server administrator now, as a key's approval right asks (`approval-right.ts`). */
+  /** `admins`: who is a server administrator now, as a key's extra permissions ask (`key-permissions.service.ts`). */
   state: { enabled: boolean; session: Record<string, unknown>; admins: Set<string> };
   queued: string[];
   /** The `enabled` of each workflow the service asked the engine to arm a schedule for. */
@@ -49,7 +49,7 @@ export interface Fixture {
   auditedBy: unknown[];
   /** The organization's members, as the service asks about an approval's named approvers. */
   members: Set<string>;
-  handle(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
+  handle(path: string, body: string, headers?: Record<string, string>, method?: string): Promise<Response>;
   get(path: string): Promise<Response>;
   put(path: string, body: string): Promise<Response>;
   patch(path: string, body: string): Promise<Response>;
@@ -101,7 +101,7 @@ export function workflowRoutes({ service, permissions, drain, ais, engine, state
         return state.session;
       },
     } } as unknown as PdmuxServices);
-  services.register(WORKFLOWS, { service, drain, ais, engine, enabled: async () => state.enabled, isServerAdmin: async (userId: string) => state.admins.has(userId) } as WorkflowServices);
+  services.register(WORKFLOWS, { service, drain, ais, engine, enabled: async () => state.enabled } as WorkflowServices);
   const app = new Elysia()
     .onError(({ error, set }) => {
       if (error instanceof AppException) {
@@ -218,7 +218,7 @@ export async function fixture(): Promise<Fixture> {
   const handler = workflowRoutes({ service, permissions: new KeyPermissionsService(db, async (userId) => state.admins.has(userId)), ais, engine, state, audited, auditedBy });
   const made: Fixture = {
     db, root, service, state, queued, armed, audited, auditedBy, members,
-    handle: (path, body, headers = {}) => handler(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
+    handle: (path, body, headers = {}, method = "POST") => handler(new Request(`http://localhost${path}`, { method, body, headers: { "content-type": "application/json", ...headers } })),
     get: (path) => handler(new Request(`http://localhost${path}`)),
     put: (path, body) => handler(new Request(`http://localhost${path}`, { method: "PUT", body, headers: { "content-type": "application/json" } })),
     patch: (path, body) => handler(new Request(`http://localhost${path}`, { method: "PATCH", body, headers: { "content-type": "application/json" } })),

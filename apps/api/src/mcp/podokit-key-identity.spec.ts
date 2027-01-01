@@ -24,6 +24,7 @@ import {
   registerPdmuxKeyScopes,
   type PodokitKeyVerifier,
 } from "./podokit-key-identity";
+import type { McpAuthorityService } from "./mcp-authority.service";
 import type { UserMcpKeysService } from "./user-mcp-keys.service";
 
 const KEY = "pdk_live0123456789abcdefghij";
@@ -39,7 +40,7 @@ function identities(
 ): { identities: PodokitKeyIdentities; ceilingFor: ReturnType<typeof mock>; isServerAdmin: ReturnType<typeof mock> } {
   const ceilingFor = mock(async (_userId: string, _scopeId: string): Promise<McpTier | null> => ceiling);
   const isServerAdmin = mock(async (_userId: string): Promise<boolean> => serverAdmin());
-  return { identities: new PodokitKeyIdentities({ ceilingFor, isServerAdmin }, verify), ceilingFor, isServerAdmin };
+  return { identities: new PodokitKeyIdentities({ ceilingFor, isServerAdmin } as Pick<McpAuthorityService, "ceilingFor">, verify), ceilingFor, isServerAdmin };
 }
 
 describe("[TC-PDMCP-080] a PodoKit API key reaches MCP at its tier, capped by its person's authority now", () => {
@@ -131,8 +132,8 @@ describe("[TC-PDMCP-081] every refused key is the same 401", () => {
   });
 });
 
-describe("[TC-PDMCP-083] only a key a server administrator gave the workflow:approve scope answers approvals", () => {
-  it("sets canApprove from the scope of an administrator's key and nothing else", async () => {
+describe("[TC-PDMCP-083] only a key its person gave the workflow:approve scope answers approvals", () => {
+  it("sets canApprove from the key's scope and nothing else", async () => {
     const cases: Array<[string[], ApiKeyIdentity["tier"], boolean]> = [
       [[], "admin", false],
       [["other:scope"], "write", false],
@@ -144,28 +145,21 @@ describe("[TC-PDMCP-083] only a key a server administrator gave the workflow:app
     }
   });
 
-  it("stops counting the scope the moment its person is no longer a server administrator", async () => {
-    let admin = true;
-    const { identities: keys, isServerAdmin } = identities(async () => key({ scopes: [WORKFLOW_APPROVE_SCOPE] }), "admin", () => admin);
-    expect(await keys.authenticate(KEY)).toMatchObject({ canApprove: true });
-    admin = false;
-    // The key still works at its tier; it only stops deciding.
-    expect(await keys.authenticate(KEY)).toMatchObject({ canApprove: false, effectiveTier: "operate" });
-    admin = true;
-    expect(await keys.authenticate(KEY)).toMatchObject({ canApprove: true });
-    expect(isServerAdmin).toHaveBeenCalledWith("user-1");
-    // A key without the scope never costs the read.
-    const plain = identities(async () => key());
-    await plain.identities.authenticate(KEY);
-    expect(plain.isServerAdmin).not.toHaveBeenCalled();
+  it("counts the scope of somebody who is not a server administrator, and raises nothing else for them", async () => {
+    const { identities: keys, isServerAdmin } = identities(async () => key({ scopes: [WORKFLOW_APPROVE_SCOPE] }), "operate", () => false);
+    expect(await keys.authenticate(KEY)).toMatchObject({ canApprove: true, effectiveTier: "operate", organizationId: "personal:user-1" });
+    expect(isServerAdmin).not.toHaveBeenCalled();
+    // Somebody who lost the fleet has no key there at all, whatever it carries.
+    expect(await identities(async () => key({ scopes: [WORKFLOW_APPROVE_SCOPE] }), null, () => false).identities.authenticate(KEY)).toBeNull();
   });
 
-  it("is a scope only an administrator can give, which PodoKit enforces when the key is made", () => {
+  it("is a scope anybody can give their own key, and only by asking for it", () => {
     const registry = new ApiKeyScopeRegistry();
     registerPdmuxKeyScopes(registry);
-    expect(registry.list()).toEqual([{ id: "workflow:approve", labelKey: "workflows.scopes.approve", adminOnly: true }]);
+    expect(registry.list()).toEqual([{ id: "workflow:approve", labelKey: "workflows.scopes.approve", adminOnly: false }]);
     const request = { name: "approver", tier: "write" as const, scopes: [WORKFLOW_APPROVE_SCOPE] };
-    expect(() => checkedApiKeyRequest(request, registry, false)).toThrow(expect.objectContaining({ code: "ADMIN_REQUIRED", statusCode: 403 }));
+    expect(checkedApiKeyRequest(request, registry, false)).toEqual([WORKFLOW_APPROVE_SCOPE]);
+    expect(checkedApiKeyRequest({ ...request, scopes: [] }, registry, false)).toEqual([]);
     expect(checkedApiKeyRequest(request, registry, true)).toEqual([WORKFLOW_APPROVE_SCOPE]);
   });
 });

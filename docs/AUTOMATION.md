@@ -884,7 +884,7 @@ requests that carry the lease id are accepted (`SESSION_LEASED` otherwise). A le
 session's input, not its screen: a screen read is accepted without the lease id, because it
 types nothing and the pane already shows the same screen to a person. That is what lets an
 approval that asks someone to answer the AI be decided over MCP with the question in view (over MCP
-or the REST API, only a key a server administrator gave the `workflow:approve` scope decides one,
+or the REST API, only a key its person gave the `workflow:approve` scope decides one,
 [MCP.md](MCP.md) §11). A lease expires
 (30 minutes by default, at most 4 hours) unless renewed. A tmux session's lease, and what was chosen
 for its two switches (§1.1), end at the first heartbeat that no longer lists the

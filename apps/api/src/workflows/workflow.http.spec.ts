@@ -919,7 +919,7 @@ async function startOverRest(f: Fixture, workflowId: string): Promise<string> {
   return ((await started.json()) as { run: { id: string } }).run.id;
 }
 
-/** The scopes of a key a server administrator allowed to approve. */
+/** The scopes of a key its person allowed to approve. */
 const APPROVER = [WORKFLOW_APPROVE_SCOPE];
 
 const answer = (f: Fixture, stepId: string, option = "go"): Promise<Response> => f.handle(`/workflows/approvals/${stepId}`, JSON.stringify({ option }));
@@ -1004,18 +1004,39 @@ describe("[TC-PDFLOW-691] a key answers an approval over the REST API only with 
     expect((await answer(f, stepId)).status).toBe(200);
   });
 
-  it("stops counting the scope while its person is not a server administrator, and asks nothing of a person signed in", async () => {
+  it("lets the key of an ordinary owner decide, and not the key of somebody who may not change the workflow", async () => {
     const f = await fixture();
     const person = f.state.session;
     const runId = await startOverRest(f, await asking(f));
     const stepId = await waitingApproval(f, runId);
     f.state.admins.delete("owner");
     withKey(f, "key-w", "deploy script", APPROVER);
+    // Somebody else's key with the scope reaches no more than its person does on the page.
+    const own = f.state.session;
+    f.state.session = { ...own, user: { id: "stranger", name: "Stranger", role: "user" } };
     const refused = await answer(f, stepId);
-    expect([refused.status, await refused.json()]).toEqual([403, { error: { code: "APPROVAL_KEY_NOT_ALLOWED" } }]);
-    // The person is the workflow's owner on the page: the key's rule is not theirs.
-    f.state.session = person;
+    expect([refused.status, await refused.json()]).toEqual([403, { error: { code: "WORKFLOW_FORBIDDEN" } }]);
+    f.state.session = own;
     expect((await answer(f, stepId)).status).toBe(200);
+    expect(person).not.toBe(own);
+  });
+
+  it("turns on the workflow of an ordinary owner with their key, and nobody else's", async () => {
+    const f = await fixture();
+    const workflowId = await asking(f);
+    f.state.admins.delete("owner");
+    const turn = (enabled: boolean): Promise<Response> => f.handle(`/workflows/${workflowId}`, JSON.stringify({ enabled }), {}, "PATCH");
+    expect((await turn(false)).status).toBe(200);
+    withKey(f, "key-w", "deploy script");
+    const without = await turn(true);
+    expect([without.status, await without.json()]).toEqual([403, { error: { code: "APPROVAL_KEY_NOT_ALLOWED" } }]);
+    withKey(f, "key-w", "deploy script", APPROVER);
+    const own = f.state.session;
+    f.state.session = { ...own, user: { id: "stranger", name: "Stranger", role: "user" } };
+    const refused = await turn(true);
+    expect([refused.status, await refused.json()]).toEqual([403, { error: { code: "WORKFLOW_FORBIDDEN" } }]);
+    f.state.session = own;
+    expect((await turn(true)).status).toBe(200);
   });
 });
 
@@ -1052,18 +1073,18 @@ describe("[TC-PDFLOW-692] no key skips an approval over the REST API, as over MC
 });
 
 describe("[TC-PDMCP-172] MCP and the REST API ask one rule for a key's approval right", () => {
-  it("gives the same key the same answer at both doors while its person's role changes", async () => {
+  it("gives the same key the same answer at both doors, by its scope and not by its person's role", async () => {
     const f = await fixture();
     const person = f.state.session;
     const workflowId = await asking(f);
-    const key = { keyId: "key-m", name: "both doors", userId: "owner", tier: "write" as const, scopes: APPROVER, organizationId: ORG };
-    // The MCP endpoint reads the key as it does in production, against the same administrators.
-    const identities = new PodokitKeyIdentities({ ceilingFor: async () => "admin", isServerAdmin: async (userId) => f.state.admins.has(userId) }, async () => key);
-    for (const admin of [false, true]) {
-      if (admin) f.state.admins.add("owner");
-      else f.state.admins.delete("owner");
+    // The MCP endpoint reads the key as it does in production, whatever its person is on the server.
+    f.state.admins.delete("owner");
+    for (const scopes of [[], APPROVER]) {
+      const allowed = scopes.length > 0;
+      const key = { keyId: "key-m", name: "both doors", userId: "owner", tier: "write" as const, scopes, organizationId: ORG };
+      const identities = new PodokitKeyIdentities({ ceilingFor: async () => "admin" }, async () => key);
       const identity = await identities.authenticate(`${API_KEY_PREFIX}key-m`);
-      expect(identity?.canApprove).toBe(admin);
+      expect(identity?.canApprove).toBe(allowed);
       // A run each, started by the person, so neither door meets the key's own run.
       f.state.session = person;
       const mcpStep = await waitingApproval(f, await startOverRest(f, workflowId));
@@ -1071,10 +1092,10 @@ describe("[TC-PDMCP-172] MCP and the REST API ask one rule for a key's approval 
       const overMcp = await mcpOf(f, "admin", { keyId: "key-m", keyName: "both doors", canApprove: identity?.canApprove === true })
         .workflowApprovalDecide(mcpStep, "go")
         .then(() => "answered", (error: unknown) => (error as { code?: string }).code);
-      withKey(f, "key-m", "both doors", APPROVER);
+      withKey(f, "key-m", "both doors", scopes);
       const overRest = await answer(f, restStep);
       const restOutcome = overRest.status === 200 ? "answered" : ((await overRest.json()) as { error: { code: string } }).error.code;
-      expect([overMcp, restOutcome]).toEqual(admin ? ["answered", "answered"] : ["APPROVAL_KEY_NOT_ALLOWED", "APPROVAL_KEY_NOT_ALLOWED"]);
+      expect([overMcp, restOutcome]).toEqual(allowed ? ["answered", "answered"] : ["APPROVAL_KEY_NOT_ALLOWED", "APPROVAL_KEY_NOT_ALLOWED"]);
     }
   });
 });

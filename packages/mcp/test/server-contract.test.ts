@@ -1735,7 +1735,7 @@ describe("[TC-PDFLOW-061] a cancel through a fleet token may interrupt the AI CL
 describe("[TC-PDMCP-106] only a key allowed to approve decides an approval", () => {
   /**
    * ⚠ THIS USED TO SAY "NO TOOL DECIDES". The rule is now that every operation a person does on
-   * the page can be automated, deciding included — by a key a server administrator gave the
+   * the page can be automated, deciding included — by a key its person gave the
    * `workflow:approve` scope, never on a run the same key started. The second half is the API's (it needs the run);
    * the first is held twice: here, before the gateway is reached, and in the gateway.
    */
@@ -1773,7 +1773,7 @@ describe("[TC-PDMCP-106] only a key allowed to approve decides an approval", () 
       whoDecides: string;
     };
     expect(listed.approvals[0]?.decideAt).toBe("https://pdmux.example.test/workflows/runs/run-9");
-    expect(listed.whoDecides).toMatch(/a server administrator gave the workflow:approve scope/);
+    expect(listed.whoDecides).toMatch(/a key its person gave the workflow:approve scope/);
     expect(listed.whoDecides).toMatch(/never on a run the same key started/);
     expect(listed.whoDecides).toMatch(/gone around without deciding/);
   });

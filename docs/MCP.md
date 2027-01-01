@@ -18,7 +18,7 @@ model reads them. This is the part a person needs.
 | issued on | a host's detail page | **Account ▸ API keys** | **Coding CLI access** (`/access`) |
 | reaches | that one machine | every host in your scope | every host in your scope |
 | levels | read / read+write | read / write / admin → MCP read / operate / admin | read / operate / admin |
-| decides approvals | no | when a server administrator gave it `workflow:approve`, over MCP and the REST API alike (§11) | no |
+| decides approvals | no | when its person gave it `workflow:approve`, over MCP and the REST API alike (§11) | no |
 | expiry | 30–365 days, required | up to 365 days, or none | 7–365 days, required |
 | a leak costs you | one machine | the fleet | the fleet |
 
@@ -41,8 +41,8 @@ account token (`apps/api/src/mcp/podokit-key-identity.ts`):
   demoted reaches only what they can do now.
 - **Scope.** The organization the key was made in, or the person's own machines when it was
   made outside one. `mcpUserTokens` (§9) applies to it as to a token.
-- **Approvals.** The key decides approvals only when a server administrator gave it the
-  `workflow:approve` scope ("Decide workflow approvals") and is still one, whether it comes
+- **Approvals.** The key decides approvals only when its person gave it the
+  `workflow:approve` scope ("Turn on workflows and decide their approvals"), whether it comes
   through MCP or the REST API (§11).
 - **Refusals.** An unknown, revoked, expired or disabled key, a key of a banned or pending
   account, and a key whose person left its organization are all the same 401. PodoKit's
@@ -819,18 +819,23 @@ allowed to approve (`APPROVAL_KEY_NOT_ALLOWED`, 403). The rule is checked twice:
 refuses before it reaches the gateway, and the gateway refuses again against the identity,
 so a server built without the first check still holds.
 
-A key is allowed when a server administrator gave it the `workflow:approve` scope on the
-account page. The scope is `adminOnly`: PodoKit refuses it to anyone else when the key is
-made (`ADMIN_REQUIRED`), and a key can neither make a key nor change its own scopes. The
-role is read again on every call (`podokit-key-identity.ts`), as the tier ceiling of §4 is,
-so the key of an administrator who has since been demoted stops deciding at once and keeps
-the rest of its tier. Making a separate key for deciding, and giving it to something other
-than what starts the runs, is the point of it.
+A key is allowed when its person gave it the `workflow:approve` scope on the account page.
+Anybody may give it to a key of their own, and the key then decides what they decide on the
+page as the owner of a workflow or a fleet administrator, and no more: an approval that only
+names them is not a key's to answer. No key can
+give it: a key can neither make a key nor change its own scopes, so somebody signed in chose
+it. Making a separate key for deciding, and giving it to something other than what starts the
+runs, is the point of it.
+
+The same scope lets a key turn a workflow on. A schedule has no starting key, so a key with the
+scope can turn a schedule on and answer its runs, as its person can. A tool needs the tier of
+§4 too: over MCP a plain member of an organization is capped at read, so their key decides
+over the REST API only.
 
 ⚠ **The REST API asks the same rule, by the same function** (`approval-right.ts`). The key
 reaches `POST /workflows/approvals/:stepId` with `X-API-Key` too, and that way used to ask only
 the key's tier, so a write key without the scope answered there what MCP refused it. A key
-without the scope, or whose person is no longer a server administrator, is now refused there
+without the scope is now refused there
 with the same `APPROVAL_KEY_NOT_ALLOWED` (403) and the same sentence, and the refusal leaves an
 audit row as it does over MCP. Skipping an approval step decides it, so no key skips one on
 either way (`APPROVAL_NEEDS_PERSON`, 403): `workflow_step_skip` refused it already, and
@@ -842,14 +847,14 @@ those sessions in `stopped`). A key of any tier is refused both with the same `A
 REST and by the tools, unless a server administrator gave it `runs:override` (§1, extra permissions).
 So is running one judge by itself ([WORKFLOWS.md](WORKFLOWS.md) §5.10): `NODE_RUN_NEEDS_PERSON` (403) for a key without that permission.
 
-⚠ **A personal-fleet owner who is not a server administrator cannot approve with a key.**
-They still decide on the run's page, as before. This is the narrow start on purpose: a
-permission a credential's own holder grants is not a gate, and an administrator's grant is
-the one there is today. It can be widened later, for example to fleet administrators, without
-changing how a key presents it.
+⚠ **Until 2027-01 only a server administrator's key counted.** People who own their hosts
+without being one turned their workflows on and approved on the page, and could not give a key
+the same. The role is no longer asked, so a key that carried the scope when
+its person stopped being an administrator counts again, for what that person owns. A leaked key
+with the scope can turn on and approve whatever its person can, so give it an expiry.
 
 ⚠ **The account tokens on Coding CLI access (`/access`) are never allowed.** Their person
-mints them for themselves, and they have no scopes to carry an administrator's grant. The tool is listed for an
+mints them for themselves, and they have no scopes, so nobody chose this for them. The tool is listed for an
 operate credential all the same, because a tool that appears only for some keys of the same
 tier would tell a model nothing about why.
 

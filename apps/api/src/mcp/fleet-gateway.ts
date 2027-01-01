@@ -2035,7 +2035,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    * An approval's answer, as the dashboard's buttons give it.
    *
    * ⚠ TWO RULES, AND THEY LIVE IN TWO PLACES ON PURPOSE. Whether this key may approve at all is
-   * the key's (`canApprove`, which only a fleet administrator grants), so it is checked here,
+   * the key's (`canApprove`, which its person gives it), so it is checked here,
    * where the identity is. Whether it started this run needs the run, so the service checks it
    * (APPROVAL_STARTED_BY_THIS_KEY) for every caller that names a key. Everything else — the
    * owner-or-administrator rule, an option the approval has, an approval still open — is the

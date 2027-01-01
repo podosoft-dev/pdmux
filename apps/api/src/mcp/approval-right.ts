@@ -13,21 +13,21 @@ import { AppException } from "../common/app-exception";
  */
 
 /**
- * The scope that lets a key answer workflow approvals. Only a server administrator can give it
- * (`adminOnly`), and it counts only while the key's person still is one.
+ * The scope that lets a key answer workflow approvals and turn a workflow on. A person gives it to a key
+ * of their own on the account page; the key then decides what its person decides there and no more: whose
+ * workflow or run it is, is asked of the service as for anybody (`WorkflowsService.answerRight`, `assertMay`).
  */
 export const WORKFLOW_APPROVE_SCOPE = "workflow:approve";
 
 /**
- * ⚠ THE SCOPE IS NOT ENOUGH: ITS GIVER MUST STILL BE A SERVER ADMINISTRATOR. PodoKit refuses
- * the scope to anyone else when the key is made, but the key outlives that moment, and a
- * verified key carries its stored scopes without the role. So the role is read again on every
- * call: a key of somebody who has since been demoted stops deciding at once, and decides again
- * if they are made an administrator again.
+ * ⚠ THE SCOPE IS A PERSON'S DECISION, SO NO KEY CAN GIVE IT. A key makes no key and changes none of its scopes
+ * (`auth/key-boundary.spec.ts`), so a key has this one only because somebody signed in and chose it. It used to count
+ * for server administrators alone, which refused people their own workflows that they turn on and approve on the page.
+ * A key still never answers a run it started (`APPROVAL_STARTED_BY_THIS_KEY`). A schedule has no key, so a key
+ * answers the runs of a schedule it turned on, as its person may: the scope covers turning on and deciding both.
  */
-export async function keyMayApprove(key: Pick<ApiKeyIdentity, "userId" | "scopes">, isServerAdmin: (userId: string) => Promise<boolean>): Promise<boolean> {
-  if (!key.scopes.includes(WORKFLOW_APPROVE_SCOPE)) return false;
-  return isServerAdmin(key.userId);
+export function keyMayApprove(key: Pick<ApiKeyIdentity, "scopes">): boolean {
+  return key.scopes.includes(WORKFLOW_APPROVE_SCOPE);
 }
 
 /**
@@ -45,8 +45,8 @@ export function approvalKeyNotAllowed(): AppException {
 
 /** Why turning a workflow on needs the approval right, told with every refusal and every workflow saved turned off. */
 export const ENABLE_NOTE =
-  "Turning a workflow on lets its schedule or webhook start runs with nobody there, so a key needs the workflow:approve scope a server " +
-  "administrator gave. Without it, a workflow is saved turned off: tell the person to turn it on from the workflows page. Turning one off needs no scope.";
+  "Turning a workflow on lets its schedule or webhook start runs with nobody there, so a key needs the workflow:approve scope, which " +
+  "its person gives it on the account page. Without it, a workflow is saved turned off: tell the person to turn it on from the workflows page. Turning one off needs no scope.";
 
 /** A key without the approval right turning a workflow on (or importing one turned on), refused the same way at both doors. */
 export function enableKeyNotAllowed(): AppException {

@@ -61,12 +61,11 @@ export interface McpUserIdentity {
   /** The name its person gave the credential; a decision made through it is recorded with it. */
   keyName: string;
   /**
-   * Whether this credential may decide workflow approvals: a PodoKit API key a server
-   * administrator gave the `workflow:approve` scope, counted only while they still are one
-   * (`podokit-key-identity.ts`).
+   * Whether this credential may decide workflow approvals: a PodoKit API key its
+   * person gave the `workflow:approve` scope (`approval-right.ts`).
    *
-   * ⚠ ALWAYS FALSE FOR A `pdmux_usr_` TOKEN. Its person mints it for themselves, and a
-   * permission a credential's own holder grants is not a gate. Even an allowed key is refused
+   * ⚠ ALWAYS FALSE FOR A `pdmux_usr_` TOKEN. It carries no scopes, so
+   * nobody chose this for it. Even an allowed key is refused
    * on a run it started.
    */
   canApprove: boolean;

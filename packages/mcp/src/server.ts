@@ -71,8 +71,8 @@ export type PdmuxMcpServerOptions =
       /** ⚠ The EFFECTIVE tier — what current authority allows, not what was granted. */
       tier: PdmuxTier;
       /**
-       * Whether this credential may decide approvals: a PodoKit API key a server
-       * administrator gave the `workflow:approve` scope, while they still are one. Absent is
+       * Whether this credential may decide approvals: a PodoKit API key its
+       * person gave the `workflow:approve` scope. Absent is
        * false: a `pdmux_usr_` token cannot, and workflow_approval_decide refuses for it.
        */
       canApprove?: boolean;
@@ -1869,12 +1869,12 @@ const DEFINITION = z
  * Workflows, their runs and approvals, the programs a workflow can start and the HTTP
  * connections it can call.
  *
- * ⚠ ONLY A KEY A FLEET ADMINISTRATOR ALLOWED TO APPROVE DECIDES AN APPROVAL, and never on a
+ * ⚠ ONLY A KEY A PERSON ALLOWED TO APPROVE DECIDES AN APPROVAL, and never on a
  * run it started. An approval is a person's gate on what an AI runs. Every operation a person
  * does on the page is meant to be automatable, and deciding is one; what keeps the gate a
  * gate is that the credential deciding is not the one that asked to go through it. So the
- * permission is the key's (`canApprove`: the `workflow:approve` scope, which only a server
- * administrator can give and which counts only while they still are one), and the run
+ * permission is the key's (`canApprove`: the `workflow:approve` scope, which a person signed in
+ * gives a key of their own and no key can give), and the run
  * remembers which key started it (`startedViaKeyId`) so that key is refused on it. A `pdmux_usr_` token never carries the permission, so for it nothing changed.
  *
  * ⚠ DECIDING IS NOT THE ONLY WAY THROUGH, AND THE OTHER WAYS STAY SHUT FOR EVERY KEY.
@@ -1977,7 +1977,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_approvals_list",
     {
-      description: "Approvals waiting on a person: what each asks and its options. Read-only. deadlineAt is when it stops waiting: with timeLimit true it then takes its timeout branch and the run goes on without an answer, otherwise it fails. reminders says how many reminders went out, of how many. Only a key a server administrator gave the workflow:approve scope decides one (workflow_approval_decide, never on a run the same key started); otherwise tell the person where (decideAt) and wait.",
+      description: "Approvals waiting on a person: what each asks and its options. Read-only. deadlineAt is when it stops waiting: with timeLimit true it then takes its timeout branch and the run goes on without an answer, otherwise it fails. reminders says how many reminders went out, of how many. Only a key its person gave the workflow:approve scope decides one (workflow_approval_decide, never on a run the same key started); otherwise tell the person where (decideAt) and wait.",
       inputSchema: {},
     },
     () =>
@@ -2362,7 +2362,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_approval_decide",
     {
       description:
-        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key a server administrator gave the workflow:approve scope${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run the same key started, itself or by a webhook whose address it made (APPROVAL_STARTED_BY_THIS_KEY). An option that grants a permission to a session is chosen only by a person on the run's page (APPROVAL_GRANT_NEEDS_PERSON). Past its time limit an approval takes no answer (APPROVAL_TIMED_OUT). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
+        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key its person gave the workflow:approve scope${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run the same key started, itself or by a webhook whose address it made (APPROVAL_STARTED_BY_THIS_KEY). An option that grants a permission to a session is chosen only by a person on the run's page (APPROVAL_GRANT_NEEDS_PERSON). Past its time limit an approval takes no answer (APPROVAL_TIMED_OUT). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
       inputSchema: {
         stepId: z.string().min(1).max(64).describe("The approval's stepId from workflow_approvals_list"),
         option: z.string().min(1).max(64).describe("One of the approval's option ids"),

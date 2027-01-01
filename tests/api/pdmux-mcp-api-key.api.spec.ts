@@ -7,7 +7,7 @@ import { expect, test } from "../helpers/pdmux-test";
 /**
  * A personal API key made on the account page (PodoKit, `pdk_…`) is an MCP credential: the
  * same tools, tiers and per-fleet switch as a `pdmux_usr_` token. The `workflow:approve`
- * scope, which only a server administrator can give, is what lets it answer approvals, and
+ * scope, which a person gives a key of their own, is what lets it answer approvals, and
  * never on a run the same key started.
  *
  * The worker account is a server administrator; `user@example.com` is not.
@@ -79,21 +79,20 @@ async function statusWith(key: string): Promise<number> {
   return response.status;
 }
 
-test("[TC-PDMCP-084] [TC-PDMCP-082] [TC-PDMCP-083] a key from the account page drives /mcp, and only an administrator's approve key decides", { tag: "@exclusive" }, async ({ playwright, e2eState }) => {
+test("[TC-PDMCP-084] [TC-PDMCP-082] [TC-PDMCP-083] a key from the account page drives /mcp, and only a key with the approve scope decides", { tag: "@exclusive" }, async ({ playwright, e2eState }) => {
   const account = await playwright.request.newContext({ baseURL, storageState: e2eState, extraHTTPHeaders: { origin: baseURL } });
   const member = await playwright.request.newContext({ baseURL, storageState: userState, extraHTTPHeaders: { origin: baseURL } });
   const capabilities = (await (await account.get("/api/account/capabilities")).json()) as { apiKey?: boolean; appFlags?: { workflowsEnabled?: boolean } };
   test.skip(!capabilities.apiKey, "personal API keys are turned off on this server");
 
-  // pdmux registers the scope as an administrator's to give, and PodoKit holds anyone else to it.
+  // Anybody may give the scope to a key of their own, and only signed in: a key makes no key.
   expect(await (await account.get("/api/account/api-key-scopes")).json())
-    .toContainEqual({ id: SCOPE, labelKey: "workflows.scopes.approve", adminOnly: true });
-  const refused = await member.post("/api/account/api-keys", { data: { name: `mcp-refused-${Date.now()}`, tier: "write", scopes: [SCOPE], expiresInDays: 1 } });
-  const refusal = (await refused.json()) as { id?: string; error?: { code: string } };
-  // Should the refusal ever regress, the key it made is not left behind.
-  if (refusal.id) await member.delete(`/api/account/api-keys/${refusal.id}`);
-  expect(refused.status()).toBe(403);
-  expect(refusal.error?.code).toBe("ADMIN_REQUIRED");
+    .toContainEqual({ id: SCOPE, labelKey: "workflows.scopes.approve", adminOnly: false });
+  const given = await member.post("/api/account/api-keys", { data: { name: `mcp-member-${Date.now()}`, tier: "write", scopes: [SCOPE], expiresInDays: 1 } });
+  const memberKey = (await given.json()) as { id?: string };
+  if (memberKey.id) await member.delete(`/api/account/api-keys/${memberKey.id}`);
+  expect(given.ok()).toBe(true);
+  expect(memberKey.id).toBeTruthy();
 
   const fleetBefore = (await (await account.get("/api/fleet/settings")).json()) as { mcpUserTokens: boolean };
   const workflowsBefore = capabilities.appFlags?.workflowsEnabled ?? false;

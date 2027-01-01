@@ -62,9 +62,9 @@ const usedAudit = (used: HeldPermission | null): Record<string, unknown> => (use
  * (`approval-right.ts`): the same key reaches both doors. A person signed in is not asked. A key
  * the auth layer named without its scopes has none to show, so it is refused.
  */
-async function assertKeyMayApprove(session: AuthSession, isServerAdmin: (userId: string) => Promise<boolean>): Promise<void> {
+function assertKeyMayApprove(session: AuthSession): void {
   if (keyOf(session) === null) return;
-  if (!session.apiKey || !(await keyMayApprove(session.apiKey, isServerAdmin))) throw approvalKeyNotAllowed();
+  if (!session.apiKey || !keyMayApprove(session.apiKey)) throw approvalKeyNotAllowed();
 }
 
 /**
@@ -75,9 +75,9 @@ async function assertKeyMayApprove(session: AuthSession, isServerAdmin: (userId:
  * run past an approval nobody granted in it. A person signed in is asked by the service alone, which holds whoever may not answer an
  * approval, person or key, to the same on a skip and a run edit (`WorkflowsService.pastApproval`), and on a continue of a run nobody let start.
  */
-async function keyWithoutRight(session: AuthSession, isServerAdmin: (userId: string) => Promise<boolean>): Promise<boolean> {
+function keyWithoutRight(session: AuthSession): boolean {
   if (keyOf(session) === null) return false;
-  return !session.apiKey || !(await keyMayApprove(session.apiKey, isServerAdmin));
+  return !session.apiKey || !keyMayApprove(session.apiKey);
 }
 
 /** The refusals of an answer that name the key, each left as an audit row as MCP leaves it. */
@@ -156,7 +156,7 @@ async function boundedText(request: Request): Promise<string> {
  */
 export const workflowHttpPlugin: AppPlugin = (context) => {
   const pdmux = context.services.resolve(PDMUX);
-  const { service, drain, enabled, isServerAdmin } = context.services.resolve(WORKFLOWS);
+  const { service, drain, enabled } = context.services.resolve(WORKFLOWS);
   /** Runs `act`, which may go past an approval; a refusal for that leaves an audit row under `action`. */
   const heldToGate = async <T>(request: Request, session: AuthSession, action: string, target: { type: string; id?: string; metadata?: Record<string, unknown> }, act: () => Promise<T>): Promise<T> => {
     try {
@@ -184,7 +184,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowSaveDto, body);
       // As over MCP: no key saves a grant, and one without the right saves the workflow turned off for a person to turn on.
-      const held = await keyWithoutRight(session, isServerAdmin);
+      const held = keyWithoutRight(session);
       if (keyOf(session) !== null) await heldToGate(request, session, "workflow.create", { type: "workflow" }, () => assertSaveKeepsGate(service, resolveScopeId(session), null, input.definition));
       set.status = 201;
       return audit(pdmux, request, session, "workflow.create",
@@ -200,7 +200,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const { document, enabled: turnedOn } = importOf(body);
       if (keyOf(session) !== null) {
         await heldToGate(request, session, "workflow.import", { type: "workflow", metadata: { enabled: turnedOn } }, async () => {
-          if (turnedOn && (await keyWithoutRight(session, isServerAdmin))) throw enableKeyNotAllowed();
+          if (turnedOn && keyWithoutRight(session)) throw enableKeyNotAllowed();
           await assertSaveKeepsGate(service, resolveScopeId(session), null, document);
         });
       }
@@ -354,7 +354,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       set.status = 202;
       return audit(pdmux, request, session, "workflow.run.continue",
         () => heldToGate(request, session, "workflow.run.continue", { type: "workflow-run", id: params.runId, metadata: { nodeId: input.nodeId } }, async () => {
-          if (await keyWithoutRight(session, isServerAdmin)) await assertContinueKeepsGate(service, resolveScopeId(session), params.runId, input.nodeId);
+          if (keyWithoutRight(session)) await assertContinueKeepsGate(service, resolveScopeId(session), params.runId, input.nodeId);
           return { run: await service.continueRun(resolveScopeId(session), params.runId, actorOf(session), input, { allowDisabled }) };
         }),
         (result) => ({ type: "workflow-run", id: result.run.id, metadata: { workflowId: result.run.workflowId, fromRunId: params.runId, nodeId: input.nodeId, confirmed: input.confirm === true } }));
@@ -380,7 +380,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       return audit(pdmux, request, session, "workflow.run.skip",
         () => heldToGate(request, session, "workflow.run.skip", { type: "workflow-run", id: params.runId, metadata: { stepId: params.stepId } }, async () => {
           // ⚠ As over MCP: skipping an approval, the group it is in, or a step by a branch around one, decides it (`skipRefusal`).
-          const refused = keyOf(session) === null ? null : await skipRefusal(service, resolveScopeId(session), params.runId, { stepId: params.stepId, revision: input.revision, branch: input.branch }, async () => !(await keyWithoutRight(session, isServerAdmin)));
+          const refused = keyOf(session) === null ? null : await skipRefusal(service, resolveScopeId(session), params.runId, { stepId: params.stepId, revision: input.revision, branch: input.branch }, async () => !keyWithoutRight(session));
           if (refused) throw refused;
           return shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision, input.typed, input.branch));
         }),
@@ -399,7 +399,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         async () => {
           try {
             // Asked first, as MCP asks it: a key that may not approve hears so whatever the step is.
-            await assertKeyMayApprove(session, isServerAdmin);
+            assertKeyMayApprove(session);
             reach = await reachStep(pdmux.access, service, session, params.stepId);
             return await service.decide(reach.scope, params.stepId, asMember(actorOf(session), reach), input.option);
           } catch (error) {
@@ -452,7 +452,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .patch("/workflows/:workflowId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowPatchDto, body);
-      if (input.enabled && (await keyWithoutRight(session, isServerAdmin))) {
+      if (input.enabled && keyWithoutRight(session)) {
         await heldToGate(request, session, "workflow.enable", { type: "workflow", id: params.workflowId, metadata: { enabled: true } }, async () => {
           throw enableKeyNotAllowed();
         });
