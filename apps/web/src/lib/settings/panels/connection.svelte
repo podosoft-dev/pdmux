@@ -59,7 +59,7 @@
       <Card.Header><Card.Title class="flex items-center gap-1">{i18n.t.desktop.server}<InfoHint label={i18n.t.desktop.server} text={`${i18n.t.desktop.sharing}\n${i18n.t.desktop.offlineCache}`} /></Card.Title></Card.Header>
       <Card.Content class="space-y-4">
         <p class="text-sm" role="status">{data.status.connected ? (data.status.bridgeConnected ? i18n.t.desktop.connected : i18n.t.desktop.reconnecting) : signedInToServer(data.status) ? i18n.t.desktop.reconnecting : i18n.t.desktop.localOnly}</p>
-        <p class="text-muted-foreground text-sm">{i18n.t.desktop.shareSummary}</p>
+        <p class="text-muted-foreground text-sm" data-testid="desktop-share-summary">{data.status.notShared ? i18n.t.desktop.notShared : i18n.t.desktop.shareSummary}</p>
         {#if data.status.serverUrl}<p class="text-muted-foreground break-all text-sm">{data.status.serverUrl} · {data.status.scopeId}</p>{/if}
         {#if data.status.connected && data.status.organizations?.length}
           <div class="grid max-w-xl gap-2"><Label for="desktop-workspace">{i18n.t.desktop.workspace}</Label>
@@ -83,7 +83,7 @@
         {#if failed || data.status.error}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
       </Card.Content>
     </Card.Root>
-    <ServerLinkCard />
+    <ServerLinkCard notShared={data.status.notShared === true} />
     <Card.Root class="shrink-0">
       <Card.Header><Card.Title class="flex items-center gap-1">{i18n.t.desktop.conflicts}<InfoHint label={i18n.t.desktop.conflicts} text={i18n.t.desktop.conflictDescription} /></Card.Title></Card.Header>
       <Card.Content>

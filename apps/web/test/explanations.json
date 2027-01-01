@@ -245,6 +245,7 @@
     "conversations.uncertain": "danger",
     "dashboard.welcome": "state",
     "desktop.browserPending": "state",
+    "desktop.notShared": "state",
     "desktop.preferences.cursorBlinkAuto": "state",
     "desktop.preferences.fontsFailed": "error",
     "desktop.preferences.fontsLoaded": "state",

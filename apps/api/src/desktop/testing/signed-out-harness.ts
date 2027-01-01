@@ -10,7 +10,7 @@ import { Shutdown } from "../../core/shutdown";
 import { createAppDataSource, createDataSourceOptions } from "../../database/app-data-source";
 import { FleetSetting } from "../../fleet/fleet-setting.entity";
 import { FleetSettingsService } from "../../fleet/fleet-settings.service";
-import { resolveScopeId } from "../../fleet/session-scope";
+import { canManageFleet, resolveScopeId } from "../../fleet/session-scope";
 import { HostGitRoot } from "../../hosts/host-git-root.entity";
 import { HostGitRootsService } from "../../hosts/host-git-roots.service";
 import { HostService } from "../../hosts/host-service.entity";
@@ -183,6 +183,10 @@ export class World {
   member: (organizationId: string) => boolean = () => true;
   /** A server from before it said where the hosts of a layout are. */
   older = false;
+  /** Whether the person may manage the hosts of an organization (`canManageFleet`); `move` applies it. */
+  manager = true;
+  /** A server of 0.34.0: any host change of a person who may not manage hosts refuses the whole call. */
+  refusesWhole = false;
   /** The addresses this one server answers at, and where the next sign-in goes. */
   readonly addresses = new Set([SERVER]);
   url = SERVER;
@@ -197,8 +201,8 @@ export class World {
   async move(organizationId: string | null): Promise<void> {
     await this.control("pause");
     this.server.session.session.activeOrganizationId = organizationId;
-    // A fleet manager everywhere: a sync sends this computer's host too.
-    this.server.session.user.role = "admin";
+    // A fleet manager everywhere unless a test says otherwise: a sync registers this computer's host too.
+    this.server.session.user.role = this.manager ? "admin" : "user";
     // Only membership is asked of the auth database: everybody is in every workspace here.
     spyOn((await getAuth().$context).adapter, "findOne").mockResolvedValue({ id: "member" });
     expect((await this.signIn()).status).toBe(200);
@@ -281,7 +285,18 @@ export class World {
     if (path === "/auth/get-session") return this.identity?.() ?? Response.json({ user: { id: this.server.session.user.id, name: "Remote user", email: "remote@example.test" } });
     if (path === "/notifications") return Response.json(this.server.feed.page(this.here, url.searchParams.get("after")));
     if (path === "/desktop/sync") {
-      this.sent.push(...(JSON.parse(String(init?.body)) as { changes: World["sent"] }).changes);
+      const { changes } = JSON.parse(String(init?.body)) as { changes: World["sent"] };
+      this.sent.push(...changes);
+      if (this.refusesWhole && !canManageFleet(this.server.session) && changes.some((change) => change.kind === "host")) {
+        return Response.json({ success: false, error: { code: "FLEET_ADMIN_REQUIRED", message: "Fleet administrator access is required" } }, { status: 403 });
+      }
+      // And it takes no card settings of a host it does not have.
+      if (this.refusesWhole) {
+        const { hostIds } = await this.server.router.service.sync(this.server.session, { version: 1, deviceId: crypto.randomUUID(), name: "Reader", changes: [] });
+        if (changes.some((change) => change.kind === "widgets" && change.value && !(String(change.value.hostKey) in hostIds))) {
+          return Response.json({ success: false, error: { code: "DESKTOP_RECORD_INVALID", message: "Unknown preference host" } }, { status: 400 });
+        }
+      }
       const answer = await this.server.app.handle(new Request(`${url.origin}${path}${url.search}`, { method: "POST", headers, body: String(init?.body) }));
       if (!this.older || !answer.ok) return answer;
       const { elsewhere: _elsewhere, ...rest } = await answer.json() as Record<string, unknown>;

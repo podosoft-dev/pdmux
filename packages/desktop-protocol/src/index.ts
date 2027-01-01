@@ -32,8 +32,12 @@ export const elsewhereAnswerSchema = z.object({
   hosts: z.array(z.object({ id: z.string(), name: z.string().nullable() })), unsure: z.array(z.string()).optional(),
 });
 export type ElsewhereAnswer = z.infer<typeof elsewhereAnswerSchema>;
-/** `elsewhere` is about the layouts in `records`; a server before it sends none. */
-export interface SyncResult { elsewhere?: ElsewhereAnswer; version: number; records: Array<SyncRecord & { hash: string }>; conflicts: SyncConflict[]; userId: string; scopeId: string; hostIds: Record<string, string> }
+/**
+ * `elsewhere` is about the layouts in `records`; a server before it sends none.
+ * `refused` are the keys of the changes the person may not make there (hosts of an organization they do not manage),
+ * absent when there are none. An older server answers 403 for the whole call instead.
+ */
+export interface SyncResult { elsewhere?: ElsewhereAnswer; refused?: string[]; version: number; records: Array<SyncRecord & { hash: string }>; conflicts: SyncConflict[]; userId: string; scopeId: string; hostIds: Record<string, string> }
 
 /** Stable JSON avoids depending on object property insertion order or wall clocks. */
 export function canonical(value: unknown): string {

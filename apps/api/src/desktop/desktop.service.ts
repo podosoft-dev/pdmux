@@ -7,7 +7,7 @@ import type { AuthSession } from "../auth/auth.service";
 import { granterOf } from "../fleet/credential-grant";
 import { recordAudit } from "../common/audit-text";
 import { permissionAudit } from "../key-permissions/key-permissions.service";
-import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
+import { assertCanManageFleet, canManageFleet, resolveScopeId } from "../fleet/session-scope";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRecord } from "./desktop-record.entity";
 import { KeyedMutex } from "./keyed-mutex";
@@ -144,18 +144,33 @@ export class DesktopService {
     return this.lock.run(this.syncKeys(session), async () => {
       const current = new Map((await this.snapshot(session)).map(record => [record.key, record]));
       const conflicts: SyncResult["conflicts"] = [];
+      const refused: string[] = [];
+      // ⚠ A PERSON WHO MAY NOT MANAGE THE HOSTS HERE CHANGES NONE, whatever the app sends. Each such change is refused
+      // by itself: an app sends every host it knows, and refusing the call hid all of them. A key is refused as before.
+      const member = !session.apiKey && !canManageFleet(session);
       // Hosts establish the ID mapping before layouts and per-host preferences.
       const changes = [...batch.changes].sort((a, b) => Number(b.kind === "host") - Number(a.kind === "host"));
       for (const change of changes) {
-        if (change.kind === "host") assertCanManageFleet(session);
+        if (change.kind === "host" && !member) assertCanManageFleet(session);
         const prior = current.get(change.key);
         if (prior && (prior.kind !== change.kind || prior.origin !== change.origin)) throw new AppException("DESKTOP_RECORD_INVALID", "Record ownership cannot change", 400);
+        // A host that is not here, and its card settings: this person's app may not bring it.
+        const host = current.get(change.kind === "widgets" ? change.key.slice("widgets:".length) : change.key);
+        if (member && (change.kind === "host" ? !prior : change.kind === "widgets" && !host?.value)) { refused.push(change.key); continue; }
         if (!prior && change.kind === "host" && (change.origin !== batch.deviceId || !change.key.startsWith(`host:${batch.deviceId}:`))) throw new AppException("DESKTOP_RECORD_INVALID", "Cannot claim this host", 403);
         const remote: SyncRecord = prior ?? { key: change.key, kind: change.kind, origin: change.origin, value: null };
         let decision = change.resolution && change.resolutionBase !== recordHash(remote.value) ? "conflict" : chooseChange(change.base, recordHash(change.value), recordHash(remote.value), current.has(change.key), change.resolution);
         // A layout is never held for a person to choose: the newer write wins (chooseLayoutChange). ⚠ BUT A DESKTOP
         // THAT SAYS WHICH VALUE IT SAW (`resolutionBase`) is answered: it puts its edit on top of the newer one.
         if (decision === "conflict" && change.kind === "layout" && !change.resolution) decision = chooseLayoutChange(change.value, remote.value);
+        // ⚠ A MEMBER'S OWN COMPUTER THAT WAS TAKEN OUT OF HERE STAYS ON THAT COMPUTER: answered as deleted, its app removes it there too.
+        const takenOut = change.origin === batch.deviceId && change.value !== null && remote.value === null;
+        if (member && change.kind === "host" && (decision !== "server" || takenOut)) {
+          refused.push(change.key);
+          // An app of 0.34.0 takes the server's value of everything that is no conflict, its own computer's too.
+          if (change.origin !== batch.deviceId) continue;
+          decision = "conflict";
+        }
         if (decision === "conflict") { conflicts.push({ key: change.key, local: change, server: remote, serverHash: recordHash(remote.value) }); continue; }
         if (decision === "local") {
           const record: SyncRecord = { key: change.key, kind: change.kind, origin: change.origin, value: change.value };
@@ -168,7 +183,7 @@ export class DesktopService {
       // ⚠ Not for a key, as in `GET /prefs`.
       const elsewhere = session.apiKey ? undefined : await this.pdmux.layoutHosts?.elsewhere(session.user.id, resolveScopeId(session),
         snapshot.flatMap(record => record.kind === "layout" && record.value ? [record.value.payload as Record<string, unknown>] : []));
-      return { ...(elsewhere ? { elsewhere } : {}), version: DESKTOP_PROTOCOL_VERSION, records: snapshot.map(record => ({ ...record, hash: recordHash(record.value) })), conflicts, userId: session.user.id, scopeId: resolveScopeId(session), hostIds: Object.fromEntries((await this.bindings(session)).filter(row => row.hostId).map(row => [row.key, row.hostId!])) };
+      return { ...(elsewhere ? { elsewhere } : {}), ...(refused.length > 0 ? { refused } : {}), version: DESKTOP_PROTOCOL_VERSION, records: snapshot.map(record => ({ ...record, hash: recordHash(record.value) })), conflicts, userId: session.user.id, scopeId: resolveScopeId(session), hostIds: Object.fromEntries((await this.bindings(session)).filter(row => row.hostId).map(row => [row.key, row.hostId!])) };
     });
   }
 

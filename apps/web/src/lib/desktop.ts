@@ -13,6 +13,8 @@ export interface DesktopStatusView {
   scopeId?: string | null;
   organizations?: Array<{ id: string; name: string }>;
   lastSync?: string | null;
+  /** The person may not add hosts to this workspace, so this computer is not in it. Absent from an older API. */
+  notShared?: boolean;
   error?: string | null;
   conflicts?: SyncConflict[];
 }

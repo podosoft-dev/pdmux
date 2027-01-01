@@ -1,0 +1,168 @@
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import type { SyncResult } from "@pdmux/desktop-protocol";
+import type { AuthSession } from "../auth/auth.service";
+import { DesktopRecord } from "./desktop-record.entity";
+import { recordHash } from "./desktop.service";
+import { codeOf, pane, panesOf, payloadOf, World } from "./testing/signed-out-harness";
+
+/** A person in an organization whose hosts they may not manage, signed in with the desktop. */
+const B = "org-b";
+let world: World;
+/** The organization's host on the server. */
+let box = "";
+
+const labels = async (): Promise<string[]> => (await world.server.hosts.list(B)).map((host) => host.label).sort();
+const may = (manage: boolean): void => { world.server.session.user.role = manage ? "admin" : "user"; };
+const mirror = async (): Promise<string> => (await world.desktopData.getRepository(DesktopRecord).findOneByOrFail({ key: `host:server:${box}` })).hostId!;
+const ownKey = async (): Promise<string> => `host:${(await world.desktop.router.client!.access("local")).deviceId}:${world.local}`;
+/** What the server has of this computer in the organization, by its name there. */
+const ownOnServer = async (): Promise<unknown> => {
+  const answer = await world.server.router.service.sync(world.server.session, { version: 1, deviceId: crypto.randomUUID(), name: "Reader", changes: [] });
+  const key = await ownKey();
+  return answer.records.find((record) => record.key === key)?.value?.label;
+};
+const rename = async (label: string): Promise<void> => { await world.desktop.hosts.update(world.desktop.scope, world.local, { label }); };
+
+beforeEach(async () => {
+  world = await World.signedIn();
+  world.organizations = [{ id: B, name: "B" }];
+  box = (await world.server.hosts.create(B, { label: "box-b" })).id;
+  world.manager = false;
+});
+afterEach(async () => { await world.close(); mock.restore(); });
+
+describe.each([["this server", false], ["a server of 0.34.0", true]])("[TC-PDDESKTOP-097] a member's desktop with %s", (_name, refusesWhole) => {
+  beforeEach(async () => { world.refusesWhole = refusesWhole; await world.move(B); await world.sync(); });
+
+  it("lists the organization's hosts and this computer, which stays out of the organization", async () => {
+    expect(await world.shown()).toEqual(["box-b", "this-computer"]);
+    expect(await labels()).toEqual(["box-b"]);
+    expect(await world.status()).toMatchObject({ connected: true, error: null, conflicts: [], notShared: true });
+    expect((await world.desktop.hosts.get(world.desktop.scope, world.local)).enabled).toBe(true);
+  });
+
+  it("follows the person's rights both ways without a new connection", async () => {
+    may(true); await world.sync();
+    expect(await labels()).toHaveLength(2);
+    expect(await ownOnServer()).toBe("this-computer");
+    expect((await world.status()).notShared).toBe(false);
+    may(false); await rename("renamed-here"); await world.sync(); await world.sync();
+    expect(await ownOnServer()).toBe("this-computer");
+    expect(await world.shown()).toEqual(["box-b", "renamed-here"]);
+    // It is still a host there, and a change that only an administrator can make is not a conflict to settle.
+    expect(await world.status()).toMatchObject({ error: null, conflicts: [], notShared: false });
+    may(true); await world.sync();
+    expect(await ownOnServer()).toBe("renamed-here");
+  });
+
+  it("says nothing of it in another workspace, also when the first synchronization there fails", async () => {
+    world.during = { path: "/desktop/sync", run: () => Promise.reject(new TypeError("gone")) };
+    await world.move(null);
+    expect(await world.status()).toMatchObject({ connected: true, error: "DESKTOP_SYNC_FAILED", notShared: false });
+  });
+
+  it("takes what an administrator changes", async () => {
+    await world.server.hosts.update(B, box, { label: "box-renamed" });
+    await world.server.hosts.create(B, { label: "box-new" });
+    await world.sync();
+    expect(await world.shown()).toEqual(["box-new", "box-renamed", "this-computer"]);
+    await world.server.hosts.remove(B, box); await world.sync();
+    expect(await world.shown()).toEqual(["box-new", "this-computer"]);
+  });
+
+  it("keeps this computer when an administrator takes it out of the organization, and asks once it may be added again", async () => {
+    may(true); await world.sync(); may(false); await world.sync();
+    const row = (await world.server.hosts.list(B)).find((entry) => entry.id !== box)!;
+    await world.server.hosts.remove(B, row.id);
+    await world.sync(); await world.sync();
+    expect(await world.shown()).toEqual(["box-b", "this-computer"]);
+    expect(await world.status()).toMatchObject({ error: null, conflicts: [], notShared: true });
+    may(true); await world.sync();
+    expect(await world.shown()).toEqual(["box-b", "this-computer"]);
+    expect((await world.status()).conflicts).toMatchObject([{ key: await ownKey(), server: { value: null } }]);
+    expect(await labels()).toEqual(["box-b"]);
+  });
+
+  it("removes no host of the organization", async () => {
+    const id = await mirror();
+    const request = new Request(`http://127.0.0.1/hosts/${id}`, { method: "DELETE" });
+    const refused = await world.desktop.router.forward(request).then((response) => response?.status, (error: unknown) => (error as { statusCode: number }).statusCode);
+    expect(refused).toBe(403);
+    expect(await labels()).toEqual(["box-b"]);
+    await world.sync();
+    expect(await world.shown()).toEqual(["box-b", "this-computer"]);
+    expect((await world.status()).error).toBeNull();
+  });
+
+  it("synchronizes layouts and card settings, and names this computer as the host it is in the person's own workspace", async () => {
+    const own = panesOf(payloadOf((await world.server.prefs.readAccount("remote")).layouts))[1];
+    expect(own).toMatch(/^[0-9a-f-]{36}$/);
+    const id = await mirror();
+    await world.desktop.prefs.putHostPref("local", world.desktop.scope, world.local, { collapsed: true });
+    await world.desktop.prefs.putHostPref("local", world.desktop.scope, id, { collapsed: true });
+    const { layouts, layoutSet } = await world.read();
+    const now = layouts.find((row) => row.name === "default")!;
+    await world.save({ ...now.payload, slots: [pane("a", world.mirror), pane("b", world.local), pane("c", id)] }, layoutSet!, now.revision);
+    await world.sync(); await world.sync();
+    const account = await world.server.prefs.readAccount("remote");
+    expect(panesOf(payloadOf(account.layouts))).toEqual([world.remote, own!, box]);
+    expect(account.hostPrefs[box]).toEqual({ collapsed: true });
+    expect(panesOf(payloadOf((await world.account()).layouts))).toEqual([world.mirror, world.local, id]);
+    expect((await world.status()).error).toBeNull();
+  });
+});
+
+describe("[TC-PDDESKTOP-097] the server's own check, whatever an app sends", () => {
+  const deviceId = crypto.randomUUID();
+  const host = (label: string): Record<string, unknown> => ({ label, address: null, description: null, tags: [], sortOrder: 0, enabled: true, services: [], roots: [] });
+  const send = (changes: unknown[], session: AuthSession = world.server.session): Promise<SyncResult> =>
+    world.server.router.service.sync(session, { version: 1, deviceId, name: "Desktop", changes });
+  beforeEach(async () => { await world.move(B); });
+
+  it("refuses each host change by itself and answers the rest", async () => {
+    const theirs = `host:server:${box}`, mine = `host:${deviceId}:${crypto.randomUUID()}`, unknown = `host:server:${crypto.randomUUID()}`;
+    const base = (await send([])).records.find((record) => record.key === theirs)!.hash;
+    const layout = { name: "desk", isDefault: false, payload: { mode: "tab", slots: [pane("a", theirs)], revision: 1 } };
+    for (const value of [host("taken"), null]) {
+      for (const more of [{ base }, { base: null }, { base, resolution: "local" }, { base, resolution: "local", resolutionBase: base }]) {
+        const answer = await send([{ key: theirs, kind: "host", origin: "server", value, ...more }]);
+        expect(answer.refused).toEqual([theirs]);
+        expect(answer.conflicts).toEqual([]);
+        expect(answer.records.find((record) => record.key === theirs)?.hash).toBe(base);
+      }
+    }
+    const answer = await send([
+      { key: mine, kind: "host", origin: deviceId, value: host("mine"), base: null },
+      { key: unknown, kind: "host", origin: "server", value: host("claimed"), base: null },
+      { key: `widgets:${mine}`, kind: "widgets", origin: "personal", value: { hostKey: mine, widgets: { collapsed: true } }, base: null },
+      { key: `widgets:${theirs}`, kind: "widgets", origin: "personal", value: { hostKey: theirs, widgets: { collapsed: true } }, base: null },
+      { key: "layout:desk", kind: "layout", origin: "personal", value: layout, base: null },
+    ]);
+    expect(answer.refused?.sort()).toEqual([mine, unknown, `widgets:${mine}`].sort());
+    expect(Object.keys(answer.hostIds)).toEqual([theirs]);
+    expect(await labels()).toEqual(["box-b"]);
+    const account = await world.server.prefs.readAccount("remote");
+    expect(account.hostPrefs[box]).toEqual({ collapsed: true });
+    expect(panesOf(payloadOf(account.layouts, "desk"))).toEqual([box]);
+  });
+
+  it("gives an app of 0.34.0 a conflict for its own computer, so that it keeps its own value", async () => {
+    const key = `host:${deviceId}:${crypto.randomUUID()}`;
+    may(true);
+    const shared = await send([{ key, kind: "host", origin: deviceId, value: host("shared"), base: null }]);
+    expect(shared.refused).toBeUndefined();
+    may(false);
+    const answer = await send([{ key, kind: "host", origin: deviceId, value: host("renamed"), base: recordHash(host("shared")) }]);
+    expect(answer.refused).toEqual([key]);
+    expect(answer.conflicts.map((conflict) => [conflict.key, conflict.server.value?.label])).toEqual([[key, "shared"]]);
+  });
+
+  it("refuses a key that may not manage hosts the whole call, as before", async () => {
+    may(true);
+    const session = { ...world.server.session, apiKey: { keyId: "key", tier: "write" } } as unknown as AuthSession;
+    const change = { key: `host:server:${box}`, kind: "host", origin: "server", value: host("taken"), base: null };
+    expect(await codeOf(send([change], session))).toBe("API_KEY_FORBIDDEN");
+    may(false);
+    expect(await codeOf(send([change], session))).toBe("FLEET_ADMIN_REQUIRED");
+  });
+});

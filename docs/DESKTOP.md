@@ -106,6 +106,13 @@ its local mirror only after the server confirms it. Permission failures, outages
 preserve the local entry. An offline owner receives the deletion when it next synchronizes, so
 reconnecting does not restore the old host. The web server can also remove its mirror directly.
 
+In an organization whose hosts a person may not manage, their desktop shows the same hosts as the web, with the same
+rights, and this computer is not put there. It stays usable in the app, and **Settings → Server connection** says why it
+is not shared. The server decides: a synchronization refuses each host change of that person by itself (`refused`
+names the keys) and answers the rest. A computer that became a host there earlier stays one, and what is changed on it
+waits until the person may manage hosts; taken out there by an administrator, it stays in the app. Nothing of that is kept between synchronizations, so new rights count at the
+next one. A server of 0.34.0 refuses the whole call instead, and the app asks it again without the host changes.
+
 A sync waits for host writes in its workspace and for the same user's preference writes, and those
 writes wait for it, so none lands between its comparison and its update unseen. Other users and
 workspaces never wait for it. This lock lives in the API process, so a server must run one API
@@ -326,6 +333,7 @@ status line says where it stands:
 | Running and connected | The service runs and the server accepted it |
 | Installed, not connected | The service runs but has no accepted connection right now (the server is down, the network is away) |
 | Setting up | Signed in, waiting for the first sync to map this computer to its server row |
+| Not set up: not shared | The person may not add hosts to this workspace, so there is no row to link |
 | Not installed | Signed out with nothing installed, or the service removed itself |
 | Still reachable while signed out | The app has no sign-in but the link is installed: the server still reaches this computer. Turning the setting off stops it |
 | Off | The setting is off; the server reaches this computer only while the app runs |

@@ -19,6 +19,9 @@ describe("server link status line", () => {
       for (const code of codes) expect(serverLinkLine({ enabled: true, phase: "error", code }, words).text).toContain(words.reasons[code as keyof typeof words.reasons]);
       expect(serverLinkLine({ enabled: true, phase: "signed-out", serverNotTold: true }, words).text).toBe(words.notTold);
       expect(serverLinkLine({ enabled: false, phase: "off", serverNotTold: true }, words).text).toBe(words.notTold);
+      // [TC-PDDESKTOP-097] Nothing is being set up for a computer that may not be a host of the workspace.
+      expect(serverLinkLine({ enabled: true, phase: "preparing" }, words, true).text).toBe(words.notShared);
+      expect(serverLinkLine({ enabled: true, phase: "connected" }, words, true).text).toBe(words.connected);
       expect(serverLinkLine({ enabled: true, phase: "reachable" }, words).text).toBe(words.reachable);
       expect(serverLinkLine({ enabled: true, phase: "error", code: "SOMETHING_NEW" }, words).text).toContain(words.reasons.DESKTOP_LINK_INSTALL_FAILED);
     }

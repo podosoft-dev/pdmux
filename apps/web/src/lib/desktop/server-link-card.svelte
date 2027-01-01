@@ -6,11 +6,12 @@
   import { desktopPlatform, desktopServerLink, type ServerLinkStatus } from "#lib/desktop.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { serverLinkLine } from "./server-link-words.js";
+  let { notShared = false }: { notShared?: boolean } = $props();
   const i18n = getI18n();
   let status = $state<ServerLinkStatus | undefined>();
   let busy = $state(false);
   const words = $derived(i18n.t.desktop.serverLink);
-  const line = $derived(status ? serverLinkLine(status, words) : undefined);
+  const line = $derived(status ? serverLinkLine(status, words, notShared) : undefined);
   async function read(): Promise<void> { try { status = await desktopServerLink()?.status(); } catch { /* The next poll tries again. */ } }
   onMount(() => { void read(); const timer = setInterval(() => { if (!busy) void read(); }, 5_000); return () => clearInterval(timer); });
   // Applies at once, like the rest of this tab: there is no Save.

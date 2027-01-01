@@ -1,5 +1,5 @@
 import { AuthenticatedWebSocket } from "./authenticated-websocket";
-import { DESKTOP_BRIDGE_PATH, DESKTOP_PROTOCOL_VERSION, type SyncChange, type SyncConflict, type SyncRecord, type SyncResult, type BridgeRequest } from "@pdmux/desktop-protocol";
+import { DESKTOP_BRIDGE_PATH, DESKTOP_PROTOCOL_VERSION, mapHostIds, type SyncChange, type SyncConflict, type SyncRecord, type SyncResult, type BridgeRequest } from "@pdmux/desktop-protocol";
 import type { Repository } from "typeorm";
 import { z } from "zod";
 import { AppException } from "../common/app-exception";
@@ -128,6 +128,8 @@ export class DesktopClient {
   private stopped = true;
   private error: string | null = null;
   private lastSync: string | null = null;
+  /** The last sync could not put this computer into the workspace: the person may not add hosts there. */
+  private notShared = false;
   /** Who the server said this is, and on which connection: kept while that server is away. */
   private cloudUser: { connection: string; user: z.infer<typeof cloudUserSchema> } | null = null;
   private identityCheckedAt = 0;
@@ -220,7 +222,7 @@ export class DesktopClient {
       // Kept from the last connect while the server is away: the account menu still says who is signed in.
       user: signedIn && this.cloudUser?.connection === this.state.selected ? this.cloudUser.user : null,
       serverUrl: account?.url ?? null, userId: account?.userId ?? null, scopeId: account?.scopeId ?? null,
-      organizations: account?.organizations ?? [], lastSync: this.lastSync, error: this.error, conflicts: (account?.conflicts ?? []).filter(conflict => conflict.local.kind !== "layout") };
+      organizations: account?.organizations ?? [], lastSync: this.lastSync, notShared: signedIn && this.notShared, error: this.error, conflicts: (account?.conflicts ?? []).filter(conflict => conflict.local.kind !== "layout") };
   }
   private async save(userId = this.session?.user.id): Promise<void> {
     if (userId) await this.store.save({ userId, state: JSON.parse(JSON.stringify(this.state)) as Record<string, unknown> });
@@ -253,6 +255,7 @@ export class DesktopClient {
     this.cloudCookie = cookie; this.stopped = false;
     this.noticeCursor = null; this.noticesSupported = true;
     await this.save();
+    if (moved) this.notShared = false;
     if (!signedInBefore) await this.tellSignIn(true);
     else if (moved) this.options.connectionLeft?.();
     if (connectingEpoch !== this.epoch) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
@@ -475,19 +478,25 @@ export class DesktopClient {
         account.removed = removedHosts(account, result);
         account.hostIds = result.hostIds;
         account.elsewhere = elsewhereSaid(result);
+        // What this computer says of itself and the server did not take stays as it is here, and is not for a person to settle.
+        const kept = new Set(changes.filter(({ kind, origin, key }) => kind === "host" && origin === this.state.deviceId && result.refused?.includes(key)).map(({ key }) => key));
+        this.notShared = [...kept].some(key => local.get(key)?.value && !result.records.some(record => record.key === key && record.value));
         for (const record of [...result.records].sort((a, b) => Number(b.kind === "host") - Number(a.kind === "host"))) {
           if (epoch !== this.epoch) return;
-          if (record.kind === "layout" || result.conflicts.some(conflict => conflict.key === record.key)) continue;
+          // Taken out there by an administrator: with the right to add it again, the person is asked (a conflict).
+          if (kept.has(record.key) && !record.value) delete account.bases[record.key];
+          if (record.kind === "layout" || kept.has(record.key) || result.conflicts.some(conflict => conflict.key === record.key)) continue;
           if (!local.has(record.key) || recordHash(local.get(record.key)?.value ?? null) !== recordHash(record.value)) await this.service.apply(this.session, record, workspaces);
           account.bases[record.key] = { hash: record.hash, record };
         }
-        account.conflicts = result.conflicts.filter(conflict => !isLayout(conflict.key));
+        account.conflicts = result.conflicts.filter(conflict => !isLayout(conflict.key) && !kept.has(conflict.key));
         // A person waits for the host to go: an edited layout is the next period's.
         if (!await this.syncLayouts(account, local, result, workspaces, epoch, !operation)) return;
         this.lastSync = new Date().toISOString(); this.error = null;
         await this.save();
         // The one extra request of a sync period, and never the reason a sync fails.
         if (!operation && !resolution) await this.pullNotices(account, epoch).catch(() => undefined);
+        if (operation && result.refused?.includes(operation.removeHost)) throw new AppException("DESKTOP_SYNC_FAILED", "Removing this host needs fleet administrator access on the server", 403);
         if (operation && (result.conflicts.some(conflict => conflict.key === operation.removeHost)
           || !result.records.some(record => record.kind === "host" && record.key === operation.removeHost && record.value === null))) {
           throw new AppException("DESKTOP_SYNC_FAILED", "The host changed on the server; resolve the synchronization conflict and retry", 409);
@@ -504,6 +513,14 @@ export class DesktopClient {
       method: "POST", headers: { cookie: this.cloudCookie, origin: account.url, "content-type": "application/json" }, redirect: "error",
       body: JSON.stringify({ version: DESKTOP_PROTOCOL_VERSION, deviceId: this.state.deviceId, name: "PDMux Desktop", changes }), signal: AbortSignal.any([AbortSignal.timeout(30_000), this.connectionAbort.signal, ...(signal ? [signal] : [])]),
     });
+    // A server of 0.34.0 refuses the whole call for one host change of a person who may not manage hosts there. Asked
+    // again without them every time, so new rights are seen at the next sync.
+    if (response.status === 403 && changes.some(change => change.kind === "host")
+      && (await response.clone().json().catch(() => null) as { error?: { code?: unknown } } | null)?.error?.code === "FLEET_ADMIN_REQUIRED") {
+      const rest = await this.exchange(account, changes.filter(({ kind, key }) => kind !== "host" && (kind !== "widgets" || key.slice("widgets:".length) in account.hostIds)), epoch, signal);
+      const gone = new Set(rest?.records.filter(({ kind, value }) => kind === "host" && !value).map(({ key }) => key));
+      return rest && { ...rest, refused: changes.filter(({ key, kind, base, value }) => kind === "host" && (base !== recordHash(value) || gone.has(key))).map(({ key }) => key) };
+    }
     if (!response.ok) throw new AppException("DESKTOP_SYNC_FAILED", "Synchronization failed", response.status);
     const result = await response.json() as SyncResult;
     if (epoch !== this.epoch) return undefined;
@@ -527,6 +544,8 @@ export class DesktopClient {
     // the screens would say of such a pane that its host is in another workspace.
     const namesAnotherRow = (layout: SyncRecord["value"] | undefined): boolean =>
       [...layoutHostIds(layout?.payload)].some((id) => { const key = keysElsewhere.get(id); return key !== undefined && account.hostIds[key] !== undefined; });
+    // This computer, where it is no host of this workspace: a pane of it goes out as the host it is in another one.
+    const ownElsewhere = new Map([...workspaces.others.values()].flatMap(ids => Object.entries(ids)).filter(([key]) => key.startsWith(`host:${this.state.deviceId}:`) && !account.hostIds[key]));
     const theirs = new Map(result.records.flatMap(record => (record.kind === "layout" ? [[record.key, record] as const] : [])));
     const take = async (record: SyncRecord & { hash: string }): Promise<void> => {
       const value = commonForm(record.value, keys);
@@ -564,9 +583,11 @@ export class DesktopClient {
         continue;
       }
       const value = decision.take === "merged" ? namedAs(decision.value, [record?.value, mine], keys) : mine;
-      const sent = commonForm(value, keys);
+      // As it leaves: what the server answers with is compared to this.
+      const outgoing = mapHostIds(value, ownElsewhere) as SyncRecord["value"];
+      const sent = commonForm(outgoing, keys);
       if (send && sent && ours) pending[key] = { sent, mine: ours }; else if (send) delete pending[key];
-      edits.push({ key, kind: "layout", origin: "personal", value, base: null, resolution: "local", resolutionBase: recordHash(record?.value ?? null) });
+      edits.push({ key, kind: "layout", origin: "personal", value: outgoing, base: null, resolution: "local", resolutionBase: recordHash(record?.value ?? null) });
     }
     if (starting) delete this.state.layoutStart;
     if (!send || edits.length === 0) return true;

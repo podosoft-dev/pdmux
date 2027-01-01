@@ -1784,6 +1784,7 @@
       "signInRequired": "Sign in through Server connection to configure server hosts."
     },
     "shareSummary": "Connecting lets this server operate your local hosts.",
+    "notShared": "This computer is not shared with this workspace: only an administrator can add hosts here. You can still use it in this app.",
     "preferences": {
       "title": "Settings",
       "terminal": "Terminal",
@@ -1847,6 +1848,7 @@
       "installed": "Installed, but not connected to the server right now.",
       "notInstalled": "Not installed.",
       "preparing": "Setting up. This waits for the first sync with the server.",
+      "notShared": "Not set up: this computer is not shared with this workspace.",
       "off": "Off. The server can reach this computer only while the app runs.",
       "signedOut": "Not installed. It is set up when you sign in to a server.",
       "reachable": "The app is not signed in, but the server can still reach this computer. Turn this off to stop it.",
