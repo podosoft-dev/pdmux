@@ -44,7 +44,8 @@ export interface DesktopLinkRequest { deviceId: string; key: string }
  * desktop shares, so the computer stays reachable while the desktop app is closed.
  *
  * Only the desktop that shares a row may link it, as the user who shared it. A link ends when the
- * desktop asks (`DELETE /desktop/link`, also at its sign-out), when a newer link replaces it, when
+ * desktop asks (`DELETE /desktop/link`, also at its sign-out), when a newer link replaces it (also one
+ * made in another workspace: a computer keeps one link, of the workspace its app is in), when
  * the row is deleted, when the user who made it is removed or loses access to the fleet, and when a
  * fleet manager blocks the row from the web (`PUT /hosts/:hostId/desktop-link`). Every ending closes
  * the link agent with 4005 and answers its reconnects with `410 DESKTOP_LINK_REVOKED`, the one
@@ -69,6 +70,7 @@ export class DesktopLinks implements DesktopLinkPolicy {
     const hostId = binding.hostId!;
     if (await this.blocks.exists({ where: { hostId } })) throw new AppException("DESKTOP_LINK_BLOCKED", "This computer was cut off from the server; a fleet manager can allow it again", 403);
     await this.revokeHost(hostId);
+    await this.revoke(session, request);
     // The configuration a link agent receives is built from these rows (see `mirrorChildren`).
     if (binding.value) await this.desktop.mirrorChildren(resolveScopeId(session), hostId, binding.value);
     const minted = await this.pdmux.agentTokens.issueLink(hostId, "desktop link");
@@ -79,10 +81,16 @@ export class DesktopLinks implements DesktopLinkPolicy {
     return { hostId, token: minted.token };
   }
 
-  /** Idempotent, and works after the row is gone: the link is found by who asked for it. */
+  /**
+   * Idempotent, and works after the row is gone: the link is found by who asked for it.
+   *
+   * ⚠ IN EVERY WORKSPACE, NOT ONLY THE ONE THE SESSION IS IN. The server can move a sign-in to another
+   * workspace by itself, and the app asks only afterwards, in the new one: the link of the old one was
+   * then never found again and stayed listed there. It is the same person's, of the same computer.
+   */
   async revoke(session: AuthSession, request: DesktopLinkRequest): Promise<void> {
-    const rows = await this.links.find({ where: { scopeId: resolveScopeId(session), userId: session.user.id, deviceId: request.deviceId, recordKey: request.key, revokedAt: IsNull() } });
-    for (const row of rows) await this.end(row, "the desktop removed it");
+    const rows = await this.links.find({ where: { userId: session.user.id, deviceId: request.deviceId, recordKey: request.key, revokedAt: IsNull() } });
+    for (const row of rows) await this.end(row, "the desktop removed or replaced it");
   }
 
   /** Ends every live link of a row: a newer link, or the row being deleted. */

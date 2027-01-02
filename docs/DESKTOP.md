@@ -184,7 +184,8 @@ as `signedIn`, which is not `connected`.
 - **Nor is a workspace the server changed by itself**: a change it carried out after the app gave up waiting, or a
   person who was taken out of the workspace. The next synchronization finds it and sends nothing, `GET /desktop/status`
   says `workspaceLeft`, and the app connects to the workspace the server names within about ten seconds. The
-  terminals and windows of the one it left close, as after a switch.
+  terminals and windows of the one it left close, as after a switch, and its hosts are not listed until then, also after a restart:
+  `x-pdmux-connection` is empty, and every pane on them stays and says that its host is in another workspace.
 - **Signed out, a server host is nowhere**: not in the list, its detail and its other routes (404
   `HOST_NOT_FOUND`), terminals or MCP. Its open terminals close and its notices leave the feed. Nothing is
   deleted: signing in again shows the same hosts under the same ids.
@@ -392,6 +393,11 @@ app update (a different bundled agent binary).
 - Signing in again as the same account to the same server keeps the installed link without a
   new token. Signing in as another account or to another server removes the old link before a
   new one is made.
+- **A computer keeps one link, of the workspace its app is in.** When the server moves the sign-in to another
+  workspace by itself, the app removes the link of the one it left, also when the next one does not take this
+  computer, and tells the server in the new workspace. The server ends a link of the same person and computer
+  whichever workspace it was made in, and does so too when a new one is made. A server up to 0.35.0 looks only in
+  the workspace the sign-in is in, and keeps listing the other one.
 - Only these remove the link: signing out in the app, switching the workspace, turning the
   setting off, another account or server signing in, a blocked answer from the server, and the
   link's own removal after the server revoked it. Sign-out and a workspace switch remove the

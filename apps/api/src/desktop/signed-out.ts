@@ -6,7 +6,7 @@ import type { DesktopClient } from "./desktop-client";
 import type { DesktopRecord } from "./desktop-record.entity";
 import type { DesktopService } from "./desktop.service";
 import { decideLayout } from "./layout-merge";
-import { layoutHostIds } from "./workspaces";
+import { layoutHostIds, type panePlaces } from "./workspaces";
 
 /** What one person's desktop is to its server. `signedIn` is not "connected": a server that is away changes nothing. */
 export interface DesktopAccess {
@@ -14,7 +14,10 @@ export interface DesktopAccess {
   deviceId: string;
   /** A server account was connected here at least once. */
   connectedBefore: boolean;
-  /** The server, account and workspace it is signed in to; empty when it is not. */
+  /**
+   * The server, account and workspace whose hosts it shows; empty when there is none: signed out, or the server
+   * moved the sign-in to another workspace and the app is not connected to that one yet.
+   */
   connection: string;
   /** The account's layouts of the person signed in now or last: each person on each server has their own. */
   layouts: LayoutRows;
@@ -32,6 +35,13 @@ export function layoutRowsOf(userId: string, { signedIn, connectedBefore, layout
 const NONE: ReadonlySet<string> = new Set();
 
 /**
+ * Where the hosts of a layout are after the server moved the sign-in to another workspace, until the app is
+ * connected to that one. ⚠ NOTHING IS GONE THEN: a pane said to be gone is dropped from the layout and saved so.
+ */
+const leftPlaces = (own: ReadonlySet<string>): ReturnType<typeof panePlaces> => (_hostId, row) =>
+  row && !own.has(row.key) ? { place: "elsewhere", name: row.label } : { place: "unsure" };
+
+/**
  * What a desktop that is signed out of its server does not show: the server's hosts, and the
  * account's layouts that hold them. Nothing is deleted, so signing in shows the same ids again.
  *
@@ -45,7 +55,7 @@ export class SignedOutView implements LayoutSets {
     private readonly service: Pick<DesktopService, "readsEveryHost">,
   ) {}
 
-  /** The scope's rows that came from a server the desktop is signed out of now. */
+  /** The scope's rows that came from a server the desktop is signed out of now, or of a workspace it was moved out of. */
   async hidden(scopeId: string): Promise<ReadonlySet<string>> {
     if (this.service.readsEveryHost()) return NONE;
     const rows = await this.records.find({ where: { scopeId, kind: "host" }, select: { hostId: true, userId: true, origin: true } });
@@ -53,7 +63,7 @@ export class SignedOutView implements LayoutSets {
     for (const userId of new Set(rows.map((row) => row.userId))) people.set(userId, await this.client.access(userId));
     return new Set(rows.flatMap((row) => {
       const access = people.get(row.userId)!;
-      return row.hostId && !access.signedIn && row.origin !== access.deviceId ? [row.hostId] : [];
+      return row.hostId && !access.connection && row.origin !== access.deviceId ? [row.hostId] : [];
     }));
   }
 
@@ -91,7 +101,8 @@ export class SignedOutView implements LayoutSets {
     if (!signedIn) return undefined;
     const named = layoutHostIds(layouts.map((layout) => layout.payload.slots));
     const records = await this.records.find({ where: { kind: "host" }, select: { hostId: true, key: true, origin: true, connectionKey: true, value: true } });
-    const placeOf = await this.client.panePlaces(userId, connection, new Set(records.filter((row) => row.origin === deviceId && row.value).map((row) => row.key)));
+    const own = new Set(records.filter((row) => row.origin === deviceId && row.value).map((row) => row.key));
+    const placeOf = connection ? await this.client.panePlaces(userId, connection, own) : leftPlaces(own);
     const rows = new Map(records.map((row) => [row.hostId, row]));
     const hosts: Array<{ id: string; name: string | null }> = [], unsure: string[] = [];
     for (const id of named) {

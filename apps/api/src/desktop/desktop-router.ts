@@ -124,11 +124,11 @@ export class DesktopRouter {
       : { ...translated, ...desktopManagedVersion(translated), origin: { kind: "desktop", readOnly: false, deviceId: binding.origin, direct: false, ...link } }) : translated;
     return Response.json(path === `/hosts/${binding.hostId}` ? hostViewForBrowser(result, paths) : result, { status: response.status, headers: { "cache-control": "no-store" } });
   }
-  /** A server's host on a desktop that is signed out of it: kept, and not there for anybody who asks. */
+  /** A server's host on a desktop that is signed out of it, or was moved out of its workspace: kept, and not there for anybody who asks. */
   private async signedOutOf(session: AuthSession, binding: DesktopRecord): Promise<boolean> {
     if (!this.client) return false;
-    const { signedIn, deviceId } = await this.client.access(session.user.id);
-    return !signedIn && binding.origin !== deviceId;
+    const { connection, deviceId } = await this.client.access(session.user.id);
+    return !connection && binding.origin !== deviceId;
   }
   /** What the hosts shown now belong to, for `GET /hosts`; null on a server, which has one set of everything. */
   async shownFrom(session: AuthSession): Promise<ShownFrom | null> {

@@ -24,6 +24,8 @@ export interface ServerLinkTarget {
   serverUrl: string;
   /** The server account and workspace the desktop is signed in to. A different one is a different link. */
   accountKey: string;
+  /** Who is signed in there: one person has an account key for each workspace. */
+  userId: string;
   deviceId: string;
   /** The desktop record key of the embedded host. */
   key: string;
@@ -43,6 +45,9 @@ export interface EmbeddedAgent {
 
 export interface RunResult { code: number | null; stdout: string; stderr: string }
 
+/** A server and one workspace of one account on it. */
+export type ServerLinkAccount = Pick<ServerLinkTarget, "serverUrl" | "accountKey" | "userId">;
+
 export interface ServerLinkDependencies {
   run: (executable: string, args: readonly string[], environment: NodeJS.ProcessEnv) => Promise<RunResult>;
   readFile: (path: string) => Promise<Buffer>;
@@ -55,6 +60,8 @@ export interface ServerLinkDependencies {
   agent: () => EmbeddedAgent | undefined;
   /** Whether the desktop holds a server session. */
   signedIn: () => boolean;
+  /** The server and workspace the desktop is connected to; undefined while it is not connected. */
+  account: () => Promise<ServerLinkAccount | undefined>;
   /** This computer's row on the server, or undefined until the first sync has mapped it. */
   target: () => Promise<ServerLinkTarget | undefined>;
   /** A request to the signed-in server with its session. */
@@ -79,12 +86,12 @@ export interface ServerLinkStatus {
 
 const setting = z.object({ enabled: z.boolean() });
 /** What this desktop remembers about the link it made, beside the link's config. Nothing secret. */
-const record = z.object({ serverUrl: z.string(), accountKey: z.string(), deviceId: z.string(), key: z.string(), hostId: z.string(), revokePending: z.boolean().optional() });
+const record = z.object({ serverUrl: z.string(), accountKey: z.string(), userId: z.string().optional(), deviceId: z.string(), key: z.string(), hostId: z.string(), revokePending: z.boolean().optional() });
 type LinkRecord = z.infer<typeof record>;
 /**
  * What a removal does about the server. `tell`: `DELETE /desktop/link` now. `remember`: the server
  * still lists the link and is told the next time this account is signed in to it. `forget`: the
- * server already ended it (blocked), or it belongs to another account that cannot be told.
+ * server already ended it (blocked), or it is another person's or server's, which this session cannot tell.
  */
 type Removal = "tell" | "remember" | "forget";
 const linkStatus = z.object({ installed: z.boolean(), running: z.boolean(), connected: z.boolean() });
@@ -118,8 +125,14 @@ function linkBinary(agent: EmbeddedAgent, platform: NodeJS.Platform): string {
   return join(agent.directory, platform === "win32" ? `${name}.exe` : name);
 }
 
-const sameAccount = (a: ServerLinkTarget, b: ServerLinkTarget): boolean => a.serverUrl === b.serverUrl && a.accountKey === b.accountKey;
-const sameTarget = (a: ServerLinkTarget, b: ServerLinkTarget): boolean =>
+/**
+ * Whether the session of `now` can end the link on its server: the same workspace, also at a new address of that
+ * server, or another one there of the same person. A record from before `userId` does not say whose it is.
+ */
+const canTell = (known: LinkRecord, now: ServerLinkAccount): boolean =>
+  known.accountKey === now.accountKey || (known.serverUrl === now.serverUrl && (known.userId ?? now.userId) === now.userId);
+const sameAccount = (a: Pick<ServerLinkAccount, "serverUrl" | "accountKey">, b: ServerLinkAccount): boolean => a.serverUrl === b.serverUrl && a.accountKey === b.accountKey;
+const sameTarget = (a: LinkRecord, b: ServerLinkTarget): boolean =>
   sameAccount(a, b) && a.deviceId === b.deviceId && a.key === b.key && a.hostId === b.hostId;
 
 async function errorCode(response: Response): Promise<string | undefined> {
@@ -242,14 +255,21 @@ export class ServerLink {
       const target = await this.dependencies.target();
       const known = await this.readRecord(agent);
       if (!enabled) {
-        // Told now when this account is the one signed in; otherwise when it next is.
-        const told = await this.remove(agent, target && known && sameAccount(known, target) ? "tell" : "remember");
+        // Told now when the person who made it is signed in there, in any workspace; otherwise when they next are.
+        const account = known && (target ?? await this.dependencies.account());
+        const told = await this.remove(agent, account && canTell(known, account) ? "tell" : "remember");
         this.current = { enabled, phase: "off", ...(told ? {} : { serverNotTold: true }) };
         return { ...this.current };
       }
       if (!["linux", "darwin", "win32"].includes(this.dependencies.platform)) throw new LinkFailure("DESKTOP_LINK_PLATFORM");
       this.current = { enabled, phase: "preparing" };
-      if (!target) return { ...this.current };
+      if (!target) {
+        // ⚠ THE WORKSPACE THE APP IS IN NOW MAY NEVER TAKE THIS COMPUTER: the link to the one it left goes
+        // now, not when a new one is made. The same workspace without an answer yet is only not ready.
+        const account = await this.dependencies.account();
+        if (known && account && known.accountKey !== account.accountKey) await this.leave(agent, known, account);
+        return { ...this.current };
+      }
       const kept = await this.keep(agent, target);
       if (!kept) await this.create(agent, target);
       const state = await this.waitConnected(agent);
@@ -296,9 +316,9 @@ export class ServerLink {
     const known = await this.readRecord(agent);
     if (!known) return false;
     if (!sameTarget(known, target)) {
-      // A different server, account or workspace signed in: the old link is not this one, and this
-      // session cannot end it on the server. It is removed here before a new one is made.
-      await this.remove(agent, "forget");
+      // A different server, account or workspace signed in: the old link is not this one. It is removed
+      // before a new one is made.
+      await this.leave(agent, known, target);
       return false;
     }
     if (!await this.hasConfig(agent)) return false;
@@ -306,6 +326,11 @@ export class ServerLink {
     if (!state.installed) return false;
     if (!await this.binaryCurrent(agent)) await this.install(agent);
     return true;
+  }
+
+  /** The link of another workspace or account: the server is told when this session can, and it is forgotten otherwise. */
+  private async leave(agent: EmbeddedAgent, known: LinkRecord, now: ServerLinkAccount): Promise<void> {
+    await this.remove(agent, canTell(known, now) ? "tell" : "forget");
   }
 
   private async create(agent: EmbeddedAgent, target: ServerLinkTarget): Promise<void> {

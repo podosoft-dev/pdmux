@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
-import { linkConfigPath, linkInstanceName, ServerLink, type EmbeddedAgent, type ServerLinkDependencies, type ServerLinkTarget } from "./server-link.js";
+import { linkConfigPath, linkInstanceName, ServerLink, type EmbeddedAgent, type ServerLinkAccount, type ServerLinkDependencies, type ServerLinkTarget } from "./server-link.js";
 
 const TOKEN = "pdmxl_known-fake-link-token-7f3a";
-const target: ServerLinkTarget = { serverUrl: "https://server.example.test", accountKey: "account-a", deviceId: "8e8ad960-f364-4ee6-a13d-c4ec06d696f7", key: "host:8e8ad960-f364-4ee6-a13d-c4ec06d696f7:local-host", hostId: "server-row" };
+const target: ServerLinkTarget = { serverUrl: "https://server.example.test", accountKey: "account-a", userId: "user-1", deviceId: "8e8ad960-f364-4ee6-a13d-c4ec06d696f7", key: "host:8e8ad960-f364-4ee6-a13d-c4ec06d696f7:local-host", hostId: "server-row" };
 
 interface Machine {
   files: Map<string, { data: string; mode: number }>;
@@ -18,7 +18,7 @@ function fixture(options: { profile?: string; machine?: Machine } = {}) {
   const runs: Array<{ args: readonly string[]; environment: NodeJS.ProcessEnv }> = [];
   const requests: Array<{ method: string; path: string; body: object }> = [];
   const logs: string[] = [];
-  const state = { signedIn: true, target: target as ServerLinkTarget | undefined, answer: "ok" as "ok" | "401" | "blocked" | "unreachable" | "404", deleteFails: false, mints: 0, agentReady: true };
+  const state = { signedIn: true, target: target as ServerLinkTarget | undefined, account: undefined as ServerLinkAccount | undefined, answer: "ok" as "ok" | "401" | "blocked" | "unreachable" | "404", deleteFails: false, mints: 0, agentReady: true };
   const config = linkConfigPath(agent);
   const dependencies: ServerLinkDependencies = {
     platform: "linux",
@@ -31,6 +31,7 @@ function fixture(options: { profile?: string; machine?: Machine } = {}) {
     agent: () => state.agentReady ? agent : undefined,
     signedIn: () => state.signedIn,
     target: async () => state.target,
+    account: async () => state.account ?? (state.target),
     request: async (method, path, body) => {
       requests.push({ method, path, body });
       if (state.answer === "unreachable" || (method === "DELETE" && state.deleteFails)) throw new TypeError("fetch failed");
@@ -276,4 +277,85 @@ it("[TC-PDDESKTOP-059] the setting is saved while the local agent is still start
   expect(await restarted.reconcile()).toEqual({ enabled: false, phase: "off" });
   expect(f.machine.services.size).toBe(0);
   expect(f.requests.at(-1)?.method).toBe("DELETE");
+});
+
+/** Installed for the workspace of `target`, and then the sign-in is in another one. */
+async function afterMove(account: ServerLinkAccount, next?: ServerLinkTarget): Promise<ReturnType<typeof fixture>> {
+  const f = fixture();
+  await f.link.reconcile();
+  f.requests.length = 0;
+  f.state.account = account; f.state.target = next;
+  return f;
+}
+const elsewhere: ServerLinkAccount = { serverUrl: target.serverUrl, accountKey: "account-b", userId: "user-1" };
+const gone = (f: ReturnType<typeof fixture>) => ({ services: f.machine.services.size, config: f.machine.files.has(f.config), record: f.machine.files.has(`${f.directory}/link-desktop.json`) });
+const told = { method: "DELETE", path: "/desktop/link", body: { deviceId: target.deviceId, key: target.key } };
+
+it("[TC-PDDESKTOP-119] a workspace that does not take this computer: the link to the one it left goes, and the server hears it", async () => {
+  const f = await afterMove(elsewhere);
+  expect(await f.link.connected()).toEqual({ enabled: true, phase: "preparing" });
+  expect(gone(f)).toEqual({ services: 0, config: false, record: false });
+  expect(f.requests).toEqual([told]);
+  // Settled: asked again on the timer, there is nothing left to remove.
+  await f.link.reconcile();
+  expect(f.requests).toHaveLength(1);
+});
+
+it("[TC-PDDESKTOP-119] is told again when the server could not be reached", async () => {
+  const f = await afterMove(elsewhere);
+  f.state.deleteFails = true;
+  await f.link.connected();
+  expect(gone(f)).toEqual({ services: 0, config: false, record: true });
+  f.state.deleteFails = false;
+  await f.link.reconcile();
+  expect([f.requests, gone(f).record]).toEqual([[told, told], false]);
+});
+
+it("[TC-PDDESKTOP-119] the next workspace takes this computer: the old link is ended before the new one is made", async () => {
+  const f = await afterMove(elsewhere, { ...target, accountKey: "account-b" });
+  expect((await f.link.connected()).phase).toBe("connected");
+  expect(f.requests.map(request => request.method)).toEqual(["DELETE", "POST"]);
+});
+
+it("[TC-PDDESKTOP-119] another person there cannot end it, and is not asked to", async () => {
+  const f = await afterMove({ ...elsewhere, userId: "user-2" });
+  await f.link.connected();
+  expect([gone(f), f.requests]).toEqual([{ services: 0, config: false, record: false }, []]);
+});
+
+it("[TC-PDDESKTOP-119] turning the setting off in the next workspace tells the server, whether or not it takes this computer", async () => {
+  for (const next of [undefined, { ...target, accountKey: "account-b" }]) {
+    const f = await afterMove(elsewhere, next);
+    expect(await f.link.setEnabled(false)).toEqual({ enabled: false, phase: "off" });
+    expect([gone(f), f.requests]).toEqual([{ services: 0, config: false, record: false }, [told]]);
+  }
+  // Another person's sign-in: kept for the one who made it.
+  const f = await afterMove({ ...elsewhere, userId: "user-2" });
+  expect(await f.link.setEnabled(false)).toEqual({ enabled: false, phase: "off", serverNotTold: true });
+  expect(f.requests).toEqual([]);
+});
+
+it("[TC-PDDESKTOP-119] the same workspace at a new address of its server keeps the link until it is made there", async () => {
+  const moved = { ...target, serverUrl: "https://new.example.test" };
+  const f = await afterMove(moved);
+  await f.link.connected();
+  expect([gone(f).services, f.requests]).toEqual([1, []]);
+  f.state.target = moved;
+  expect((await f.link.reconcile()).phase).toBe("connected");
+  expect(f.requests.map(request => request.method)).toEqual(["DELETE", "POST"]);
+  expect(JSON.parse(f.machine.files.get(f.config)!.data)).toMatchObject({ server: moved.serverUrl });
+});
+
+it("[TC-PDDESKTOP-119] another server is not told about a link it never made", async () => {
+  const f = await afterMove({ serverUrl: "https://other.example.test", accountKey: "account-c", userId: "user-1" });
+  await f.link.connected();
+  expect([gone(f), f.requests]).toEqual([{ services: 0, config: false, record: false }, []]);
+});
+
+it("[TC-PDDESKTOP-119] the same workspace that has not answered yet, or no connection, keeps the link", async () => {
+  const f = await afterMove(target);
+  expect((await f.link.connected()).phase).toBe("preparing");
+  f.state.account = undefined;
+  await f.link.reconcile();
+  expect([gone(f), f.requests]).toEqual([{ services: 1, config: true, record: true }, []]);
 });

@@ -347,6 +347,86 @@ describe("[TC-PDDESKTOP-113] a sign-in the server moved to another workspace by 
   });
 });
 
+describe("[TC-PDDESKTOP-115] the hosts of a workspace the server moved this sign-in out of", () => {
+  const left = async (): Promise<void> => {
+    world = await World.signedIn();
+    await world.moveOnServer("org-2");
+    expect(await codeOf(world.sync())).toBe("DESKTOP_SCOPE_CHANGED");
+  };
+  /** As `GET /hosts` names it beside the list. */
+  const connectionOf = async (): Promise<string | undefined> => (await world.desktop.router.shownFrom(world.desktop.session))?.connection;
+  /** What a page needs to keep a pane: the layouts are read on the connection the list is of, and say where its host is. */
+  const expectKept = async (): Promise<void> => {
+    const prefs = await world.read();
+    expect(prefs).toMatchObject({ layoutSet: "account", elsewhere: { connection: "", hosts: [{ id: world.mirror, name: "server-box" }] } });
+    expect([panesOf(payloadOf(prefs.layouts)), await connectionOf()]).toEqual([[world.mirror, world.local], ""]);
+  };
+
+  it("leave the list at once, also by their id, and their panes stay", async () => {
+    await left();
+    expect(await world.shown()).toEqual(["this-computer"]);
+    await expect(world.desktop.hosts.get(world.desktop.scope, world.mirror)).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
+    // Nor does a request for it go to the server.
+    for (const [method, path] of [["GET", ""], ["PATCH", ""], ["DELETE", ""], ["GET", "/metrics"]] as const) {
+      expect(await codeOf(world.desktop.router.forward(new Request(`http://127.0.0.1/hosts/${world.mirror}${path}`, { method })))).toBe("HOST_NOT_FOUND");
+    }
+    // A page still open on one of its terminals asks with the id it has; this computer's are opened as before.
+    const terminal = (id: string) => world.desktop.router.terminalBinding(new Request(`http://127.0.0.1/terminal/ws?hostId=${id}`));
+    expect(await codeOf(terminal(world.mirror))).toBe("HOST_NOT_FOUND");
+    expect(await terminal(world.local)).toBeNull();
+    await expectKept();
+  });
+  it("stay away while the shell cannot connect, and nothing of them is deleted on the server", async () => {
+    await left();
+    world.mood = 503;
+    expect((await world.signIn()).status).toBe(409);
+    expect(await world.status()).toMatchObject({ signedIn: true, workspaceLeft: false });
+    expect(await world.shown()).toEqual(["this-computer"]);
+    await expectKept();
+    // Nor does a restart bring them back.
+    world.stop();
+    await world.start();
+    await world.control("saved-session");
+    expect(await world.shown()).toEqual(["this-computer"]);
+    await expectKept();
+    world.mood = "up";
+    expect((await world.signIn()).status).toBe(200);
+    expect(await connectionOf()).not.toBe("");
+    await world.move(null);
+    expect([await world.shown(), panesOf(payloadOf((await world.read()).layouts))]).toEqual([["server-box", "this-computer"], [world.mirror, world.local]]);
+    await world.expectServerWhole();
+  });
+  it("are still listed, as offline, while the server is only away or a switch by hand is under way", async () => {
+    world = await World.signedIn();
+    await world.control("pause");
+    expect(await world.shown()).toEqual(["server-box", "this-computer"]);
+    expect(await connectionOf()).not.toBe("");
+  });
+  it("are those of a person who signed out, when the person does that meanwhile", async () => {
+    await left();
+    await world.control("disconnect");
+    expect(await world.status()).toMatchObject({ signedIn: false });
+    expect(await world.shown()).toEqual(["this-computer"]);
+    await world.moveOnServer(null);
+    await world.signIn();
+    expect(await world.shown()).toEqual(["server-box", "this-computer"]);
+  });
+});
+
+describe("[TC-PDDESKTOP-119] what the app hears about its server link", () => {
+  it("is the workspace it is connected to, also when that one does not have this computer", async () => {
+    world = await World.signedIn();
+    const ask = async (): Promise<Record<string, unknown>> => (await world.control("link-target", { hostId: world.local })).body;
+    const { target, account } = await ask() as { target: Record<string, string>; account: Record<string, string> };
+    expect(account).toEqual({ serverUrl: world.url, accountKey: target.accountKey, userId: target.userId });
+    expect(account.accountKey).toMatch(/^[0-9a-f]{64}$/);
+    const unknown = (await world.control("link-target", { hostId: "127e5a71-f95f-4f69-9a3a-6e0151eecf62" })).body;
+    expect(unknown).toEqual({ target: null, account });
+    await world.control("pause");
+    expect(await ask()).toEqual({ target: null, account: null });
+  });
+});
+
 describe("[TC-PDDESKTOP-080] who is signed in", () => {
   it("is still said while the server is away, and not after the sign-in ended", async () => {
     world = await World.signedIn();

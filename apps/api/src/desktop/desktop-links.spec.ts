@@ -33,8 +33,8 @@ const VALUE = {
   roots: [{ id: "6c0f0a39-6f43-4b1e-9d0f-6c3d2c1b0a02", path: "~/code", sortOrder: 0, enabled: true }],
 };
 
-function session(userId: string, sessionId: string | null = "auth-session-1"): AuthSession {
-  return { user: { id: userId, role: "admin" }, session: { id: sessionId, activeOrganizationId: "org" } } as unknown as AuthSession;
+function session(userId: string, sessionId: string | null = "auth-session-1", organizationId = "org"): AuthSession {
+  return { user: { id: userId, role: "admin" }, session: { id: sessionId, activeOrganizationId: organizationId } } as unknown as AuthSession;
 }
 
 interface Rig {
@@ -237,5 +237,39 @@ describe("[TC-PDDESKTOP-039] a fleet manager cuts a lost computer off from the w
       if (source?.isInitialized) await source.destroy();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("[TC-PDDESKTOP-118] a computer keeps one link, in all workspaces together", () => {
+  const MOVED = "0d9a6f6e-1f1d-4a53-9a2c-5a1d3c3f0b77";
+  /** The same computer, shared by the same person into a second workspace the server moved their sign-in to. */
+  async function moved(): Promise<{ r: Rig; here: AuthSession }> {
+    const r = await rig();
+    const records = source!.getRepository(DesktopRecord);
+    await records.save(records.create({ id: "shared-2", scopeId: "org-2", userId: "owner", key: KEY, kind: "host", origin: DEVICE, connectionKey: "", hostId: MOVED, value: VALUE }));
+    await r.links.mint(session("owner"), { deviceId: DEVICE, key: KEY });
+    connect(r, SHARED, await tokenIdOf(r, SHARED));
+    return { r, here: session("owner", "auth-session-1", "org-2") };
+  }
+  const live = async (r: Rig): Promise<string[]> => (await r.linkRows.find({ where: { revokedAt: IsNull() } })).map((row) => row.hostId).sort();
+
+  it("ends the link of the workspace it left when one is made in the next", async () => {
+    const { r, here } = await moved();
+    await r.links.mint(here, { deviceId: DEVICE, key: KEY });
+    expect(await live(r)).toEqual([MOVED]);
+    expect(r.closes).toEqual([{ code: 4005, reason: expect.any(String) }]);
+  });
+  it("ends it when the app asks from the next workspace, which has no row of this computer", async () => {
+    const { r, here } = await moved();
+    await source!.getRepository(DesktopRecord).delete({ id: "shared-2" });
+    await r.links.revoke(here, { deviceId: DEVICE, key: KEY });
+    expect([await live(r), r.closes.length]).toEqual([[], 1]);
+  });
+  it("leaves the links of another person and of another computer alone", async () => {
+    const { r } = await moved();
+    await r.links.revoke(session("intruder", "auth-session-2", "org-2"), { deviceId: DEVICE, key: KEY });
+    await r.links.revoke(session("owner", "auth-session-1", "org-2"), { deviceId: OTHER_DEVICE, key: KEY });
+    await r.links.revoke(session("owner", "auth-session-1", "org-2"), { deviceId: DEVICE, key: `host:${DEVICE}:${NATIVE}` });
+    expect([await live(r), r.closes]).toEqual([[SHARED], []]);
   });
 });

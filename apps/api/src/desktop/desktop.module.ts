@@ -174,7 +174,7 @@ export const desktopModule: PodokitModule = {
         else if (body.action === "signed-out") await router.client.withoutSession();
         else if (body.action === "link-target") {
           if (!body.hostId) throw new AppException("VALIDATION_ERROR", "Missing host", 400);
-          return { target: await router.client.linkTarget(body.hostId) };
+          return { target: await router.client.linkTarget(body.hostId), account: router.client.linkAccount() };
         }
         return router.client.status();
       }, { body: t.Object({ action: t.Union([t.Literal("attach"), t.Literal("connect"), t.Literal("disconnect"), t.Literal("pause"), t.Literal("saved-session"), t.Literal("signed-out"), t.Literal("link-target")]), url: t.Optional(t.String()), cookie: t.Optional(t.String()), hostId: t.Optional(t.String({ format: "uuid" })) }), detail: { hide: true } })

@@ -8,7 +8,8 @@ import { readFile, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { StackManager } from "./stack-manager.js";
 import { logError } from "./log.js";
-import { COOKIE_STORAGE_KEY, connectFailure, inAnotherWorkspace, reconnectDelayMs, withoutStoredExpiry } from "./cloud-session.js";
+import { COOKIE_STORAGE_KEY, connectFailure, inAnotherWorkspace, reconnectDelayMs, withoutStoredExpiry, workspaceLeft } from "./cloud-session.js";
+import { signInEnded } from "./app-windows.js";
 
 const sessionCipher = {
   encrypt: (value: string) => safeStorage.encryptString(value),
@@ -48,7 +49,12 @@ export class CloudConnection {
   private url = "";
   private values = new Map<string, unknown>();
   private generation = 0;
+  /** A workspace is being chosen by hand, and how often that was done: `connectionOver` needs both. */
+  private switching = 0;
+  private switches = 0;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
+  /** Moves with every automatic connect, and when a switch by hand takes its place. */
+  private attempt = 0;
   private write = Promise.resolve();
   private readonly file: string;
   constructor(private readonly window: BrowserWindow, private readonly stack: StackManager, private appUrl: string, userData: string, profileId: string, private readonly beforeConnect: () => Promise<unknown>, private readonly defaultServer: string, private readonly hooks: CloudConnectionHooks = noHooks, private readonly timeoutMs = SERVER_TIMEOUT_MS) {
@@ -129,30 +135,9 @@ export class CloudConnection {
       if (organizationId !== null && (typeof organizationId !== "string" || organizationId.length > 128)) throw new Error("Invalid workspace");
       const client = this.client; const generation = this.generation;
       if (!client) throw new Error("Sign in first");
-      // The link belongs to the workspace it was made in: end it there, before switching.
-      await this.hooks.beforeSessionEnds();
-      // ⚠ NOT "disconnect": nobody signs out here. That hid the server's hosts and showed the signed-out
-      // layouts until the switch was through, and for good when the app was closed or offline meanwhile.
-      await this.stack.control("pause");
-      clearTimeout(this.reconnectTimer);
-      // Without a network, and when the time is up, this throws instead of answering with an error.
-      const result = await client.$fetch("/organization/set-active", { method: "POST", body: { organizationId } }).catch(() => null);
-      if (!result || result.error || generation !== this.generation) {
-        // The sign-in still holds in the workspace it was in, and its connection was paused: without
-        // this the server's hosts stay offline until the app is started again. ⚠ A REQUEST WITHOUT AN ANSWER MAY
-        // HAVE BEEN CARRIED OUT: the app goes on in the workspace the server names now, whichever that is.
-        if (generation === this.generation) this.reconnect(generation, 0);
-        throw new Error("Workspace selection failed");
-      }
-      this.persist();
-      let status: unknown;
-      try { status = await this.connected(); }
-      catch (error) { this.connectFailed(generation, 0, error); throw error; }
-      if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
-      // ⚠ THE ANSWER TO THE CHANGE IS NO PROOF OF IT: it once said yes while the server stayed in the workspace
-      // it was in. The app is connected to that one now, and goes on there.
-      if (inAnotherWorkspace(status, organizationId)) throw new Error("The server is in another workspace");
-      return { connected: true };
+      this.switching += 1;
+      try { return await this.switchWorkspace(client, generation, organizationId); }
+      finally { this.switching -= 1; this.switches += 1; }
     });
     ipcMain.handle("pdmux:connection:disconnect", async event => {
       this.requireSender(event);
@@ -185,10 +170,49 @@ export class CloudConnection {
     await (usable ? this.resume() : this.withoutSession());
   }
   /**
-   * The server moved this sign-in to another workspace by itself (`workspaceLeft`): connected again with the same
-   * sign-in, as after a switch, and the link of this computer follows (`connected`).
+   * Whether the connection the local API had is over, by its status (`read`). When the server moved this sign-in to
+   * another workspace by itself (`workspaceLeft`), it is connected again with the same sign-in, as after a switch, and
+   * the link of this computer follows (`connected`).
+   *
+   * ⚠ AN ANSWER THAT WAS ON ITS WAY DURING A SWITCH BY HAND IS ABOUT THE CONNECTION BEFORE IT. Taken for the present
+   * one it started a second connect beside the switch's own, and closed the windows opened in the new workspace.
    */
-  followWorkspace(): void { this.reconnect(this.generation, 0); }
+  async connectionOver(read: () => Promise<unknown>): Promise<boolean> {
+    const { generation, switches } = this;
+    const status = await read();
+    if (this.switching || switches !== this.switches || generation !== this.generation) return false;
+    const left = workspaceLeft(status);
+    if (left) this.reconnect(generation, 0);
+    return left || signInEnded(status);
+  }
+  private async switchWorkspace(client: ReturnType<typeof cloudClient>, generation: number, organizationId: string | null): Promise<{ connected: boolean }> {
+    // The link belongs to the workspace it was made in: end it there, before switching.
+    await this.hooks.beforeSessionEnds();
+    // ⚠ NOT "disconnect": nobody signs out here. That hid the server's hosts and showed the signed-out
+    // layouts until the switch was through, and for good when the app was closed or offline meanwhile.
+    // An automatic connect still under way is cut off by it, and must not be repeated beside the one below.
+    this.attempt += 1;
+    await this.stack.control("pause");
+    clearTimeout(this.reconnectTimer);
+    // Without a network, and when the time is up, this throws instead of answering with an error.
+    const result = await client.$fetch("/organization/set-active", { method: "POST", body: { organizationId } }).catch(() => null);
+    if (!result || result.error || generation !== this.generation) {
+      // The sign-in still holds in the workspace it was in, and its connection was paused: without
+      // this the server's hosts stay offline until the app is started again. ⚠ A REQUEST WITHOUT AN ANSWER MAY
+      // HAVE BEEN CARRIED OUT: the app goes on in the workspace the server names now, whichever that is.
+      if (generation === this.generation) this.reconnect(generation, 0);
+      throw new Error("Workspace selection failed");
+    }
+    this.persist();
+    let status: unknown;
+    try { status = await this.connected(); }
+    catch (error) { this.connectFailed(generation, 0, error); throw error; }
+    if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
+    // ⚠ THE ANSWER TO THE CHANGE IS NO PROOF OF IT: it once said yes while the server stayed in the workspace
+    // it was in. The app is connected to that one now, and goes on there.
+    if (inAnotherWorkspace(status, organizationId)) throw new Error("The server is in another workspace");
+    return { connected: true };
+  }
   /** Uses the sign-in this shell holds: at launch, and after the local API was started again. Never waits for the server. */
   private async resume(): Promise<void> {
     // Before the first connect, which may find no network: an app updated from one that did not store
@@ -217,9 +241,13 @@ export class CloudConnection {
     clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined;
     const client = this.client;
     if (generation !== this.generation || !client?.getCookie()) return;
+    const mine = ++this.attempt;
     void this.stack.control("connect", { url: this.url, cookie: client.getCookie() }).then(() => {
       if (generation === this.generation) this.hooks.connected();
-    }, (error: unknown) => this.connectFailed(generation, attempt, error));
+    }, (error: unknown) => {
+      // ⚠ A sign-in the server ended is heard either way: nothing else would say it.
+      if (mine === this.attempt || connectFailure(error) === "signed-out") this.connectFailed(generation, attempt, error);
+    });
   }
   private connectFailed(generation: number, attempt: number, error: unknown): void {
     if (generation !== this.generation) return;

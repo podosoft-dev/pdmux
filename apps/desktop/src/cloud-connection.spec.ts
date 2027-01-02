@@ -168,6 +168,8 @@ it.each([
   expect(endings).toBe(ended);
 });
 
+/** The status of the local API after the server moved the sign-in to another workspace by itself. */
+const LEFT = { signedIn: true, connected: false, workspaceLeft: true };
 describe("[TC-PDDESKTOP-105] the workspace the server names after a switch is compared with the chosen one", () => {
   const choose = (organizationId: string | null): Promise<unknown> => handlers.get("pdmux:connection:workspace")!(event, organizationId) as Promise<unknown>;
   /** What the local API answers a connect with: its status, in the workspace the server named. */
@@ -246,7 +248,7 @@ describe("[TC-PDDESKTOP-105] the workspace the server names after a switch is co
     spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => { timers.push(run); return 0; }) as unknown as typeof setTimeout);
     const settled = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
     refuse = { connect: 409 };
-    cloud.followWorkspace();
+    expect(await cloud.connectionOver(async () => LEFT)).toBe(true);
     await settled();
     expect([told, connections, endings, timers.length]).toEqual([["connect"], 0, 0, 1]);
     refuse = {};
@@ -255,6 +257,72 @@ describe("[TC-PDDESKTOP-105] the workspace the server names after a switch is co
     // Heard as after any connect: the link of this computer is made in the new workspace.
     expect([told, connections, endings, cloud.signedIn()]).toEqual([["connect", "connect"], 1, 0, true]);
   });
+
+  describe("[TC-PDDESKTOP-116] a status answer that was asked for before a switch by hand", () => {
+    /** An answer on its way, and the way to let it arrive. */
+    const asked = (status: object): { over: Promise<boolean>; arrive: () => void } => {
+      let arrive = (): void => undefined;
+      const over = cloud.connectionOver(() => new Promise((resolve) => { arrive = () => resolve(status); }));
+      return { over, arrive: () => arrive() };
+    };
+    it.each<[string, object]>([["the workspace was left", LEFT], ["the sign-in ended", { signInEnded: true }]])("says %s, and is over with the switch", async (_name, status) => {
+      inWorkspace("org-2");
+      const old = asked(status);
+      await choose("org-2");
+      old.arrive();
+      expect(await old.over).toBe(false);
+      await Bun.sleep(0);
+      // One connect, the switch's own; and the windows opened since stay.
+      expect([told, connections]).toEqual([["pause", "connect"], 1]);
+    });
+    it("is not taken while the switch is under way, nor one asked for during it", async () => {
+      inWorkspace("org-2");
+      let go = (): void => undefined;
+      const held = new Promise<void>((resolve) => { go = resolve; });
+      (cloud as unknown as { client: object }).client = { getCookie: () => "token", $fetch: async () => { await held; return { data: {}, error: null }; } };
+      const before = asked(LEFT);
+      const switched = choose("org-2");
+      await Bun.sleep(0);
+      const during = asked(LEFT);
+      before.arrive();
+      expect(await before.over).toBe(false);
+      go();
+      await switched;
+      during.arrive();
+      expect(await during.over).toBe(false);
+      expect([told, connections]).toEqual([["pause", "connect"], 1]);
+    });
+    it("is not taken when another sign-in was started, and the next answer is, also after a switch that failed", async () => {
+      const old = asked(LEFT);
+      (cloud as unknown as { generation: number }).generation += 1;
+      old.arrive();
+      expect([await old.over, told]).toEqual([false, []]);
+      refuse = { pause: 500 };
+      await expect(choose("org-2")).rejects.toThrow("refused");
+      refuse = {}; told.length = 0;
+      expect([await cloud.connectionOver(async () => LEFT), await cloud.connectionOver(async () => ({ signedIn: true }))]).toEqual([true, false]);
+      await Bun.sleep(0);
+      expect(told).toEqual(["connect"]);
+    });
+  });
+
+  it.each<[string, number, number]>([["is not repeated beside the switch", 409, 0], ["still says that the sign-in ended", 401, 1]])(
+    "[TC-PDDESKTOP-116] an automatic connect that a switch by hand cuts off %s", async (_name, status, ended) => {
+      const timers: number[] = [];
+      let cut = (): void => undefined;
+      const stack = (cloud as unknown as { stack: { control: (action: string) => Promise<unknown> } }).stack, answer = stack.control;
+      // As the local API: a pause ends the connect that waits for the server, which then fails.
+      stack.control = (action) => {
+        if (action === "connect" && !told.includes("connect")) { told.push(action); return new Promise((_resolve, reject) => { cut = () => reject(Object.assign(new Error("refused"), { status })); }); }
+        if (action === "pause") cut();
+        return answer(action);
+      };
+      expect(await cloud.connectionOver(async () => LEFT)).toBe(true);
+      spyOn(globalThis, "setTimeout").mockImplementation(((_run: () => void, ms: number) => { timers.push(ms); return 0; }) as unknown as typeof setTimeout);
+      inWorkspace("org-2");
+      await choose("org-2");
+      expect([told, timers, connections, endings]).toEqual([["connect", "pause", "connect"], [], 1, ended]);
+    });
 
   it("says nothing of the workspace when another sign-in was started meanwhile", async () => {
     const shell = cloud as unknown as { generation: number };

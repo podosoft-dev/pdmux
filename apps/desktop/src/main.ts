@@ -1,7 +1,6 @@
 import { CloudConnection, registerDesktopProtocol } from "./cloud-connection.js";
-import { workspaceLeft } from "./cloud-session.js";
 import { LocalAgent } from "./local-agent.js";
-import { LINK_SETTING_FILE, ServerLink, systemLinkDependencies, type ServerLinkStatus, type ServerLinkTarget } from "./server-link.js";
+import { LINK_SETTING_FILE, ServerLink, systemLinkDependencies, type ServerLinkAccount, type ServerLinkStatus, type ServerLinkTarget } from "./server-link.js";
 import {
   app,
   BrowserWindow,
@@ -20,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { PAGE_WINDOW_ARGUMENT, PageWindows, besideWindow, movesWithin, signInEnded, signInPageShown } from "./app-windows.js";
+import { PAGE_WINDOW_ARGUMENT, PageWindows, besideWindow, movesWithin, signInPageShown } from "./app-windows.js";
 import { userDataDirectory } from "./user-data.js";
 import { BackupService } from "./backup.js";
 import { desktopStartUrl, loadDesktopConfig, type DesktopConfig } from "./config.js";
@@ -191,14 +190,19 @@ function reconcileLink(how: "reconcile" | "connected" = "reconcile"): void {
   }).catch(() => logError("Reconcile the server link", "DESKTOP_LINK_FAILED"));
 }
 
+function linkAccountOf(value: unknown): ServerLinkAccount | undefined {
+  const account = value && typeof value === "object" && "account" in value ? value.account as Partial<ServerLinkAccount> | null : null;
+  return typeof account?.serverUrl === "string" && typeof account.accountKey === "string" && typeof account.userId === "string" ? { serverUrl: account.serverUrl, accountKey: account.accountKey, userId: account.userId } : undefined;
+}
+
 function linkTargetOf(value: unknown): ServerLinkTarget | undefined {
   if (!value || typeof value !== "object" || !("target" in value)) return undefined;
   const target = value.target;
   if (!target || typeof target !== "object") return undefined;
-  const fields = ["serverUrl", "accountKey", "deviceId", "key", "hostId"] as const;
+  const fields = ["serverUrl", "accountKey", "userId", "deviceId", "key", "hostId"] as const;
   const record = target as Record<string, unknown>;
   if (!fields.every(name => typeof record[name] === "string")) return undefined;
-  return { serverUrl: String(record.serverUrl), accountKey: String(record.accountKey), deviceId: String(record.deviceId), key: String(record.key), hostId: String(record.hostId) };
+  return { serverUrl: String(record.serverUrl), accountKey: String(record.accountKey), userId: String(record.userId), deviceId: String(record.deviceId), key: String(record.key), hostId: String(record.hostId) };
 }
 
 async function initialize(): Promise<void> {
@@ -287,15 +291,18 @@ async function initialize(): Promise<void> {
   await fileTransfers.initialize();
   if (stack && localProfileId) {
     const runtime = stack;
+    /** What the local API says of this computer on the server: `target`, its row there, and `account`, the connection. */
+    const linkAnswer = async (): Promise<unknown> => {
+      const hostId = localAgent?.status().hostId;
+      return hostId ? runtime.control("link-target", { hostId }) : undefined;
+    };
     serverLink = new ServerLink({
       ...systemLinkDependencies,
       settingFile: () => localAgent?.file(LINK_SETTING_FILE),
       agent: () => localAgent?.embedded(),
       signedIn: () => cloud?.signedIn() ?? false,
-      target: async () => {
-        const hostId = localAgent?.status().hostId;
-        return hostId ? linkTargetOf(await runtime.control("link-target", { hostId })) : undefined;
-      },
+      account: async () => linkAccountOf(await linkAnswer()),
+      target: async () => linkTargetOf(await linkAnswer()),
       request: (method, path, body) => {
         if (!cloud) throw new Error("Sign in first");
         return cloud.serverRequest(method, path, body);
@@ -310,12 +317,9 @@ async function initialize(): Promise<void> {
     await cloud.initialize();
     setInterval(() => {
       // No answer while the runtime starts again: the next one tells.
-      runtime.localRequest("/desktop/status").then(async (response) => {
-        const status: unknown = await response.json();
-        const left = workspaceLeft(status);
+      cloud?.connectionOver(async () => (await runtime.localRequest("/desktop/status")).json()).then((over) => {
         // The other windows hold terminals of the connection that is over, as when the person ends it.
-        if (left || signInEnded(status)) endConnection();
-        if (left) cloud?.followWorkspace();
+        if (over) endConnection();
       }).catch(() => undefined);
     }, 5_000);
     // A saved session reconnects on its own and reconciles then. This covers a desktop that starts

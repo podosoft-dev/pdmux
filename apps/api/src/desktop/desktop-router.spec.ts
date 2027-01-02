@@ -336,7 +336,7 @@ describe("[TC-PDDESKTOP-072] the desktop app's host list asks for the server's h
     const records = { find: async () => bindings, exist: async () => true, update: async () => undefined } as unknown as Repository<DesktopRecord>;
     const client = {
       requireProfile: () => undefined,
-      access: async () => ({ signedIn: true, deviceId: "laptop", connectedBefore: true }),
+      access: async () => ({ signedIn: true, deviceId: "laptop", connectedBefore: true, connection: "account-a" }),
       cloudRequest: (input: { hostKey: string }, _body: null, signal: AbortSignal) => answer(input.hostKey.slice(5), signal),
     } as unknown as DesktopClient;
     const service = new DesktopService(pdmux, records);

@@ -44,6 +44,11 @@ interface ClientState extends StoredAccounts<AccountState> {
    * only what was changed since is carried over then (`SignedOutView.carry`).
    */
   signedOutFrom?: NamedPayload[];
+  /**
+   * The connection of the workspace the server moved this sign-in out of, until the app is connected again. Not
+   * `workspaceLeft`, which is over as soon as the shell tries: that can fail for a while, also across a restart.
+   */
+  left?: string;
 }
 const isLayout = (key: string): boolean => key.startsWith("layout:");
 const contextSchema = z.object({ version: z.literal(DESKTOP_PROTOCOL_VERSION), userId: z.string(), scopeId: z.string(), organizations: z.array(z.object({ id: z.string(), name: z.string() })).optional(), server: z.string().min(1).max(128).optional() });
@@ -177,7 +182,7 @@ export class DesktopClient {
     const layouts: DesktopAccess["layouts"] = !state || !person || isHome(state, person) ? { set: "account", key: userId }
       : { set: `account:${person.slice(0, 16)}`, key: accountOwner(userId, person) };
     return { signedIn, layouts, deviceId: state?.deviceId ?? "", connectedBefore: Object.keys(state?.accounts ?? {}).length > 0,
-      connection: signedIn ? state.selected : "", unclaimed: state?.layoutHome === null, turn: this.epoch };
+      connection: signedIn && state.selected !== state.left ? state.selected : "", unclaimed: state?.layoutHome === null, turn: this.epoch };
   }
   /** A stored state as this version keeps it. */
   private async current(userId: string, stored: unknown): Promise<ClientState> {
@@ -207,6 +212,11 @@ export class DesktopClient {
     return panePlaces((await this.stateOf(userId))?.accounts ?? {}, connection, own);
   }
   hostId(key: string): string | undefined { return this.state.accounts[this.state.selected]?.hostIds[key]; }
+  /** The server and workspace this desktop is connected to, whether or not it has this computer. */
+  linkAccount(): { serverUrl: string; accountKey: string; userId: string } | null {
+    const account = this.state.accounts[this.state.selected];
+    return this.stopped || !this.session || !account ? null : { serverUrl: account.url, accountKey: this.state.selected, userId: account.userId };
+  }
   /**
    * Which server row is this computer's own host, for the desktop's server link: only once the
    * desktop is signed in and a sync has mapped the host. Nothing here is secret; the main process
@@ -215,7 +225,7 @@ export class DesktopClient {
    * ⚠ ONLY A HOST THIS DESKTOP REGISTERED. A row another machine shared into the local workspace
    * has a binding from another origin and is never this computer.
    */
-  async linkTarget(localHostId: string): Promise<{ serverUrl: string; accountKey: string; deviceId: string; key: string; hostId: string } | null> {
+  async linkTarget(localHostId: string): Promise<{ serverUrl: string; accountKey: string; userId: string; deviceId: string; key: string; hostId: string } | null> {
     if (this.stopped || !this.session) return null;
     const account = this.state.accounts[this.state.selected];
     if (!account) return null;
@@ -224,7 +234,7 @@ export class DesktopClient {
     const key = binding?.key ?? `host:${this.state.deviceId}:${localHostId}`;
     const hostId = account.hostIds[key];
     if (!hostId || !key.startsWith(`host:${this.state.deviceId}:`)) return null;
-    return { serverUrl: account.url, accountKey: this.state.selected, deviceId: this.state.deviceId, key, hostId };
+    return { serverUrl: account.url, accountKey: this.state.selected, userId: account.userId, deviceId: this.state.deviceId, key, hostId };
   }
   status(): object {
     const account = this.state.accounts[this.state.selected];
@@ -270,7 +280,7 @@ export class DesktopClient {
     delete this.state.accounts[key]!.elsewhere;
     const signedInBefore = this.state.signedIn === true;
     const moved = this.state.selected !== key;
-    this.state.selected = key; this.service.connectionKey = key;
+    this.state.selected = key; this.service.connectionKey = key; delete this.state.left;
     this.state.signedIn = true; delete this.state.endedBy;
     this.cloudCookie = cookie; this.stopped = false;
     this.noticeCursor = null; this.noticesSupported = true;
@@ -429,7 +439,12 @@ export class DesktopClient {
     if (context.server && account.server && context.server !== account.server) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Another server answers at this address", 409); }
     // ⚠ NOT A SIGN-OUT: the same person on the same server. Nothing more goes to either workspace from here,
     // and what is typed into an open terminal neither: they close now.
-    if (context.scopeId !== account.scopeId) { this.disconnect(); this.workspaceLeft = true; this.options.connectionLeft?.(); throw new AppException("DESKTOP_SCOPE_CHANGED", "The server is in another workspace", 409); }
+    if (context.scopeId !== account.scopeId) {
+      this.disconnect(); this.workspaceLeft = true; this.state.left = this.state.selected;
+      this.options.connectionLeft?.();
+      await this.save().catch((error: unknown) => this.logger.error(`Store the workspace that was left failed: ${String(error)}`));
+      throw new AppException("DESKTOP_SCOPE_CHANGED", "The server is in another workspace", 409);
+    }
     noteServer(this.state.accounts, { origin: account.url, ...context });
     this.noteOrganizations(this.state.selected, context.organizations);
     // get-session also works with servers that predate profile information in the
