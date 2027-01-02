@@ -284,7 +284,7 @@ export class SessionNotesService {
       if (options.requestId !== undefined) {
         await notes.manager.getRepository(ConversationRequest).insert({ key: requestKey(options.requestId), until: now + REQUEST_KEPT_MS });
       }
-      const stored = await notes.save(row);
+      const stored = await notes.save(row).catch((error: unknown) => this.giveBack(notes, options.requestId, error));
       if (replaced) await this.pushOut(notes, [replaced], now, days);
       else await this.keepRoom(notes, live, from, now, stored.id, days);
       return { row: stored, changed: true };
@@ -296,7 +296,7 @@ export class SessionNotesService {
   /**
    * `send` with the sender's own number for the note, which is taken once: a sender whose answer was lost sends the same
    * number again and learns the truth, `NOTE_DUPLICATE` where the note is stored, whatever else a second one would be refused
-   * for by now. ⚠ THE NUMBER AND THE NOTE ARE STORED IN ONE STEP, and a second try waits for a first one that is still being
+   * for by now. ⚠ THE NUMBER IS KEPT ONLY WITH THE NOTE (`giveBack`), and a second try waits for a first one that is still being
    * saved. A refusal uses no number up.
    */
   async sendOnce(organizationId: string, to: NoteSessionRef, from: NoteSender, raw: string, requestId: string): Promise<NoteView> {
@@ -312,6 +312,15 @@ export class SessionNotesService {
       }
       throw error;
     }
+  }
+
+  /**
+   * A note that could not be stored leaves its number free, or the next try would hear that it was left. PostgreSQL does
+   * that by itself, with the rest of the transaction, in which nothing more can be written by now.
+   */
+  private async giveBack(notes: Repository<SessionNote>, requestId: string | undefined, error: unknown): Promise<never> {
+    if (requestId !== undefined && !this.transactional) await notes.manager.getRepository(ConversationRequest).delete({ key: requestKey(requestId) });
+    throw error;
   }
 
   private async refuseUsed(notes: Repository<SessionNote>, requestId: string): Promise<void> {
@@ -355,10 +364,15 @@ export class SessionNotesService {
     }
   }
 
+  /** Whether what `locked` runs is one transaction. */
+  private get transactional(): boolean {
+    return this.notes.manager.connection.options.type === "postgres";
+  }
+
   /** `work` with the notes table: on PostgreSQL in a transaction that holds the advisory lock `key` until it commits. */
   private async locked<T>(key: string, work: (notes: Repository<SessionNote>) => Promise<T>): Promise<T> {
     const manager = this.notes.manager;
-    if (manager.connection.options.type !== "postgres") return work(this.notes);
+    if (!this.transactional) return work(this.notes);
     return manager.transaction(async (transaction) => {
       await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
       return work(transaction.getRepository(SessionNote));

@@ -176,6 +176,18 @@ describe("[TC-PDCOORD-075] a person reads a session's notes, leaves one, marks t
     expect(await h.db.getRepository(ConversationRequest).count()).toBe(1);
   });
 
+  it("[TC-PDCOORD-423] a note that could not be stored uses no number up, so the next try leaves it", async () => {
+    const { h, handle } = await app();
+    const numbered = { ...W3, text: "once", requestId: "0b9ceb1c-4c6a-4d0b-9c0e-0123456789ab" };
+    await h.db.query("CREATE TRIGGER no_room BEFORE INSERT ON session_notes BEGIN SELECT RAISE(FAIL, 'no room'); END");
+    const from = { kind: "person" as const, key: "person:u-member", name: "Pat" };
+    await expect(h.notes.sendOnce(ORG, { hostId: HOST_A, backend: "tmux", sessionKey: "$3" }, from, numbered.text, numbered.requestId)).rejects.toThrow("no room");
+    expect(await h.db.getRepository(ConversationRequest).count()).toBe(0);
+    await h.db.query("DROP TRIGGER no_room");
+    expect((await handle("POST", "/notes", numbered)).status).toBe(200);
+    expect(await h.noteRows()).toHaveLength(1);
+  });
+
   it("[TC-PDCOORD-075] refuses another organization's host, a missing session id and an unknown field", async () => {
     const { h, handle } = await app();
     await h.report(HOST_X, [tmux("$3")]);
