@@ -20,6 +20,11 @@ export class NoteSendDto extends NoteSessionDto {
   @IsString()
   @MaxLength(TEXT_MAX)
   text!: string;
+
+  /** The sender's own number for this note, taken once: sent again after a lost answer, it never leaves a second note. */
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
 }
 
 /** The notes to mark read: their ids, or `all` for every unread one (a person's "Mark all read"). */

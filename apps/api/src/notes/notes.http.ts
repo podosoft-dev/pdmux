@@ -106,7 +106,9 @@ export const notesHttpPlugin: AppPlugin = (context) => {
       const input = dto(NoteSendDto, body);
       const ref = claimSessionOf(input);
       const note = await audit(pdmux, request, session, "note.send",
-        () => pdmux.notes.send(resolveScopeId(session), ref, personOf(session), input.text),
+        () => (input.requestId === undefined
+          ? pdmux.notes.send(resolveScopeId(session), ref, personOf(session), input.text)
+          : pdmux.notes.sendOnce(resolveScopeId(session), ref, personOf(session), input.text, input.requestId)),
         (sent) => ({ type: "session", id: `${ref.hostId}/${ref.backend}/${ref.sessionKey}`, metadata: { hostId: ref.hostId, kind: sent.kind, length: textLength(sent.text) } }));
       return { note };
     })

@@ -1,13 +1,15 @@
 import { NOTE_LIMITS, cleanNoteText, cutText, noteTextProblem, type NoteKind, type NoteSenderKind } from "@pdmux/core";
 import type { LocalNoteReceiver, MuxSession } from "@pdmux/protocol";
 import { createHash } from "node:crypto";
-import { And, Equal, In, IsNull, LessThanOrEqual, Like, MoreThan, Not, Or, type FindOptionsWhere, type Repository } from "typeorm";
+import { And, Equal, In, IsNull, LessThan, LessThanOrEqual, Like, MoreThan, Not, Or, type FindOptionsWhere, type Repository } from "typeorm";
 
+import { isUniqueViolation } from "../automation/automation-slots";
 import { AppException } from "../common/app-exception";
 import { wellFormed } from "../common/text-cut";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { endedUnlessListed } from "../automation/listed-sessions";
 import { anotherSession, creationTime } from "../automation/same-session";
+import { ConversationRequest } from "../conversations/conversation-request.entity";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLocale } from "../notifications/notice-copy";
 import { endedSince, readExchange, readExchanges, readHistory, type ExchangeAsked, type ExchangePage, type ExchangesPage, type HistoryOptions, type HistoryPage } from "./note-exchange";
@@ -29,6 +31,15 @@ export interface NoteSender {
   sessionCreatedAt?: number | null;
   /** A session its host's last report does not name: it is newer than that report. */
   unreported?: boolean;
+}
+
+interface SendOptions {
+  kind?: NoteKind;
+  dedupeKey?: string;
+  about?: string;
+  textKo?: string | null;
+  /** Given by `sendOnce` alone. */
+  requestId?: string;
 }
 
 export interface NoteView {
@@ -55,6 +66,11 @@ export interface NoteCount extends NoteSessionRef {
   unread: number;
   muted: boolean;
 }
+
+/** How long the number of a send is known: as long as a prompt's (`conversations/actions.ts`). */
+const REQUEST_KEPT_MS = 86_400_000;
+const requestKey = (requestId: string): string => `note:${requestId.toLowerCase()}`;
+const duplicate = (): AppException => new AppException("NOTE_DUPLICATE", "A note with this request id was left already.", 409);
 
 /** What the service reads of a host. */
 export interface NoteHost extends ReceiverHost {
@@ -215,7 +231,7 @@ export class SessionNotesService {
    * (the API and the worker) in a transaction that first takes the session's advisory lock on
    * PostgreSQL, as the engine's subject lock does.
    */
-  async send(organizationId: string, to: NoteSessionRef, from: NoteSender, raw: string, options: { kind?: NoteKind; dedupeKey?: string; about?: string; textKo?: string | null } = {}): Promise<NoteView> {
+  async send(organizationId: string, to: NoteSessionRef, from: NoteSender, raw: string, options: SendOptions = {}): Promise<NoteView> {
     const text = cleanNoteText(raw);
     const problem = noteTextProblem(text);
     if (problem) throw new AppException(problem.code, problem.message, 400);
@@ -228,6 +244,7 @@ export class SessionNotesService {
     const key = noteLockKey(organizationId, to);
     const dedupeKey = options.about !== undefined && options.dedupeKey !== undefined ? `${aboutTag(options.about)}${options.dedupeKey}` : (options.dedupeKey ?? null);
     const outcome = await this.serial(key, () => this.locked(key, async (notes): Promise<{ row: SessionNote; changed: boolean }> => {
+      if (options.requestId !== undefined) await this.refuseUsed(notes, options.requestId);
       const now = this.now();
       const sessionCreatedAt = tmuxTime(target);
       if (from.key !== null) {
@@ -264,6 +281,9 @@ export class SessionNotesService {
         wakesByDefault: true,
         ...fresh,
       });
+      if (options.requestId !== undefined) {
+        await notes.manager.getRepository(ConversationRequest).insert({ key: requestKey(options.requestId), until: now + REQUEST_KEPT_MS });
+      }
       const stored = await notes.save(row);
       if (replaced) await this.pushOut(notes, [replaced], now, days);
       else await this.keepRoom(notes, live, from, now, stored.id, days);
@@ -271,6 +291,31 @@ export class SessionNotesService {
     }));
     if (outcome.changed) this.events.publishNotesChanged(organizationId);
     return this.view(outcome.row);
+  }
+
+  /**
+   * `send` with the sender's own number for the note, which is taken once: a sender whose answer was lost sends the same
+   * number again and learns the truth, `NOTE_DUPLICATE` where the note is stored, whatever else a second one would be refused
+   * for by now. ⚠ THE NUMBER AND THE NOTE ARE STORED IN ONE STEP, and a second try waits for a first one that is still being
+   * saved. A refusal uses no number up.
+   */
+  async sendOnce(organizationId: string, to: NoteSessionRef, from: NoteSender, raw: string, requestId: string): Promise<NoteView> {
+    await this.notes.manager.getRepository(ConversationRequest).delete({ until: LessThan(this.now()) });
+    try {
+      return await this.send(organizationId, to, from, raw, { requestId });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw duplicate();
+      if (error instanceof AppException) {
+        // The first one is stored: it can be the very reason why this one is refused.
+        const key = noteLockKey(organizationId, to);
+        await this.serial(key, () => this.locked(key, (notes) => this.refuseUsed(notes, requestId)));
+      }
+      throw error;
+    }
+  }
+
+  private async refuseUsed(notes: Repository<SessionNote>, requestId: string): Promise<void> {
+    if (await notes.manager.getRepository(ConversationRequest).existsBy({ key: requestKey(requestId) })) throw duplicate();
   }
 
   /**

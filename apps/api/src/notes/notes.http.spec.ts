@@ -4,6 +4,7 @@ import "reflect-metadata";
 
 import { renderError } from "../app";
 import { AppException } from "../common/app-exception";
+import { ConversationRequest } from "../conversations/conversation-request.entity";
 import { APP_DOCUMENTED_ROUTES } from "../core/api-contract.extensions";
 import { ServiceRegistry, type AppContext } from "../core/services";
 import { HOST_A, HOST_X, ORG, tmux } from "../claims/testing/claims-harness";
@@ -131,6 +132,48 @@ describe("[TC-PDCOORD-075] a person reads a session's notes, leaves one, marks t
       success: false,
       error: { code: "NOTE_RATE_LIMITED", message: "One sender may leave at most 10 notes for a session in 10 minutes.", statusCode: 429, path: "/notes" },
     });
+  });
+
+  it("[TC-PDCOORD-423] a note sent again with its number is left once, whatever a second one would be refused for, and a refusal uses no number up", async () => {
+    const { h, audited, handle } = await app();
+    const numbered = { ...W3, text: "once", requestId: "0B9CEB1C-4C6A-4D0B-9C0E-0123456789AB" };
+    const texts = async () => (await h.noteRows()).map((row) => row.text);
+    await handle("PUT", "/notes/accepting", { ...W3, accepting: false });
+    expect(code((await handle("POST", "/notes", numbered)).json)).toBe("NOTE_TARGET_OFF");
+    await handle("PUT", "/notes/accepting", { ...W3, accepting: true });
+    expect((await handle("POST", "/notes", numbered)).status).toBe(200);
+    const again = await handle("POST", "/notes", { ...numbered, requestId: numbered.requestId.toLowerCase() });
+    expect([again.status, code(again.json)]).toEqual([409, "NOTE_DUPLICATE"]);
+    // The same words with another number are another note, a second later too.
+    expect((await handle("POST", "/notes", { ...numbered, requestId: "0b9ceb1c-4c6a-4d0b-9c0e-0123456789ac" })).status).toBe(200);
+    expect(await texts()).toEqual(["once", "once"]);
+    // Newer notes took its place, and by now the limit, the switch and the end of the session refuse: it was left all the same.
+    for (let n = 0; n < 8; n += 1) {
+      h.clock.now += 1000;
+      await handle("POST", "/notes", { ...W3, text: `more ${n}` });
+    }
+    expect(code((await handle("POST", "/notes", { ...W3, text: "past the limit" })).json)).toBe("NOTE_RATE_LIMITED");
+    expect(code((await handle("POST", "/notes", numbered)).json)).toBe("NOTE_DUPLICATE");
+    await handle("PUT", "/notes/accepting", { ...W3, accepting: false });
+    expect(code((await handle("POST", "/notes", numbered)).json)).toBe("NOTE_DUPLICATE");
+    await h.report(HOST_A, []);
+    expect(code((await handle("POST", "/notes", numbered)).json)).toBe("NOTE_DUPLICATE");
+    expect(await texts()).not.toContain("once");
+    expect(audited.filter((entry) => entry.action === "note.send")).toHaveLength(10);
+    expect(code((await handle("POST", "/notes", { ...W3, text: "x", requestId: "no uuid" })).json)).toBe("VALIDATION_ERROR");
+  });
+
+  it("[TC-PDCOORD-423] a second try while the first is still being saved waits for it, and leaves no second note", async () => {
+    const { h, handle } = await app();
+    const numbered = { ...W3, text: "once", requestId: "0b9ceb1c-4c6a-4d0b-9c0e-0123456789ab" };
+    const tries = await Promise.all(Array.from({ length: 5 }, () => handle("POST", "/notes", numbered)));
+    expect(tries.map((one) => one.status).sort()).toEqual([200, 409, 409, 409, 409]);
+    expect(await h.noteRows()).toHaveLength(1);
+    // A day later the number is forgotten, and so is the row that kept it.
+    h.clock.now += 86_400_001;
+    await h.report(HOST_A, [tmux("$3", "w3")]);
+    expect((await handle("POST", "/notes", { ...numbered, requestId: "0b9ceb1c-4c6a-4d0b-9c0e-0123456789ac" })).status).toBe(200);
+    expect(await h.db.getRepository(ConversationRequest).count()).toBe(1);
   });
 
   it("[TC-PDCOORD-075] refuses another organization's host, a missing session id and an unknown field", async () => {
