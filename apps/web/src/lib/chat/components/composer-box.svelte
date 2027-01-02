@@ -318,10 +318,11 @@
   {/if}
 
   <TagResults {box} writable onRetry={(batch) => void box.retryTagged(batch, look)} />
-  <div class="relative mx-auto w-full max-w-3xl shrink-0 px-3 pb-2" data-testid="chat-composer">
+  <!-- A phone on its side has hardly 290px of page: there the draft and its buttons share one row. -->
+  <div class="@container relative mx-auto w-full max-w-3xl shrink-0 px-3 pb-2" data-testid="chat-composer">
     {#if picking}<TagPicker id={listId} choices={offered} active={at} onPick={(choice) => void pick(choice)} />{/if}
     <span class="sr-only" role="status" data-testid="chat-tag-count">{picking ? counted(offered.length, tagWords.foundOne, tagWords.found) : ""}</span>
-    <div class="border-input focus-within:border-ring bg-background grid grid-cols-1 gap-1 rounded-2xl border p-2 shadow-xs">
+    <div class="border-input focus-within:border-ring bg-background grid grid-cols-1 gap-1 rounded-2xl border p-2 shadow-xs [@media(max-height:480px)]:@min-[560px]:grid-cols-[minmax(0,1fr)_auto] [@media(max-height:480px)]:@min-[560px]:items-end [@media(max-height:480px)]:@min-[560px]:gap-x-2 [@media(max-height:480px)]:@min-[560px]:p-1.5">
       {#if tagged}<TagChips tags={box.tags} known={chats === null ? null : knownNow()} disabled={!!box.busy} onRemove={(tag) => { box.untag(tag); field?.focus({ preventScroll: true }); }} />{/if}
       <Textarea
         bind:ref={field}
@@ -346,7 +347,7 @@
         oncompositionstart={() => (composing = true)}
         oncompositionend={() => (composing = false)}
       />
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex min-w-0 items-center justify-between gap-2 [@media(max-height:480px)]:@min-[560px]:max-w-88">
         {#if tagged}
           <div class="max-h-18 min-w-0 flex-1 overflow-y-auto px-1.5 text-xs" data-testid="chat-tag-reach">
             {#if reach.length > 0}
@@ -389,7 +390,7 @@
       </div>
     </div>
     <div class="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 pt-1.5 text-center text-xs" data-testid="chat-composer-line">
-      <span class={line.danger ? "text-status-danger" : "text-muted-foreground"} role="status">{line.text}</span>
+      <span class={line.danger ? "text-status-danger" : "text-muted-foreground [@media(max-height:480px)]:@min-[560px]:sr-only"} role="status">{line.text}</span>
       {#if tagged}
         {#if box.tagProblem === "unread" && chats === null}<Button variant="outline" size="sm" class="tap-target" onclick={() => { box.tagProblem = null; void readChats().catch(() => (box.tagProblem = "unread")); }}>{words.retry}</Button>{/if}
         {#if unsureHere}<Button variant="outline" size="sm" class="tap-target" onclick={() => box.reviewed()}>{words.reviewed}</Button>{/if}

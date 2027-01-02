@@ -145,6 +145,24 @@ test("[TC-PDCOORD-265] the sheet's handle is 44px high under a finger", async ({
   await context.close();
 });
 
+// What Safari's address and tab bars leave of an iPhone on its side, measured on iOS 27: 750x290.
+test("[TC-PDCOORD-428] on a phone on its side the sheet has no handle, and the header's button closes it", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 750, height: 290 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await open(page, 750, 290);
+  await page.getByTestId("phone-chat").click();
+  await landed(page);
+  await expect(page.getByTestId("chat-handle")).toBeHidden();
+  const sheet = await box(panel(page));
+  expect((await box(view(page))).y - sheet.y, "the chat starts where the sheet does").toBeLessThanOrEqual(1);
+  const button = await box(page.getByTestId("phone-chat"));
+  expect(button.y + button.height, "the button that closes it is above it").toBeLessThanOrEqual(sheet.y);
+  await shot(page, "sheet-750x290");
+  await page.getByTestId("phone-chat").click();
+  await expect(panel(page)).toHaveCount(0);
+  await context.close();
+});
+
 test("[TC-PDCOORD-265] the handle closes the sheet on a drag down, and the drag is the handle's only", async ({ page }) => {
   await open(page, 390, 844);
   await page.getByTestId("phone-chat").click();

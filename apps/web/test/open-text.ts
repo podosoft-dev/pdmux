@@ -1,6 +1,9 @@
 import { createRequire } from "node:module";
 import { dirname, join, normalize } from "node:path";
 
+/** ⚠ `sr-only` BY ITSELF. Behind a variant (`max-sm:sr-only`) the text is away on some screens only, and in the open on the others. */
+const ALWAYS_HIDDEN = /(?<![\w:-])sr-only(?![\w-])/;
+
 /**
  * Which texts of the catalogue a page draws in the open, and which behind a circled i.
  *
@@ -391,7 +394,7 @@ export function drawnTexts(files: ReadonlyMap<string, string>, catalogue: Catalo
           const menu = hint && target.includes("menu-row");
           const inner: Where = {
             hint: where.hint || (hint && !menu),
-            hidden: where.hidden || /\bsr-only\b/.test(classes) || one.type === "SvelteHead" || attributes.some((attr) => attr.name === "hidden" && attr.value === true),
+            hidden: where.hidden || ALWAYS_HIDDEN.test(classes) || one.type === "SvelteHead" || attributes.some((attr) => attr.name === "hidden" && attr.value === true),
             muted: where.muted || /\btext-muted-foreground\b/.test(classes) || /\.Description$/.test(tag),
           };
           for (const attr of attributes) {

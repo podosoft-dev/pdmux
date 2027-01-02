@@ -273,6 +273,29 @@ test.describe("under a finger", () => {
     });
   }
 
+  // An iPhone on its side, with the address and tab bars of its browser.
+  for (const lang of ["en", "ko"]) {
+    test(`[TC-PDCOORD-428] the draft is one row at 750x290, and the notes keep 80px (${lang})`, async ({ page }) => {
+      await page.setViewportSize({ width: 750, height: 290 });
+      const server = await serve(page, everyKind());
+      await openPanel(page, server, `&lang=${lang}&name=fix-42-coupon-total-negative-after-the-same-coupon-was-used-twice`);
+      expect((await thread(page).boundingBox())!.height).toBeGreaterThan(80);
+      // By its place: its name is in the language of the page.
+      const sends = page.getByTestId("chat-composer").getByRole("button").last();
+      const draft = (await box(page).boundingBox())!;
+      const button = (await sends.boundingBox())!;
+      expect(Math.abs(draft.y + draft.height - button.y - button.height), "one row").toBeLessThanOrEqual(2);
+      expect(draft.width, "most of the row is the draft").toBeGreaterThan(280);
+      await expect(sends).toBeInViewport({ ratio: 1 });
+      expect(await small(page)).toEqual([]);
+      // What the line says is still read out, and what stops the draft is still on screen.
+      await expect(line(page).getByRole("status")).not.toBeEmpty();
+      await box(page).fill(`${TWENTY_LINES}\none more`);
+      expect((await line(page).getByRole("status").boundingBox())!.width).toBeGreaterThan(100);
+      await shot(page, `side-750x290-${lang}`);
+    });
+  }
+
   test("[TC-PDCOORD-134] a phone on its side still shows notes between the head and the draft", async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     const server = await serve(page, everyKind());

@@ -203,6 +203,7 @@ describe("the check itself", () => {
   });
 
   it("[TC-PDWEB-506] lets a text only a screen reader gets stand, and a label", () => {
+    expect(of('<p class="text-xs [@media(max-height:480px)]:sr-only">{copy.runsHelp}</p>').open).toEqual(of('<p class="text-xs">{copy.runsHelp}</p>').open);
     expect(of('<p class="sr-only">{copy.runsHelp}</p><Input aria-label={copy.runsHelp} /><p class="text-muted-foreground">{copy.short}</p>')).toEqual({ open: [], hints: [], pressable: [] });
   });
 

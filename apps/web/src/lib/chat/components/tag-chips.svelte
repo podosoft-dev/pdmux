@@ -20,7 +20,7 @@
   const nameOf = (tag: Tag): string => (tag.kind === "host" ? tag.host : `${tag.name}, ${tag.host}`);
 </script>
 
-<ul class="flex max-h-24 min-w-0 flex-wrap gap-1 overflow-y-auto" aria-label={copy.to} data-testid="chat-tags">
+<ul class="col-span-full flex max-h-24 min-w-0 flex-wrap gap-1 overflow-y-auto" aria-label={copy.to} data-testid="chat-tags">
   {#each tags as tag (tagKey(tag))}
     {@const nobody = known !== null && resolve([tag], known).to.length === 0}
     <li class={["flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border pl-2 text-xs", nobody && "text-status-danger"]} data-testid="chat-tag">

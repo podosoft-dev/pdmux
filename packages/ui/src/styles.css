@@ -621,6 +621,16 @@
 	}
 }
 
+/*
+ * A phone on its side. The sheet leaves the terminal header in view there, whose button closes it, and
+ * the handle would take half of what is left to read. A window of its own has no such header: it keeps it.
+ */
+@media (max-height: 480px) {
+	.pdmux-shell[data-pdmux-shell='stacked'] > .pdmux-chat > .pdmux-chat-handle {
+		display: none;
+	}
+}
+
 /* A terminal window of its own: beside the terminal from 900px, else by the same two rules. */
 .pdmux-chat-window {
 	container: pdmux-chat-window / inline-size;
