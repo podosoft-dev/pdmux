@@ -93,8 +93,16 @@
   const at = $derived(Math.max(0, offered.findIndex((one) => tagKey(one.tag) === active)));
   const activate = (row: number): void => void (active = offered[row] ? tagKey(offered[row].tag) : null);
 
+  /** ⚠ A Korean letter still being composed is the browser's. */
+  let composing = false;
+  /** ⚠ Safari reports a letter being composed while it still has it selected: the caret is behind it. */
+  function caretOf(element: HTMLTextAreaElement): number | null {
+    return composing || element.selectionStart === element.selectionEnd ? element.selectionEnd : null;
+  }
+
   function caretMoved(): void {
-    const next = field && document.activeElement === field && field.selectionStart === field.selectionEnd ? queryAt(field.value, field.selectionStart) : null;
+    const caret = field && document.activeElement === field ? caretOf(field) : null;
+    const next = field && caret !== null ? queryAt(field.value, caret) : null;
     if (next?.from === query?.from && next?.text === query?.text && next?.to === query?.to) return;
     if (!next) closedAt = null;
     // A new word: who has an AI chat may have changed since the last one. What is known is offered meanwhile.
@@ -104,9 +112,8 @@
     activate(0);
   }
 
-  /** ⚠ A Korean letter still being composed is the browser's: taking the word away under it would bring it back. */
-  let composing = false;
   async function pick({ tag }: Choice): Promise<void> {
+    // Taking the word away under a letter that is being composed would bring it back.
     if (composing) {
       field?.blur();
       await tick();

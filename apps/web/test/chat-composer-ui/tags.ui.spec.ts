@@ -380,6 +380,47 @@ test("[TC-PDCOORD-419] while Korean is composed the arrow and Escape are the bro
   await expect(box(page)).toHaveValue("");
 });
 
+/** One step of a composition as Safari reports it: the letters so far are in the box and still selected while `input` is sent. */
+const composeSelected = (page: Page, before: string, letters: string): Promise<void> =>
+  box(page).evaluate((element, { start, composed }) => {
+    const field = element as HTMLTextAreaElement;
+    field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    field.setRangeText(composed, start.length, field.value.length, "select");
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText", data: composed, isComposing: true }));
+  }, { start: before, composed: letters });
+/** What follows that `input`: the caret goes behind the letters and the key goes up. */
+const keyUp = (page: Page): Promise<void> =>
+  box(page).evaluate((element) => {
+    const field = element as HTMLTextAreaElement;
+    field.setSelectionRange(field.value.length, field.value.length);
+    field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+  });
+
+test("[TC-PDCOORD-419] the list stays while the browser still has the composed letter selected", async ({ page }) => {
+  await open(page, { sessions: [{ name: "\ud55c\uae00 1", key: "$1" }, { name: "\ud55c\uae00 2", key: "$2" }, { name: "other", key: "$3" }] });
+  await box(page).pressSequentially("@");
+  await expect(options(page).filter({ hasText: "other" })).not.toHaveCount(0);
+  await composeSelected(page, "@", "\ud55c");
+  // Before the key goes up: a list that only comes back with it flickers at every letter.
+  await expect(options(page)).toHaveText([/\ud55c\uae00 1/, /\ud55c\uae00 2/]);
+});
+
+test("[TC-PDCOORD-419] a list closed by Escape stays closed while Korean is composed after it", async ({ page }) => {
+  await open(page, { sessions: [{ name: "\ud55c\uae00 1", key: "$1" }, { name: "\ud55c\uae00 2", key: "$2" }] });
+  await box(page).pressSequentially("@\ud55c");
+  await expect(options(page)).toHaveCount(2);
+  await box(page).press("Escape");
+  await expect(options(page)).toHaveCount(0);
+  await composeSelected(page, "@\ud55c", "\uae00");
+  await keyUp(page);
+  await expect(box(page)).toHaveValue("@\ud55c\uae00");
+  await expect(options(page)).toHaveCount(0);
+  // Another @ asks anew.
+  await box(page).evaluate((element) => element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+  await box(page).pressSequentially(" @");
+  await expect(options(page)).not.toHaveCount(0);
+});
+
 test("[TC-PDCOORD-420] names with blanks, @, emoji and letters from the right stand whole beside their own host", async ({ page }) => {
   const hebrew = "\u05d1\u05d3\u05d9\u05e7\u05d4 1";
   const { others } = await open(page, {
