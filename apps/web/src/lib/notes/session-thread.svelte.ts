@@ -29,10 +29,10 @@ export class SessionThread {
 
   constructor(
     readonly ref: NoteSessionRef,
-    private readonly read: (ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string) => Promise<NotePage>,
+    private readonly read: (ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string, limit?: number) => Promise<NotePage>,
     private openedAt?: string,
   ) {
-    this.thread = new NoteThread({ read: (cursor) => this.page(cursor) });
+    this.thread = new NoteThread({ read: (cursor, limit) => this.page(cursor, limit) });
   }
 
   refresh(): Promise<void> {
@@ -75,9 +75,9 @@ export class SessionThread {
     this.born ??= born;
   }
 
-  private async page(cursor?: string): Promise<NotePage> {
+  private async page(cursor?: string, limit?: number): Promise<NotePage> {
     const { turn } = this;
-    const page = await this.read({ ...this.ref, ...(this.endedAt ? { endedAt: this.endedAt } : this.openedAt ? { at: this.openedAt } : {}) }, cursor);
+    const page = await this.read({ ...this.ref, ...(this.endedAt ? { endedAt: this.endedAt } : this.openedAt ? { at: this.openedAt } : {}) }, cursor, limit);
     if (turn !== this.turn) throw new Error("Asked for before the session was back.");
     this.openedAt ??= page.asOf;
     this.endedAt ??= page.endedAt;

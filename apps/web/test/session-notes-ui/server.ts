@@ -268,7 +268,7 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
       const endedAt = url.searchParams.get("endedAt") ?? (at ? (ends.filter((end) => end >= at).sort()[0] ?? null) : null);
       const asked = `${id}${endedAt ?? ""}`;
       const rows = newest().filter((note) => key(note.from) === asked || key(note.to) === asked);
-      const { slice, next } = cut(rows, (note) => note.id, url.searchParams.get("cursor"), PAGE.notes);
+      const { slice, next } = cut(rows, (note) => note.id, url.searchParams.get("cursor"), Number(url.searchParams.get("limit") ?? PAGE.notes));
       return route.fulfill({ json: { notes: slice.map((note) => ({ ...answered(note), direction: key(note.from) === asked ? "sent" : "received" })), next, retentionDays: server.retentionDays, endedAt, asOf: server.now } });
     }
     if (path === "/notes/history") {

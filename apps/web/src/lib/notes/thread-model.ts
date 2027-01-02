@@ -1,7 +1,7 @@
 import { NOTE_LIMITS } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
 import { fmt } from "#lib/i18n/index.js";
-import type { Note, NoteEnd, NoteSessionRef } from "./types";
+import type { Note, NoteEnd, NotePage, NoteSessionRef } from "./types";
 
 /**
  * Exchanged notes as the screens draw them: who the two ends are and what happened to a note.
@@ -36,7 +36,7 @@ export function runningRef(end: NoteEnd): NoteSessionRef | null {
 }
 
 /** Newest first, ties by id, as the server orders them. */
-const newerFirst = (a: Pick<Note, "createdAt" | "id">, b: Pick<Note, "createdAt" | "id">): number =>
+export const newerFirst = (a: Pick<Note, "createdAt" | "id">, b: Pick<Note, "createdAt" | "id">): number =>
   b.createdAt === a.createdAt ? (b.id > a.id ? 1 : -1) : b.createdAt > a.createdAt ? 1 : -1;
 
 /** The notes of both lists once each, oldest first. The later list wins: it was read later. */
@@ -44,6 +44,29 @@ export function mergeNotes<T extends Note>(...lists: readonly (readonly T[])[]):
   const byId = new Map<string, T>();
   for (const list of lists) for (const note of list) byId.set(note.id, note);
   return [...byId.values()].sort((a, b) => -newerFirst(a, b));
+}
+
+const DAY_MS = 86_400_000;
+
+/** Whether the server would still give the note at the time of this answer: as `READABLE_SQL` has it. */
+export const stillKept = (note: Note, { asOf, retentionDays }: Pick<NotePage, "asOf" | "retentionDays">): boolean =>
+  note.deliverable || Date.parse(note.createdAt) > Date.parse(asOf) - retentionDays * DAY_MS;
+
+/**
+ * What notes read again say of their ends, put on the notes that were not. ⚠ A SESSION THAT ENDS GETS ANOTHER KEY, on
+ * all its notes at once: with some of them still under the old one, it would be two senders in the list to filter by.
+ */
+export function sameEnds(pairs: readonly (readonly [before: Note | undefined, after: Note])[]): <T extends Note>(note: T) => T {
+  const now = new Map<string, NoteEnd>();
+  for (const [before, after] of pairs) {
+    if (!before) continue;
+    for (const side of ["from", "to"] as const) if (endKey(before[side]) !== endKey(after[side])) now.set(endKey(before[side]), after[side]);
+  }
+  const put = (end: NoteEnd): NoteEnd => {
+    const [was, is] = [seenSession(end), seenSession(now.get(endKey(end)) ?? end)];
+    return was && is && was !== is ? { ...was, key: is.key, ended: is.ended, endedAt: is.endedAt } : end;
+  };
+  return (note) => (now.size === 0 ? note : { ...note, from: put(note.from), to: put(note.to) });
 }
 
 /** What became of a note. Nothing a session can no longer receive is said to be waiting. */

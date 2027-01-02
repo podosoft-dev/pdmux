@@ -75,11 +75,14 @@ export class ReadingPlace {
     };
   }
 
-  scrolled(): void {
+  /** Call on the box's scroll event. Whether the person went up, away from the end: where the box was put is no such thing. */
+  scrolled(): boolean {
+    const was = this.placed;
     // The event of `toEnd` comes a frame late. What grew under the items since is not a person who scrolled away.
-    if (this.follows && this.box?.scrollTop === this.placed) return;
+    if (this.follows && this.box?.scrollTop === was) return false;
     this.judge();
     this.moved(this.follows);
+    return !this.follows && this.placed < was;
   }
 
   /** The box shrinks when what is under it grows or a keyboard opens, and what is in it grows; its end stays in view. */

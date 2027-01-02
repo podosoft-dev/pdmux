@@ -1,3 +1,4 @@
+import { ApiError } from "@podosoft/podokit-api-client";
 import type { Note, NoteEnd, SessionNote } from "./types";
 
 /** Ends and notes for the specs, in the shape `GET /notes/session` answers. */
@@ -25,12 +26,16 @@ export function note(id: string, from: NoteEnd, to: NoteEnd, more: Partial<Sessi
   return { id, from, to, kind: "text", text: `note ${id}`, createdAt: at(0), readAt: null, readBy: null, deliverable: true, direction: "received", ...more };
 }
 
-/** The pages a reader of `notes` (oldest first) gets, `size` at a time, the way the server cuts them. */
-export function pager<T extends Pick<Note, "id">>(notes: () => readonly T[], size: number): (cursor?: string) => { page: T[]; next: string | null } {
-  return (cursor) => {
-    const newest = [...notes()].reverse();
-    const start = cursor === undefined ? 0 : newest.findIndex((one) => one.id === cursor) + 1;
-    const page = newest.slice(start, start + size);
-    return { page, next: start + size < newest.length ? (page.at(-1)?.id ?? null) : null };
+/**
+ * The pages a reader of `notes` gets, the way the server cuts them: `limit` notes, at most `max` and that many without
+ * one. ⚠ A CURSOR IS THE TIME AND THE ID OF A PAGE'S LAST NOTE, not that note: it holds also once the note is gone.
+ */
+export function pager<T extends Pick<Note, "id" | "createdAt">>(notes: () => readonly T[], max: number): (cursor?: string, limit?: number) => { page: T[]; next: string | null } {
+  const place = (one: T): string => `${one.createdAt} ${one.id}`;
+  return (cursor, limit = max) => {
+    if (!Number.isInteger(limit) || limit < 1 || limit > max) throw new ApiError("VALIDATION_ERROR", "Request validation failed: limit", 400);
+    const newest = [...notes()].sort((a, b) => (place(a) < place(b) ? 1 : -1)).filter((one) => cursor === undefined || place(one) < cursor);
+    const page = newest.slice(0, limit);
+    return { page, next: newest.length > limit ? place(page.at(-1)!) : null };
   };
 }
