@@ -619,6 +619,14 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 			return doctorFile(host.goos, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath, DirWritableBy, FileOwnedBy)
 		},
 		Socket: func() (Check, bool) { return doctorSocket(deps) },
+		LocalNetwork: func() (Check, bool) {
+			host := serviceHost{goos: deps.GOOS}
+			if deps.Service != nil {
+				host = *deps.Service
+			}
+			host = host.withDefaults(deps.Home)
+			return doctorLocalNetwork(host.goos, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath)
+		},
 		NativeCheck: func() Check {
 			probe, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
