@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { contrast } from "../contrast";
 import english from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
-import { ENDED_AT, HOST, LITERAL, Server } from "./fixtures";
+import { ENDED_AT, HOST, LITERAL, OTHER_HOST, PATH_NOTE, pathNotes, Server } from "./fixtures";
 
 const thread = (page: Page) => page.getByTestId("chat-thread");
 const newLine = (page: Page) => page.getByTestId("chat-new-line");
@@ -545,4 +545,152 @@ test("[TC-PDCOORD-230] a reread drops the messages that expired, and all of a ch
   await fire(page, "conversations");
   await expect(page.getByTestId("chat-message")).toHaveCount(0);
   await expect(page.getByTestId("chat-note").first()).toBeVisible();
+});
+
+const note = (page: Page, words: string) => page.getByTestId("chat-note").filter({ hasText: words });
+const text = (page: Page, words: string) => note(page, words).getByTestId("chat-note-text");
+const links = (page: Page) => page.getByTestId("note-file-link");
+const resolves = (server: Server) => server.asked.filter((one) => one.path.includes("/files/resolve"));
+const askedOf = (server: Server) => resolves(server).map((one) => new URL(one.path, "http://x"));
+
+for (const width of [320, 420]) {
+  test(`[TC-PDCOORD-411] sets a note's lines apart, hangs its lists and cuts nothing off at ${width}px`, async ({ page }) => {
+    const server = new Server();
+    pathNotes(server);
+    await open(page, server, "", { width, height: 820 });
+    const box = text(page, "Deploy work starts");
+    const lines = await box.locator("[data-line]").evaluateAll((all) =>
+      all.map((line) => {
+        const { top, bottom, left } = line.getBoundingClientRect();
+        const marker = line.firstElementChild?.tagName === "SPAN" ? line.firstElementChild.getBoundingClientRect().right : null;
+        // Where every row of the words starts, whatever they are drawn with.
+        const words = document.createRange();
+        words.selectNodeContents(line);
+        if (marker !== null) words.setStartAfter(line.firstElementChild!);
+        const rows = new Map<number, number>();
+        for (const rect of words.getClientRects()) {
+          const row = Math.round((rect.top + rect.bottom) / 2 / 12);
+          if (rect.width > 1) rows.set(row, Math.min(rect.left, rows.get(row) ?? rect.left));
+        }
+        return { kind: line.getAttribute("data-line"), top, bottom, left, marker, starts: [...rows.values()], height: Number.parseFloat(getComputedStyle(line).lineHeight) };
+      }),
+    );
+    // Each line stands apart from the one above, a blank line further.
+    for (const [index, line] of lines.entries()) if (index > 0 && line.kind !== "blank" && line.kind !== "indented") expect(line.top - lines[index - 1]!.bottom).toBeGreaterThanOrEqual(5);
+    const item = lines.find((line) => line.kind === "item")!;
+    expect(item.bottom - item.top).toBeGreaterThan(item.height * 1.5);
+    // Every wrap of an item, and the line indented under it, starts where its first word does.
+    for (const start of item.starts) expect(Math.abs(start - item.marker!)).toBeLessThanOrEqual(1);
+    const under = lines.find((line) => line.kind === "indented")!;
+    expect(Math.abs(under.starts[0]! - item.marker!)).toBeLessThanOrEqual(1);
+    expect(await box.evaluate((one) => one.scrollWidth - one.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await thread(page).evaluate((one) => one.scrollWidth - one.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+test("[TC-PDCOORD-411] copies a note as it was written, its links among the words", async ({ page }) => {
+  const server = new Server();
+  pathNotes(server);
+  await open(page, server);
+  await expect(links(page).first()).toBeVisible();
+  const copied = await text(page, "Deploy work starts").evaluate((box) => {
+    getSelection()!.selectAllChildren(box);
+    return getSelection()!.toString();
+  });
+  expect(copied).toBe(PATH_NOTE);
+  // And by the note's own copy, for browsers that add a line for every line's box.
+  const taken = await text(page, "Deploy work starts").evaluate((box) => {
+    const clipboardData = new DataTransfer();
+    box.dispatchEvent(new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }));
+    return clipboardData.getData("text/plain");
+  });
+  expect(taken).toBe(PATH_NOTE);
+});
+
+test("[TC-PDCOORD-412] opens a path from the host and session of whoever wrote the note, at its line", async ({ page }) => {
+  const server = new Server();
+  pathNotes(server);
+  await open(page, server);
+  await expect(links(page)).toHaveCount(4);
+  const asked = askedOf(server).map((url) => [url.pathname.split("/")[2], url.searchParams.get("session"), url.searchParams.getAll("path")]);
+  // The other host's session for its note, this session for its own, and the session a person's note was left for.
+  expect(asked).toContainEqual([OTHER_HOST, "$7", expect.arrayContaining(["scripts/deploy.sh"])]);
+  expect(asked).toContainEqual([HOST, "$1", expect.arrayContaining(["tests/test_add.py", "README.md"])]);
+  await links(page).filter({ hasText: "scripts/deploy.sh:42" }).click();
+  const viewer = page.getByTestId("file-viewer");
+  await expect(viewer.getByTestId("file-viewer-line")).toContainText("42");
+  await expect(viewer).toContainText("line 42");
+  expect(server.asked.some((one) => one.path.startsWith(`/hosts/${OTHER_HOST}/files/content?path=work%2Fscripts%2Fdeploy.sh`))).toBe(true);
+  // Escape closes the viewer only, and the keyboard is back on the link.
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(links(page).filter({ hasText: "deploy.sh" })).toBeFocused();
+  // By the keyboard alone, with a focus that is seen.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  expect(await links(page).filter({ hasText: "deploy.sh" }).evaluate((one) => getComputedStyle(one).boxShadow)).not.toBe("none");
+  await page.keyboard.press("Enter");
+  await expect(viewer).toBeVisible();
+});
+
+test("[TC-PDCOORD-412] opens the viewer over the chat panel, and the panel stays", async ({ page }) => {
+  const server = new Server();
+  pathNotes(server);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await server.serve(page);
+  await page.goto("/?panel");
+  await page.evaluate(() => (window as never as { panel: { report(all: unknown[]): void } }).panel.report([{ tmuxId: "$1", name: "issues", createdAt: 1 }]));
+  await links(page).filter({ hasText: "scripts/deploy.sh:42" }).click();
+  const viewer = page.getByTestId("file-viewer");
+  await expect(viewer).toBeVisible();
+  const box = (await viewer.boundingBox())!;
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest('[data-testid="file-viewer"]'), [box.x + box.width / 2, box.y + box.height - 20])).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(page.getByTestId("chat-panel")).toBeVisible();
+});
+
+test("[TC-PDCOORD-413] leaves a path that is no file, web addresses and markup as text", async ({ page }) => {
+  const server = new Server();
+  pathNotes(server);
+  await open(page, server);
+  await expect(links(page)).toHaveCount(4);
+  const box = text(page, "Deploy work starts");
+  await expect(box).toContainText("docs/none.md");
+  await expect(box).toContainText("https://example.com/a/b.md");
+  await expect(box).toContainText("<b>**bold**</b>");
+  await expect(box.locator("a, b, strong, em, code, li")).toHaveCount(0);
+  await expect(links(page).filter({ hasText: /none\.md|example\.com/ })).toHaveCount(0);
+});
+
+for (const [name, query, prepare] of [
+  ["a host that is away", "offline=1", () => undefined],
+  ["an agent too old to be asked", "", (server: Server) => void (server.fileRefusal = { status: 409, code: "HOST_FILES_UNSUPPORTED" })],
+  ["a host the person may not read", "", (server: Server) => void (server.fileRefusal = { status: 404, code: "HOST_NOT_FOUND" })],
+] as const) {
+  test(`[TC-PDCOORD-413] draws no link for ${name}`, async ({ page }) => {
+    const server = new Server();
+    pathNotes(server);
+    prepare(server);
+    await open(page, server, query);
+    await page.waitForTimeout(600);
+    await expect(text(page, "Deploy work starts")).toContainText("scripts/deploy.sh:42");
+    // The note of the other host; a refusal of every question leaves this session's notes without links too.
+    await expect(text(page, "Deploy work starts").getByTestId("note-file-link")).toHaveCount(0);
+    if (!query) await expect(links(page)).toHaveCount(0);
+    else await expect(links(page)).toHaveCount(3);
+    if (query) expect(resolves(server).filter((one) => one.path.includes(OTHER_HOST))).toEqual([]);
+  });
+}
+
+test("[TC-PDCOORD-413] asks nothing for a note that is not on screen", async ({ page }) => {
+  const server = new Server();
+  pathNotes(server);
+  server.notes.unshift({ ...server.notes[0]!, id: "far", text: "see far/away.md", createdAt: "2026-12-24T00:00:00.000Z" });
+  for (let index = 0; index < 30; index += 1) server.notes.push({ ...server.notes[2]!, id: `more-${index}`, text: "a line", createdAt: `2026-12-25T04:${30 + index}:00.000Z` });
+  await open(page, server);
+  await page.waitForTimeout(600);
+  expect(resolves(server)).toEqual([]);
+  await text(page, "far/away.md").scrollIntoViewIfNeeded();
+  await expect.poll(() => resolves(server).some((one) => one.path.includes("far%2Faway.md"))).toBe(true);
 });

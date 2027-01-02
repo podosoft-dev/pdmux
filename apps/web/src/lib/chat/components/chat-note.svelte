@@ -1,12 +1,13 @@
 <script lang="ts">
   /**
    * One note of the chat: what this session received on the left; on the right the person's own, outlined, and what
-   * this session sent, tinted and naming both ends. The text is plain, as written.
+   * this session sent, tinted and naming both ends. The text is plain, as written (`note-text.svelte`).
    */
   import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import StatusChip from "#lib/components/status-chip.svelte";
   import { getI18n } from "#lib/i18n/index.js";
+  import NoteText from "#lib/notes/components/note-text.svelte";
   import { fateWords } from "#lib/notes/fate-words.js";
   import { endIcon } from "#lib/notes/note-icons.js";
   import type { NoteTimes } from "#lib/notes/note-times.js";
@@ -34,8 +35,7 @@
 {/snippet}
 
 {#snippet words()}
-  <!-- Plain text, as written: never markup, never a link. -->
-  <p class="min-w-0 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap" data-testid="chat-note-text">{note.text}</p>
+  <NoteText {note} class="text-sm leading-relaxed" data-testid="chat-note-text" />
 {/snippet}
 
 <!-- Less than the whole width on both sides, so a long note shows its side too; no line longer than reads well. -->

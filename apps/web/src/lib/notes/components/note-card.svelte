@@ -19,6 +19,7 @@
   import { noteFate } from "../thread-model";
   import type { Note } from "../types";
   import NoteParty from "./note-party.svelte";
+  import NoteText from "./note-text.svelte";
 
   let {
     note,
@@ -77,8 +78,7 @@
       <time class="text-muted-foreground shrink-0 tabular-nums" datetime={note.createdAt} title={times.full(note.createdAt)}>{times.clock(note.createdAt)}</time>
     </div>
   {/if}
-  <!-- Plain text, as written: never markup, never a link. -->
-  <p class="text-ui leading-5 wrap-anywhere whitespace-pre-wrap" data-pdmux-note-text>{note.text}</p>
+  <NoteText {note} class="text-ui leading-relaxed" data-pdmux-note-text />
   <p class={["flex items-center gap-1 text-xs leading-4 tabular-nums", fate.kind === "waiting" ? "font-medium" : "text-muted-foreground"]} data-pdmux-note-read>
     <FateIcon class="size-3 shrink-0" aria-hidden="true" /><span class="min-w-0">{fateWords(fate, note.createdAt, copy, times)}</span>
     {#if parties}

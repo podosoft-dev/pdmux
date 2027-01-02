@@ -10,6 +10,16 @@ import { noteLine } from "@pdmux/core";
  */
 export const HOST = "11111111-1111-4111-8111-111111111111";
 export const ENDED_AT = "2026-12-25T05:30:00.000Z";
+export const OTHER_HOST = "22222222-2222-4222-8222-222222222222";
+/** A note as a session writes one: dense lines, a list, paths, markup and an address that stay words. */
+export const PATH_NOTE = [
+  "Deploy work starts. Please check what we share.",
+  "- scripts/deploy.sh:42 holds the retry, and the lines below it write the log that the next person reads 🙂",
+  "  The default stays; docs/none.md is not there.",
+  "1. <b>**bold**</b> and `ticks` # stay",
+  "",
+  "See https://example.com/a/b.md",
+].join("\n");
 const NOTE_PAGE = 50;
 const HISTORY_PAGE = 100;
 /** The server's time of every answer. */
@@ -142,6 +152,8 @@ export class Server {
   endedAt: string | null = null;
   /** How far the person has seen the notes and the answers: all there is at first, and what comes later is new. */
   private seenAt = { notesAt: this.toSee().at(-1)!.createdAt, answersAt: this.answers().at(-1)!.createdAt };
+  /** What every question about paths is refused with, while set. */
+  fileRefusal: { status: number; code: string } | null = null;
   /** Routes that answer 500 while their name is here. */
   down = new Set<"notes" | "ai">();
   /** What was asked of the server, as `METHOD path?query` and the body. */
@@ -219,6 +231,14 @@ export class Server {
       this.asked.push({ path: `${path}${url.search}`, method, body });
       const ok = (value: unknown): Promise<void> => route.fulfill({ contentType: "application/json", body: JSON.stringify(value) });
 
+      // `GET /hosts/:hostId/files/resolve` and `…/content`: one entry per path in order, no file and no temp file for what is not one.
+      const files = /^\/hosts\/[^/]+\/files\/(resolve|content)$/.exec(path);
+      if (files) {
+        if (this.fileRefusal) return refusal(route, this.fileRefusal.status, this.fileRefusal.code);
+        if (files[1] === "resolve") return ok({ entries: url.searchParams.getAll("path").map((one) => ({ path: one, file: /\.(json|md|py|sh|ts)$/.test(one) && !one.includes("none") ? `work/${one}` : null, temp: null })) });
+        const lines = Array.from({ length: 80 }, (_, index) => `line ${index + 1}`);
+        return ok({ path: url.searchParams.get("path"), lines, binary: false, truncated: false, bytes: lines.join("\n").length, error: null });
+      }
       if (path === "/chat/unseen") {
         const row = this.row()?.unseen;
         return ok({ sessions: row && row.notes + row.answers > 0 ? [row] : [], more: false, asOf: AS_OF });
@@ -276,4 +296,15 @@ export class Server {
       return refusal(route, 404, "NOT_FOUND");
     });
   }
+}
+
+/** Three notes with paths: one from a session of another host, one this session sent, one the person left for it. */
+export function pathNotes(server: Server): void {
+  const deploy = { ...session("deploy", "$7", "web-02"), key: endKey(`${OTHER_HOST}/$7`), hostId: OTHER_HOST };
+  server.notes = [
+    note(1, at(25, 4, 1), { from: deploy, text: PATH_NOTE }),
+    note(2, at(25, 4, 2), { from: SELF, to: deploy, direction: "sent", text: "I only change tests/test_add.py" }),
+    note(3, at(25, 4, 3), { from: ME, text: "Then read README.md and src/app.ts", readAt: null, readBy: null }),
+  ];
+  server.chats = [];
 }

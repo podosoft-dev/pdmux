@@ -10,6 +10,7 @@ import { getContext, setContext } from "svelte";
 import type { TerminalSlot } from "@pdmux/core";
 import type { FileLinkAnswer, FileLinkTarget } from "@pdmux/ui";
 import { ApiError } from "@podosoft/podokit-api-client";
+import { NoteFileLinks } from "#lib/notes/note-file-links.svelte.js";
 import { errorCode, filesApi } from "./api";
 import { FilePreviewLoader } from "./file-preview-loader.svelte";
 import type { HostView } from "./types";
@@ -235,6 +236,8 @@ const FILE_LINKS_KEY = Symbol("pdmux-file-links");
 export interface FileLinks {
   viewer: FileViewerState;
   resolver: FileLinkResolver;
+  /** The same answers for the paths written in notes. */
+  notes: NoteFileLinks;
   /** `TerminalGrid`'s `resolveFiles`. */
   resolveFiles: (slot: TerminalSlot, paths: string[]) => Promise<(FileLinkAnswer | null)[]>;
   /** `TerminalGrid`'s `onOpenFile`. */
@@ -247,6 +250,7 @@ export function createFileLinks(hostOf: (hostId: string) => HostView | null | un
   return {
     viewer,
     resolver,
+    notes: new NoteFileLinks(resolver, hostOf),
     resolveFiles: resolver.resolve,
     openFile: (slot, target) => viewer.show(slot.hostId, target),
   };

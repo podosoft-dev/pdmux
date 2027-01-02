@@ -9,7 +9,9 @@
   import type { ChatSource } from "../../src/lib/chat/chat-source";
   import type { ChatTarget } from "../../src/lib/chat/types";
   import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
-  import { ENDED_AT, HOST } from "./fixtures";
+  import FileViewer from "../../src/lib/dashboard/components/file-viewer.svelte";
+  import { provideFileLinks } from "../../src/lib/dashboard/file-links.svelte";
+  import { ENDED_AT, HOST, OTHER_HOST } from "./fixtures";
   import Popups from "./Popups.svelte";
 
   const query = new URLSearchParams(location.search);
@@ -24,8 +26,10 @@
   let state = $state(query.get("activity") ?? "idle");
   let stale = $state(false);
   const hosts = $derived([
-    { id: HOST, label: "build-01", enabled: true, connected: true, sharing: null, sessions: ended ? [] : [{ backend: "tmux", tmuxId: "$1", name: "issues", activity: { state, profile: "claude", takesPrompts: !query.has("typed") } }] },
+    { id: OTHER_HOST, label: "web-02", enabled: true, connected: true, online: !query.has("offline"), capabilities: ["files"], sharing: null, sessions: [] },
+    { id: HOST, label: "build-01", enabled: true, online: true, capabilities: ["files"], connected: true, sharing: null, sessions: ended ? [] : [{ backend: "tmux", tmuxId: "$1", name: "issues", activity: { state, profile: "claude", takesPrompts: !query.has("typed") } }] },
   ]);
+  const fileLinks = provideFileLinks((hostId) => hosts.find((host) => host.id === hostId) as never);
   const notes = new NoteCounts();
   const inbox = new ChatInbox();
   const feed = {
@@ -63,3 +67,4 @@
     {#snippet filterEnd()}{#if query.get("head") === "0"}<span data-testid="filter-end" class="size-7">&nbsp;</span>{/if}{/snippet}
   </ChatView>
 </div>
+<FileViewer viewer={fileLinks.viewer} />

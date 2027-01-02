@@ -108,6 +108,13 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
   the AI or leaves a note. When the session ends while its chat is open, the chat keeps that
   session's messages and says it ended; nothing can be left there any more, and the next session with
   its tmux id does not take its place.
+- **A note's words** are shown as they were written, never as Markdown or HTML: paragraphs, list
+  items and the lines indented under them are set apart, a list item's wraps start after its marker,
+  and a selection copies the original text. A path that is a file is a button that opens it in the
+  file viewer, at the line the note gives (`path:12`). The path is asked of the session that wrote
+  the note, and for a person's note of the session it was left for; only notes on screen ask. It
+  stays plain text when there is no such file, the host is away, not readable or its agent too old,
+  the session has ended, or a run or pdmux wrote the note. Web addresses stay text.
 - **Every session's chat** (`/terminals/conversations`) is one page: the *Chat* button above the
   terminals, the *Chat* row under the session list and the last row of the phone's session sheet open
   it. On a wide screen its list stands where the session list was, with the chosen session's chat

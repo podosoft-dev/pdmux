@@ -11,6 +11,8 @@
   import type { ChatSource } from "../../src/lib/chat/chat-source";
   import type { ChatTarget } from "../../src/lib/chat/types";
   import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
+  import FileViewer from "../../src/lib/dashboard/components/file-viewer.svelte";
+  import { provideFileLinks } from "../../src/lib/dashboard/file-links.svelte";
   import { HOST } from "./fixtures";
 
   type Session = { tmuxId: string; name: string; createdAt: number };
@@ -24,9 +26,10 @@
   let saved = $state.raw<{ open: boolean; pin: ChatPin | null }>({ open: true, pin: null });
 
   const hosts = $derived([{
-    id: HOST, label: "build-01", enabled: true, online: true, connected: true, sharing: null,
+    id: HOST, label: "build-01", enabled: true, online: true, capabilities: ["files"], connected: true, sharing: null,
     sessions: sessions.map((one) => ({ backend: "tmux", attached: 0, windows: 1, ...one, activity: { state: "idle", profile: "claude" } })),
   }]);
+  const fileLinks = provideFileLinks((hostId) => hosts.find((host) => host.id === hostId) as never);
   /** Each person signed in to the desktop app has a panel (`ShellState.chat`). */
   const people: Record<string, ChatPanel> = { first: new ChatPanel() };
   let chat = $state.raw(people.first!);
@@ -70,3 +73,4 @@
 </script>
 
 <div class="bg-background text-foreground grid h-dvh min-w-0"><ChatPanelView {source} /></div>
+<FileViewer viewer={fileLinks.viewer} />

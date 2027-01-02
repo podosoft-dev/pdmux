@@ -121,8 +121,8 @@ test("[TC-PDCOORD-130] a person, a run, pdmux's notice and a session that cannot
   await expect(cardOf(page, "The schema changed")).toContainText("A session you cannot see");
   const words = cardOf(page, "I only touch").getByTestId("chat-note-text");
   await expect(words).toHaveText("Fine. I only touch src/cart/view.ts. <b>First</b>: https://git.example.test/shop/pull/128");
-  expect(await thread(page).locator("[data-testid='chat-note-text'] *").count()).toBe(0);
-  expect(await cardOf(page, "The coupon total").getByTestId("chat-note-text").innerText()).toBe(TWENTY_LINES);
+  expect(await thread(page).locator("[data-testid='chat-note-text'] :not(span)").count()).toBe(0);
+  expect(await cardOf(page, "The coupon total").getByTestId("chat-note-text").textContent()).toBe(TWENTY_LINES);
 });
 
 /** Moves the thread and keeps its scroll event from it, as a note faster than that event does. */
