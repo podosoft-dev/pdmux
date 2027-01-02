@@ -123,6 +123,40 @@ describe("ChatThread", () => {
     expect(words(thread.items.filter(notes))).toEqual(["n1"]);
   });
 
+  it("[TC-PDCOORD-427] goes on for what was chosen while an older page was on its way", async () => {
+    const { api, state } = server({ notes: [noteAt(1)], chats: { new: many(...Array.from({ length: 40 }, (_, index) => index + 2)) } });
+    const thread = new ChatThread(TARGET, api);
+    await thread.refresh();
+    let free = (): void => {};
+    state.hold = new Promise((done) => (free = done));
+    const before = thread.older();
+    const notes = (item: TimelineItem): boolean => item.kind === "note";
+    const chosen = thread.older(notes);
+    state.hold = null;
+    free();
+    await Promise.all([before, chosen]);
+    // As many steps as any choice gets, counted from when it was made; the rest is one more press away.
+    if (thread.items.filter(notes).length === 0) await thread.older(notes);
+    expect(words(thread.items.filter(notes))).toEqual(["n1"]);
+    expect(state.asked.filter((one) => one.startsWith("history")).length).toBe(14);
+  });
+
+  it("[TC-PDCOORD-427] reads no further once nobody has the chat on screen", async () => {
+    const { api, state } = server({ chats: { new: many(...Array.from({ length: 60 }, (_, index) => index + 2)) } });
+    const thread = new ChatThread(TARGET, api);
+    await thread.refresh();
+    const leave = thread.listen({ onNotesChanged: () => () => undefined, onConversationsChanged: () => () => undefined });
+    let free = (): void => {};
+    state.hold = new Promise((done) => (free = done));
+    state.asked.length = 0;
+    const search = thread.older(() => false);
+    await Promise.resolve();
+    leave();
+    free();
+    await search;
+    expect([state.asked.length, thread.readingOlder]).toEqual([1, false]);
+  });
+
   it("[TC-PDCOORD-305] one named by its chat reads no notes: those of its tmux id are another session's", async () => {
     const { state, api } = server({ notes: [noteAt(1)], chats: { new: [messageAt(2)] } });
     const thread = new ChatThread({ ...TARGET, chat: "new" }, api);

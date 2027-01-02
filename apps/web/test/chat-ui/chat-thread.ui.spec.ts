@@ -118,6 +118,21 @@ test("[TC-PDCOORD-249] reads on for a filter whose items are all older than the 
   await expect(page.getByTestId("chat-note")).toHaveCount(1);
 });
 
+test("[TC-PDCOORD-427] reads on for a filter chosen while an older page is on its way", async ({ page }) => {
+  const server = new Server();
+  // No note is in the newest page's reach of the AI side, so the filter needs older pages of its own.
+  server.notes = server.notes.slice(0, 1);
+  await open(page, server);
+  let free = (): void => {};
+  server.olderHeld = new Promise((done) => (free = done));
+  await wheelUp(page, () => olderAsked(server).length > 0);
+  await page.getByTestId("chat-filter-notes").click();
+  await expect(page.getByTestId("chat-note")).toHaveCount(0);
+  server.olderHeld = null;
+  free();
+  await expect(page.getByTestId("chat-note")).toHaveCount(1);
+});
+
 test("[TC-PDCOORD-132] [TC-PDCOORD-254] holds the place while older messages are read and new ones come, and follows at the end", async ({ page }) => {
   const server = new Server();
   server.unseen = { notes: 1, answers: 1 };

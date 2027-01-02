@@ -58,6 +58,7 @@ interface Chat {
   due: boolean;
 }
 
+const anything = (): boolean => true;
 /** It will change by itself, also in a chat that is over. */
 const onItsWay = (one: Pick<OutgoingRow, "state">): boolean => one.state === "waiting" || one.state === "delivered";
 const refusedForGood = (cause: unknown): boolean => cause instanceof ApiError && (cause.statusCode === 403 || cause.statusCode === 404);
@@ -93,6 +94,11 @@ export class ChatThread {
   readingOlder = $state(false);
   olderFailed = $state(false);
   private readonly sized = new SizedReads();
+  /** The step back on its way; what it looks for, and how many of it were shown when it was asked for. */
+  private olderRead: Promise<void> = Promise.resolve();
+  private looking: { match: (item: TimelineItem) => boolean; before: number } | null = null;
+  /** Nobody has the thread on screen any more: a step back on its way goes no further. */
+  private left = false;
 
   constructor(
     readonly target: ChatTarget,
@@ -198,6 +204,7 @@ export class ChatThread {
     const session = new Pace(() => this.step(() => this.readSession()), SESSION_GAP_MS);
     const all = new Pace(() => this.refresh(), RETRY_MS);
     let stopped = false;
+    this.left = false;
     let moment: { notes?: true; chats?: true } | null = null;
     const hear = (kind: "notes" | "chats"): void => {
       if (moment) {
@@ -229,6 +236,7 @@ export class ChatThread {
     }, RECHECK_MS);
     return () => {
       stopped = true;
+      this.left = true;
       clearInterval(timer);
       clearTimeout(again);
       this.retry = null;
@@ -294,26 +302,38 @@ export class ChatThread {
     if (this.chats.some((chat, index) => chat.due || (index === 0 && !chat.opened))) await this.readPages(false);
   }
 
-  /** Reads on until something older that `match` takes is shown, or nothing is left, at most `STEP_PAGES` steps. */
-  older(match: (item: TimelineItem) => boolean = () => true): Promise<void> {
-    if (this.readingOlder || !this.more) return Promise.resolve();
+  /**
+   * Reads on until something older that `match` takes is shown, or nothing is left, at most `STEP_PAGES` steps. Asked
+   * for while it reads, it goes on for the new `match`, with as many steps again: the person chose something else.
+   */
+  older(match: (item: TimelineItem) => boolean = anything): Promise<void> {
+    if (this.readingOlder) {
+      if (this.looking?.match !== match) this.looking = { match, before: this.items.filter(match).length };
+      return this.olderRead;
+    }
+    if (!this.more) return Promise.resolve();
     this.readingOlder = true;
     this.olderFailed = false;
-    return this.step(async () => {
-      const before = this.items.filter(match).length;
+    this.looking = { match, before: this.items.filter(match).length };
+    return (this.olderRead = this.step(async () => {
+      let asked = this.looking;
       try {
-        for (let step = 0; step < STEP_PAGES && this.more; step += 1) {
+        for (let step = 0; step < STEP_PAGES && this.more && !this.left; step += 1) {
           for (const source of this.timeline.next) {
+            if (this.left) break;
             // One at a time. Where the first page shows nothing that `match` takes, the next ones are as large as they get.
             if (!(await (source === 0 ? this.readOlderNotes(step > 0) : this.readOlderChat(step > 0)))) this.olderFailed = true;
           }
           if (this.olderFailed) break;
-          if (this.items.filter(match).length > before) break;
+          const now = this.looking!;
+          if (this.items.filter(now.match).length > now.before) break;
+          if (now !== asked) step = -1;
+          asked = now;
         }
       } finally {
         this.readingOlder = false;
       }
-    });
+    }));
   }
 
   private async readOlderNotes(large: boolean): Promise<boolean> {

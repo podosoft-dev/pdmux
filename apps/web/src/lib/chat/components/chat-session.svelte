@@ -243,12 +243,12 @@
   }
   $effect(() => (box ? watchUp(box, goUp) : undefined));
 
-  /** A filter keeps reading until it shows something or nothing is left, once for each choice. */
+  /** A filter keeps reading until it shows something or nothing is left, once for each choice; also where the last one is still read for. */
   async function choose(next: ChatFilter): Promise<void> {
     filter = next;
     await tick();
     toEnd();
-    if (shown.length === 0 && thread.more) await thread.older(match);
+    if (thread.readingOlder || (shown.length === 0 && thread.more)) await thread.older(match);
   }
 
   // ── Seen ───────────────────────────────────────────────────────────────────
