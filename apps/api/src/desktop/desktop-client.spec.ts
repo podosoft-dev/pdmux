@@ -48,7 +48,7 @@ it("[TC-PDDESKTOP-013][TC-PDTERM-144] relays a compressed inline image without d
   } finally { client.disconnect(); await relay.stop(true); await upstream.stop(true); }
 });
 function fixture(options?: DesktopClientOptions): { client: DesktopClient; service: DesktopService } {
-  const service = { origin: "server", connectionKey: "", lock: new KeyedMutex(), syncKeys: () => ["hosts:test", "prefs:test"], snapshot: async () => [], firstLayouts: async () => [], pdmux: { prefs: { startSignedOut: async () => undefined } } } as unknown as DesktopService;
+  const service = { origin: "server", connectionKey: "", lock: new KeyedMutex(), syncKeys: () => ["hosts:test", "prefs:test"], hostRows: async () => new Map(), snapshot: async () => [], firstLayouts: async () => [], pdmux: { prefs: { startSignedOut: async () => undefined } } } as unknown as DesktopService;
   const store = {
     findOneBy: async ({ userId }: { userId: string }) => userId === "old" ? { userId, state: { deviceId: crypto.randomUUID(), selected: "old-account", accounts: { "old-account": { url: "https://previous.example.test", userId: "remote", scopeId: "personal:remote", bases: {}, hostIds: {}, conflicts: [] } } } } : null,
     save: async (value: unknown) => value,

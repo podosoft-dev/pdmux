@@ -68,7 +68,7 @@ describe("[TC-PDNOTIFY-016] a server's notices in the desktop's feed", () => {
 
 /** A desktop client against a fake server: `feed` is the server's `/api/notifications`, null for an older server. */
 function connected(feed: ((after: string | null) => Response) | null): { client: DesktopClient; relayed: unknown[][]; withdrawn: string[][]; asked: () => number; batches: unknown[] } {
-  const service = { origin: "local-device", connectionKey: "", lock: new KeyedMutex(), syncKeys: () => ["hosts:test", "prefs:test"], snapshot: async () => [], pdmux: { prefs: { startSignedOut: async () => undefined } } } as unknown as DesktopService;
+  const service = { origin: "local-device", connectionKey: "", lock: new KeyedMutex(), syncKeys: () => ["hosts:test", "prefs:test"], hostRows: async () => new Map(), snapshot: async () => [], pdmux: { prefs: { startSignedOut: async () => undefined } } } as unknown as DesktopService;
   const store = { findOneBy: async () => null, save: async (value: unknown) => value } as unknown as Repository<DesktopConnection>;
   const relayed: unknown[][] = [];
   const withdrawn: string[][] = [];

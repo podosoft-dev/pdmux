@@ -3,6 +3,7 @@ import type { SyncResult } from "@pdmux/desktop-protocol";
 import type { AuthSession } from "../auth/auth.service";
 import { DesktopRecord } from "./desktop-record.entity";
 import { recordHash } from "./desktop.service";
+import { panePlaces } from "./workspaces";
 import { codeOf, pane, panesOf, payloadOf, World } from "./testing/signed-out-harness";
 
 /** A person in an organization whose hosts they may not manage, signed in with the desktop. */
@@ -263,6 +264,18 @@ describe("[TC-PDDESKTOP-103] a computer that is a host in no workspace", () => {
       await expectOwn(2);
     });
 
+    it("keeps a pane added in another workspace after that", async () => {
+      const C = "org-c";
+      world.organizations.push({ id: C, name: "C" });
+      world.manager = true; await world.move(C); await world.sync();
+      const removed = (await world.server.hosts.list(C))[0]!.id;
+      world.manager = false; await world.move(B); await world.sync();
+      await world.server.hosts.remove(C, removed);
+      await more(); await world.sync();
+      expect(panesOf(await onServer())).not.toContain(removed);
+      expect(panesOf(await onDesktop()).filter((id) => id === world.local)).toHaveLength(2);
+    });
+
     it("its removal by a person whose desktop may manage the hosts leaves no pane of an unknown host", async () => {
       may(true); await world.sync();
       const id = await takeOut(); await world.sync(); await world.sync();
@@ -331,6 +344,71 @@ describe("[TC-PDDESKTOP-103] a computer that is a host in no workspace", () => {
       });
     });
 
+    describe("while the person was in their own workspace in between", () => {
+      const slotsOnServer = async () => panesOf(await onServer());
+      /** The id this computer had as a host of the organization. */
+      let gone = "", personal = "";
+      beforeEach(async () => {
+        may(true); await world.sync(); may(false);
+        gone = await takeOut(); await world.sync();
+        await world.move(null); await world.sync();
+        await world.move(B); await world.sync();
+        personal = (await world.server.hosts.list("personal:remote")).find((host) => host.label !== "server-box")!.id;
+      });
+
+      it("keeps its panes when one of them is changed, and names them by no host that is gone", async () => {
+        expect(await slotsOnServer()).toEqual([box, personal]);
+        world.sent.splice(0);
+        await arrange([pane("x", await mirror()), { ...pane("own", world.local), session: "renamed" }, pane("more", world.local)]);
+        for (let time = 0; time < 3; time += 1) {
+          await world.sync();
+          expect(await slotsOnServer()).toEqual([box, personal, personal]);
+          expect(panesOf(await onDesktop())).toEqual([await mirror(), world.local, world.local]);
+        }
+        // The app itself says which host it is, to a server that would have written the one that is gone.
+        expect(world.sent.filter((change) => change.kind === "layout").map((change) => panesOf(change.value?.payload as Record<string, unknown>)))
+          .toEqual([[`host:server:${box}`, personal, personal]]);
+        expect(await world.status()).toMatchObject({ error: null });
+      });
+
+      it("the server writes no host that is gone, whatever an app calls this computer", async () => {
+        const key = await ownKey(), { deviceId } = await world.desktop.router.client!.access("local");
+        const send = async (name: string, id: string) => {
+          const answer = await world.server.router.service.sync(world.server.session, { version: 1, deviceId, name: "Desktop", changes: [
+            { key: `layout:${name}`, kind: "layout", origin: "personal", base: null, value: { name, isDefault: false, payload: { mode: "tab", slots: [pane("a", id)], revision: Date.now() + 60_000 } } },
+          ] });
+          return panesOf(answer.records.find((record) => record.key === `layout:${name}`)!.value!.payload as Record<string, unknown>);
+        };
+        expect(await send("default", key)).toEqual([personal]);
+        // Layouts that had no pane of it yet.
+        expect(await send("new", key)).toEqual([key]);
+        expect(await send("dead", gone)).toEqual([key]);
+        // And a host of somebody else's workspace stays what the app said, without a word about it.
+        const foreign = `host:${crypto.randomUUID()}:${crypto.randomUUID()}`;
+        const theirs = { user: { id: "stranger" }, session: {} } as unknown as AuthSession;
+        const { hostIds } = await world.server.router.service.sync(theirs, { version: 1, deviceId: foreign.split(":")[1], name: "Theirs", changes: [{ key: foreign, kind: "host", origin: foreign.split(":")[1], base: null,
+          value: { label: "theirs", address: null, description: null, tags: [], sortOrder: 0, enabled: true, services: [], roots: [] } }] });
+        expect(await send("foreign", hostIds[foreign]!)).toEqual([hostIds[foreign]!]);
+      });
+
+      it("no screen of this computer is told that it is gone, whatever the server says of that id", () => {
+        const key = `host:${crypto.randomUUID()}:${world.local}`;
+        const here = { url: "", userId: "", scopeId: B, person: "", bases: {}, organizations: [{ id: B, name: "B" }], removed: [gone], hostIds: { [key]: gone }, elsewhere: { hosts: [], unsure: [], asked: [gone] } };
+        expect(panePlaces({ here }, "here")(gone)).toEqual({ place: "gone" });
+        expect(panePlaces({ here }, "here", new Set([key]))(gone)).toEqual({ place: "unsure" });
+      });
+
+      it("a pane that an earlier version left under the host that is gone is its own again, and was not closed", async () => {
+        await arrange([pane("x", await mirror()), pane("own", gone)]);
+        await saveOnWeb([pane("x", box), pane("own", gone)]);
+        expect((await world.read()).elsewhere?.unsure).toContain(gone);
+        await world.sync(); await world.sync();
+        expect(panesOf(await onDesktop())).toEqual([await mirror(), world.local]);
+        expect(await slotsOnServer()).toHaveLength(2);
+        expect(await slotsOnServer()).not.toContain(gone);
+      });
+    });
+
     it("[TC-PDDESKTOP-112] its card settings stop no synchronization while the person has not chosen, and stay here", async () => {
       may(true); await world.sync(); may(false);
       await takeOut(); await world.sync(); may(true); await world.sync();
@@ -355,6 +433,10 @@ describe("[TC-PDDESKTOP-103] a computer that is a host in no workspace", () => {
       expect(panesOf(await onServer())).toEqual([box, now]);
       expect(panesOf(await onDesktop())).toEqual([await mirror(), world.local]);
       expect(await world.shown()).toEqual(["box-b", "this-computer"]);
+      // A layout that still names the host it was before: the app knows that one too.
+      await world.server.prefs.putLayout("remote", "late", { mode: "tab", slots: [pane("a", before)], revision: Date.now() }, false);
+      await world.sync();
+      expect(panesOf(payloadOf((await world.account()).layouts, "late"))).toEqual([world.local]);
     });
 
     it("[TC-PDDESKTOP-112] and a second person's panes of this computer are its panes again", async () => {

@@ -6,7 +6,7 @@ import { layoutHostIds } from "../desktop/workspaces";
 import type { Host } from "../hosts/host.entity";
 import { ProductLogger } from "../logging/product-logger";
 
-const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 /**
  * Where the hosts of a person's layouts are that the active scope does not have.

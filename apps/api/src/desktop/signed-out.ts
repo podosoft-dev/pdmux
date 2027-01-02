@@ -87,11 +87,12 @@ export class SignedOutView implements LayoutSets {
   }
 
   async elsewhere(userId: string, layouts: readonly LayoutView[]): Promise<PrefsView["elsewhere"]> {
-    const { signedIn, connection } = await this.client.access(userId);
+    const { signedIn, connection, deviceId } = await this.client.access(userId);
     if (!signedIn) return undefined;
     const named = layoutHostIds(layouts.map((layout) => layout.payload.slots));
-    const placeOf = await this.client.panePlaces(userId, connection);
-    const rows = new Map((await this.records.find({ where: { kind: "host" }, select: { hostId: true, key: true, connectionKey: true, value: true } })).map((row) => [row.hostId, row]));
+    const records = await this.records.find({ where: { kind: "host" }, select: { hostId: true, key: true, origin: true, connectionKey: true, value: true } });
+    const placeOf = await this.client.panePlaces(userId, connection, new Set(records.filter((row) => row.origin === deviceId && row.value).map((row) => row.key)));
+    const rows = new Map(records.map((row) => [row.hostId, row]));
     const hosts: Array<{ id: string; name: string | null }> = [], unsure: string[] = [];
     for (const id of named) {
       const row = rows.get(id);

@@ -45,8 +45,10 @@ export interface Workspaces {
    * ⚠ THEY NEVER LEAVE THE COMPUTER: one local profile can sign in to several accounts.
    */
   foreign: ReadonlySet<string>;
+  /** Every id the server has or had for a host of the person -> its sync key, in all their workspaces (`hostKeys`). */
+  keys: ReadonlyMap<string, string>;
 }
-export const NO_WORKSPACES: Workspaces = { others: new Map(), foreign: new Set() };
+export const NO_WORKSPACES: Workspaces = { others: new Map(), foreign: new Set(), keys: new Map() };
 
 /** Every host a layout names: its panes, docks and card settings. */
 export function layoutHostIds(value: unknown, found = new Set<string>()): Set<string> {
@@ -83,7 +85,7 @@ export function workspacesOf(accounts: Readonly<Record<string, WorkspaceAccount>
   }
   // Two people of one workspace share its hosts.
   for (const id of own) foreign.delete(id);
-  return { others, foreign };
+  return { others, foreign, keys: hostKeys(accounts, here) };
 }
 
 /** Whether the server deleted a host the person's layouts may still name by its server id, or the person left its workspace. */
@@ -112,16 +114,20 @@ export type PanePlace = { place: "elsewhere"; name: string | null } | { place: "
  * The server's word decides. ⚠ AN ID IT WAS NOT ASKED ABOUT IS NOT GONE: a layout saved here and not synchronized
  * yet, or a server before this answer. A mirror of a workspace the person opened here is known to be there; any
  * other id is kept without a guess about where it is.
+ *
+ * ⚠ THIS COMPUTER IS NEVER GONE, whatever id the server had for it (`own`: the sync keys of the hosts that are this
+ * app's own): its panes would be dropped, and that be synchronized as panes the person closed. The next sync names them.
  */
-export function panePlaces(accounts: Readonly<Record<string, WorkspaceAccount>>, selected: string): (hostId: string, row?: MirrorRow) => PanePlace {
+export function panePlaces(accounts: Readonly<Record<string, WorkspaceAccount>>, selected: string, own: ReadonlySet<string> = new Set()): (hostId: string, row?: MirrorRow) => PanePlace {
   const here = accounts[selected];
   if (!here) return () => ({ place: "gone" });
-  const { others, foreign } = workspacesOf(accounts, selected);
+  const { others, foreign, keys } = workspacesOf(accounts, selected);
   const several = others.size > 0 || (here.organizations ?? []).length > 0;
   const said = here.elsewhere;
   const named = new Map(said?.hosts.map((host) => [host.id, host.name]));
   const unsure = new Set(said?.unsure), asked = new Set(said?.asked);
   return (hostId, row) => {
+    if (!row && !named.has(hostId) && own.has(keys.get(hostId) ?? hostId)) return { place: "unsure" };
     // Of this workspace, this computer's own, of another account, or of a workspace the person left.
     if (row ? !others.has(row.connectionKey) : foreign.has(hostId)) return { place: "gone" };
     const serverId = row ? others.get(row.connectionKey)?.[row.key] : hostId;

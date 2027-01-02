@@ -2,7 +2,7 @@ import { isDesktopHostKey } from "@pdmux/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { canonical, chooseChange, chooseLayoutChange, mapHostIds, omitHostReferences, DESKTOP_PROTOCOL_VERSION, syncBatchSchema, type SyncRecord, type SyncResult } from "@pdmux/desktop-protocol";
-import type { QueryDeepPartialEntity, Repository } from "typeorm";
+import { In, type QueryDeepPartialEntity, type Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import type { AuthSession } from "../auth/auth.service";
 import { granterOf } from "../fleet/credential-grant";
@@ -15,6 +15,7 @@ import { KeyedMutex } from "./keyed-mutex";
 import { editName } from "./layout-merge";
 import type { StoredLayout } from "./server-accounts";
 import { commonForm, layoutHostIds, NO_WORKSPACES, type Workspaces } from "./workspaces";
+import { UUID } from "../prefs/layout-hosts";
 import { appearanceSchema, hostSchema, layoutSchema, widgetsSchema } from "./record-schema";
 
 /** The first few things wrong with a sync body, each as `where: what`; the body itself is never quoted. */
@@ -181,7 +182,7 @@ export class DesktopService {
         if (decision === "conflict") { conflicts.push({ key: change.key, local: change, server: remote, serverHash: recordHash(remote.value) }); continue; }
         if (decision === "local") {
           const record: SyncRecord = { key: change.key, kind: change.kind, origin: change.origin, value: change.value };
-          await this.apply(session, record, NO_WORKSPACES, change.kind === "layout" && change.resolutionBase !== undefined ? editName(change) : undefined);
+          await this.apply(session, record, NO_WORKSPACES, { deviceId: batch.deviceId, landed: change.kind === "layout" && change.resolutionBase !== undefined ? editName(change) : undefined });
           current.set(record.key, record);
         }
       }
@@ -207,9 +208,9 @@ export class DesktopService {
     }));
   }
 
-  /** `landed`: see `PrefsService.putLayout`. */
-  apply(session: AuthSession, record: SyncRecord, workspaces: Workspaces = NO_WORKSPACES, landed?: string): Promise<void> { return this.everyHost.run(true, () => this.applied(session, record, workspaces, landed)); }
-  private async applied(session: AuthSession, record: SyncRecord, workspaces: Workspaces, landed?: string): Promise<void> {
+  /** `from`: the app that sends it, to a server; for `landed` see `PrefsService.putLayout`. */
+  apply(session: AuthSession, record: SyncRecord, workspaces: Workspaces = NO_WORKSPACES, from: { deviceId?: string; landed?: string } = {}): Promise<void> { return this.everyHost.run(true, () => this.applied(session, record, workspaces, from)); }
+  private async applied(session: AuthSession, record: SyncRecord, workspaces: Workspaces, { deviceId, landed }: { deviceId?: string; landed?: string }): Promise<void> {
     const scope = resolveScopeId(session);
     if (record.kind !== "host" && record.origin !== "personal") throw new AppException("DESKTOP_RECORD_INVALID", "Invalid personal record", 400);
     if (record.kind === "appearance" && record.key !== "appearance") throw new AppException("DESKTOP_RECORD_INVALID", "Invalid appearance key", 400);
@@ -267,10 +268,7 @@ export class DesktopService {
       if (record.value) {
         const value = layoutSchema.parse(record.value);
         if (name !== value.name) throw new AppException("DESKTOP_RECORD_INVALID", "Layout key does not match", 400);
-        const ids = await this.liveHosts(session);
-        // A removed host keeps its old id, by which it reads as gone, but for a layout that names it by its key already.
-        const named = layoutHostIds((await this.pdmux.prefs.readAccount(session.user.id)).layouts.find(layout => layout.name === name)?.payload);
-        for (const row of rows) if (row.hostId && !ids.has(row.key) && !named.has(row.key)) ids.set(row.key, row.hostId);
+        const ids = this.origin === "server" ? await this.layoutNames(session, name, value.payload, deviceId) : await this.liveHosts(session);
         // The server names a host of another workspace by its own id: back to this desktop's row of it.
         const elsewhere = new Map((await this.mirrorsElsewhere(session, workspaces)).map(row => [`${row.connectionKey} ${row.key}`, row.hostId]));
         for (const [connectionKey, hostIds] of workspaces.others) {
@@ -279,6 +277,8 @@ export class DesktopService {
             if (local) ids.set(serverId, local);
           }
         }
+        // And a host that has a row here by any id the server ever had for it, also one of a host that was removed there.
+        for (const [serverId, key] of workspaces.keys) { const row = ids.get(key); if (row && !ids.has(serverId)) ids.set(serverId, row); }
         await this.pdmux.prefs.putLayout(session.user.id, name, mapHostIds(value.payload, ids) as Record<string, unknown>, value.isDefault, null, true, undefined, landed);
       } else {
         await this.pdmux.prefs.deleteLayout(session.user.id, name).catch((error: unknown) => { if (!(error instanceof AppException && error.statusCode === 404)) throw error; });
@@ -301,6 +301,44 @@ export class DesktopService {
   private async liveHosts(session: AuthSession): Promise<Map<string, string>> {
     const live = new Set((await this.pdmux.hosts.list(resolveScopeId(session))).map(host => host.id));
     return new Map((await this.bindings(session)).flatMap(row => row.kind === "host" && row.hostId && live.has(row.hostId) ? [[row.key, row.hostId] as const] : []));
+  }
+
+  /**
+   * What the server calls the hosts of a layout a desktop (`deviceId`) sends, by what the desktop calls them: a sync
+   * key, or an id of the server. One that is a host here has its id here.
+   *
+   * ⚠ NO HOST THAT WAS REMOVED IS WRITTEN INTO A LAYOUT. To every screen its panes are those of a host that is gone: the
+   * screen drops them, and that is saved as panes the person closed. The layouts are the person's, not the workspace's,
+   * so a computer that was taken out of this one may be named there as the host it is in another (`elsewhere`); that
+   * name stays. So does a removed host's own id where the layout has it already, unless the computer itself sends it.
+   */
+  private async layoutNames(session: AuthSession, name: string, payload: unknown, deviceId: string | undefined): Promise<Map<string, string>> {
+    const names = await this.liveHosts(session);
+    const stored = layoutHostIds((await this.pdmux.prefs.readAccount(session.user.id)).layouts.find(layout => layout.name === name)?.payload);
+    const open = [...layoutHostIds(payload)].filter(id => !names.has(id));
+    if (open.length === 0) return names;
+    const scope = resolveScopeId(session);
+    const said = await this.pdmux.layoutHosts?.elsewhere(session.user.id, scope, [{ slots: [...stored, ...open].map(hostId => ({ hostId })) }]);
+    const elsewhere = new Set((said?.hosts ?? []).map(host => host.id));
+    const there = new Set([...elsewhere, ...(said?.unsure ?? [])].filter(id => !isDesktopHostKey(id)));
+    // ⚠ ONLY A HOST OF A WORKSPACE THE PERSON IS IN IS KNOWN BY ITS KEY: a layout can hold any id, and may not be used to ask about it.
+    const rows = (await this.records.find({ where: { kind: "host", hostId: In([...open, ...stored].filter(id => UUID.test(id))) }, select: { hostId: true, key: true, scopeId: true } }))
+      .filter(row => row.scopeId === scope || row.scopeId === `personal:${session.user.id}` || elsewhere.has(row.hostId!)
+        // This computer is known by its key wherever it was: also in a workspace that has taken it out.
+        || deviceId !== undefined && row.key.startsWith(`host:${deviceId}:`));
+    const keyOf = new Map(rows.map(row => [row.hostId!, row.key]));
+    for (const id of open) {
+      const key = keyOf.get(id) ?? id;
+      const here = names.get(key);
+      if (here) { names.set(id, here); continue; }
+      if (there.has(id)) continue;
+      // A host of this server that was deleted is known by nothing but its id.
+      if (!isDesktopHostKey(key)) { if (id.startsWith("host:server:")) names.set(id, id.slice("host:server:".length)); continue; }
+      const same = [...stored].filter(other => keyOf.get(other) === key);
+      const kept = same.find(other => there.has(other)) ?? (stored.has(key) || key.startsWith(`host:${deviceId}:`) ? key : same[0] ?? key);
+      if (kept !== id) names.set(id, kept);
+    }
+    return names;
   }
 
   /**

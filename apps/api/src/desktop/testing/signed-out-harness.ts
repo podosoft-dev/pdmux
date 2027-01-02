@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { expect, spyOn } from "bun:test";
 import { Elysia } from "elysia";
-import type { DataSource } from "typeorm";
+import { FindOperator, type DataSource, type ObjectLiteral, type Repository } from "typeorm";
 import { getAuth } from "../../auth/auth-provider";
 import type { AuthSession } from "../../auth/auth.service";
 import { AppException } from "../../common/app-exception";
@@ -21,7 +21,7 @@ import { PersonalFeed } from "../../notifications/personal-feed";
 import { pdmuxHttpPlugin } from "../../pdmux/pdmux.http";
 import { PDMUX, type PdmuxServices } from "../../pdmux/pdmux.services";
 import { PrefsService, type LayoutChange, type LayoutSet, type LayoutView, type PrefsView } from "../../prefs/prefs.service";
-import { LayoutHosts } from "../../prefs/layout-hosts";
+import { LayoutHosts, UUID } from "../../prefs/layout-hosts";
 import { SHARES } from "../../shares/shares.http";
 import { UserHostPref } from "../../prefs/user-host-pref.entity";
 import { UserLayout } from "../../prefs/user-layout.entity";
@@ -48,7 +48,21 @@ export type ServerMood = "up" | 401 | 403 | 503 | "unreachable";
 export async function database(): Promise<DataSource> {
   const source = createAppDataSource(createDataSourceOptions({ DATABASE_PROVIDER: "sqlite", DATABASE_URL: "sqlite://:memory:" }));
   await source.initialize();
+  askOnlyIds(source.getRepository(DesktopRecord), "hostId");
+  askOnlyIds(source.getRepository(Host), "id");
   return source;
+}
+
+/** ⚠ PostgreSQL refuses a whole query for one value of a `uuid` column that is none; SQLite finds nothing. */
+function askOnlyIds<Row extends ObjectLiteral>(rows: Repository<Row>, column: string): void {
+  const find = rows.find.bind(rows);
+  rows.find = (options) => {
+    for (const where of [options?.where ?? []].flat() as Array<Record<string, unknown>>) {
+      const asked = where[column] instanceof FindOperator ? where[column].value as unknown : where[column];
+      for (const id of [asked ?? []].flat()) if (!UUID.test(String(id))) throw new Error(`invalid input syntax for type uuid: "${String(id)}"`);
+    }
+    return find(options);
+  };
 }
 
 export interface Side {

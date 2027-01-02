@@ -198,8 +198,8 @@ export class DesktopClient {
     if (!this.session || session.user.id !== this.session.user.id) throw new AppException("DESKTOP_PROFILE_REQUIRED", "Use the active local profile", 404);
   }
   /** Where the hosts a layout names are while `connection` is connected (`panePlaces`). */
-  async panePlaces(userId: string, connection: string): Promise<ReturnType<typeof panePlaces>> {
-    return panePlaces((await this.stateOf(userId))?.accounts ?? {}, connection);
+  async panePlaces(userId: string, connection: string, own: ReadonlySet<string>): Promise<ReturnType<typeof panePlaces>> {
+    return panePlaces((await this.stateOf(userId))?.accounts ?? {}, connection, own);
   }
   hostId(key: string): string | undefined { return this.state.accounts[this.state.selected]?.hostIds[key]; }
   /**
@@ -453,7 +453,7 @@ export class DesktopClient {
       }
       const release = await this.service.lock.acquire(this.service.syncKeys(this.session));
       try {
-        const workspaces = workspacesOf(this.state.accounts, this.state.selected);
+        let workspaces = workspacesOf(this.state.accounts, this.state.selected);
         const records = await this.service.snapshot(this.session, workspaces);
         // ⚠ BEFORE ANYTHING IS READ AS DELETED. The sign-in may have ended while this waited for the
         // lock or read the rows, and what a signed-out desktop does not show is not gone.
@@ -487,6 +487,7 @@ export class DesktopClient {
         account.formerIds = formerIds(account, result.hostIds);
         account.hostIds = result.hostIds;
         account.elsewhere = elsewhereSaid(result);
+        workspaces = workspacesOf(this.state.accounts, this.state.selected);
         // What this computer says of itself and the server did not take stays as it is here, and is not for a person to settle.
         const kept = new Set(changes.filter(({ kind, origin, key }) => kind === "host" && origin === this.state.deviceId && result.refused?.includes(key)).map(({ key }) => key));
         this.notShared = [...kept].some(key => local.get(key)?.value && !result.records.some(record => record.key === key && record.value));
@@ -554,17 +555,24 @@ export class DesktopClient {
     const keys = hostKeys(this.state.accounts, account);
     const { [this.state.selected]: _here, ...others } = this.state.accounts;
     const keysElsewhere = hostKeys(others, account);
+    const rows = await this.service.hostRows(session);
+    // The same, and by its key a host that has a row here, whatever the server calls it.
+    const storedKeys = new Map([...keysElsewhere, ...[...keys].filter(([, key]) => rows.has(key))]);
     // A host that has a row here is named by it, not by the one of another workspace or of the server's old address:
-    // the screens would say of such a pane that its host is in another workspace.
+    // the screens would say of such a pane that its host is in another workspace. Nor by an id of the server.
     const namesAnotherRow = (layout: SyncRecord["value"] | undefined): boolean =>
-      [...layoutHostIds(layout?.payload)].some((id) => { const key = keysElsewhere.get(id); return key !== undefined && account.hostIds[key] !== undefined; });
-    // This computer, where it is no host of this workspace: a pane of it goes out as the host it is in another one.
-    const ownElsewhere = new Map([...workspaces.others.values()].flatMap(ids => Object.entries(ids)).filter(([key]) => key.startsWith(`host:${this.state.deviceId}:`) && !account.hostIds[key]));
+      [...layoutHostIds(layout?.payload)].some((id) => { const key = keys.get(id); return key !== undefined && rows.has(key); });
+    // This computer, where it is no host of this workspace: a pane of it goes out as the host it is in another one, and
+    // where it is none, by its key. ⚠ NEVER BY THE ID OF A HOST THAT WAS REMOVED: every screen drops the panes of it.
+    const own = (key: string): boolean => key.startsWith(`host:${this.state.deviceId}:`) && !result.records.some(record => record.key === key && record.value);
+    const ownElsewhere = new Map(Object.values(others).filter(other => other.person === account.person)
+      .flatMap(other => Object.entries(other.hostIds).filter(([key, id]) => own(key) && !(other.removed ?? []).includes(id))));
+    for (const [id, key] of keys) if (own(key) && id !== ownElsewhere.get(key)) ownElsewhere.set(id, ownElsewhere.get(key) ?? key);
     const theirs = new Map(result.records.flatMap(record => (record.kind === "layout" ? [[record.key, record] as const] : [])));
     const take = async (record: SyncRecord & { hash: string }): Promise<void> => {
       const value = commonForm(record.value, keys);
-      // ⚠ NOT BY `keys`: a pane stored under the server's id of a host is stored again once this workspace has its row.
-      const stored = (layout: SyncRecord["value"] | undefined): string => recordHash(commonForm(layout ?? null, keysElsewhere));
+      // ⚠ NOT BY `keys`: a pane of a host that has no row here is stored as the server names it now.
+      const stored = (layout: SyncRecord["value"] | undefined): string => recordHash(commonForm(layout ?? null, storedKeys));
       if (stored(record.value) !== stored(local.get(record.key)?.value) || namesAnotherRow(local.get(record.key)?.value)) await this.service.apply(session, record, workspaces);
       account.bases[record.key] = { hash: record.hash, record };
       delete pending[record.key];
