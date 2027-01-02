@@ -247,6 +247,16 @@ export interface GridSession {
 	automation?: { lease?: GridSessionLease | null };
 }
 
+const DESKTOP_HOST_KEY = /^host:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+/**
+ * Whether a layout names a computer by its sync key, `host:<device>:<its host there>`: the desktop app's own
+ * computer, which is a host in no workspace until it is shared. The id names nothing to a person.
+ */
+export function isDesktopHostKey(id: string): boolean {
+	return DESKTOP_HOST_KEY.test(id);
+}
+
 /** A host, reduced to what the grid needs. Structurally a subset of the API's host. */
 export interface GridHost {
 	identity?: import('./identity-icons.js').HostIdentity;
@@ -256,6 +266,8 @@ export interface GridHost {
 	online: boolean;
 	/** In another workspace than the one on screen: `online` is false, and nothing is wrong with the host. */
 	elsewhere?: boolean;
+	/** A person's computer that is shared in no workspace (`isDesktopHostKey`): a pane of it opens nothing. */
+	unshared?: boolean;
 	nativeSessions?: boolean;
 	sessions?: readonly GridSession[];
 	/** When the host made the report `sessions` is from, in epoch seconds by its own clock (`hostNow`). */

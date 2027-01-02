@@ -79,6 +79,27 @@ for (const [width, height] of [[1440, 960], [1024, 768], [900, 640], [390, 844]]
   }
 }
 
+for (const lang of LANGS) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`[TC-PDDESKTOP-103] a pane of a computer that is not shared here is named, opens nothing and offers no retry (${lang}, ${theme})`, async ({ page }) => {
+      const said = (JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as { pdmux: { pane: Record<string, string> } }).pdmux.pane;
+      await serve(page);
+      await page.goto(`/?part=unshared-pane&lang=${lang}${theme === "dark" ? "&dark" : ""}`);
+      const pane = page.getByTestId("unshared-pane");
+      await page.waitForTimeout(500);
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `unshared-pane-${lang}-${theme}.png`) });
+      await expect(pane.getByTestId("vm-veil")).toHaveText(said.unshared!);
+      await expect(pane).toContainText(said.unsharedHost!);
+      expect(await pane.innerText()).not.toContain("host:");
+      expect(await page.evaluate(() => (window as unknown as { surfaces?: number }).surfaces ?? 0)).toBe(0);
+      await expect(pane.locator("[data-pdmux-history], [data-pdmux-chat]")).toHaveCount(0);
+      await pane.locator("[data-pdmux-pane-more]").first().click();
+      await expect(page.locator("[data-pdmux-close]")).toBeVisible();
+      await expect(page.locator("[data-pdmux-detach], [data-pdmux-history], [data-pdmux-terminate], [data-pdmux-scrollback], [data-pdmux-automation-switch]")).toHaveCount(0);
+    });
+  }
+}
+
 test("[TC-PDDESKTOP-105] the failure is no longer said once the app reached the chosen workspace by itself", async ({ page }) => {
   await open(page, "en", 1, false, true);
   await choose(page);

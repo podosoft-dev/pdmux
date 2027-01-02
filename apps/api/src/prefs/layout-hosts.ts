@@ -1,7 +1,8 @@
+import { isDesktopHostKey } from "@pdmux/core";
 import type { ElsewhereAnswer } from "@pdmux/desktop-protocol";
 import { In, Not, type Repository } from "typeorm";
 import type { DesktopRecord } from "../desktop/desktop-record.entity";
-import { DESKTOP_HOST_KEY, layoutHostIds } from "../desktop/workspaces";
+import { layoutHostIds } from "../desktop/workspaces";
 import type { Host } from "../hosts/host.entity";
 import { ProductLogger } from "../logging/product-logger";
 
@@ -32,7 +33,7 @@ export class LayoutHosts {
    */
   async elsewhere(userId: string, scopeId: string, payloads: ReadonlyArray<Record<string, unknown>>): Promise<ElsewhereAnswer> {
     const named = [...layoutHostIds(payloads.map((payload) => payload.slots))];
-    const ids = named.filter((id) => UUID.test(id)), unshared = named.filter((id) => DESKTOP_HOST_KEY.test(id));
+    const ids = named.filter((id) => UUID.test(id)), unshared = named.filter((id) => isDesktopHostKey(id));
     const unsure = unshared.length > 0 ? { unsure: unshared } : {};
     if (ids.length === 0) return { hosts: [], ...unsure };
     try {

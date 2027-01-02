@@ -24,6 +24,8 @@ export interface TerminalPaneActionContext {
 	zoomed: boolean;
 	scrollMode: boolean;
 	canScrollback: boolean;
+	/** The pane's computer is shared in no workspace: there is nothing to open, read or end. */
+	unshared?: boolean;
 	retarget: (anchor: HTMLElement) => void;
 	toggleScrollback: () => void;
 	showOutput: () => void;

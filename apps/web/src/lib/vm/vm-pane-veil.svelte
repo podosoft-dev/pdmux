@@ -25,6 +25,7 @@
     now,
     compact = false,
     elsewhere = false,
+    unshared = false,
   }: {
     host: HostView | undefined;
     canManage: boolean;
@@ -32,6 +33,8 @@
     compact?: boolean;
     /** The host is in another workspace of the account: not listed here, and nothing is wrong with it. */
     elsewhere?: boolean;
+    /** The pane is on a computer that is shared in no workspace. */
+    unshared?: boolean;
   } = $props();
 
   const i18n = getI18n();
@@ -42,6 +45,7 @@
   const sending = $derived(Boolean(host && power?.sending[host.id]));
 
   const message = $derived.by(() => {
+    if (unshared) return i18n.t.pdmux.pane.unshared;
     if (elsewhere) return i18n.t.pdmux.pane.elsewhere;
     if (!vm) return i18n.t.pdmux.pane.unreachable;
     switch (phase) {

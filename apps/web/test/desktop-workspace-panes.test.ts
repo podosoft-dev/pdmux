@@ -309,4 +309,22 @@ describe("[TC-PDDESKTOP-103] a pane of a computer that is a host in no workspace
     expect(state.layout.slots.map((slot) => slot?.hostId)).toEqual(["in-a", "local"]);
     expect(putLayout).not.toHaveBeenCalled();
   });
+
+  it("is a computer that is not shared here, and no host that is gone or reconnecting", () => {
+    const state = open(stored(KEY, 7, [KEY]), [LOCAL], ORG);
+    expect(state.elsewhereHosts).toEqual([{ id: KEY, name: "", online: false, elsewhere: true, unshared: true }]);
+    state.transportLoss.lost = { [KEY]: true };
+    state.hostTransports = { [KEY]: "reconnecting" };
+    expect([state.paneCutOff(KEY), state.reconnecting]).toEqual([false, false]);
+    const hosts = [...state.gridHosts, ...state.elsewhereHosts.map((entry) => ({ ...entry, name: "Computer not shared here" }))];
+    const body = render(TerminalGrid as never, { props: { layout: state.layout, hosts, adapter: {} } as never }).body.split('data-pdmux-pane="2"')[0]!;
+    expect(body).toContain("a computer that is not shared here");
+    expect(body).not.toContain("not reachable");
+    expect(body).not.toContain("data-pdmux-detach");
+    expect(body).not.toContain("data-pdmux-history");
+    // The key is in attributes that name the pane to the app; no text a person reads has it.
+    expect(body.replace(/<[^>]*>/g, "")).not.toContain(KEY);
+    const page = readFileSync(new URL("../src/routes/(shell)/terminals/+page.svelte", import.meta.url), "utf8");
+    expect(page).toContain("host.unshared ? i18n.t.pdmux.pane.unsharedHost");
+  });
 });

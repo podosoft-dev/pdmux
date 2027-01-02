@@ -381,6 +381,7 @@
 			{t}
 			reachable={isSlotReachable(slot, hosts)}
 			elsewhere={sessionHost?.elsewhere ?? false}
+			unshared={sessionHost?.unshared ?? false}
 			agentUpdate={slotAgentUpdate(slot, hosts)}
 			activity={session?.activity ?? null}
 			sessionIcon={sessionIconKey(session, sessionHost?.online ?? false)}

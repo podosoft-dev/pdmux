@@ -98,6 +98,8 @@
 		reachable?: boolean;
 		/** The host is in another workspace: the pane is not reachable from here, and says that instead. */
 		elsewhere?: boolean;
+		/** The computer is shared in no workspace: the pane says so and opens nothing. */
+		unshared?: boolean;
 		zoomed?: boolean;
 		focused?: boolean;
 		visible?: boolean;
@@ -299,6 +301,7 @@
 		createSurface = createXtermSurface,
 		reachable = true,
 		elsewhere = false,
+		unshared = false,
 		zoomed = false,
 		focused = false,
 		visible = true,
@@ -666,7 +669,11 @@
 	/** The server closed this pane because the team share that let it open ended (`onAccess`); not `accessEnded`, the whole terminal's end. */
 	let shareEnded = $state(false);
 	const viewOnly = $derived(readOnly || heldReadOnly);
-	const unreachableText = $derived(elsewhere
+	/** ⚠ WHAT OPENS THE PANE READS THIS, NOT THE PROP: a prop is read anew at every host report, and each time the terminal was closed and opened again. */
+	const dialable = $derived(!unshared);
+	const unreachableText = $derived(unshared
+		? tr('pdmux.pane.unshared', 'This terminal is on a computer that is not shared here.')
+		: elsewhere
 		? tr('pdmux.pane.elsewhere', 'This host is in another workspace.')
 		: tr('pdmux.pane.unreachable', 'This host is not reachable'));
 	/**
@@ -717,7 +724,8 @@
 		const saved = untrack(() => ({ slotId: slot.id, hostId: slot.hostId, ...toProtocolTarget(slot) }));
 		// …and the reopen ticket, so an ended pane whose host came back opens again.
 		void reopenTicket;
-		if (!host) return;
+		// Nothing to dial: the id names no host until the computer is shared, and then the slot names its host.
+		if (!host || !dialable) return;
 		if (connectionKey !== openedKey) {
 			openedKey = connectionKey;
 			reopenByName = false;
@@ -1314,7 +1322,7 @@
 		viewport: nativeViewport,
 		pan: (dx, dy) => { if (nativeViewport) connection?.viewport?.(Math.max(0, nativeViewport.x+dx), Math.max(0, nativeViewport.y+dy)); },
 		followCursor: () => connection?.viewport?.(0, 0, true),
-		...((resolvedSlot.sessionId || resolvedSlot.tmuxId) && onTerminateSession ? { terminate: () => onTerminateSession?.(resolvedSlot) } : {}),
+		...(!unshared && (resolvedSlot.sessionId || resolvedSlot.tmuxId) && onTerminateSession ? { terminate: () => onTerminateSession?.(resolvedSlot) } : {}),
 		sizeOffer: sizeControl,
 		sizeInHead: sizeControl !== null && (headFit === null || headFit.control !== null),
 		yielded: headFit?.yielded === true,
@@ -1324,14 +1332,15 @@
 		index,
 		zoomed,
 		scrollMode: slot.backend === 'native' ? nativeViewport?.follow === false : scrollMode,
-		canScrollback: slot.backend === 'native' || (onScrollback !== undefined && !viewOnly),
+		canScrollback: !unshared && (slot.backend === 'native' || (onScrollback !== undefined && !viewOnly)),
+		unshared,
 		retarget: (anchor: HTMLElement) => onAssign?.(index, anchor),
 		toggleScrollback: toggleScrollMode,
 		showOutput: () => void openHistory(),
 		toggleZoom: () => onZoom?.(slot.id),
 		detach: () => onDetach?.(resolvedSlot),
 		close: () => onClose?.(index),
-		...(takesPictures && pictureSlot ? { addPicture: () => picker?.click() } : {}),
+		...(takesPictures && pictureSlot && !unshared ? { addPicture: () => picker?.click() } : {}),
 	});
 </script>
 
@@ -1514,7 +1523,7 @@
 				⚠ AND IT IS NOT DRAWN WITHOUT SOMEWHERE TO SEND IT — a button that reports
 				"scroll mode" and changes nothing is the scroll buttons' old bug again.
 			-->
-			{#if onScrollback && !viewOnly}
+			{#if onScrollback && !viewOnly && !unshared}
 				<button
 					class="pdmux-ico"
 					type="button"
@@ -1531,6 +1540,7 @@
 				a small pane, and on a phone there is no wheel to reach it with at all.
 				⚠ It is NOT always a history — see `openHistory`.
 			-->
+			{#if !unshared}
 			<button
 				class="pdmux-ico"
 				type="button"
@@ -1540,6 +1550,7 @@
 				onclick={actionContext.showOutput}
 				><ScrollTextIcon aria-hidden="true" /></button
 			>
+			{/if}
 			<button
 				class="pdmux-ico"
 				type="button"
@@ -1549,6 +1560,7 @@
 				onclick={actionContext.toggleZoom}
 				>{#if zoomed}<MinimizeIcon aria-hidden="true" />{:else}<MaximizeIcon aria-hidden="true" />{/if}</button
 			>
+			{#if !unshared}
 			<button
 				class="pdmux-ico"
 				type="button"
@@ -1558,6 +1570,7 @@
 				onclick={actionContext.detach}
 				><ExternalLinkIcon aria-hidden="true" /></button
 			>
+			{/if}
 			<button
 				class="pdmux-ico"
 				type="button"

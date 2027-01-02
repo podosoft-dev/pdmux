@@ -43,6 +43,7 @@
   import { setIdentityPictures } from "@pdmux/ui";
   import { page } from "./page";
   import HomePictures from "./HomePictures.svelte";
+  import UnsharedPane from "./UnsharedPane.svelte";
   import { host, HOST, hosts, NOW, PROVIDERS } from "./shell";
 
   const query = new URLSearchParams(location.search);
@@ -133,6 +134,8 @@
       </div>
     {:else if part === "edit" || part === "add"}
       <HostEditPanel {editor} />
+    {:else if part === "unshared-pane"}
+      <UnsharedPane />
     {:else if part === "home"}
       <HomePictures />
     {:else if part === "icons"}

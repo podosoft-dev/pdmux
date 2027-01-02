@@ -90,7 +90,7 @@
   const buttonClass = $derived(compact ? "size-11" : "size-7 pointer-coarse:size-11");
 
   // Only a session pdmux can name — a native UUID or a tmux id — can be allowed.
-  const nameable = $derived(Boolean(actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell");
+  const nameable = $derived(!actions.unshared && Boolean(actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell");
   const reported = $derived(reportedSession(host, actions.slot));
   /** The session's chat, for a session with a stable id. */
   const chatTarget = $derived.by(() => {
@@ -308,7 +308,7 @@
 
     <!-- On a phone the output is a menu item: the header's width goes to the session's name first
          (2026-12 review, a). -->
-    {#if !compact && !actions.yielded}
+    {#if !compact && !actions.yielded && !actions.unshared}
     <Tooltip.Root>
       <Tooltip.Trigger>
         {#snippet child({ props })}
@@ -416,7 +416,7 @@
             <ChevronsUpDownIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.scrollback}
           </DropdownMenu.CheckboxItem>
         {/if}
-        {#if compact || actions.yielded}
+        {#if (compact || actions.yielded) && !actions.unshared}
           <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={actions.showOutput} data-pdmux-history>
             <ScrollTextIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.history}
           </DropdownMenu.Item>
@@ -442,7 +442,7 @@
             {#if mark.count > 0}<span class="sr-only">{chatName}</span>{/if}
           </DropdownMenu.Item>
         {/if}
-        {#if onRenameSession && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}
+        {#if onRenameSession && !actions.unshared && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}
           <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => onRenameSession?.(actions.slot)} data-pdmux-rename-session>
             <PencilIcon class="mr-2 size-4" />{i18n.t.sessionRename.title}
           </DropdownMenu.Item>
@@ -526,7 +526,7 @@
             {i18n.t.pdmux.pane.scrollback}
           </DropdownMenu.Item>
         {/if}
-        {#if !standalone}
+        {#if !standalone && !actions.unshared}
         <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={actions.detach} data-pdmux-detach>
           <ExternalLinkIcon class="mr-2 size-4" />
           {i18n.t.pdmux.pane.detach}

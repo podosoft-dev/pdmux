@@ -388,6 +388,8 @@
       "unreachable": "이 호스트에 연결할 수 없습니다",
       "elsewhere": "이 호스트는 다른 작업공간에 있습니다.",
       "elsewhereHost": "다른 작업공간",
+      "unshared": "여기에 공유하지 않은 컴퓨터의 터미널입니다.",
+      "unsharedHost": "공유하지 않은 컴퓨터",
       "reconnecting": "다시 연결하는 중…",
       "zoom": "확대 전환",
       "zoomIn": "패널 확대",

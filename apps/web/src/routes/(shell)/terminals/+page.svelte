@@ -119,8 +119,9 @@
   /** With the hosts a team reaches me only through a shared session: named, and not drawn as unreachable. */
   const grid = $derived(shell.gridHosts);
   /** With the hosts of the account's other workspaces its panes are on: named, and not "unreachable". */
-  const paneHosts = $derived([...grid, ...shell.elsewhereHosts.map((host) => ({ ...host, name: host.name || i18n.t.pdmux.pane.elsewhereHost }))]);
+  const paneHosts = $derived([...grid, ...shell.elsewhereHosts.map((host) => ({ ...host, name: host.name || (host.unshared ? i18n.t.pdmux.pane.unsharedHost : i18n.t.pdmux.pane.elsewhereHost) }))]);
   const elsewhere = $derived(new Set(shell.elsewhereHosts.map((host) => host.id)));
+  const unshared = $derived(new Set(shell.elsewhereHosts.filter((host) => host.unshared).map((host) => host.id)));
   // A host that was away and is reachable again is dialled at once, not after the backoff
   // its absence grew to (see `TerminalRelay.noteReachable`).
   // The layout on screen was deleted elsewhere (or a save found it gone): the shell already moved
@@ -202,7 +203,8 @@
   const chatSlot = $derived(stacked.current ? phoneSlot : followedSlot(layout.slots, layout.focusId));
   $effect(() => {
     const host = chatSlot ? hostById.get(chatSlot.hostId) : undefined;
-    const target = paneTarget(chatSlot, host?.label ?? null, i18n.t.pdmux.pane.shell, host?.sessions);
+    // A pane of a computer that is not shared here has no chat to read: its id is all there is of it.
+    const target = paneTarget(chatSlot && unshared.has(chatSlot.hostId) ? null : chatSlot, host?.label ?? null, i18n.t.pdmux.pane.shell, host?.sessions);
     const focused = chatSlot !== null;
     // Read here: the panel of who signed in next follows the same pane from the start.
     const chat = shell.chat;
@@ -602,7 +604,7 @@
 {/snippet}
 
 {#snippet paneVeil(actions: TerminalPaneActionContext)}
-  <VmPaneVeil host={hostById.get(actions.slot.hostId)} elsewhere={elsewhere.has(actions.slot.hostId)} canManage={data.canManage} now={shell.feed.now} compact={stacked.current} />
+  <VmPaneVeil host={hostById.get(actions.slot.hostId)} elsewhere={elsewhere.has(actions.slot.hostId)} unshared={unshared.has(actions.slot.hostId)} canManage={data.canManage} now={shell.feed.now} compact={stacked.current} />
 {/snippet}
 
 {#if stacked.current}

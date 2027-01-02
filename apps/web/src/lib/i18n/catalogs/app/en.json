@@ -388,6 +388,8 @@
       "unreachable": "This host is not reachable",
       "elsewhere": "This host is in another workspace.",
       "elsewhereHost": "Another workspace",
+      "unshared": "This terminal is on a computer that is not shared here.",
+      "unsharedHost": "Computer not shared here",
       "reconnecting": "Reconnecting…",
       "zoom": "Toggle zoom",
       "zoomIn": "Zoom pane",

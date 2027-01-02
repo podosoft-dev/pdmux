@@ -17,6 +17,7 @@
 import { getContext, setContext } from "svelte";
 import { browser } from "$app/env";
 import {
+  isDesktopHostKey,
   clearSessionSlots,
   type CardPrefsMap,
   type CardWidget,
@@ -119,7 +120,10 @@ export function layoutHosts(hosts: readonly HostView[], sharedSessions: readonly
 /** The hosts of other workspaces as the grid draws them: named, not reachable from here, and not broken. */
 function elsewhereHosts(elsewhere: ElsewhereHosts | undefined, listed: readonly HostView[]): GridHost[] {
   const known = new Set(listed.map((host) => host.id));
-  return (elsewhere?.hosts ?? []).flatMap(({ id, name }) => (known.has(id) ? [] : [{ id, name: name ?? "", online: false, elsewhere: true }]));
+  const named = (elsewhere?.hosts ?? []).flatMap(({ id, name }) => (known.has(id) ? [] : [{ id, name: name ?? "", online: false, elsewhere: true }]));
+  // Nobody knows where a computer is that is shared nowhere: the server is `unsure` of it, and no terminal of it opens here.
+  const unshared = (elsewhere?.unsure ?? []).filter((id) => isDesktopHostKey(id) && !known.has(id));
+  return [...named, ...unshared.map((id) => ({ id, name: "", online: false, elsewhere: true, unshared: true }))];
 }
 
 /**

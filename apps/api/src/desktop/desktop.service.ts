@@ -1,3 +1,4 @@
+import { isDesktopHostKey } from "@pdmux/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { canonical, chooseChange, chooseLayoutChange, mapHostIds, omitHostReferences, DESKTOP_PROTOCOL_VERSION, syncBatchSchema, type SyncRecord, type SyncResult } from "@pdmux/desktop-protocol";
@@ -13,7 +14,7 @@ import { DesktopRecord } from "./desktop-record.entity";
 import { KeyedMutex } from "./keyed-mutex";
 import { editName } from "./layout-merge";
 import type { StoredLayout } from "./server-accounts";
-import { commonForm, DESKTOP_HOST_KEY, layoutHostIds, NO_WORKSPACES, type Workspaces } from "./workspaces";
+import { commonForm, layoutHostIds, NO_WORKSPACES, type Workspaces } from "./workspaces";
 import { appearanceSchema, hostSchema, layoutSchema, widgetsSchema } from "./record-schema";
 
 /** The first few things wrong with a sync body, each as `where: what`; the body itself is never quoted. */
@@ -287,7 +288,7 @@ export class DesktopService {
    */
   private async nameSharedHosts(session: AuthSession): Promise<void> {
     const layouts = (await this.pdmux.prefs.readAccount(session.user.id)).layouts.map(({ name, payload }) => ({ name, payload, hosts: [...layoutHostIds(payload)] }))
-      .filter(({ hosts }) => hosts.some(id => DESKTOP_HOST_KEY.test(id)));
+      .filter(({ hosts }) => hosts.some(id => isDesktopHostKey(id)));
     if (layouts.length === 0) return;
     const ids = new Map((await this.bindings(session)).flatMap(row => row.kind === "host" && row.hostId ? [[row.key, row.hostId] as const] : []));
     for (const { name, payload, hosts } of layouts) {
