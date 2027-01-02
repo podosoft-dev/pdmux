@@ -28,7 +28,8 @@ export const notesApi = {
   session: (ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string, limit?: number, since?: string): Promise<NotePage> =>
     api.get<NotePage>(`/notes/session${query({ ...ref, cursor, limit, since, locale: locale() })}`),
   history: (filters: HistoryFilters, cursor?: string): Promise<HistoryPage> => api.get<HistoryPage>(`/notes/history${query({ ...filters, cursor, locale: locale() })}`),
-  send: (ref: NoteSessionRef, text: string): Promise<unknown> => api.post("/notes", { ...ref, text }),
+  /** `requestId`: the server takes it once (`NOTE_DUPLICATE`). ⚠ ONE UP TO 0.34.1 REFUSES IT (`tag-send.svelte.ts`). */
+  send: (ref: NoteSessionRef, text: string, requestId?: string): Promise<unknown> => api.post("/notes", { ...ref, text, ...(requestId ? { requestId } : {}) }),
   /** Every unread note of the session, the ones the list did not show included. */
   ackAll: (ref: NoteSessionRef): Promise<{ marked: number }> => api.post<{ marked: number }>("/notes/ack", { ...ref, all: true }),
   setAccepting: (ref: NoteSessionRef, accepting: boolean): Promise<{ accepting: boolean }> =>

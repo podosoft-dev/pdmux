@@ -2,8 +2,7 @@ import { cleanNoteText } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { describe, expect, it } from "vitest";
 import type { HostView } from "#lib/dashboard/types.js";
-import { at, note, sender, session as endOf } from "#lib/notes/testing.js";
-import type { SessionNote } from "#lib/notes/types.js";
+import { at } from "#lib/notes/testing.js";
 import type { ChatDraft } from "./chat-panel.svelte";
 import { ComposerState } from "./composer-state.svelte";
 import type { Known, Receiver, Tag } from "./tag-model";
@@ -13,23 +12,25 @@ const receiver = (sessionKey: string, chat?: string): Receiver => ({ hostId: "h1
 const AI = receiver("$1", "c1");
 const NOTE = receiver("$2");
 
-/** The two routes as the server answers them: a request id is stored with its prompt once; a note has no such id. */
-function server() {
+/**
+ * The two routes as the server answers them: a request id is stored with its prompt or its note once, and a refusal uses none
+ * up. `old`: a server that refuses the number of a note.
+ */
+function server({ old = false } = {}) {
   const prompts: { chat: string; text: string; requestId: string }[] = [];
   const notes: { key: string; text: string }[] = [];
+  const numbers = new Set<string>();
   const tries: string[] = [];
-  /** What the next call for a chat or session meets. `after`: stored, and the answer is lost. */
-  const meets = new Map<string, "before" | "after" | ApiError>();
-  /** Whether the notes of a session can be read. */
-  let readable = true;
-  let stamp = at(0);
-  let more: string | null = null;
+  /** What the next call for a chat or session meets. `after`: stored, and the answer is lost. `late`: stored by `arrive`. */
+  const meets = new Map<string, "before" | "after" | "late" | ApiError>();
+  let arrive = (): void => undefined;
   const meet = (key: string, store: () => void): void => {
     tries.push(key);
     const what = meets.get(key);
     meets.delete(key);
     if (what instanceof ApiError) throw what;
-    if (what !== "before") store();
+    if (what === "late") arrive = store;
+    else if (what !== "before") store();
     if (what) throw new TypeError("the connection went");
   };
   const calls: TagCalls = {
@@ -38,15 +39,17 @@ function server() {
       meet(chat, () => prompts.push({ chat, text, requestId }));
       return { dispatch: { id: "d1", status: "queued", code: null, sentAt: null }, outgoing: {} as never };
     },
-    note: async (ref, text) => meet(ref.tmuxId!, () => notes.push({ key: ref.tmuxId!, text: cleanNoteText(text) })),
-    noted: async (ref) => {
-      if (!readable) throw new TypeError("no answer");
-      const mine = { ...sender("person", "Me"), mine: true } as SessionNote["from"];
-      const rows = notes.filter((one) => one.key === ref.tmuxId).map((one, index) => note(`n${index}`, mine, endOf("s"), { text: one.text, createdAt: stamp }) as SessionNote);
-      return { notes: rows, next: more, asOf: at(0) };
+    note: async (ref, text, requestId) => {
+      if (old && requestId) throw new ApiError("VALIDATION_ERROR", "property requestId should not exist", 400);
+      if (requestId && numbers.has(requestId)) throw new ApiError("NOTE_DUPLICATE", "again", 409);
+      meet(ref.tmuxId!, () => {
+        if (requestId && numbers.has(requestId)) return;
+        if (requestId) numbers.add(requestId);
+        notes.push({ key: ref.tmuxId!, text: cleanNoteText(text) });
+      });
     },
   };
-  return { prompts, notes, tries, meets, calls, unreadable: () => void (readable = false), goesOn: () => void (more = "next"), readableAgain: () => void (readable = true), stamped: (minute: number) => void (stamp = at(minute)) };
+  return { prompts, notes, tries, meets, calls, arrive: () => arrive() };
 }
 const same = (one: Receiver): Receiver => one;
 const states = (batch: TagBatch): string[] => batch.rows.map((row) => row.state);
@@ -92,54 +95,92 @@ describe("one text to several sessions", () => {
     expect([api.prompts.length, api.notes.length]).toEqual([1, 0]);
   });
 
-  it("[TC-PDCOORD-423] a note whose answer was lost is looked for before it is left again", async () => {
+  it.each([["before", 1], ["after", 0]] as const)("[TC-PDCOORD-423] a note whose answer was lost %s it was stored goes again with its number", async (when, more) => {
     const api = server();
-    api.meets.set("$2", "after");
-    api.unreadable();
-    const batch = new TagBatch("Hello  \n", [NOTE], [], api.calls);
-    await batch.run();
-    expect(states(batch)).toEqual(["lost"]);
-    // Nobody can say yet: nothing goes.
-    await batch.retry(same);
-    expect([states(batch), api.notes.length]).toEqual([["lost"], 1]);
-    api.readableAgain();
-    await batch.retry(same);
-    expect([states(batch), api.notes.length]).toEqual([["sent"], 1]);
-  });
-
-  it("[TC-PDCOORD-423] a note the server never got is left again, also where the same words were left long before", async () => {
-    const api = server();
-    api.notes.push({ key: "$2", text: "Hello" });
-    api.stamped(-30);
-    api.meets.set("$2", "before");
+    // The same words a moment before are another note, and prove nothing of this one.
+    await new TagBatch("Hello", [NOTE], [], api.calls).run();
+    api.meets.set("$2", when);
     const batch = new TagBatch("Hello", [NOTE], [], api.calls);
     await batch.run();
-    expect(states(batch)).toEqual(["lost"]);
+    expect([states(batch), batch.rewritable]).toEqual([["lost"], []]);
+    expect(api.notes).toHaveLength(2 - more);
     await batch.retry(same);
     expect([states(batch), api.notes.length]).toEqual([["sent"], 2]);
   });
 
-  it("[TC-PDCOORD-423] [TC-PDCOORD-420] a lost note is not left to the next session with the tmux id, nor while nobody can say", async () => {
+  it("[TC-PDCOORD-423] a note that is still being saved as the connection breaks is left once, whatever the tries after it meet", async () => {
+    const api = server();
+    api.meets.set("$2", "late");
+    const batch = new TagBatch("Hello", [NOTE], [], api.calls);
+    await batch.run();
+    api.meets.set("$2", new ApiError("NOTE_RATE_LIMITED", "slow down", 429));
+    await batch.retry(same);
+    expect([states(batch), api.notes.length]).toEqual([["failed"], 0]);
+    api.arrive();
+    await batch.retry(same);
+    expect([states(batch), api.notes.length]).toEqual([["sent"], 1]);
+  });
+
+  it("[TC-PDCOORD-423] a refusal on the way to the notes says nothing of the lost one", async () => {
+    const api = server();
+    api.meets.set("$2", "after");
+    const batch = new TagBatch("Hello", [NOTE], [], { ...api.calls, note: async (...sent) => {
+      if (api.tries.length === 1 && early) throw new ApiError("RATE_LIMITED", "early", 429);
+      return api.calls.note(...sent);
+    } });
+    let early = true;
+    await batch.run();
+    await batch.retry(same);
+    expect([states(batch), batch.rewritable]).toEqual([["lost"], []]);
+    early = false;
+    await batch.retry(same);
+    expect([states(batch), api.notes.length]).toEqual([["sent"], 1]);
+  });
+
+  it("[TC-PDCOORD-423] a server that knows no numbers: a note goes without, and one whose answer is lost is the person's to send again", async () => {
+    const api = server({ old: true });
+    const fine = new TagBatch("Hello", [NOTE], [], api.calls);
+    await fine.run();
+    expect([states(fine), api.notes.length]).toEqual([["sent"], 1]);
+    api.meets.set("$2", "after");
+    const batch = new TagBatch("Hello", [NOTE], [], api.calls);
+    await batch.run();
+    expect([states(batch), batch.again, batch.failed]).toEqual([["unsure"], 0, 1]);
+    await batch.retry(same);
+    expect(api.notes).toHaveLength(2);
+    expect(batch.rewritable).toMatchObject([{ kind: "session", sessionKey: "$2" }]);
+    // The first try broke before it was known that the server is one: with the number it says so, and nothing more goes.
+    const broken = new TagBatch("Hello", [NOTE], [], { ...api.calls, note: async (ref, text, id) => {
+      if (first) throw new TypeError("the connection went");
+      return api.calls.note(ref, text, id);
+    } });
+    let first = true;
+    await broken.run();
+    first = false;
+    await broken.retry(same);
+    expect([states(broken), api.notes.length]).toEqual([["unsure"], 2]);
+  });
+
+  it("[TC-PDCOORD-423] [TC-PDCOORD-420] a lost note is not left to the next session with the tmux id", async () => {
     const api = server();
     api.meets.set("$2", "before");
     const batch = new TagBatch("Hello", [NOTE], [], api.calls);
     await batch.run();
     await batch.retry(() => null);
-    expect([states(batch), api.tries]).toEqual([["lost"], ["$2"]]);
+    expect([states(batch), batch.rows[0]?.away, api.tries]).toEqual([["lost"], true, ["$2"]]);
     // It takes prompts by now. The note is still a note.
     await batch.retry(() => ({ ...NOTE, ai: "c2" }));
     expect([states(batch), api.tries]).toEqual([["sent"], ["$2", "$2"]]);
   });
 
-  it("[TC-PDCOORD-423] more notes than one page holds came since: nobody can say, and nothing goes", async () => {
-    const api = server();
-    api.notes.push({ key: "$2", text: "another" });
-    api.goesOn();
-    api.meets.set("$2", "before");
-    const batch = new TagBatch("Hello", [NOTE], [], api.calls);
+  it("[TC-PDCOORD-423] words that did not go are written again without those nobody can tell of", async () => {
+    const api = server({ old: true });
+    api.meets.set("$2", "after");
+    api.meets.set("$3", new ApiError("NOTE_TARGET_OFF", "off", 409));
+    const batch = new TagBatch("Hello", [NOTE, receiver("$3")], [], api.calls);
     await batch.run();
-    await batch.retry(same);
-    expect([states(batch), api.tries]).toEqual([["lost"], ["$2"]]);
+    expect(states(batch)).toEqual(["unsure", "failed"]);
+    expect(batch.rewritable).toMatchObject([{ sessionKey: "$3" }]);
   });
 
   it.each(["RATE_LIMITED", "UNAUTHORIZED"])("[TC-PDCOORD-423] a refusal before the server looked for the number (%s) says nothing of the lost try", async (code) => {
@@ -154,7 +195,7 @@ describe("one text to several sessions", () => {
     await batch.run();
     early = true;
     await batch.retry(same);
-    expect([states(batch), batch.movable]).toEqual([["lost"], false]);
+    expect([states(batch), batch.rewritable]).toEqual([["lost"], []]);
     early = false;
     await batch.retry(same);
     expect([states(batch), api.prompts.length]).toEqual([["sent"], 1]);
@@ -167,7 +208,7 @@ describe("one text to several sessions", () => {
     await batch.run();
     api.meets.set("c1", new ApiError("CONVERSATION_QUEUE_FULL", "full", 409));
     await batch.retry(same);
-    expect([states(batch), batch.movable]).toEqual([["failed"], true]);
+    expect([states(batch), batch.rewritable.length]).toEqual([["failed"], 1]);
   });
 
   it("[TC-PDCOORD-423] an older server's receipt: what was typed and is not known to have arrived never goes again", async () => {

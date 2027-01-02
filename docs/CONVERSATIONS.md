@@ -86,7 +86,7 @@ Type `@` at the start of a word in the box of any chat to pick sessions and host
 - **A host is every session it has as the message is sent** that can receive one, each once. Their number and names stand beside the button before. A session that a workflow uses is left out, and can be picked by itself.
 - **Each session gets it the way its own chat sends**: into the AI where an AI chat is connected, else as a [note](SESSION-NOTES.md). The same permissions and limits hold. Where one of them gets a note, the text has to fit a note.
 - **A tag is that session**, by its host, id and creation time. Another session with the same name, or a later one with the same tmux id, does not get it.
-- **Every receiver has its own result.** "Sent to the AI" means that the server has the message: that session's chat says what becomes of it. "Send again" goes only to those that did not get it. A prompt goes again with the same `requestId`. A note whose answer was lost is first looked for among the session's notes, and nothing is sent while that cannot be read.
+- **Every receiver has its own result.** "Sent to the AI" means that the server has the message: that session's chat says what becomes of it. "Send again" goes only to those that did not get it. What had no answer goes again with the same `requestId`, a prompt and a note alike, so it arrives once. A server before that field takes notes without it: a note whose answer is lost there is said to be unknown, and only the person sends it again.
 
 The browser makes one call for each receiver (`POST /conversations/:id/send` or `POST /notes`). There is no route for many at once.
 

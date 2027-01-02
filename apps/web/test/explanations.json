@@ -10,6 +10,7 @@
     "chatTags.gone": "error",
     "chatTags.lost": "error",
     "chatTags.lostBefore": "error",
+    "chatTags.unsureNote": "error",
     "chatTags.emptyHost": "error",
     "chatTags.nobody": "error",
     "chatTags.unread": "error",

@@ -178,11 +178,13 @@ export class ComposerState {
     this.batches = this.batches.filter((one) => one !== batch);
   }
 
-  /** Moves the words of one into an empty box, for the sessions alone that did not get them. */
+  /** Moves the words of one into an empty box, for those alone that can be meant again (`rewritable`). */
   rewrite(batch: TagBatch): void {
-    if (this.text || this.tags.length > 0 || this.busy || this.before || !batch.movable) return;
+    if (this.text || this.tags.length > 0 || this.busy || this.before) return;
+    const tags = batch.rewritable;
+    if (tags.length === 0) return;
     this.text = batch.text;
-    this.tags = [...batch.rows.filter((row) => row.state === "failed" || row.state === "gone").map((row) => sessionTag(row.to)), ...batch.empty];
+    this.tags = tags;
     this.left = "";
     this.tagProblem = null;
     this.dismiss(batch);

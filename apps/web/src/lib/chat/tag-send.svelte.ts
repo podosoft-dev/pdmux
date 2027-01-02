@@ -1,23 +1,21 @@
-import { cleanNoteText } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { conversationsApi } from "#lib/conversations/api.js";
 import { failure, receipt, type Result } from "#lib/conversations/dispatch.js";
 import type { Dispatch, Outgoing } from "#lib/conversations/model.js";
 import { notesApi } from "#lib/notes/api.js";
-import type { NotePage, NoteSessionRef } from "#lib/notes/types.js";
-import { isMyEnd, noteRefOf } from "./model";
-import { sessionTag, tagKey, type HostTag, type Named, type Receiver } from "./tag-model";
+import type { NoteSessionRef } from "#lib/notes/types.js";
+import { noteRefOf } from "./model";
+import { sessionTag, tagKey, type HostTag, type Named, type Receiver, type Tag } from "./tag-model";
 
 export interface TagCalls {
   send(chat: string, text: string, requestId: string): Promise<{ dispatch: Dispatch; outgoing?: Outgoing }>;
-  note(ref: NoteSessionRef, text: string): Promise<unknown>;
-  /** The session's newest notes, to find one whose answer was lost. */
-  noted(ref: NoteSessionRef): Promise<Pick<NotePage, "notes" | "next" | "asOf">>;
+  /** ⚠ A SERVER UP TO 0.34.1 REFUSES THE NUMBER (`VALIDATION_ERROR`). */
+  note(ref: NoteSessionRef, text: string, requestId?: string): Promise<unknown>;
 }
 
 /**
- * `failed`: the server refused it. `lost`: no answer came, and sending again is safe. `unsure`: it was typed and nobody knows
- * whether it arrived, so it is never sent again. `gone`: the session ended or takes nothing.
+ * `failed`: the server refused it. `lost`: no answer came, and sending again is safe. `unsure`: nobody can tell whether it
+ * arrived, so only the person sends it again (`ComposerState.rewrite`). `gone`: the session ended or takes nothing.
  */
 export type TagState = "sending" | "sent" | "failed" | "lost" | "unsure" | "gone";
 
@@ -28,36 +26,29 @@ export interface TagRow {
   /** Why it failed, or why the lost one could not go again: what the call threw, and for a prompt what that means. */
   cause?: unknown;
   result?: Result;
+  /** The answer was lost, and the session takes nothing by now: it was not sent again. */
+  away?: boolean;
 }
 type Ended = Pick<TagRow, "state" | "cause" | "result">;
 
-interface Attempt {
-  requestId: string;
-  /** When its first try began, by both clocks: one may stand still while the computer sleeps, the other can be set. */
-  steady: number;
-  wall: number;
-}
-
-const calls: TagCalls = { send: conversationsApi.send, note: notesApi.send, noted: (ref) => notesApi.session(ref) };
+const calls: TagCalls = { send: conversationsApi.send, note: notesApi.send };
 /** So many go at a time: a whole host can be many sessions. */
 const AT_ONCE = 4;
-/** What the clocks may be wrong by. */
-const SLACK_MS = 5_000;
 
 const AGAIN: readonly TagState[] = ["failed", "lost", "gone"];
 
 /**
  * One text on its way to several sessions, each by the way its own chat would send it, and what came of each.
  *
- * ⚠ AGAIN IS NEVER TWICE. A prompt whose answer was lost goes again with its number, which the server takes once. A note has
- * no number: it is looked for among the session's notes first, and where nobody can say, nothing goes.
+ * ⚠ AGAIN IS NEVER TWICE. What had no answer goes again with its number, which the server takes once, a prompt's and a
+ * note's alike. Words alone prove nothing: the same ones can have been left a moment before, or can still be on their way.
  */
 export class TagBatch {
   rows = $state.raw<readonly TagRow[]>([]);
   running = $state(false);
   private work: Promise<void> | null = null;
-  /** The tries nobody knows the end of, by `TagRow.key`. */
-  private readonly attempts = new Map<string, Attempt>();
+  /** The numbers of the tries nobody knows the end of, by `TagRow.key`. */
+  private readonly lost = new Map<string, string>();
 
   constructor(
     readonly text: string,
@@ -80,9 +71,15 @@ export class TagBatch {
     return this.rows.filter((row) => row.state !== "sent" && row.state !== "sending").length + this.empty.length;
   }
 
-  /** Its words can go back into a box. ⚠ Not while an answer is lost: only this batch can send there without sending twice. */
-  get movable(): boolean {
-    return !this.running && (this.empty.length > 0 || this.rows.some((row) => row.state === "failed" || row.state === "gone")) && !this.rows.some((row) => row.state === "lost");
+  /**
+   * Who its words can be written again for: those that did not get them, and only without any of these the ones nobody can
+   * tell of. ⚠ Nobody while an answer is lost: only this batch can send there without sending twice.
+   */
+  get rewritable(): readonly Tag[] {
+    if (this.running || this.rows.some((row) => row.state === "lost")) return [];
+    const of = (...states: TagState[]): Tag[] => this.rows.filter((row) => states.includes(row.state)).map((row) => sessionTag(row.to));
+    const missed = [...of("failed", "gone"), ...this.empty];
+    return missed.length > 0 ? missed : of("unsure");
   }
 
   run(): Promise<void> {
@@ -97,7 +94,7 @@ export class TagBatch {
       const to = now(before);
       // ⚠ The way it went the first time, whatever the session takes now: only there can it be told whether it arrived.
       // A prompt goes by its chat. A note goes by the tmux id, which can be another session's: then nobody can tell.
-      if (state === "lost") return before.ai || to ? { key, to: before, state: "sending" } : row;
+      if (state === "lost") return before.ai || to ? { key, to: before, state: "sending" } : { ...row, away: true };
       return to ? { key, to, state: "sending" } : { key, to: before, state: "gone" };
     });
     for (const row of rows) this.put(row);
@@ -110,7 +107,7 @@ export class TagBatch {
     this.running = true;
     const left = [...rows];
     const next = async (): Promise<void> => {
-      for (let row = left.shift(); row; row = left.shift()) this.put({ ...row, ...(await this.one(row)) });
+      for (let row = left.shift(); row; row = left.shift()) this.put({ key: row.key, to: row.to, ...(await this.one(row)) });
     };
     this.work = Promise.all(Array.from({ length: Math.min(AT_ONCE, rows.length) }, next)).then(() => {
       this.work = null;
@@ -120,15 +117,16 @@ export class TagBatch {
   }
 
   private async one({ key, to }: TagRow): Promise<Ended> {
-    const lost = this.attempts.get(key);
-    const attempt = lost ?? { requestId: crypto.randomUUID(), steady: performance.now(), wall: Date.now() };
-    this.attempts.set(key, attempt);
-    const ended = to.ai ? await this.prompt(to.ai, attempt, lost !== undefined) : await this.leave(to, attempt, lost !== undefined);
-    if (ended.state !== "lost") this.attempts.delete(key);
+    const before = this.lost.get(key);
+    const requestId = before ?? crypto.randomUUID();
+    const ended = await (to.ai ? this.prompt(to.ai, requestId, !!before) : this.leave(noteRefOf(to), requestId, !!before));
+    if (ended.state === "lost") this.lost.set(key, requestId);
+    // A note's number stays past a refusal: its first try can still be on its way, and no refusal uses a number up.
+    else if (to.ai || !before) this.lost.delete(key);
     return ended;
   }
 
-  private async prompt(chat: string, { requestId }: Attempt, again: boolean): Promise<Ended> {
+  private async prompt(chat: string, requestId: string, again: boolean): Promise<Ended> {
     try {
       const reply = await this.api.send(chat, this.text, requestId);
       // Stored: that session's own chat says what becomes of it.
@@ -147,34 +145,27 @@ export class TagBatch {
     }
   }
 
-  private async leave(to: Receiver, attempt: Attempt, again: boolean): Promise<Ended> {
-    const ref = noteRefOf(to);
-    if (again) {
-      const there = await this.arrived(ref, attempt);
-      if (there !== false) return { state: there ? "sent" : "lost" };
+  private async leave(ref: NoteSessionRef, requestId: string, again: boolean): Promise<Ended> {
+    try {
+      await this.api.note(ref, this.text, requestId);
+      return { state: "sent" };
+    } catch (cause) {
+      const code = codeOf(cause);
+      if (code === "NOTE_DUPLICATE") return { state: "sent" };
+      if (code === "VALIDATION_ERROR") return again ? { state: "unsure" } : this.leaveUnnumbered(ref);
+      if (failure(cause) === "uncertain") return { state: "lost" };
+      // ⚠ As a prompt's: only the notes' own refusal comes after the number was looked for.
+      return { state: again && !code.startsWith("NOTE_") ? "lost" : "failed", cause };
     }
+  }
+
+  /** To a server that knows no numbers: one whose answer is lost there can never be told from one that did not arrive. */
+  private async leaveUnnumbered(ref: NoteSessionRef): Promise<Ended> {
     try {
       await this.api.note(ref, this.text);
       return { state: "sent" };
     } catch (cause) {
-      if (failure(cause) !== "uncertain") return { state: "failed", cause };
-      return { state: (await this.arrived(ref, attempt)) ? "sent" : "lost" };
-    }
-  }
-
-  /** Whether the session has this note since the first try; null when that cannot be told. */
-  private async arrived(ref: NoteSessionRef, { steady, wall }: Attempt): Promise<boolean | null> {
-    try {
-      const { notes, next, asOf } = await this.api.noted(ref);
-      // By the server's clock alone: its time now, less how long ago the first try began.
-      const since = Date.parse(asOf) - Math.max(performance.now() - steady, Date.now() - wall) - SLACK_MS;
-      const text = cleanNoteText(this.text);
-      const fresh = notes.filter((one) => Date.parse(one.createdAt) >= since);
-      if (fresh.some((one) => one.direction === "received" && isMyEnd(one.from) && one.text === text)) return true;
-      // More came since than one page holds.
-      return next !== null && fresh.length === notes.length ? null : false;
-    } catch {
-      return null;
+      return failure(cause) === "uncertain" ? { state: "unsure" } : { state: "failed", cause };
     }
   }
 
