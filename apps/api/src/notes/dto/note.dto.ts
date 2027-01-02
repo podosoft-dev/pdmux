@@ -70,6 +70,11 @@ export class NoteExchangeDto extends NoteSessionDto {
   @Max(EXCHANGE_PAGE)
   limit?: number;
 
+  /** The oldest time the reader shows notes of: the answer then also says which of those under the page changed (`revs`). */
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  since?: string;
+
   /** The screen's language, for what pdmux itself wrote (`noticeLocale`). */
   @IsOptional()
   @IsString()

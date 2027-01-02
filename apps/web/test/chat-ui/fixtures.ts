@@ -1,6 +1,7 @@
 import { seenRefusal, seenTimes } from "../chat-seen-refusal";
 import type { Page, Route } from "@playwright/test";
 import { noteLine } from "@pdmux/core";
+import { revised } from "../../src/lib/notes/testing";
 
 /**
  * The chat, note and conversation routes of one session, answered as the server's code answers them: notes newest first,
@@ -248,7 +249,7 @@ export class Server {
 
       const limit = url.searchParams.get("limit");
       const most = path === "/notes/session" ? NOTE_PAGE : HISTORY_PAGE;
-      if (limit !== null && (this.old || !(Number(limit) >= 1 && Number(limit) <= most))) return refusal(route, 400, "VALIDATION_ERROR");
+      if ((limit !== null || url.searchParams.has("since")) && (this.old || !(Number(limit) >= 1 && Number(limit) <= most))) return refusal(route, 400, "VALIDATION_ERROR");
       const size = Number(limit ?? most);
       const kind = url.searchParams.has("cursor") ? "notes" : url.searchParams.has("before") ? "ai" : null;
       if (kind && this.olderHeld) await this.olderHeld;
@@ -281,7 +282,9 @@ export class Server {
         const placeOf = (one: FixtureNote): string => `${one.createdAt} ${one.id}`;
         const rest = newestFirst.filter((one) => !cursor || placeOf(one) < cursor);
         const slice = rest.slice(0, size);
-        return ok({ notes: slice, next: rest.length > size ? placeOf(slice.at(-1)!) : null, retentionDays: 30, endedAt, asOf: AS_OF });
+        const next = rest.length > size ? placeOf(slice.at(-1)!) : null;
+        const since = url.searchParams.get("since") ?? undefined;
+        return ok({ ...(this.old ? { notes: slice } : revised(newestFirst, slice, next, since)), next, retentionDays: 30, endedAt, asOf: AS_OF });
       }
       if (path === "/notes/accepting") {
         this.muted = !(body as { accepting: boolean }).accepting;

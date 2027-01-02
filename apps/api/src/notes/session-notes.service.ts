@@ -10,7 +10,7 @@ import { endedUnlessListed } from "../automation/listed-sessions";
 import { anotherSession, creationTime } from "../automation/same-session";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLocale } from "../notifications/notice-copy";
-import { endedSince, readExchange, readExchanges, readHistory, type ExchangePage, type ExchangesPage, type HistoryOptions, type HistoryPage } from "./note-exchange";
+import { endedSince, readExchange, readExchanges, readHistory, type ExchangeAsked, type ExchangePage, type ExchangesPage, type HistoryOptions, type HistoryPage } from "./note-exchange";
 import { deliverableAt, endDelivery, keptSince } from "./note-lifetime";
 import { readSent, receiverOf, replyTo, type ReceiverHost, type SentNote } from "./note-sent";
 import { sessionOfSenderKey, sessionSenderKey, type NoteSessionRef } from "./note-session";
@@ -444,11 +444,11 @@ export class SessionNotesService {
    * session that runs under the id now, the earlier one that ended at `endedAt`, or the one that had
    * the id at `at`, which may have ended since: what a reader asks who opened it while it ran.
    */
-  async exchange(organizationId: string, ref: NoteSessionRef, options: { endedAt?: Date; at?: Date; cursor?: string; limit?: number; locale?: NoticeLocale; reader?: string } = {}): Promise<ExchangePage> {
+  async exchange(organizationId: string, ref: NoteSessionRef, options: ExchangeAsked & { endedAt?: Date; at?: Date; locale?: NoticeLocale; reader?: string } = {}): Promise<ExchangePage> {
     await this.hosts.get(organizationId, ref.hostId);
     const now = this.now();
     const endedAt = options.endedAt ?? (options.at ? await endedSince(this.notes, organizationId, ref, options.at) : null);
-    return readExchange(this.notes, { organizationId, now, retentionDays: await this.retentionDays(organizationId), locale: options.locale, reader: options.reader }, { ...ref, endedAt }, options.cursor, options.limit);
+    return readExchange(this.notes, { organizationId, now, retentionDays: await this.retentionDays(organizationId), locale: options.locale, reader: options.reader }, { ...ref, endedAt }, options);
   }
 
   /**

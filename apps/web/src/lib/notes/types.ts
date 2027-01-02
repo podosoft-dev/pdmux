@@ -54,6 +54,8 @@ export interface Note {
   readBy: "session" | "person" | null;
   /** Whether the session can still receive it; false for a note kept for people alone. */
   deliverable: boolean;
+  /** What it reads like, to compare (`note-revs.ts`). Only a session's exchange has it, of a server that knows it. */
+  rev?: string;
 }
 
 /** A note as `GET /notes/session` gives it: which way it went, for the session asked about. */
@@ -72,6 +74,10 @@ export interface NotePage {
   endedAt: string | null;
   /** The server's time of this answer: `at` of a later read that stays with this session. */
   asOf: string;
+  /** Asked for with `since`: the `rev` of every note under this page down to then. A server that does not know it says nothing. */
+  revs?: string;
+  /** The cursor to ask on from where there are more of those, or null. */
+  revsNext?: string | null;
 }
 
 export type HistorySession = Extract<NoteEnd, { kind: "session"; hidden: false }>;

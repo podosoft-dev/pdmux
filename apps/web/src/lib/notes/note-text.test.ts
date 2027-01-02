@@ -16,6 +16,7 @@ const NOTE = [
 
 const session = (part: Partial<Extract<NoteEnd, { kind: "session"; hidden: false }>> = {}): NoteEnd =>
   ({ kind: "session", hidden: false, key: "k", hostId: "h1", hostLabel: "build-01", backend: "tmux", sessionKey: "$1", name: "issues", ended: false, endedAt: null, ...part });
+const LEFT = "2026-12-18T01:00:00.000Z";
 const me: NoteEnd = { kind: "person", key: "p", name: "Haneul", mine: true };
 
 describe("[TC-PDCOORD-411] a note's lines", () => {
@@ -55,17 +56,37 @@ describe("[TC-PDCOORD-412] the words of a note that may be files", () => {
 
   it("[TC-PDCOORD-412] asks the writer's own session, and for a person's note the session it was left for", () => {
     const other = session({ hostId: "h2", sessionKey: "$7" });
-    expect(noteWriter({ from: other, to: session() })).toMatchObject({ hostId: "h2", tmuxId: "$7" });
-    expect(noteWriter({ from: me, to: other })).toMatchObject({ hostId: "h2", tmuxId: "$7" });
-    expect(noteWriter({ from: session({ backend: "native", sessionKey: "n1" }), to: other })).toMatchObject({ sessionId: "n1" });
-    expect(noteWriter({ from: session({ ended: true }), to: session() })).toBeNull();
-    expect(noteWriter({ from: { kind: "session", hidden: true }, to: session() })).toBeNull();
-    expect(noteWriter({ from: { kind: "pdmux", key: "x", name: "pdmux" }, to: session() })).toBeNull();
+    expect(noteWriter({ createdAt: LEFT, from: other, to: session() })).toMatchObject({ hostId: "h2", tmuxId: "$7" });
+    expect(noteWriter({ createdAt: LEFT, from: me, to: other })).toMatchObject({ hostId: "h2", tmuxId: "$7" });
+    expect(noteWriter({ createdAt: LEFT, from: session({ backend: "native", sessionKey: "n1" }), to: other })).toMatchObject({ sessionId: "n1" });
+    expect(noteWriter({ createdAt: LEFT, from: session({ ended: true }), to: session() })).toBeNull();
+    expect(noteWriter({ createdAt: LEFT, from: { kind: "session", hidden: true }, to: session() })).toBeNull();
+    expect(noteWriter({ createdAt: LEFT, from: { kind: "pdmux", key: "x", name: "pdmux" }, to: session() })).toBeNull();
+  });
+
+  it("[TC-PDCOORD-426] never asks the session that got the writer's tmux id after the note was left", async () => {
+    const left = Date.parse(LEFT) / 1000;
+    let sessions = [{ tmuxId: "$1", createdAt: left - 60 }];
+    const resolve = vi.fn(async (_: unknown, asked: string[]) => asked.map(() => `folder ${sessions[0]!.createdAt}`));
+    const links = new NoteFileLinks({ resolve, supports: () => true }, () => ({ online: true, sessions }) as never);
+    const old = { createdAt: LEFT, from: session(), to: session() };
+    vi.useFakeTimers();
+    const writer = links.writer(old)!;
+    links.want(writer, ["a.ts"]);
+    await vi.advanceTimersByTimeAsync(NOTE_LINK_REST_MS);
+    expect(links.answer(writer, "a.ts")).toBe(`folder ${left - 60}`);
+    // tmux starts again: another session is the first one now. The old note still says that its writer runs.
+    sessions = [{ tmuxId: "$1", createdAt: left + 60 }];
+    expect(links.writer(old)).toBeNull();
+    // And what the first session's folder held is no answer about the second one's.
+    const next = links.writer({ ...old, createdAt: new Date((left + 90) * 1000).toISOString() })!;
+    expect(links.answer(next, "a.ts")).toBeUndefined();
+    vi.useRealTimers();
   });
 });
 
 describe("[TC-PDCOORD-413] asking which paths are files", () => {
-  const slot = noteWriter({ from: session(), to: session() })!;
+  const slot = noteWriter({ createdAt: LEFT, from: session(), to: session() })!;
   const paths = Array.from({ length: 10 }, (_, index) => `src/f${index}.ts`);
   const setup = (online = true) => {
     const resolve = vi.fn(async (_: unknown, asked: string[]) => asked.map((path) => (path.endsWith("1.ts") ? null : path)));
@@ -142,7 +163,7 @@ describe("[TC-PDCOORD-413] asking which paths are files", () => {
     const sent: number[] = [];
     const resolve = vi.fn(async (_: unknown, asked: string[]) => (sent.push(Date.now()), asked.map((path) => path)));
     const links = new NoteFileLinks({ resolve, supports: () => true }, () => ({ online: true }) as never);
-    const other = noteWriter({ from: session({ key: "k2", sessionKey: "$2" }), to: session() })!;
+    const other = noteWriter({ createdAt: LEFT, from: session({ key: "k2", sessionKey: "$2" }), to: session() })!;
     const many = (name: string) => Array.from({ length: 480 }, (_, index) => `${name}/f${index}.ts`);
     links.want(slot, many("a"));
     links.want(other, many("b"));

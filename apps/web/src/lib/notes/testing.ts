@@ -1,5 +1,5 @@
 import { ApiError } from "@podosoft/podokit-api-client";
-import type { Note, NoteEnd, SessionNote } from "./types";
+import type { Note, NoteEnd, NotePage, SessionNote } from "./types";
 
 /** Ends and notes for the specs, in the shape `GET /notes/session` answers. */
 export const HOST_A = "11111111-1111-4111-8111-111111111111";
@@ -24,6 +24,29 @@ export function at(minute: number): string {
 
 export function note(id: string, from: NoteEnd, to: NoteEnd, more: Partial<SessionNote> = {}): SessionNote {
   return { id, from, to, kind: "text", text: `note ${id}`, createdAt: at(0), readAt: null, readBy: null, deliverable: true, direction: "received", ...more };
+}
+
+/** Some characters that change with the value, as the hashes of the server do. */
+function short(value: unknown, length: number): string {
+  let [a, b] = [0x811c9dc5, 0x1000193];
+  for (const one of JSON.stringify(value)) {
+    a = Math.imul(a ^ one.codePointAt(0)!, 0x01000193);
+    b = Math.imul(b ^ one.codePointAt(0)!, 0x5bd1e995) ^ (b >>> 13);
+  }
+  return ((a >>> 0).toString(36).padStart(7, "0") + (b >>> 0).toString(36).padStart(7, "0")).slice(-length);
+}
+
+/** `revOf` of the server: what names the note, what it says and whether it was read, and its two ends. */
+export const revOf = (one: Omit<Note, "rev">): string =>
+  short(one.id, 6) + short([one.kind, one.text, one.createdAt, one.readAt, one.readBy, !one.readAt && one.deliverable], 5) + short([one.from, one.to], 5);
+
+/** The `rev` of each note of a page, and with `since` those of `all` under it down to then, `most` in one answer. */
+export function revised<T extends Note>(all: readonly T[], page: readonly T[], next: string | null, since?: string, most = 500): Pick<NotePage, "revs" | "revsNext"> & { notes: T[] } {
+  const notes = page.map((one) => ({ ...one, rev: revOf(one) }));
+  if (!since) return { notes };
+  const under = next === null ? [] : pager(() => all.filter((one) => one.createdAt >= since), Infinity)(next, all.length + 1).page;
+  const last = under[most - 1];
+  return { notes, revs: under.slice(0, most).map(revOf).join(""), revsNext: under.length > most ? `${last!.createdAt} ${last!.id}` : null };
 }
 
 /**

@@ -15,6 +15,8 @@ import type { TerminalSlot } from "@pdmux/core";
 import { FS_RESOLVE_CAPS } from "@pdmux/protocol";
 import type { FileLinkAnswer } from "@pdmux/ui";
 import type { HostView } from "#lib/dashboard/types.js";
+import { noteWriter } from "./note-writer";
+import type { Note } from "./types";
 
 /** Notes that pass by while the person scrolls ask nothing. */
 export const NOTE_LINK_REST_MS = 150;
@@ -46,7 +48,7 @@ interface Session {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-const keyOf = (slot: TerminalSlot): string => `${slot.hostId}\n${slot.sessionId ?? slot.tmuxId}`;
+const keyOf = (slot: TerminalSlot): string => `${slot.id}\n${slot.hostId}\n${slot.sessionId ?? slot.tmuxId}`;
 
 /** As many of the paths as one request takes, at least one. */
 function batchOf(paths: readonly string[]): string[] {
@@ -76,6 +78,11 @@ export class NoteFileLinks {
   /** Whether links of this host are worth anything now: not while it is away or its agent cannot answer. */
   reachable(hostId: string): boolean {
     return this.#hostOf(hostId)?.online !== false && this.#resolver.supports(hostId);
+  }
+
+  /** Whose files the note's paths are, by what its host runs now. */
+  writer(note: Pick<Note, "from" | "to" | "createdAt">): TerminalSlot | null {
+    return noteWriter(note, (hostId) => this.#hostOf(hostId)?.sessions);
   }
 
   /** The file a path is; null: none; undefined: not known. */

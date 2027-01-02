@@ -523,7 +523,7 @@ last two, it exits 3. Ctrl-C ends it without a word.
 |---|---|
 | `GET /notes` | each session of the organization with live notes or with notes off: `unread` and `muted` |
 | `POST /notes/read` | a session's newest 20 notes in the order they came (`hostId`, `backend`, `sessionId` or `tmuxId`), how many older ones there are (`more`), whether it takes new ones; marks nothing read |
-| `GET /notes/session` | a session's exchange, newest first, 50 a page or `limit` of them (1 to 50; more is refused) (`hostId`, `backend`, `sessionId` or `tmuxId`; `endedAt` for a session that ended, as an end of a note gives it; `at` for the one that ran then, also when it ended since; `cursor`); marks nothing read |
+| `GET /notes/session` | a session's exchange, newest first, 50 a page or `limit` of them (1 to 50; more is refused) (`hostId`, `backend`, `sessionId` or `tmuxId`; `endedAt` for a session that ended, as an end of a note gives it; `at` for the one that ran then, also when it ended since; `cursor`; `since`, below); marks nothing read |
 | `GET /notes/history` | individual notes, newest first, 50 per page. Combine `fromHost` and `toHost` (host IDs), `fromSession` and `toSession` (end keys), `q`, `locale`, `read` (`read` or `unread`) and `cursor`. The first page includes `fromSessions` and `toSessions` across the visible retention period. Marks nothing read |
 | `GET /notes/exchanges` | the organization's exchanges, the latest first, 30 a page (`q` to search, `cursor`); marks nothing read. pdmux's own screens no longer call it |
 | `POST /notes` | leaves a note from the signed-in person (`text`); answers the note |
@@ -540,7 +540,14 @@ else, and an end one cannot see has none. It is no id to compare with: the sende
 signed in left themselves has `mine: true`, here and in the chat routes, and an API key is told of none.
 `GET /notes/session` also answers `endedAt`, when the session
 it is about ended (null while it runs), and `asOf`, the time of the answer. Given back as `at`, `asOf`
-keeps a reader with the session they opened. An entry of `GET /notes/exchanges` says with `foundInLast`
+keeps a reader with the session they opened.
+
+Each of its notes has a `rev`, 16 characters that change with anything the reader is shown of the
+note: 6 that name the note, 5 of what it says and whether it was read, 5 of its two ends. A reader that
+shows older pages gives the time of its oldest note as `since`, and is answered `revs`: the `rev` of
+every note under the page down to that time, newest first and one after another. So it reads again
+only a note that changed, and drops one that is gone. Up to 500 fit in one answer; `revsNext` is the
+`cursor` to ask on from when there are more, and null otherwise. An entry of `GET /notes/exchanges` says with `foundInLast`
 whether its last note is one the search found.
 
 **The chat routes** are for people signed in through the browser; an API key of any tier has none of

@@ -147,7 +147,7 @@ describe("[TC-PDCOORD-131] the answers say where to go on and how long notes are
     const one = await ask(`/notes/session?${QUERY}`);
     expect(one.json).toMatchObject({ next: null, retentionDays: 30 });
     expect((one.json.notes as Record<string, unknown>[]).map((note) => Object.keys(note).sort())).toEqual([
-      ["createdAt", "deliverable", "direction", "from", "id", "kind", "readAt", "readBy", "text", "to"],
+      ["createdAt", "deliverable", "direction", "from", "id", "kind", "readAt", "readBy", "rev", "text", "to"],
     ]);
     expect((await ask("/notes/exchanges?q=nothing%20like%20it")).json).toEqual({ exchanges: [], next: null, retentionDays: 30 });
     expect(refusal(await ask("/notes/exchanges?cursor=abc"))).toEqual([400, "INVALID_CURSOR"]);
@@ -371,6 +371,16 @@ describe("[TC-PDCOORD-318] whose note it is", () => {
       // The key of an end still names nobody.
       expect((await ask(path)).raw).not.toContain("u-member");
     }
+  });
+});
+
+describe("[TC-PDCOORD-426] a reader may ask what changed under a page", () => {
+  it("[TC-PDCOORD-426] answers with `revs` for a time, and refuses what is no time", async () => {
+    const { ask } = await app();
+    const answer = await ask(`/notes/session?${QUERY}&limit=1&since=2020-01-01T00:00:00.000Z`);
+    expect([answer.status, typeof (answer.json as { revs?: string }).revs]).toEqual([200, "string"]);
+    expect("revs" in (await ask(`/notes/session?${QUERY}`)).json).toBe(false);
+    for (const since of ["", "yesterday", "1"]) expect([since, ...refusal(await ask(`/notes/session?${QUERY}&since=${since}`))]).toEqual([since, 400, "VALIDATION_ERROR"]);
   });
 });
 

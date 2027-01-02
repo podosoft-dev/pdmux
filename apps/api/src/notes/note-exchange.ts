@@ -22,6 +22,8 @@ import type { NoteReader, SessionNote } from "./session-note.entity";
 
 /** Notes in one page of a session's exchange, and the most a reader may ask for. */
 export const EXCHANGE_PAGE = 50;
+/** Notes one answer says the `rev` of under its page (`ExchangePage.revs`); a reader that has more asks on from there. */
+export const EXCHANGE_REVS = 500;
 /** Pairs of ends in one page of the organization's exchanges. */
 export const EXCHANGES_PAGE = 30;
 
@@ -66,8 +68,8 @@ export interface ExchangeNote {
 }
 
 export interface ExchangePage {
-  /** Newest first. */
-  notes: (ExchangeNote & { direction: "received" | "sent" })[];
+  /** Newest first. `rev`: what the note reads like now (`revOf`). */
+  notes: (ExchangeNote & { direction: "received" | "sent"; rev: string })[];
   /** The cursor of the next older page, or null at the end. */
   next: string | null;
   /** Days a note is kept for people; 0 keeps it only while a session can receive it. */
@@ -76,6 +78,20 @@ export interface ExchangePage {
   endedAt: string | null;
   /** The server's time of this answer: what a reader gives back as `at` to stay with the session they opened. */
   asOf: string;
+  /**
+   * For a reader that gave `since`: the `rev` of every note under this page down to that time, one after another.
+   * It is how a reader with many pages open knows which of them to read again, and that the others did not change.
+   */
+  revs?: string;
+  /** With `revs`: the cursor to ask on from where there are more of them, or null. */
+  revsNext?: string | null;
+}
+
+/** What a reader asks of a session's exchange. */
+export interface ExchangeAsked {
+  cursor?: string;
+  limit?: number;
+  since?: Date;
 }
 
 export interface ExchangesPage {
@@ -209,8 +225,37 @@ export function parametersOf(reading: Reading): Record<string, unknown> {
   return { organizationId: reading.organizationId, now: new Date(reading.now), since: keptSince(reading.now, reading.retentionDays) };
 }
 
+const short = (value: unknown, length: number): string => createHash("sha256").update(JSON.stringify(value)).digest("base64url").slice(0, length);
+
+/**
+ * A note in 16 characters, for a reader to compare with what it shows: 6 that name the note, 5 of what it says and
+ * whether it was read, 5 of its two ends. ⚠ EVERYTHING OF A NOTE THAT CAN CHANGE IS IN IT, as this reader sees it, or a
+ * screen goes on showing what was. Not that a note already read can be received no more: nothing shows that.
+ */
+function revOf(note: ExchangeNote): string {
+  return short(note.id, 6) + short([note.kind, note.text, note.createdAt, note.readAt, note.readBy, note.readAt === null && note.deliverable], 5) + short([note.from, note.to], 5);
+}
+
 /** A session's exchange: what it received and what it sent, newest first. The caller has checked the session's host. */
-export async function readExchange(notes: Repository<SessionNote>, reading: Reading, session: ExchangeSession, cursor?: string, limit = EXCHANGE_PAGE): Promise<ExchangePage> {
+export async function readExchange(notes: Repository<SessionNote>, reading: Reading, session: ExchangeSession, asked: ExchangeAsked = {}): Promise<ExchangePage> {
+  const { limit = EXCHANGE_PAGE, since } = asked;
+  const { rows, more } = await exchanged(notes, reading, session, limit, asked.cursor);
+  const next = nextOf(more, rows);
+  const isReceiver = (row: SessionNote): boolean =>
+    row.hostId === session.hostId && row.backend === session.backend && row.sessionKey === session.sessionKey && (row.sessionEndedAt?.getTime() ?? null) === (session.endedAt?.getTime() ?? null);
+  const under = since && next !== null ? await exchanged(notes, reading, session, EXCHANGE_REVS, next, since) : { rows: [], more: false };
+  return {
+    notes: rows.map(({ row, note }) => ({ ...note, direction: isReceiver(row) ? "received" : "sent", rev: revOf(note) })),
+    next,
+    retentionDays: reading.retentionDays,
+    endedAt: session.endedAt?.toISOString() ?? null,
+    asOf: new Date(reading.now).toISOString(),
+    ...(since ? { revs: under.rows.map(({ note }) => revOf(note)).join(""), revsNext: nextOf(under.more, under.rows) } : {}),
+  };
+}
+
+/** At most `limit` of a session's notes that go on from `cursor`, newest first, none older than `since`; and whether there are more. */
+async function exchanged(notes: Repository<SessionNote>, reading: Reading, session: ExchangeSession, limit: number, cursor?: string, since?: Date): Promise<{ rows: Loaded[]; more: boolean }> {
   const from = after(cursor);
   const ended = (column: string): string => (session.endedAt ? `note."${column}" = :endedAt` : `note."${column}" IS NULL`);
   const rows = await query<{ id: string }>(
@@ -218,24 +263,16 @@ export async function readExchange(notes: Repository<SessionNote>, reading: Read
     `SELECT "id" FROM (SELECT note."id" AS "id", note."createdAt" AS "createdAt" ${VISIBLE_FROM}
        AND ((note."hostId" = :hostId AND note."backend" = :backend AND note."sessionKey" = :sessionKey AND ${ended("sessionEndedAt")})
          OR (note."senderKey" = :senderKey AND ${ended("senderEndedAt")}))) AS found
-     WHERE 1 = 1${from.sql} ORDER BY "createdAt" DESC, "id" DESC LIMIT ${limit + 1}`,
+     WHERE 1 = 1${from.sql}${since ? ' AND "createdAt" >= :downTo' : ""} ORDER BY "createdAt" DESC, "id" DESC LIMIT ${limit + 1}`,
     {
       ...parametersOf(reading), ...from.parameters,
+      ...(since ? { downTo: since } : {}),
       hostId: session.hostId, backend: session.backend, sessionKey: session.sessionKey,
       senderKey: sessionSenderKey(session),
       ...(session.endedAt ? { endedAt: session.endedAt } : {}),
     },
   );
-  const page = await load(notes, reading, rows.slice(0, limit).map((row) => row.id));
-  const isReceiver = (row: SessionNote): boolean =>
-    row.hostId === session.hostId && row.backend === session.backend && row.sessionKey === session.sessionKey && (row.sessionEndedAt?.getTime() ?? null) === (session.endedAt?.getTime() ?? null);
-  return {
-    notes: page.map(({ row, note }) => ({ ...note, direction: isReceiver(row) ? "received" : "sent" })),
-    next: nextOf(rows.length > limit, page),
-    retentionDays: reading.retentionDays,
-    endedAt: session.endedAt?.toISOString() ?? null,
-    asOf: new Date(reading.now).toISOString(),
-  };
+  return { rows: await load(notes, reading, rows.slice(0, limit).map((row) => row.id)), more: rows.length > limit };
 }
 
 /** The organization's exchanges: one entry for each pair of ends, the one with the newest note first. */

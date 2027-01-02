@@ -9,15 +9,14 @@
   import type { PathCandidate } from "@pdmux/core";
   import { useFileLinks } from "#lib/dashboard/file-links.svelte.js";
   import { askedPaths, noteLines, spellings, type NoteLine } from "../note-text";
-  import { noteWriter } from "../note-writer";
   import type { Note } from "../types";
 
-  let { note, class: className = "", ...rest }: { note: Pick<Note, "text" | "from" | "to">; class?: string; [attribute: `data-${string}`]: string | boolean } = $props();
+  let { note, class: className = "", ...rest }: { note: Pick<Note, "text" | "from" | "to" | "createdAt">; class?: string; [attribute: `data-${string}`]: string | boolean } = $props();
 
   const files = useFileLinks();
   const lines = $derived(noteLines(note.text));
   const paths = $derived(askedPaths(lines));
-  const writer = $derived(noteWriter(note));
+  const writer = $derived(files?.notes.writer(note) ?? null);
   const reachable = $derived(!!files && !!writer && files.notes.reachable(writer.hostId));
   let onScreen = $state(false);
 
@@ -29,7 +28,7 @@
   }
 
   // The note is a new object with every read of the thread; only another session or other words ask anew.
-  const asked = $derived(onScreen && reachable && writer && paths.length > 0 ? JSON.stringify([writer.hostId, writer.sessionId ?? writer.tmuxId, paths]) : "");
+  const asked = $derived(onScreen && reachable && writer && paths.length > 0 ? JSON.stringify([writer.id, writer.hostId, writer.sessionId ?? writer.tmuxId, paths]) : "");
   $effect(() => {
     if (!asked) return;
     return untrack(() => files!.notes.want(writer!, paths));

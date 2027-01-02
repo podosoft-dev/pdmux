@@ -1,6 +1,6 @@
 import { ApiError } from "@podosoft/podokit-api-client";
 import type { Message, Summary } from "#lib/conversations/model.js";
-import { note as noteOf, pager, session as endOf } from "#lib/notes/testing.js";
+import { note as noteOf, pager, revised, session as endOf } from "#lib/notes/testing.js";
 import type { SessionNote } from "#lib/notes/types.js";
 import { ChatThread, type ChatThreadApi } from "./chat-thread.svelte";
 import type { ChatLine, ChatTarget, SessionRow } from "./types";
@@ -83,10 +83,10 @@ export function fakeSession(took = 0) {
   };
   connect();
   const api: ChatThreadApi = {
-    notes: (ref, cursor, limit) => answer("notes", () => {
+    notes: (ref, cursor, limit, since) => answer("notes", () => {
       const end = ref.endedAt ?? (endedAt && ref.at && notes.length > 0 && endedAt >= ref.at ? endedAt : null);
       const { page, next } = pager(() => (end === endedAt ? notes : []), NOTE_PAGE)(cursor, limit);
-      return { notes: page, next, retentionDays: 30, asOf: now(), endedAt: end };
+      return { ...revised(notes, page, next, since), next, retentionDays: 30, asOf: now(), endedAt: end };
     }),
     session: (ref) => answer("session", () => {
       const found = row();

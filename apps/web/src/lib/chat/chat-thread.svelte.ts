@@ -16,7 +16,7 @@ import { mergeTimeline, type TimelineItem, type TimelineSource } from "./timelin
 import type { ChatRef, ChatTarget, SeenTimes, SessionRow } from "./types";
 
 export interface ChatThreadApi {
-  notes(ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string, limit?: number): Promise<NotePage>;
+  notes(ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string, limit?: number, since?: string): Promise<NotePage>;
   session(ref: (ChatRef & { endedAt?: string }) | { chat: string }): Promise<{ session: SessionRow | null }>;
   history(id: string, before?: string, limit?: number): Promise<History>;
 }
@@ -108,9 +108,9 @@ export class ChatThread {
   ) {
     this.noted = new SessionThread(
       { ...noteRefOf(target), ...(target.endedAt ? { endedAt: target.endedAt } : {}) },
-      async (ref, cursor, limit) => {
+      async (ref, cursor, limit, since) => {
         try {
-          const page = await this.sized.read((size) => api.notes(ref, cursor, size), limit);
+          const page = await this.sized.read((size) => api.notes(ref, cursor, size, size === undefined ? undefined : since), limit);
           this.notesFailed = this.notesRefused = false;
           return page;
         } catch (cause) {

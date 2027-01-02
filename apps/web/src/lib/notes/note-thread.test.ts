@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { NoteThread } from "./note-thread.svelte";
 import { ReadQueue } from "./read-queue";
-import { at, note, pager, session } from "./testing";
+import { at, note, pager, revised, session } from "./testing";
 import type { NotePage, SessionNote } from "./types";
 
 const API = session("api");
@@ -113,21 +113,22 @@ describe("a thread of notes", () => {
 
 describe("a thread read again while older pages are shown", () => {
   /** The route over notes that change: read, taken back, past their time. Every request is kept with its size. */
-  function changing(notes: SessionNote[], days = 30) {
-    const state = { notes, days, now: 1_000, asked: [] as string[], fail: false };
+  function changing(notes: SessionNote[], days = 30, revs = false) {
+    const state = { notes, days, now: 1_000, asked: [] as string[], fail: false, revs, most: 500 };
     const kept = (one: SessionNote): boolean => one.deliverable || Date.parse(one.createdAt) > Date.parse(at(state.now)) - state.days * 86_400_000;
     const cut = pager(() => state.notes.filter(kept), 50);
-    const read = async (cursor?: string, limit?: number): Promise<NotePage> => {
+    // `revs`: whether it says what changed under a page, as a server does that knows `since`.
+    const read = async (cursor?: string, limit?: number, since?: string): Promise<NotePage> => {
       state.asked.push(`${cursor ? "older" : "newest"} ${limit}`);
       if (state.fail) throw new Error("offline");
       const { page, next } = cut(cursor, limit);
-      return structuredClone({ notes: page, next, retentionDays: state.days, endedAt: null, asOf: at(state.now) });
+      return structuredClone({ ...(state.revs ? revised(state.notes.filter(kept), page, next, since, state.most) : { notes: page }), next, retentionDays: state.days, endedAt: null, asOf: at(state.now) });
     };
     const change = (id: string, to: Partial<SessionNote>): void => void (state.notes = state.notes.map((one) => (one.id === id ? { ...one, ...to } : one)));
     return { state, read, change, kept };
   }
   const old = (from: number, to: number): SessionNote[] => run(from, to).map((one) => ({ ...one, readAt: one.createdAt, readBy: "session" as const, deliverable: false }));
-  async function opened(read: (cursor?: string, limit?: number) => Promise<NotePage>, older = 3): Promise<NoteThread> {
+  async function opened(read: (cursor?: string, limit?: number, since?: string) => Promise<NotePage>, older = 3): Promise<NoteThread> {
     const thread = new NoteThread({ read });
     await thread.refresh();
     for (let step = 0; step < older; step += 1) await thread.readOlder();
@@ -229,14 +230,19 @@ describe("a thread read again while older pages are shown", () => {
     expect(state.asked).toEqual(["newest 20", "newest 50", "older 50"]);
   });
 
-  it("[TC-PDCOORD-416] shows what the server has, whatever happened between two reads", async () => {
+  it.each([
+    ["[TC-PDCOORD-416]", "waits for a session", false],
+    ["[TC-PDCOORD-426]", "changed, as the server says,", true],
+  ])("%s shows what the server has, whatever happened between two reads, where what %s is read again", async (_tc, _what, revs) => {
     let seed = 7;
     const random = (below: number): number => {
       seed = (seed * 48_271) % 2_147_483_647;
       return seed % below;
     };
-    for (let round = 0; round < 60; round += 1) {
-      const { read, state, change, kept } = changing(old(1, 120), 1);
+    // The fake server that says what changed takes longer: 1.9 s for 12 rounds.
+    for (let round = 0; round < (revs ? 12 : 60); round += 1) {
+      const { read, state, change, kept } = changing(old(1, 120), 1, revs);
+      state.most = 30;
       state.now = 121;
       const thread = await opened(read, random(5));
       let id = 121;
@@ -253,6 +259,16 @@ describe("a thread read again while older pages are shown", () => {
         else if (some && random(3) === 0) state.notes = state.notes.filter((one) => one.id !== some.id);
         if (random(12) === 0) state.notes = state.notes.map((one) => (one.readAt ? one : { ...one, readAt: at(state.now), readBy: "person", deliverable: false }));
         if (random(6) === 0) state.now += random(600);
+        // What only a server that says so lets a reader know: another text of a read note, a renamed end, a deletion.
+        if (revs && random(4) === 0) {
+          const any = state.notes[random(state.notes.length)]!;
+          if (random(2)) change(any.id, { text: `other ${step}` });
+          else state.notes = state.notes.filter((one) => one.id !== any.id);
+        }
+        if (revs && random(8) === 0) {
+          const from = session("web-cart", { sessionKey: "$2", ended: true, endedAt: at(state.now) });
+          state.notes = state.notes.map((one) => (random(3) ? { ...one, from } : one));
+        }
         if (random(4) === 0) {
           state.fail = true;
           await (random(2) ? thread.refresh() : thread.readOlder());
@@ -264,9 +280,75 @@ describe("a thread read again while older pages are shown", () => {
         const shown = thread.notes;
         expect(shown.map((one) => one.id)).toEqual(there.slice(there.length - shown.length).map((one) => one.id));
         expect(shown.map((one) => one.readAt)).toEqual(there.slice(there.length - shown.length).map((one) => one.readAt));
+        if (revs) {
+          const says = ({ text, from, to }: SessionNote) => JSON.stringify([text, from, to]);
+          expect((shown as SessionNote[]).map(says)).toEqual(there.slice(there.length - shown.length).map(says));
+        }
         expect(shown.length === there.length || thread.hasOlder).toBe(true);
       }
     }
+  });
+  it("[TC-PDCOORD-426] asks for one small page when a note comes, also with one in each open page that waits to be read", async () => {
+    const waiting = old(1, 300).map((one, index) => (index % 20 === 5 ? { ...one, readAt: null, readBy: null, deliverable: true } : one));
+    const { read, state, change } = changing(waiting, 30, true);
+    const thread = await opened(read, 9);
+    state.asked = [];
+    state.notes = [...state.notes, ...run(301, 301)];
+    await thread.refresh();
+    expect(state.asked).toEqual(["newest 20"]);
+    // One of them was read: that one alone is read again.
+    change("246", { readAt: at(900), readBy: "session", deliverable: false });
+    state.asked = [];
+    await thread.refresh();
+    expect([state.asked.length, state.asked[0], thread.notes.find((one) => one.id === "246")?.readBy]).toEqual([2, "newest 20", "session"]);
+  });
+
+  it("[TC-PDCOORD-426] a sender that ended has ended on every note shown, by one small request at most", async () => {
+    // The sender's last note is the 200th: the newest page says nothing of it.
+    const { read, state } = changing([...old(1, 200), ...old(201, 300).map((one) => ({ ...one, from: DOCS }))], 30, true);
+    const thread = await opened(read, 10);
+    const ended = session("web-cart", { sessionKey: "$2", ended: true, endedAt: at(500) });
+    state.notes = state.notes.map((one) => (one.from === DOCS ? one : { ...one, from: ended }));
+    state.asked = [];
+    await thread.refresh();
+    expect(thread.notes.filter((one) => one.id <= "200").map((one) => one.from)).toEqual(Array.from({ length: 120 }, () => ended));
+    expect(state.asked).toEqual(["newest 20", "older 1"]);
+    state.asked = [];
+    await thread.refresh();
+    expect(state.asked).toEqual(["newest 20"]);
+  });
+
+  it("[TC-PDCOORD-426] takes the new text of a note read long ago, and lets go of those that went with their host", async () => {
+    const { read, state, change } = changing(old(1, 300), 30, true);
+    const thread = await opened(read, 9);
+    change("150", { kind: "overlap", text: "src/b" });
+    state.notes = state.notes.filter((one) => Number(one.id) % 7 !== 0);
+    state.asked = [];
+    await thread.refresh();
+    expect(thread.notes.find((one) => one.id === "150")?.text).toBe("src/b");
+    expect(ids(thread)).toEqual(state.notes.slice(-ids(thread).length).map((one) => one.id));
+    expect([ids(thread)[0], state.asked.length]).toEqual(["101", 2]);
+  });
+
+  it("[TC-PDCOORD-426] asks on where more notes are shown than one answer speaks of", async () => {
+    const { read, state, change } = changing(old(1, 300), 30, true);
+    const thread = await opened(read, 9);
+    state.most = 50;
+    change("110", { text: "other" });
+    await thread.refresh();
+    expect([thread.notes.find((one) => one.id === "110")?.text, ids(thread).length]).toEqual(["other", 200]);
+  });
+
+  it("[TC-PDCOORD-426] keeps what it shows when the server it reads from starts to say what changed", async () => {
+    const { read, state, change } = changing(old(1, 100));
+    const thread = await opened(read);
+    state.revs = true;
+    change("030", { text: "other" });
+    await thread.refresh();
+    expect([ids(thread).length, thread.notes.find((one) => one.id === "030")?.text]).toEqual([100, "other"]);
+    state.asked = [];
+    await thread.refresh();
+    expect(state.asked).toEqual(["newest 20"]);
   });
   const pagerOrder = (notes: SessionNote[]): SessionNote[] => [...notes].sort((a, b) => (`${a.createdAt} ${a.id}` < `${b.createdAt} ${b.id}` ? -1 : 1));
 });

@@ -1,3 +1,4 @@
+import { changed, followed, revsOf, type Revs } from "./note-revs";
 import { mergeNotes, newerFirst, sameEnds, stillKept } from "./thread-model";
 import { ReadQueue } from "./read-queue";
 import type { Note, NotePage } from "./types";
@@ -12,8 +13,8 @@ const STEP = 20;
 const STEP_PAGES = 10;
 
 export interface ThreadSource {
-  /** One page of a session's notes, newest first: `limit` of them, or as many as the server gives. */
-  read: (cursor?: string, limit?: number) => Promise<NotePage>;
+  /** One page of a session's notes, newest first: `limit` of them, or as many as the server gives; with `since`, what changed under it too. */
+  read: (cursor?: string, limit?: number, since?: string) => Promise<NotePage>;
   /** Which of them are this thread's; all of them when it is left out. */
   keep?: (note: Note) => boolean;
   /** Notes already known to be in it (a pair's last one), shown whatever page they are on. */
@@ -81,9 +82,9 @@ export class NoteThread {
   }
 
   /**
-   * Reads from the newest down to what is shown, however much came meanwhile, and of what is shown only what can
-   * still change: a note that waits to be read may have been read, taken back or closed since. Every other one keeps
-   * what it says, goes when its time is over, and follows an end that ended. A failed read keeps what is there.
+   * Reads from the newest down to what is shown, however much came meanwhile. With the newest page the server says what
+   * each note shown under it reads like by now (`revs`): one that changed is read again, one that is gone goes, and
+   * nothing is asked about the rest. A failed read keeps what is there.
    */
   refresh(): Promise<void> {
     return this.queue.refresh(async () => {
@@ -137,19 +138,19 @@ export class NoteThread {
     // A note of the same time as the newest known may stand under it, so the pages go on until an older one.
     const met = (last: Place): boolean => last.createdAt < top.createdAt;
     const down = (last: Place): boolean => !newer(last, bottom);
-    let head = whole ? await this.pages(undefined, NOTES_MAX, (_, last) => down(last)) : await this.pages(undefined, NOTES_STEP, (_, last) => met(last), STEP_PAGES);
-    // Kept longer than before, notes may be back anywhere.
-    if (!whole && head.page.retentionDays !== before) head = await this.pages(undefined, NOTES_MAX, (_, last) => down(last));
+    // Others' notes of a pair's thread are not shown, so nothing is asked about those.
+    const since = whole || this.source.keep ? undefined : bottom.createdAt;
+    let head = whole ? await this.pages(undefined, NOTES_MAX, (_, last) => down(last)) : await this.pages(undefined, NOTES_STEP, (_, last) => met(last), STEP_PAGES, since);
+    // Kept longer than before, notes may be back anywhere; and the first answer of a server that says what changed has nothing to compare with.
+    if (!whole && (head.page.retentionDays !== before || (head.page.revs !== undefined && this.notes.some((note) => !note.rev)))) head = await this.pages(undefined, NOTES_MAX, (_, last) => down(last));
 
     const { last, page } = head;
     // All there is; or so much came that what was shown is far up by now: it is read again when somebody goes there.
     if (!page.next || !last || !(met(last) || down(last))) return this.replace(head);
 
-    const shown = new Map(this.notes.map((note) => [note.id, note]));
-    const waiting = await this.recheck(this.notes.filter((note) => newer(last, note)), last, bottom);
-    const read = [...head.notes, ...waiting.read];
-    const same = sameEnds(read.flatMap((note) => [[shown.get(note.id), note] as const]));
-    this.notes = mergeNotes(waiting.kept.filter((note) => stillKept(note, page)).map(same), read);
+    const under = this.notes.filter((note) => newer(last, note));
+    const revs = since === undefined ? null : await this.revs(page, since);
+    this.notes = revs ? await this.follow(under, last, bottom, head.notes, revs) : await this.guess(under, last, bottom, head);
     this.top = head.first;
     this.retentionDays = page.retentionDays;
     if (down(last)) {
@@ -158,26 +159,61 @@ export class NoteThread {
     }
   }
 
+  /** What the server has under the page; null where it does not say. */
+  private async revs({ revs, revsNext }: NotePage, since: string): Promise<Revs | null> {
+    if (revs === undefined) return null;
+    const lists = [revs];
+    for (let next = revsNext; next; ) {
+      const page = await this.source.read(next, 1, since);
+      if (page.revs === undefined) return null;
+      lists.push(page.notes.map((note) => note.rev ?? "").join(""), page.revs);
+      next = page.revsNext;
+    }
+    return revsOf(...lists);
+  }
+
+  private async follow(under: readonly Note[], last: Place, bottom: Place, head: readonly Note[], revs: Revs): Promise<Note[]> {
+    const { kept, read } = await this.reread(followed(under, revs, head), last, bottom, (notes) => changed(notes, revs), (notes, more) => followed(notes, revs, more));
+    return mergeNotes(kept, head, read);
+  }
+
   /**
-   * The notes among these that a session can still read, read again with what lies between them: no more than that, and
-   * nothing where none waits. What an answer does not have any more is gone.
+   * For a server that does not say what changed: a note that waits to be read may have been read, taken back or closed
+   * since, and is read again. Every other one keeps what it says, goes when its time is over, and follows an end that ended.
    */
-  private async recheck(under: readonly Note[], above: Place, bottom: Place): Promise<{ kept: Note[]; read: Note[] }> {
+  private async guess(under: readonly Note[], last: Place, bottom: Place, head: Read): Promise<Note[]> {
+    const shown = new Map(this.notes.map((note) => [note.id, note]));
+    const waiting = await this.reread(under, last, bottom, (notes) => notes.filter((note) => note.deliverable && !note.readAt));
+    const read = [...head.notes, ...waiting.read];
+    const same = sameEnds(read.flatMap((note) => [[shown.get(note.id), note] as const]));
+    return mergeNotes(waiting.kept.filter((note) => stillKept(note, head.page)).map(same), read);
+  }
+
+  /**
+   * The notes `which` names, read again with what lies between them: no more than that, and nothing where it names none.
+   * What an answer does not have any more is gone. `learn`: what was read may say something of the notes that were not.
+   */
+  private async reread(
+    under: readonly Note[], above: Place, bottom: Place, which: (notes: Note[]) => Note[], learn = (notes: Note[], _: readonly Note[]): Note[] => notes,
+  ): Promise<{ kept: Note[]; read: Note[] }> {
     const read: Note[] = [];
     let kept = [...under];
-    const waits = (note: Note): boolean => note.deliverable && !note.readAt && !newer(bottom, note);
     let from = above;
-    for (let note = kept.findLast(waits); note; note = kept.findLast((one) => waits(one) && newer(from, one))) {
-      const wanted = note;
+    for (;;) {
+      // Newest first. Those a pair's thread knows from elsewhere stand under the oldest one read.
+      const all = which(kept.filter((one) => newer(from, one) && !newer(bottom, one)).reverse());
+      const wanted = all[0];
+      if (!wanted) break;
       const start = [...this.marks.values()].filter((mark) => newer(mark, wanted)).sort(newerFirst).at(-1);
       if (!start) break;
       // As far as the last one that waits within one page.
       const span = kept.filter((one) => newer(start, one)).reverse().slice(0, NOTES_MAX);
-      const size = Math.max(1, span.findLastIndex(waits) + 1);
+      const size = Math.max(1, span.findLastIndex((one) => all.includes(one)) + 1);
       const { notes, last, page } = await this.pages(start.cursor, size, (_, end) => !newer(end, wanted));
       kept = kept.filter((one) => !newer(start, one) || (page.next !== null && last !== null && newer(last, one)));
       // A page may go on past the oldest note read. Those wait for a person to ask, or the thread would grow by itself.
       read.push(...notes.filter((one) => !newer(bottom, one)));
+      kept = learn(kept, notes);
       if (!page.next || !last) break;
       from = last;
     }
@@ -204,11 +240,11 @@ export class NoteThread {
   }
 
   /** The first page is of `size`, and where that does not do, the next ones are as large as they get. */
-  private async pages(cursor: string | undefined, size: number, done: (found: readonly Note[], last: Place) => boolean, limit = Infinity): Promise<Read> {
+  private async pages(cursor: string | undefined, size: number, done: (found: readonly Note[], last: Place) => boolean, limit = Infinity, since?: string): Promise<Read> {
     const notes: Note[] = [];
     let first: Place | null = null;
     for (let read = 1; ; read += 1) {
-      const page = await this.source.read(cursor, read === 1 ? size : NOTES_MAX);
+      const page = await this.source.read(cursor, read === 1 ? size : NOTES_MAX, since);
       const last = page.notes.at(-1) ?? null;
       first ??= page.notes[0] ?? null;
       notes.push(...(this.source.keep ? page.notes.filter(this.source.keep) : page.notes));

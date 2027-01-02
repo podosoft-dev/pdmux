@@ -23,9 +23,10 @@ const locale = (): string => untrack(() => getI18n().locale);
 export const notesApi = {
   counts: async (): Promise<NoteCount[]> => (await api.get<{ sessions: NoteCount[] }>("/notes")).sessions,
   /** What a session received and sent. `endedAt` names one that is over, and `at` the one that ran then: its tmux id may be another's now.
-   * `limit`: as many notes at most, or as many as the server gives. ⚠ A SERVER UP TO 0.34.1 REFUSES IT (`SizedReads`). */
-  session: (ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string, limit?: number): Promise<NotePage> =>
-    api.get<NotePage>(`/notes/session${query({ ...ref, cursor, limit, locale: locale() })}`),
+   * `limit`: as many notes at most, or as many as the server gives. `since`: also what changed under the page (`revs`).
+   * ⚠ A SERVER UP TO 0.34.1 REFUSES BOTH (`SizedReads`). */
+  session: (ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string, limit?: number, since?: string): Promise<NotePage> =>
+    api.get<NotePage>(`/notes/session${query({ ...ref, cursor, limit, since, locale: locale() })}`),
   history: (filters: HistoryFilters, cursor?: string): Promise<HistoryPage> => api.get<HistoryPage>(`/notes/history${query({ ...filters, cursor, locale: locale() })}`),
   send: (ref: NoteSessionRef, text: string): Promise<unknown> => api.post("/notes", { ...ref, text }),
   /** Every unread note of the session, the ones the list did not show included. */

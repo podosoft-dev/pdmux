@@ -4,7 +4,7 @@ import { HOST_A, HOST_B, HOST_X, NATIVE_1, native, ORG, OTHER_ORG, tmux } from "
 import { AppException } from "../common/app-exception";
 import { Host } from "../hosts/host.entity";
 import { fill, NOTICE_COPY } from "../notifications/notice-copy";
-import { EXCHANGE_PAGE, EXCHANGES_PAGE, type ExchangeEnd, type ExchangeNote } from "./note-exchange";
+import { EXCHANGE_PAGE, EXCHANGE_REVS, EXCHANGES_PAGE, type ExchangeEnd, type ExchangeNote } from "./note-exchange";
 import { SessionNote } from "./session-note.entity";
 import type { NoteSender, NoteSessionRef } from "./session-notes.service";
 import { notesHarness, ref, type NotesHarness } from "./testing/notes-harness";
@@ -263,6 +263,72 @@ describe("[TC-PDCOORD-128] only notes with an end the reader can see, and nothin
     await h.db.getRepository(Host).update({ id: HOST_A }, { organizationId: OTHER_ORG });
     expect((await h.notes.exchanges(ORG)).exchanges).toEqual([]);
     expect((await h.notes.exchanges(OTHER_ORG)).exchanges).toEqual([]);
+  });
+});
+
+describe("[TC-PDCOORD-426] a reader with older pages open is told which of their notes changed", () => {
+  /** The `rev` of every note of the whole exchange, and what the newest page of one note says of those under it. */
+  async function told(h: World) {
+    const all = await h.notes.exchange(ORG, A3);
+    const page = await h.notes.exchange(ORG, A3, { limit: 1, since: new Date(all.notes.at(-1)!.createdAt) });
+    expect(page.revs).toBe(all.notes.slice(1).map((note) => note.rev).join(""));
+    expect(page.revsNext).toBeNull();
+    return new Map(all.notes.map((note) => [note.text, [note.rev.slice(0, 6), note.rev.slice(6, 11), note.rev.slice(11)] as const]));
+  }
+
+  it("[TC-PDCOORD-426] a note's own part changes with its text and its reading, and the part of its ends with an end that ended", async () => {
+    const h = await world();
+    const first = await h.say(B5, A3, "first");
+    await h.say(B5, A3, "second");
+    await h.say(A4, A3, "third");
+    const before = await told(h);
+    for (const parts of before.values()) expect(parts.map((part) => part.length)).toEqual([6, 5, 5]);
+    expect(new Set([...before.values()].map(([name]) => name)).size).toBe(3);
+    expect(await told(h)).toEqual(before);
+
+    await h.notes.ack(ORG, A3, [first]);
+    const read = await told(h);
+    expect([read.get("first")![1] === before.get("first")![1], read.get("first")![2] === before.get("first")![2]]).toEqual([false, true]);
+    expect(read.get("second")).toEqual(before.get("second")!);
+
+    await h.beat(HOST_B, [tmux("$9", "other")]);
+    const ended = await told(h);
+    // Both of that session, alike; not the one of another.
+    expect(ended.get("first")![2]).toBe(ended.get("second")![2]);
+    expect(ended.get("second")![2]).not.toBe(before.get("second")![2]);
+    expect(ended.get("second")![1]).toBe(before.get("second")![1]);
+    expect(ended.get("third")).toEqual(before.get("third")!);
+
+    await h.db.getRepository(SessionNote).update({ id: first }, { text: "first, later" });
+    const words = await told(h);
+    expect([words.get("first, later")![0], words.get("first, later")![1] === read.get("first")![1]]).toEqual([read.get("first")![0], false]);
+  });
+
+  it("[TC-PDCOORD-426] says nothing of a note under the page that is older than asked, or without being asked", async () => {
+    const h = await world();
+    for (const text of ["1", "2", "3", "4"]) await h.say(B5, A3, text);
+    const { notes } = await h.notes.exchange(ORG, A3);
+    expect((await h.notes.exchange(ORG, A3, { limit: 2, since: new Date(notes[2]!.createdAt) })).revs).toBe(notes[2]!.rev);
+    expect((await h.notes.exchange(ORG, A3, { limit: 2, since: new Date(notes[0]!.createdAt) })).revs).toBe("");
+    expect((await h.notes.exchange(ORG, A3, { limit: 2 })).revs).toBeUndefined();
+  });
+
+  it("[TC-PDCOORD-426] speaks of a limited number in one answer, and goes on from there without a gap", async () => {
+    const h = await world();
+    const sender = await h.notes.sessionSender(ORG, B5);
+    const total = EXCHANGE_REVS + 20;
+    const rows = Array.from({ length: total }, (_, index) => ({
+      organizationId: ORG, ...A3, senderKind: "session" as const, senderKey: sender.key, senderName: sender.name, senderSessionName: "deploy",
+      kind: "text" as const, text: `n${index}`, createdAt: new Date(h.clock.now - index * 1000), readAt: null, expiresAt: new Date(h.clock.now + 60_000),
+    }));
+    for (let start = 0; start < total; start += 100) await h.db.getRepository(SessionNote).insert(rows.slice(start, start + 100));
+    // Not from the rows: an insert writes into them.
+    const since = new Date(h.clock.now - (total - 1) * 1000);
+    const first = await h.notes.exchange(ORG, A3, { limit: 1, since });
+    expect(first.revs).toHaveLength(EXCHANGE_REVS * 16);
+    const rest = await h.notes.exchange(ORG, A3, { limit: 1, since, cursor: first.revsNext! });
+    const all = [...first.notes.map((note) => note.rev), first.revs, ...rest.notes.map((note) => note.rev), rest.revs].join("");
+    expect([all.length, new Set(all.match(/.{16}/gu)).size, rest.revsNext]).toEqual([total * 16, total, null]);
   });
 });
 
