@@ -44,7 +44,8 @@ import { type UnsavedStorage, dropUnsavedLayouts, forgetUnsavedLayout, keepUnsav
 export type ShellView = "terminal" | "git" | "files" | "page";
 import { FleetFeed } from "./fleet-feed.svelte";
 import { ChatInbox } from "#lib/chat/chat-inbox.svelte.js";
-import { ChatPanel } from "#lib/chat/chat-panel.svelte.js";
+import type { ChatPanel } from "#lib/chat/chat-panel.svelte.js";
+import { ChatPanels } from "#lib/chat/chat-panels.svelte.js";
 import { NoteCounts } from "#lib/notes/notes-counts.svelte.js";
 import { FilesDock } from "./files-dock.svelte";
 import { GitDock } from "./git-dock.svelte";
@@ -225,17 +226,11 @@ export class ShellState {
   private stopNotes: (() => void) | null = null;
   /** What this person has not seen of the sessions' messages (`docs/SESSION-NOTES.md`). */
   readonly inbox = new ChatInbox();
-  /**
-   * The chat panel beside the terminals, of the person whose terminals are on screen (`paneOwner`).
-   *
-   * ⚠ EACH PERSON HAS ONE. The desktop app signs in and out without loading the page again, and this computer's
-   * sessions are everybody's: in one panel, what somebody wrote and had not sent stood in the box of whoever
-   * signed in next. It is there again when its writer is. Signed out is a set of its own, so what was written
-   * there is shown to nobody who signs in.
-   */
-  chat = $state.raw(new ChatPanel());
-  /** By `layoutSet`. */
-  private readonly chats = new Map<LayoutSet | undefined, ChatPanel>();
+  private readonly chats: ChatPanels;
+  /** The chat panel beside the terminals, of the person whose terminals are on screen (`paneOwner`). */
+  get chat(): ChatPanel {
+    return this.chats.current;
+  }
   private stopInbox: (() => void) | null = null;
   readonly dock = new GitDock();
   readonly files = new FilesDock();
@@ -368,6 +363,7 @@ export class ShellState {
     this.presets = layoutPresets(seed.prefs);
     this.hostPrefs = seed.prefs?.hostPrefs;
     this.layoutSet = seed.prefs?.layoutSet;
+    this.chats = new ChatPanels(seed.prefs?.layoutSet);
     const storage = seed.storage !== undefined ? seed.storage : browser ? window.localStorage : null;
     this.storage = storage;
     this.saver = createRevisionSaver({
@@ -665,7 +661,7 @@ export class ShellState {
    * dropped, kept copies too, and the screen shows the layout this device chose in the new set.
    */
   private showSet(prefs: PrefsView): void {
-    this.showChatOf(prefs.layoutSet);
+    this.chats.show(prefs.layoutSet);
     this.layoutSet = prefs.layoutSet;
     this.saver.reset();
     dropUnsavedLayouts(this.storage, this.userId, this.layoutSet);
@@ -674,14 +670,6 @@ export class ShellState {
     const chosen = rememberedLayout(this.userId, this.layoutSet);
     this.showLayout(prefs.layouts.find((entry) => entry.name === chosen)?.name ?? LAYOUT_NAME, prefs);
     this.setRead = this.readFleetAgain();
-  }
-
-  /** The panel of the person who signed in or out; the one left behind is closed and keeps only its boxes. */
-  private showChatOf(set: LayoutSet | undefined): void {
-    this.chats.set(this.layoutSet, this.chat);
-    this.chat.leave();
-    this.chat.place = null;
-    this.chat = this.chats.get(set) ?? new ChatPanel();
   }
 
   /**

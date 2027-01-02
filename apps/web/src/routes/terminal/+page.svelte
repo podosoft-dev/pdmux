@@ -17,7 +17,7 @@
   import type { TerminalPaneActionContext } from "@pdmux/ui";
   import ChatPanelView from "#lib/chat/components/chat-panel.svelte";
   import { ChatInbox } from "#lib/chat/chat-inbox.svelte.js";
-  import { ChatPanel } from "#lib/chat/chat-panel.svelte.js";
+  import { ChatPanels } from "#lib/chat/chat-panels.svelte.js";
   import type { ChatSource } from "#lib/chat/chat-source.js";
   import { paneTarget } from "#lib/chat/pane-target.js";
   import { NoteCounts } from "#lib/notes/notes-counts.svelte.js";
@@ -36,8 +36,9 @@
   import { getI18n } from "#lib/i18n/index.js";
   import { TerminalRelay, defaultRelayUrl, type RelayStatus } from "#lib/dashboard/terminal-relay.js";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
-  import { hostsApi, terminalApi } from "#lib/dashboard/api.js";
+  import { hostsApi, prefsApi, terminalApi } from "#lib/dashboard/api.js";
   import { FleetEvents } from "#lib/dashboard/fleet-events.js";
+  import { LayoutRetry } from "#lib/dashboard/layout-adopt.js";
   import { ServerConnection, TransportLoss, isServerUnreachable } from "#lib/dashboard/server-connection.svelte.js";
   import { relayMessages } from "#lib/dashboard/wording.js";
   import { programCopy } from "#lib/dashboard/terminal-clipboard.js";
@@ -47,7 +48,7 @@
   import { provideFileLinks } from "#lib/dashboard/file-links.svelte.js";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import FileViewer from "#lib/dashboard/components/file-viewer.svelte";
-  import type { HostView } from "#lib/dashboard/types.js";
+  import type { HostView, LayoutSet } from "#lib/dashboard/types.js";
   import { Toaster } from "#lib/components/ui/sonner/index.js";
   import { VmPowerController, provideVmPower } from "#lib/vm/power-controller.svelte.js";
   import VmPowerConfirm from "#lib/vm/vm-power-confirm.svelte";
@@ -58,7 +59,7 @@
   let {
     data,
   }: {
-    data: { hostId: string; kind: SlotKind; session: string | null; hostLabel: string; host: HostView | null; backend?: "native"; sessionId?: string; tmuxId?: string; canManage?: boolean; presentation?: TerminalPresentation; gates?: InputGates; listed?: { sharing?: unknown } | null; sharedSessions?: SharedSession[] };
+    data: { hostId: string; kind: SlotKind; session: string | null; hostLabel: string; host: HostView | null; backend?: "native"; sessionId?: string; tmuxId?: string; canManage?: boolean; presentation?: TerminalPresentation; gates?: InputGates; listed?: { sharing?: unknown } | null; sharedSessions?: SharedSession[]; layoutSet?: LayoutSet | null };
   } = $props();
 
   const i18n = getI18n();
@@ -179,10 +180,11 @@
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   };
+  const chats = new ChatPanels(untrack(() => data.layoutSet ?? undefined));
   const chatSource: ChatSource = {
     notes,
     inbox: new ChatInbox(),
-    chat: new ChatPanel(),
+    get chat() { return chats.current; },
     feed: {
       get hosts() { return host ? [host] : []; },
       get now() { return now; },
@@ -193,8 +195,28 @@
   };
   $effect(() => {
     const target = paneTarget(layout.slots[0], host?.label ?? data.hostLabel, i18n.t.pdmux.pane.shell, host?.sessions);
-    untrack(() => chatSource.chat.follow(target));
+    // Read here: the panel of who signed in next follows the same pane from the start.
+    const { chat } = chatSource;
+    untrack(() => chat.follow(target));
   });
+  /**
+   * Who the chat belongs to. The desktop app keeps this window over a sign-in, as it keeps the dashboard, and says
+   * so as a change of the layouts: those of another person name another set. A server names no set, and is not asked.
+   */
+  const personRetry = new LayoutRetry(() => void readPerson());
+  let personReads = 0;
+  async function readPerson(): Promise<void> {
+    if (data.layoutSet === undefined) return;
+    const read = ++personReads;
+    try {
+      const { layoutSet } = await prefsApi.read();
+      if (read !== personReads) return;
+      personRetry.succeeded();
+      chats.show(layoutSet);
+    } catch {
+      if (read === personReads) personRetry.failed();
+    }
+  }
   const paneKey = (): string => {
     const ref = layout.slots[0] ? chatRef(layout.slots[0]) : null;
     return ref ? chatKey(ref) : "";
@@ -207,6 +229,7 @@
     },
     conversations: () => { for (const listener of conversationListeners) listener(); },
     chatSeen: () => { for (const listener of seenListeners) listener(); },
+    layouts: () => void readPerson(),
   });
   connection.onRecover(() => void readHost());
 
@@ -245,6 +268,8 @@
 
   onDestroy(() => {
     events.stop();
+    personReads += 1;
+    personRetry.cancel();
     if (poll) clearInterval(poll);
     relay.dispose();
     transportLoss.dispose();

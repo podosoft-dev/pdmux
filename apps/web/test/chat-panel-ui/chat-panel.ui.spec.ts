@@ -518,6 +518,83 @@ for (const [width, height, lies] of [[1280, 800, "beside"], [800, 640, "over"], 
   });
 }
 
+test.describe("somebody else signs in to the desktop app while a terminal window is open", () => {
+  /** The app's server: whose layouts it shows now, and a stream that says so once when that changes. */
+  async function openWindow(page: Page, set: string | null): Promise<{ become: (next: string) => Promise<void>; notice: () => Promise<void>; reads: () => number }> {
+    await serveWindow(page);
+    let now = set;
+    let [reads, refuse, told] = [0, 0, 0];
+    let says = "";
+    await page.route("**/api/prefs", (route) => {
+      reads += 1;
+      if (refuse-- > 0) return route.fulfill({ status: 503, json: { success: false, error: { code: "UNAVAILABLE", message: "no" } } });
+      return route.fulfill({ json: { ...(now ? { layoutSet: now } : {}), layouts: [], hostPrefs: {} } });
+    });
+    await page.route("**/api/fleet/events", (route) => {
+      const body = says || 'data: {"type":"heartbeat"}\n\n';
+      if (says) told += 1;
+      says = "";
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body });
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/?part=window&path=/terminal${set ? `&set=${set}` : ""}`);
+    await expect(page.locator("[data-pdmux-surface] textarea")).toBeAttached();
+    const notice = async (): Promise<void> => {
+      const before = told;
+      says = 'data: {"type":"layout.changed","name":"default","revision":1,"writer":null}\n\n';
+      await expect.poll(() => told, { timeout: 20_000 }).toBe(before + 1);
+    };
+    return {
+      reads: () => reads,
+      notice,
+      become: async (next) => {
+        now = next;
+        // The read after the notice fails: the next one has to come by itself.
+        refuse = 1;
+        await notice();
+      },
+    };
+  }
+  const openChat = async (page: Page): Promise<void> => {
+    await page.evaluate(() => dispatchEvent(new CustomEvent("open-chat")));
+    await expect(view(page)).toHaveAttribute("data-session", "$3");
+  };
+
+  test("[TC-PDDESKTOP-107] what one person wrote in its chat is not shown to the next one, and is there again with its writer", async ({ page }) => {
+    const app = await openWindow(page, "account");
+    await openChat(page);
+    await composer(page).fill("for the first person only");
+    for (const next of ["signed-out", "account:2"]) {
+      await app.become(next);
+      await expect(panel(page), `closed for ${next}`).toHaveCount(0);
+      await openChat(page);
+      await expect(composer(page)).toHaveValue("");
+    }
+    await composer(page).fill("the second one's");
+    await app.become("account");
+    await expect(panel(page)).toHaveCount(0);
+    await openChat(page);
+    await expect(composer(page)).toHaveValue("for the first person only");
+  });
+
+  test("[TC-PDDESKTOP-107] a change of the same person's layouts leaves the chat as it is", async ({ page }) => {
+    const app = await openWindow(page, "account");
+    await openChat(page);
+    await composer(page).fill("half a sentence");
+    await app.become("account");
+    await expect.poll(app.reads).toBe(2);
+    await expect(composer(page)).toHaveValue("half a sentence");
+  });
+
+  test("[TC-PDDESKTOP-107] a window of a server, which has one set for everybody, does not read the layouts", async ({ page }) => {
+    const app = await openWindow(page, null);
+    await app.notice();
+    // The stream is dialled again after the notice: whatever it asked for is under way by then.
+    await app.notice();
+    expect(app.reads()).toBe(0);
+  });
+});
+
 /** Pictures to look at, light and dark; taken only when asked for. */
 for (const [width, height, touch] of [[1440, 900, false], [1200, 800, false], [900, 640, false], [768, 1024, true], [390, 844, true], [320, 568, true]] as const) {
   test.describe(`pictures ${width}x${height}`, () => {
