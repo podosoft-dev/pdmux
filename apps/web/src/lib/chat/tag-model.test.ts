@@ -63,6 +63,16 @@ describe("what can be picked", () => {
     expect(offered("nobody")).toEqual([]);
   });
 
+  it("[TC-PDCOORD-430] what carries the query in its own name comes before what only its host's name lets in", () => {
+    const mini = host("h1", "mac-mini", [{ name: "checkout" }, { name: "notes" }, { name: "mac-review" }]);
+    const other = host("h2", "lab", [{ name: "mac-build" }]);
+    const over = { hosts: [mini, other], chats: [] };
+    expect(offered("mac", over)).toEqual(["h1: 3", "h1/mac-review", "h2/mac-build", "h1/checkout", "h1/notes"]);
+    expect(offered("mini", over)).toEqual(["h1: 3", "h1/checkout", "h1/notes", "h1/mac-review"]);
+    expect(offered("mini/notes", over)).toEqual(["h1/notes"]);
+    expect(offered("", over)).toEqual(["h1: 3", "h1/checkout", "h1/notes", "h1/mac-review", "h2: 1", "h2/mac-build"]);
+  });
+
   it("[TC-PDCOORD-419] names with blanks, @, emoji and letters written from the right are found by any part of them", () => {
     const odd = host("h4", "\u05de\u05d7\u05e9\u05d1 1", [{ name: "my session 2" }, { name: "ops@night" }, { name: "🚀 ship" }, { name: "\u0627\u062e\u062a\u0628\u0627\u0631-3" }]);
     const hosts = [odd];

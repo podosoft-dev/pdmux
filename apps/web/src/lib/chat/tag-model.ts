@@ -112,7 +112,11 @@ function found(host: HostView, { chats, muted }: Known): Found[] {
 
 const folded = (text: string): string => text.normalize("NFC").toLowerCase();
 
-/** What `query` leaves: each host as a whole, then its sessions; the host `first` before the others. */
+/**
+ * What `query` leaves: each host as a whole, then its sessions; the host `first` before the others. What
+ * carries the query in its own name comes before a session that is here for its host's name alone: the list
+ * is short on a phone, and the one that was named must not be under its end.
+ */
 export function choices(known: Known, query: string, first: string): Choice[] {
   const words = folded(query).split(/[/@]/).filter(Boolean);
   const fits = (...names: string[]): boolean => {
@@ -120,13 +124,15 @@ export function choices(known: Known, query: string, first: string): Choice[] {
     return words.every((word) => text.includes(word));
   };
   const hosts = [...known.hosts.filter((host) => host.id === first), ...known.hosts.filter((host) => host.id !== first)];
-  return hosts.flatMap((host) => {
+  const rows = hosts.flatMap((host) => {
     const all = found(host, known);
     const receivers = all.filter((one) => !one.inRun).length;
     const whole: Choice[] = receivers > 0 && fits(host.label) ? [{ tag: { kind: "host", hostId: host.id, host: host.label }, receivers, inRun: false }] : [];
     const each = all.filter((one) => fits(one.receiver.name, host.label));
     return [...whole, ...each.map((one): Choice => ({ tag: sessionTag(one.receiver), receivers: 1, inRun: one.inRun }))];
   });
+  const named = ({ tag }: Choice): boolean => fits(tag.kind === "host" ? tag.host : tag.name);
+  return [...rows.filter(named), ...rows.filter((row) => !named(row))];
 }
 
 /** The same session, able to receive now; null when it ended, another has its id or it takes nothing. */
