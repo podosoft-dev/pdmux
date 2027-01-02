@@ -22,7 +22,7 @@ const scrollTo = (page: Page, share: number): Promise<void> =>
     box.dispatchEvent(new Event("scroll"));
   }, share);
 
-test("[TC-PDCOORD-247] [TC-PDCOORD-318] puts the person's words right and everyone else's left, with who, which way and whether it was read", async ({ page }) => {
+test("[TC-PDCOORD-247] [TC-PDCOORD-318] [TC-PDCOORD-410] puts what was received left and what the person and this session wrote right, each with who and whether it was read", async ({ page }) => {
   const server = new Server();
   await open(page, server);
   const own = page.getByTestId("chat-note").filter({ hasText: "the docs session" });
@@ -32,7 +32,9 @@ test("[TC-PDCOORD-247] [TC-PDCOORD-318] puts the person's words right and everyo
   // Somebody else's note is a received one, a person's too.
   await expect(page.getByTestId("chat-note").filter({ hasText: "One sentence of a long note" })).toHaveAttribute("data-side", "received");
   const sent = page.getByTestId("chat-note").filter({ hasText: "everything above it" });
-  await expect(sent).toContainText("docs");
+  await expect(sent).toHaveAttribute("data-side", "sent");
+  // Who sent it by name, and to whom.
+  await expect(sent.getByTestId("chat-note-who")).toContainText(/issues\s*to\s*docs/);
   await expect(sent).toContainText("web-02");
   await expect(sent).toContainText("note this session sent");
   await expect(sent.getByTestId("chat-note-status")).toContainText("Read");
@@ -47,8 +49,9 @@ test("[TC-PDCOORD-247] [TC-PDCOORD-318] puts the person's words right and everyo
     page.locator('[data-testid="chat-message"][data-role="assistant"]').last().boundingBox(),
   ]);
   const middle = width!.x + width!.width / 2;
-  for (const right of [mine!, prompt!]) expect(right.x + right.width / 2).toBeGreaterThan(middle);
-  expect(theirs!.x).toBeLessThan(width!.x + 20);
+  for (const right of [mine!, prompt!, theirs!]) expect(right.x + right.width / 2).toBeGreaterThan(middle);
+  for (const right of [mine!, theirs!]) expect(width!.x + width!.width - (right.x + right.width)).toBeLessThan(40);
+  expect((await received.boundingBox())!.x).toBeLessThan(width!.x + 20);
   expect(answer!.x).toBeLessThan(width!.x + 20);
   await expect(page.getByTestId("chat-day")).not.toHaveCount(0);
   // Only the thread scrolls: nothing in it makes the page longer than the screen.

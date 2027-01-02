@@ -99,8 +99,10 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
 - **A session's chat** holds its notes and its AI messages ([AI chat](CONVERSATIONS.md)) in one
   order, oldest first, opened at the newest. It is a panel beside the terminals, a sheet on a phone,
   and it follows the pane in focus unless it is pinned: a pinned chat stays after its session ended,
-  until it is unpinned, closed or another is opened. Each note says which way it went, who the
-  other end is and on which host, when it was left, and what became of it. Its menu turns the
+  until it is unpinned, closed or another is opened. What the session received stands on the left;
+  on the right what the person left, and what the session sent, which is tinted and names the session
+  and whom it wrote to. Each note says which way it went, who the other end is and on which host,
+  when it was left, and what became of it. Its menu turns the
   session's notes off and has *Mark all read*, which marks every unread note of the session; *Ask it
   to read its notes* (§9) stands under the newest note that waits. The box at the bottom writes to
   the AI or leaves a note. When the session ends while its chat is open, the chat keeps that
