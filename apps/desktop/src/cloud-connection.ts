@@ -15,8 +15,11 @@ const sessionCipher = {
   decrypt: (value: Buffer) => safeStorage.decryptString(value),
 };
 
-function cloudClient(url: string, values: Map<string, unknown>, save: () => void) {
-  return createAuthClient({ baseURL: url, plugins: [electronClient({
+/** ⚠ WITH A LIMIT ON EVERY REQUEST, its answer's body too: a server that takes one and never answers held the app for ever. */
+function cloudClient(url: string, values: Map<string, unknown>, save: () => void, timeoutMs: number) {
+  const limited = (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> =>
+    fetch(input, { ...init, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(init?.signal ? [init.signal] : [])]) });
+  return createAuthClient({ baseURL: url, fetchOptions: { customFetchImpl: limited }, plugins: [electronClient({
     clientID: "pdmux-desktop", signInURL: `${url}/desktop/connect`, protocol: DESKTOP_SCHEME,
     userImageProxy: { enabled: false },
     // The cookie jar is read without the expiry it was stored with: see `cloud-session.ts`.
@@ -37,6 +40,9 @@ export interface CloudConnectionHooks {
 }
 const noHooks: CloudConnectionHooks = { connected: () => undefined, beforeSessionEnds: () => Promise.resolve(), sessionEnded: () => undefined };
 
+/** The longest any request to the server waits for its answer. */
+const SERVER_TIMEOUT_MS = 15_000;
+
 export class CloudConnection {
   private client?: ReturnType<typeof cloudClient>;
   private url = "";
@@ -45,7 +51,7 @@ export class CloudConnection {
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private write = Promise.resolve();
   private readonly file: string;
-  constructor(private readonly window: BrowserWindow, private readonly stack: StackManager, private appUrl: string, userData: string, profileId: string, private readonly beforeConnect: () => Promise<unknown>, private readonly defaultServer: string, private readonly hooks: CloudConnectionHooks = noHooks) {
+  constructor(private readonly window: BrowserWindow, private readonly stack: StackManager, private appUrl: string, userData: string, profileId: string, private readonly beforeConnect: () => Promise<unknown>, private readonly defaultServer: string, private readonly hooks: CloudConnectionHooks = noHooks, private readonly timeoutMs = SERVER_TIMEOUT_MS) {
     this.file = join(userData, `cloud-session-${createHash("sha256").update(profileId).digest("hex")}.encrypted`);
   }
   /** The signed-in server's origin, or null: where a relayed notice's server page may open. */
@@ -71,7 +77,7 @@ export class CloudConnection {
   }
   private createClient(): ReturnType<typeof cloudClient> {
     const generation = this.generation;
-    return cloudClient(this.url, this.values, () => { if (generation === this.generation) this.persist(); });
+    return cloudClient(this.url, this.values, () => { if (generation === this.generation) this.persist(); }, this.timeoutMs);
   }
   private secureStorage(): boolean {
     return safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
@@ -129,11 +135,12 @@ export class CloudConnection {
       // layouts until the switch was through, and for good when the app was closed or offline meanwhile.
       await this.stack.control("pause");
       clearTimeout(this.reconnectTimer);
-      // Without a network this throws instead of answering with an error.
+      // Without a network, and when the time is up, this throws instead of answering with an error.
       const result = await client.$fetch("/organization/set-active", { method: "POST", body: { organizationId } }).catch(() => null);
       if (!result || result.error || generation !== this.generation) {
         // The sign-in still holds in the workspace it was in, and its connection was paused: without
-        // this the server's hosts stay offline until the app is started again.
+        // this the server's hosts stay offline until the app is started again. ⚠ A REQUEST WITHOUT AN ANSWER MAY
+        // HAVE BEEN CARRIED OUT: the app goes on in the workspace the server names now, whichever that is.
         if (generation === this.generation) this.reconnect(generation, 0);
         throw new Error("Workspace selection failed");
       }

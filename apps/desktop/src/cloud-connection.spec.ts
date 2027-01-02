@@ -30,6 +30,8 @@ const { CloudConnection } = await import("./cloud-connection.js");
 
 let folder: string;
 let cloud: InstanceType<typeof CloudConnection>;
+/** The app's server connection; `timeoutMs`: how long it waits for an answer of the server. */
+let open: (timeoutMs?: number) => InstanceType<typeof CloudConnection>;
 let told: string[];
 let refuse: Record<string, number>;
 let endings: number;
@@ -52,8 +54,9 @@ beforeEach(async () => {
     if (refuse[action]) throw Object.assign(new Error("refused"), { status: refuse[action] });
     return answers[action] ?? {};
   } } as unknown as StackManager;
-  cloud = new CloudConnection(window, stack, APP, folder, "profile", async () => undefined, SERVER,
-    { connected: () => { connections += 1; }, beforeSessionEnds: async () => undefined, sessionEnded: () => { endings += 1; } });
+  open = (timeoutMs) => new CloudConnection(window, stack, APP, folder, "profile", async () => undefined, SERVER,
+    { connected: () => { connections += 1; }, beforeSessionEnds: async () => undefined, sessionEnded: () => { endings += 1; } }, timeoutMs);
+  cloud = open();
 });
 // The session file may still be on its way to the disk.
 afterEach(async () => { cloud.close(); mock.restore(); await (cloud as unknown as { write: Promise<void> }).write; await rm(folder, { recursive: true }); });
@@ -210,6 +213,32 @@ describe("[TC-PDDESKTOP-105] the workspace the server names after a switch is co
     timers[0]!();
     await new Promise<void>((resolve) => { setImmediate(resolve); });
     expect([told, connections, endings]).toEqual([["pause", "connect", "connect"], 1, 0]);
+  });
+
+  it.each<[string, string, () => Promise<Response>]>([
+    ["never answers, and stayed where it was", "personal:u1", () => new Promise(() => undefined)],
+    ["never answers, and made the change", "org-2", () => new Promise(() => undefined)],
+    ["stops in the middle of its answer", "personal:u1", async () => new Response(new ReadableStream({ start: (body) => { body.enqueue(new TextEncoder().encode("{")); } }), { headers: { "content-type": "application/json" } })],
+  ])("fails in a limited time when the server takes the request and %s, and reads where the server is", async (_name, scopeId, answer) => {
+    cloud.close();
+    cloud = open(20);
+    await cloud.initialize();
+    await Bun.sleep(0);
+    told.length = 0; connections = 0;
+    inWorkspace(scopeId);
+    const asked: string[] = [];
+    // As a real one, it ends when it is told to, also while its answer is read.
+    spyOn(globalThis, "fetch").mockImplementation(Object.assign((url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      asked.push(new URL(String(url)).pathname);
+      const ended = new Promise<never>((_resolve, reject) => { init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)); });
+      return Promise.race([answer(), ended]).then((response) => new Response(response.body?.pipeThrough(new TransformStream(), { signal: init!.signal! }), response));
+    }, { preconnect: (): void => {} }));
+    Object.defineProperty(process, "type", { value: "browser", configurable: true });
+    try { await expect(Promise.race([choose("org-2"), Bun.sleep(2_000).then(() => "still waiting")])).rejects.toThrow("Workspace selection failed"); }
+    finally { Reflect.deleteProperty(process, "type"); }
+    await Bun.sleep(0);
+    // Connected again by what the server says now: its workspace is in the status the page reads.
+    expect([asked, told, connections, endings, cloud.signedIn()]).toEqual([["/api/auth/organization/set-active"], ["pause", "connect"], 1, 0, true]);
   });
 
   it("says nothing of the workspace when another sign-in was started meanwhile", async () => {
