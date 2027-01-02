@@ -48,13 +48,17 @@ export class ReadingPlace {
     this.moved(false);
   }
 
+  /** Where an item's own words start: the lines over them, such as the day, go to an older item when one comes above. */
+  private topOf(item: Element): number {
+    return (item.querySelector(":scope > :not([data-pdmux-over])") ?? item).getBoundingClientRect().top;
+  }
+
   /** The first item in view and where it is, so it can be put back there. */
   private first(): { id: string; top: number } | null {
     if (!this.box) return null;
     const edge = this.box.getBoundingClientRect().top;
     for (const element of this.box.querySelectorAll<HTMLElement>(`[${this.attribute}]`)) {
-      const { top, bottom } = element.getBoundingClientRect();
-      if (bottom > edge) return { id: element.getAttribute(this.attribute) ?? "", top };
+      if (element.getBoundingClientRect().bottom > edge) return { id: element.getAttribute(this.attribute) ?? "", top: this.topOf(element) };
     }
     return null;
   }
@@ -69,7 +73,7 @@ export class ReadingPlace {
       if (!box) return;
       if (this.follows) return this.toEnd();
       const same = place && box.querySelector(`[${this.attribute}="${CSS.escape(place.id)}"]`);
-      if (same) box.scrollTop += same.getBoundingClientRect().top - place.top;
+      if (same) box.scrollTop += this.topOf(same) - place.top;
       this.judge();
       this.moved(this.follows);
     };

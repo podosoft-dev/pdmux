@@ -447,12 +447,12 @@
           <ol class="grid grid-cols-1 gap-4" data-testid="chat-list">
             {#each entries as entry (entry.item.key)}
               <li class="grid min-w-0 grid-cols-1 gap-4" data-pdmux-item={entry.item.key}>
-                {#if entry.day}<p class="text-muted-foreground text-center text-xs" data-testid="chat-day">{entry.day}</p>{/if}
+                {#if entry.day}<p data-pdmux-over class="text-muted-foreground text-center text-xs" data-testid="chat-day">{entry.day}</p>{/if}
                 {#if entry.fresh}
-                  <p class="text-primary before:border-primary/40 after:border-primary/40 flex items-center gap-2 text-xs font-medium before:flex-1 before:border-t after:flex-1 after:border-t" data-testid="chat-new-line">{copy.newHere}</p>
+                  <p data-pdmux-over class="text-primary before:border-primary/40 after:border-primary/40 flex items-center gap-2 text-xs font-medium before:flex-1 before:border-t after:flex-1 after:border-t" data-testid="chat-new-line">{copy.newHere}</p>
                 {/if}
                 {#if entry.switched}
-                  <p class="text-muted-foreground text-center text-xs" data-testid="chat-other-conversation">{copy.otherConversation}</p>
+                  <p data-pdmux-over class="text-muted-foreground text-center text-xs" data-testid="chat-other-conversation">{copy.otherConversation}</p>
                 {/if}
                 {#if entry.item.kind === "note"}
                   <ChatNote note={entry.item.note} {times} now={source.feed.now} />

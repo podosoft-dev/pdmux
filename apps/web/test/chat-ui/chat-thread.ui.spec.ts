@@ -163,12 +163,12 @@ test("[TC-PDCOORD-132] [TC-PDCOORD-254] holds the place while older messages are
   await scrollTo(page, 0);
   const first = page.locator("[data-pdmux-item]").first();
   const held = page.locator(`[data-pdmux-item="${await first.getAttribute("data-pdmux-item")}"]`);
-  const topWas = await held.evaluate((one) => one.getBoundingClientRect().top);
+  const topWas = await held.locator(":scope > :last-child").evaluate((one) => one.getBoundingClientRect().top);
   const items = await page.locator("[data-pdmux-item]").count();
   server.olderHeld = null;
   free();
   await expect.poll(() => page.locator("[data-pdmux-item]").count()).toBeGreaterThan(items);
-  await expect.poll(() => held.evaluate((one) => one.getBoundingClientRect().top)).toBeCloseTo(topWas, 0);
+  await expect.poll(() => held.locator(":scope > :last-child").evaluate((one) => one.getBoundingClientRect().top)).toBeCloseTo(topWas, 0);
   expect(await atEnd(page)).toBe(false);
   await page.getByTestId("chat-fresh").click();
   await expect(page.getByTestId("chat-fresh")).toHaveCount(0);
@@ -755,11 +755,15 @@ test("[TC-PDCOORD-415] reads the older pages as the person scrolls up, one at a 
   expect(olderAsked(server)).toHaveLength(1);
   await expect(page.getByTestId("chat-older-announced")).toHaveText(english.chat.olderReading);
   const held = page.locator(`[data-pdmux-item="${await page.locator("[data-pdmux-item]").first().getAttribute("data-pdmux-item")}"]`);
-  const top = await held.evaluate((one) => one.getBoundingClientRect().top);
+  // Its words: at the very top the day stands over them, and goes to an older item.
+  await expect(held.getByTestId("chat-day")).toHaveCount(1);
+  const words = held.locator(":scope > :last-child");
+  const top = await words.evaluate((one) => one.getBoundingClientRect().top);
   server.olderHeld = null;
   free();
   await expect.poll(() => count(page)).toBeGreaterThan(before);
-  await expect.poll(() => held.evaluate((one) => one.getBoundingClientRect().top)).toBeCloseTo(top, 0);
+  await expect.poll(() => words.evaluate((one) => one.getBoundingClientRect().top)).toBeCloseTo(top, 0);
+  await expect(held.getByTestId("chat-day")).toHaveCount(0);
   await expect(page.getByTestId("chat-older-announced")).toHaveText("");
   // Standing still asks for nothing more.
   await page.waitForTimeout(500);
