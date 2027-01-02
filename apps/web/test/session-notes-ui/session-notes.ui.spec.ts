@@ -218,6 +218,8 @@ test("[TC-PDCOORD-144] a chat opened while its host was away ends too when the h
   await hostSays(page, at(100, false));
   await report(page, []);
   await page.evaluate(() => void dispatchEvent(new Event("pane-chat-button")));
+  // What it has read by then is what it keeps: an id that is another session's is not asked again.
+  await expect(notes(page)).toHaveCount(10);
   await box(page).fill("for the one before");
   // The thread hears of the number for the first time, so only the panel knows that it was another's.
   await hostSays(page, at(200, false));
