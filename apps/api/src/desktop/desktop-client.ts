@@ -594,7 +594,10 @@ export class DesktopClient {
       const ours = commonForm(mine, keys), theirsNow = commonForm(record?.value ?? null, keys);
       // The server has the edit whose answer was lost: only what changed here since is a new one.
       const arrived = pending[key] && (hasLanded(record?.value, pending[key].edit) || recordHash(theirsNow) === recordHash(commonForm(pending[key].sent, keys)));
-      const base = commonForm((arrived ? pending[key]!.mine : synced[key]) ?? null, keys) ?? undefined;
+      // ⚠ NOTED BEFORE ANOTHER EDIT TAKES ITS PLACE in `pending`: when that one is lost as well, the first is known from
+      // nowhere else, and it would be read as made again here, or its panes as closed on the web.
+      if (arrived) synced[key] = pending[key]!.mine;
+      const base = commonForm(synced[key] ?? null, keys) ?? undefined;
       const decision = decideLayout({ base, mine: ours, theirs: theirsNow, deleted: record !== undefined });
       if (decision.take === "wait") continue;
       if (decision.take === "same" || decision.take === "theirs") {

@@ -763,6 +763,36 @@ describe("[TC-PDDESKTOP-094] an edit that was not sent yet outlives a workspace 
       await both("mine", "mine", "one", "web");
     });
 
+    /** A sync whose edit never leaves. */
+    const unsent = async (): Promise<void> => {
+      const { fetch: real } = globalThis;
+      let requests = 0;
+      globalThis.fetch = Object.assign(async (...request: Parameters<typeof fetch>) => {
+        if (String(request[0]).endsWith("/desktop/sync") && (requests += 1) === 2) throw new TypeError("never left");
+        return real(...request);
+      }, { preconnect: (): void => {} });
+      try { await world.sync().catch(() => undefined); } finally { globalThis.fetch = real; }
+      expect(requests).toBe(2);
+    };
+
+    describe("and a second save that never left before it", () => {
+      beforeEach(async () => { await arrange([on("s1", "one"), on("s2", "two")]); await settle(); });
+
+      it("a pane closed by the first and put back by the second is there", async () => {
+        await arrange([on("s1", "one")]); await unanswered();
+        await arrange([on("s1", "one"), on("s2", "two")]); await unsent();
+        await web((slots) => [...slots, on("s9", "more", world.remote)]);
+        await both("more", "one", "two");
+      });
+
+      it("a pane the first added and the web closed stays closed, and one it renamed is there once", async () => {
+        await here(on("s3", "three"), on("s4", "four")); await unanswered();
+        await here(on("s5", "five")); await unsent();
+        await web((slots) => slots.flatMap((slot) => (slot?.session === "three" ? [] : [slot?.session === "four" ? { ...slot, session: "renamed" } : slot])));
+        await both("five", "one", "renamed", "two");
+      });
+    });
+
     it("a layout made here whose first save was not answered takes what the web changed in it", async () => {
       const own = await world.desktop.prefs.createLayout("local", "Own", { mode: "split4", slots: [on("o1", "own")] });
       await unanswered();
