@@ -271,6 +271,53 @@ describe("[TC-PDDESKTOP-103] a computer that is a host in no workspace", () => {
       expect(await said()).toEqual({ hosts: [] });
     });
 
+    it("[TC-PDDESKTOP-112] its card settings stop no synchronization while the person has not chosen, and stay here", async () => {
+      may(true); await world.sync(); may(false);
+      await takeOut(); await world.sync(); may(true); await world.sync();
+      await world.desktop.prefs.putHostPref("local", world.desktop.scope, world.local, { collapsed: true });
+      await world.sync(); await world.sync();
+      expect((await world.status()).error).toBeNull();
+      expect((await world.account()).hostPrefs[world.local]).toEqual({ collapsed: true });
+    });
+
+    it("[TC-PDDESKTOP-112] is shared again as a new host when the person chooses this computer's", async () => {
+      may(true); await world.sync(); may(false);
+      const before = await takeOut(); await world.sync();
+      may(true); await world.sync();
+      const key = await ownKey();
+      expect((await world.status()).conflicts).toMatchObject([{ key }]);
+      const answer = await world.desktop.app.handle(new Request("http://127.0.0.1/desktop/resolve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, choice: "local" }) }));
+      expect([answer.status, await answer.json()]).toMatchObject([200, { error: null, conflicts: [] }]);
+      const now = (await own())!;
+      expect(now).not.toBe(before);
+      await world.sync();
+      expect(await ownOnServer()).toBe("this-computer");
+      expect(panesOf(await onServer())).toEqual([box, now]);
+      expect(panesOf(await onDesktop())).toEqual([await mirror(), world.local]);
+      expect(await world.shown()).toEqual(["box-b", "this-computer"]);
+    });
+
+    it("[TC-PDDESKTOP-112] and a second person's panes of this computer are its panes again", async () => {
+      await world.server.prefs.putLayout("second", "default", { mode: "split4", slots: [pane("s", box)], revision: Date.now() }, true);
+      const become = async (userId: string): Promise<void> => {
+        await world.control("disconnect");
+        world.server.session.user.id = userId;
+        await world.move(B); await world.sync();
+      };
+      world.manager = true; await world.move(B); await world.sync(); world.manager = false;
+      await become("second");
+      const boxHere = (await world.list()).find((host) => host.label === "box-b")!.id as string;
+      await arrange([pane("s", boxHere), pane("theirs", world.local)]); await world.sync();
+      await become("remote");
+      await takeOut(); await world.sync();
+      may(true); await world.sync(); await world.desktop.router.client!.sync({ key: await ownKey(), choice: "local" }); may(false);
+      const now = (await own())!;
+      expect(panesOf(payloadOf((await world.server.prefs.readAccount("second")).layouts))).toEqual([box, now]);
+      await become("second");
+      expect(panesOf(await onDesktop())).toEqual([boxHere, world.local]);
+      expect(panesOf(payloadOf((await world.server.prefs.readAccount("second")).layouts))).toEqual([box, now]);
+    });
+
     it("keeps its panes where the person's other computer hears of it later, and edits them before", async () => {
       may(true); await world.sync(); may(false);
       const first = world.computer, other = await world.addComputer();
@@ -286,6 +333,25 @@ describe("[TC-PDDESKTOP-103] a computer that is a host in no workspace", () => {
         expect(panesOf(await onServer())).toEqual([box, key, key]);
         expect(panesOf(await onDesktop())).toEqual([await mirror(), world.local, world.local]);
       } finally { world.use(other); world.stop(); await other.data.destroy(); world.use(first); }
+    });
+
+    it("[TC-PDDESKTOP-112] and so are the panes of it on the person's other computer, which knew only that it was removed", async () => {
+      may(true); await world.sync(); may(false);
+      const first = world.computer, other = await world.addComputer();
+      world.use(other); await world.move(B); await world.sync();
+      world.use(first); await takeOut();
+      world.use(other); await world.sync();
+      world.use(first); await world.sync();
+      may(true); await world.sync(); await world.desktop.router.client!.sync({ key: await ownKey(), choice: "local" }); may(false);
+      const now = (await own())!, key = await ownKey();
+      world.use(other);
+      try {
+        await world.sync(); await world.sync();
+        expect(panesOf(await onServer())).toEqual([box, now]);
+        const row = (await world.desktopData.getRepository(DesktopRecord).findOneByOrFail({ key })).hostId!;
+        expect(panesOf(await onDesktop())).toEqual([await mirror(), row]);
+        expect((await world.list()).map((host) => host.id)).toContain(row);
+      } finally { world.stop(); await other.data.destroy(); world.use(first); }
     });
   });
 });

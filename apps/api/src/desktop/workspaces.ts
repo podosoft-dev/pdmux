@@ -28,6 +28,8 @@ export interface WorkspaceAccount {
   elsewhere?: ElsewhereSaid;
   /** Sync key of a host -> the server's id of it, in this workspace. */
   hostIds: Record<string, string>;
+  /** The server's id a host had before it was removed there and shared again -> its sync key. */
+  formerIds?: Record<string, string>;
   /** The person's organizations, as the server listed them in this workspace. */
   organizations?: Array<{ id: string; name: string }>;
   /** The server's ids of this workspace's hosts that were deleted, and of the hosts of workspaces the person left. */
@@ -60,7 +62,7 @@ export function layoutHostIds(value: unknown, found = new Set<string>()): Set<st
 }
 
 function namedBy(account: WorkspaceAccount): Set<string> {
-  const ids = new Set([...Object.values(account.hostIds), ...(account.removed ?? [])]);
+  const ids = new Set([...Object.values(account.hostIds), ...Object.keys(account.formerIds ?? {}), ...(account.removed ?? [])]);
   for (const { record } of Object.values(account.bases)) if (record.kind === "layout") layoutHostIds(record.value?.payload, ids);
   return ids;
 }
@@ -150,9 +152,14 @@ export function leaveWorkspaces(accounts: Record<string, WorkspaceAccount>, sele
   }
 }
 
-/** The server's id of a host -> its sync key, in every workspace of the person of `here`. */
+/** What `account` knows once its hosts are `hostIds`: a layout stored here may still name one by the id it had. */
+export function formerIds(account: WorkspaceAccount, hostIds: Readonly<Record<string, string>>): Record<string, string> {
+  return { ...account.formerIds, ...Object.fromEntries(Object.entries(account.hostIds).flatMap(([key, id]) => (hostIds[key] && hostIds[key] !== id ? [[id, key]] : []))) };
+}
+
+/** The server's id of a host, also one it had before -> its sync key, in every workspace of the person of `here`. */
 export function hostKeys(accounts: Readonly<Record<string, WorkspaceAccount>>, here: WorkspaceAccount): ReadonlyMap<string, string> {
-  return new Map(Object.values(accounts).filter((account) => samePerson(account, here)).flatMap(({ hostIds }) => Object.entries(hostIds).map(([key, id]) => [id, key] as const)));
+  return new Map(Object.values(accounts).filter((account) => samePerson(account, here)).flatMap(({ hostIds, formerIds: before = {} }) => [...Object.entries(before), ...Object.entries(hostIds).map(([key, id]) => [id, key] as const)]));
 }
 
 /**

@@ -160,7 +160,9 @@ export class DesktopService {
         if (prior && (prior.kind !== change.kind || prior.origin !== change.origin)) throw new AppException("DESKTOP_RECORD_INVALID", "Record ownership cannot change", 400);
         // A host that is not here, and its card settings: this person's app may not bring it.
         const host = current.get(change.kind === "widgets" ? change.key.slice("widgets:".length) : change.key);
-        if (member && (change.kind === "host" ? !prior : change.kind === "widgets" && !host?.value)) { refused.push(change.key); continue; }
+        // The card settings of a computer that was taken out have no host here either, whoever sends them.
+        const ofTakenOut = change.kind === "widgets" && takenOutKeys.has(change.key.slice("widgets:".length));
+        if (ofTakenOut || member && (change.kind === "host" ? !prior : change.kind === "widgets" && !host?.value)) { refused.push(change.key); continue; }
         if (!prior && change.kind === "host" && (change.origin !== batch.deviceId || !change.key.startsWith(`host:${batch.deviceId}:`))) throw new AppException("DESKTOP_RECORD_INVALID", "Cannot claim this host", 403);
         const remote: SyncRecord = prior ?? { key: change.key, kind: change.kind, origin: change.origin, value: null };
         let decision = change.resolution && change.resolutionBase !== recordHash(remote.value) ? "conflict" : chooseChange(change.base, recordHash(change.value), recordHash(remote.value), current.has(change.key), change.resolution);
@@ -232,12 +234,15 @@ export class DesktopService {
       }
       const value = hostSchema.parse(record.value);
       if (record.origin !== this.origin) {
-        if (!binding?.hostId) {
+        // Removed here, and chosen by its person to be shared again: a new host, which every pane of the old one names.
+        const before = binding?.hostId && !(await this.liveHosts(session)).has(record.key) ? binding.hostId : null;
+        if (!binding?.hostId || before) {
           // ⚠ A ROW OF ITS OWN IN EVERY CONNECTION: one host has one key in two workspaces, for two people, and at two
           // addresses of a server that does not say who it is, and labels are unique in the scope.
           const name = this.connectionKey ? [this.connectionKey, record.key] : record.key;
           const host = await this.pdmux.hosts.create(scope, { label: `desktop:${recordHash(name).slice(0, 48)}`, enabled: value.enabled });
           binding = await this.remember(session, record, host.id);
+          if (before && this.origin === "server") await this.renameHost(scope, before, host.id);
           await this.nameSharedHosts(session);
         } else await this.pdmux.hosts.update(scope, binding.hostId, { enabled: value.enabled, sortOrder: value.sortOrder });
         // On the server, a shared row keeps the desktop's services and Git roots in its own rows, so
@@ -317,6 +322,29 @@ export class DesktopService {
   private async renameInLayouts(session: AuthSession, ids: ReadonlyMap<string, string>): Promise<void> {
     for (const { name, payload } of (await this.pdmux.prefs.readAccount(session.user.id)).layouts) {
       if ([...layoutHostIds(payload)].some(id => ids.has(id))) await this.pdmux.prefs.putLayout(session.user.id, name, mapHostIds(payload, ids) as Record<string, unknown>, undefined);
+    }
+  }
+
+  /**
+   * Another id for a host, in the layouts of everybody who synchronizes here: two people can use one computer, and
+   * the second one's layouts still name the host as it was.
+   *
+   * ⚠ ON TOP OF WHAT IS STORED, OR NOT AT ALL: only the lock of the person who synchronizes is held, so each write
+   * is a compared one, and one that came too late is made again on the newer layout.
+   */
+  private async renameHost(scopeId: string, from: string, to: string): Promise<void> {
+    const people = new Set((await this.records.find({ where: { scopeId, kind: "layout" }, select: { userId: true } })).map(row => row.userId));
+    for (const userId of people) {
+      for (let attempt = 0, moved = true; moved && attempt < 5; attempt += 1) {
+        moved = false;
+        for (const { name, payload, revision } of (await this.pdmux.prefs.readAccount(userId)).layouts) {
+          if (!layoutHostIds(payload).has(from)) continue;
+          await this.pdmux.prefs.putLayout(userId, name, mapHostIds(payload, new Map([[from, to]])) as Record<string, unknown>, undefined, null, false, revision).catch((error: unknown) => {
+            if (!(error instanceof AppException && (error.code === "LAYOUT_REVISION_CHANGED" || error.code === "LAYOUT_NOT_FOUND"))) throw error;
+            moved = true;
+          });
+        }
+      }
     }
   }
 

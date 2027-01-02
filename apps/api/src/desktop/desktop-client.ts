@@ -18,7 +18,7 @@ import { serverNoticePageSchema } from "./notice-relay";
 import { accountOwner, type NamedPayload } from "../prefs/prefs.service";
 import { decideLayout, editName, hasLanded, hasPanes, namedAs } from "./layout-merge";
 import { accountFor, isHome, noteServer, outdated, upgradeAccounts, type StoredAccounts } from "./server-accounts";
-import { commonForm, elsewhereSaid, hostKeys, layoutHostIds, leaveWorkspaces, panePlaces, workspacesOf, type WorkspaceAccount, type Workspaces } from "./workspaces";
+import { commonForm, elsewhereSaid, formerIds, hostKeys, layoutHostIds, leaveWorkspaces, panePlaces, workspacesOf, type WorkspaceAccount, type Workspaces } from "./workspaces";
 
 interface AccountState extends WorkspaceAccount {
   url: string; userId: string; scopeId: string;
@@ -483,6 +483,7 @@ export class DesktopClient {
           return;
         }
         account.removed = removedHosts(account, result);
+        account.formerIds = formerIds(account, result.hostIds);
         account.hostIds = result.hostIds;
         account.elsewhere = elsewhereSaid(result);
         // What this computer says of itself and the server did not take stays as it is here, and is not for a person to settle.
@@ -492,6 +493,8 @@ export class DesktopClient {
           if (epoch !== this.epoch) return;
           // Taken out there by an administrator: with the right to add it again, the person is asked (a conflict).
           if (kept.has(record.key) && !record.value) delete account.bases[record.key];
+          // Card settings the server has no host for stay here too.
+          if (record.kind === "widgets" && result.refused?.includes(record.key)) continue;
           if (record.kind === "layout" || kept.has(record.key) || result.conflicts.some(conflict => conflict.key === record.key)) continue;
           if (!local.has(record.key) || recordHash(local.get(record.key)?.value ?? null) !== recordHash(record.value)) await this.service.apply(this.session, record, workspaces);
           account.bases[record.key] = { hash: record.hash, record };
