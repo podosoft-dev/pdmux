@@ -530,6 +530,13 @@ describe("a session opened by a press, and the pane in focus", () => {
     expect([box.left, panel.composers.get(key)]).toEqual(["for the one before", undefined]);
     expect(new ComposerState(panel.drafts, key).left).toBe("");
 
+    // So does a result that says it did not go everywhere.
+    const [sent, sender] = written();
+    sender.batches = [{ running: false, failed: 1 } as never];
+    sender.left = "";
+    sent.reported([host(PAYROLL)]);
+    expect([sent.target?.life, sent.boxOf(sent.target!) === sender]).toEqual([0, true]);
+
     // The page of every chat names the session by its end from then on.
     const [page] = written();
     page.endedAs(key, `${key}@2026-12-25T10:00:00.000Z`);

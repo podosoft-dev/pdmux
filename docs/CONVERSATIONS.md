@@ -78,6 +78,18 @@ A message is typed only while the AI is idle, asks nothing and has an empty inpu
 
 Chat uses the audited terminal dispatch path. A receipt describes delivery. Only a CLI event puts a message in history. If delivery is uncertain, inspect the terminal before resending. A changed question invalidates its answer. Claude Code supports single-choice questions, a typed answer, one-time permission and denial where the agent recognizes the dialog. Use the terminal for other dialogs, truncated questions, multi-select, Codex and OpenCode decisions. Chat never selects a persistent grant.
 
+## To other sessions with @
+
+Type `@` at the start of a word in the box of any chat to pick sessions and hosts. The list narrows with each letter of a session's or a host's name, and `@host/session` names both. What is picked stands over the words as a tag that can be removed. An `@` that is not picked stays text.
+
+- **Only the tagged sessions get the message.** The open chat gets it only when it is tagged too.
+- **A host is every session it has as the message is sent** that can receive one, each once. Their number and names stand beside the button before. A session that a workflow uses is left out, and can be picked by itself.
+- **Each session gets it the way its own chat sends**: into the AI where an AI chat is connected, else as a [note](SESSION-NOTES.md). The same permissions and limits hold. Where one of them gets a note, the text has to fit a note.
+- **A tag is that session**, by its host, id and creation time. Another session with the same name, or a later one with the same tmux id, does not get it.
+- **Every receiver has its own result.** "Sent to the AI" means that the server has the message: that session's chat says what becomes of it. "Send again" goes only to those that did not get it. A prompt goes again with the same `requestId`. A note whose answer was lost is first looked for among the session's notes, and nothing is sent while that cannot be read.
+
+The browser makes one call for each receiver (`POST /conversations/:id/send` or `POST /notes`). There is no route for many at once.
+
 ## Prompts on their way
 
 The box can send while the AI works, while a question stands and while the terminal holds a half-written line. The server holds the prompt, and the chat shows it at the end of the thread with its state: waiting (with what it waits for; it can be withdrawn), delivered (until the record has it), not delivered (write it again or remove it), or unknown. An unknown one has no way to be sent again from the chat; look at the terminal first. A withdrawn prompt returns to an empty box and never replaces words already there. One that was not delivered, or of which that is unknown, is shown to its sender alone. When the answer to a send is lost, the box looks for that send among the prompts the server holds, so the same words are not offered twice. When the answer to a withdrawal is lost and the server has the prompt no more, its words stay in the chat as unknown. A CLI with a way of its own to take a prompt gets it beside a half-written line. Where pdmux has to type, it waits until that line is sent or cleared. With an older server the box sends only while the AI is idle.

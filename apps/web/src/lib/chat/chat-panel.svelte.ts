@@ -6,6 +6,7 @@ import { SESSIONS_MAX } from "#lib/notes/notes-model.js";
 import type { SessionNudge } from "#lib/notes/session-nudge.svelte.js";
 import { ComposerState } from "./composer-state.svelte";
 import { chatKey, chatRef, pinOf, runs } from "./model";
+import type { Tag } from "./tag-model";
 import type { ChatTarget } from "./types";
 
 /** Where a screen keeps the panel's state for the next visit: the saved layout, for the terminals on a wide screen. */
@@ -27,6 +28,8 @@ export interface ChatDraft {
   text: string;
   /** Null until the person chose: the AI when it can be written to, else a note. */
   to: "ai" | "note" | null;
+  /** Who it is for instead of this session (`tag-model.ts`). */
+  tags?: readonly Tag[];
 }
 
 /**
@@ -274,11 +277,11 @@ export class ChatPanel {
     const life = this.lives.get(key) ?? 0;
     const box = this.composers.get(key);
     this.composers.delete(key);
-    if (box?.left) this.kept.set(`${key} ${life}`, { key, life, born, box });
+    if (box?.keeps) this.kept.set(`${key} ${life}`, { key, life, born, box });
     if (this.lost && chatKey(this.lost.pin) === key) this.lost = null;
     // Who reads the end of the session before stays with it, and so does what was left in its box.
     if (this.chosen && chatKey(this.chosen) === key) {
-      this.chosen = this.late && !box?.left ? null : { life, ...this.chosen };
+      this.chosen = this.late && !box?.keeps ? null : { life, ...this.chosen };
       this.late = false;
     }
     this.lives.set(key, life + 1);
@@ -315,7 +318,7 @@ export class ChatPanel {
    */
   private outlive(late: boolean): void {
     this.lost = this.pin && { pin: this.pin, place: this.place, chosen: this.chosen };
-    if (this.open || (this.pin && this.composers.get(chatKey(this.pin))?.left)) {
+    if (this.open || (this.pin && this.composers.get(chatKey(this.pin))?.keeps)) {
       this.chosen = this.held();
       this.stays = true;
       this.late = late;

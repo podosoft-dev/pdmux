@@ -6,6 +6,8 @@ import { notesApi } from "#lib/notes/api.js";
 import type { NoteSessionRef } from "#lib/notes/types.js";
 import type { ChatDraft } from "./chat-panel.svelte";
 import { OutgoingLedger, type OutgoingRow } from "./outgoing.svelte";
+import { isTaken, resolve, sessionTag, tagKey, takes, type Known, type Tag } from "./tag-model";
+import { TagBatch, type TagCalls } from "./tag-send.svelte";
 
 export type Destination = "ai" | "note";
 
@@ -47,7 +49,14 @@ export class ComposerState {
   left = $state("");
   /** Null until the person chose or wrote: the screen's default then. */
   to = $state<Destination | null>(null);
-  busy = $state<Destination | null>(null);
+  /** `tags`: who receives is being asked. */
+  busy = $state<Destination | "tags" | null>(null);
+  /** Who the words are for instead of this session; none while there is no tag. */
+  tags = $state.raw<readonly Tag[]>([]);
+  /** Why nothing went to the tags: who receives could not be read, or nobody does. */
+  tagProblem = $state<"unread" | "nobody" | null>(null);
+  /** What was sent to tags, oldest first, until the person puts it away. */
+  batches = $state.raw<readonly TagBatch[]>([]);
   outcome = $state.raw<AiOutcome | null>(null);
   /** Why a note was refused, in the person's language. */
   noteError = $state("");
@@ -67,16 +76,18 @@ export class ComposerState {
   /** The prompt whose answer was lost. ⚠ It outlives `reviewed`: one that waits is in no terminal to be seen there. */
   private lost: LostSend | null = null;
   /** What `forget` took besides the text, for a session that runs on after all. */
-  private before: (Pick<ComposerState, "to" | "outcome" | "answered"> & { lost: LostSend | null }) | null = null;
+  private before: (Pick<ComposerState, "to" | "outcome" | "answered" | "tags"> & { lost: LostSend | null }) | null = null;
 
   constructor(
     private readonly drafts: Map<string, ChatDraft>,
     private readonly key: string,
     private readonly api: ComposerCalls = calls,
+    private readonly tagCalls?: TagCalls,
   ) {
     const draft = drafts.get(key);
     this.text = draft?.text ?? "";
     this.to = draft?.to ?? null;
+    this.tags = draft?.tags ?? [];
   }
 
   /** `shown` is the destination on screen: writing keeps it, so it never changes under the words. */
@@ -85,6 +96,7 @@ export class ComposerState {
     this.left = "";
     if (text) this.to ??= shown;
     this.noteError = "";
+    this.tagProblem = null;
     if (!this.uncertain) this.outcome = null;
     this.keep();
   }
@@ -95,6 +107,93 @@ export class ComposerState {
     this.keep();
   }
 
+  /** What is on its way to tags, or did not go everywhere. */
+  private get open(): readonly TagBatch[] {
+    return this.batches.filter((one) => one.running || one.failed > 0);
+  }
+
+  /** Something of the person's is in it after the session ended. */
+  get keeps(): boolean {
+    return !!this.left || this.open.length > 0;
+  }
+
+  tag(tag: Tag): void {
+    if (!isTaken(this.tags, tag)) this.tags = [...this.tags, tag];
+    this.tagProblem = null;
+    this.keep();
+  }
+
+  untag(tag: Tag): void {
+    this.tags = this.tags.filter((one) => tagKey(one) !== tagKey(tag));
+    this.tagProblem = null;
+    this.keep();
+  }
+
+  /**
+   * Sends to the tags, and to nobody else. `look` reads who can receive at this moment: a whole host is whoever it has now.
+   * Resolves once the words are on their way; `batches` says what comes of them.
+   */
+  async sendTagged(look: () => Promise<Known>): Promise<void> {
+    if (this.busy || this.tags.length === 0) return;
+    const { text, tags } = this;
+    this.busy = "tags";
+    this.tagProblem = null;
+    try {
+      const { to, gone, empty } = resolve(tags, await look());
+      // The session ended meanwhile, and its box with it.
+      if (this.text !== text || this.tags !== tags) return;
+      if (to.length === 0) this.tagProblem = "nobody";
+      else if (takes(text, to)) {
+        const batch = new TagBatch(text, to, gone, this.tagCalls, empty);
+        // What did not go everywhere stays until the person has done something about it.
+        this.batches = [...this.open, batch];
+        this.text = "";
+        this.tags = [];
+        this.keep();
+        this.follow(batch.run());
+      }
+    } catch {
+      this.tagProblem = "unread";
+    } finally {
+      this.busy = null;
+    }
+  }
+
+  /** Sends one of them again, only where it did not go. */
+  async retryTagged(batch: TagBatch, look: () => Promise<Known>): Promise<void> {
+    if (batch.running || this.busy) return;
+    this.busy = "tags";
+    this.tagProblem = null;
+    try {
+      const known = await look();
+      this.follow(batch.retry((to) => resolve([sessionTag(to)], known).to[0] ?? null));
+    } catch {
+      this.tagProblem = "unread";
+    } finally {
+      this.busy = null;
+    }
+  }
+
+  dismiss(batch: TagBatch): void {
+    this.batches = this.batches.filter((one) => one !== batch);
+  }
+
+  /** Moves the words of one into an empty box, for the sessions alone that did not get them. */
+  rewrite(batch: TagBatch): void {
+    if (this.text || this.tags.length > 0 || this.busy || this.before || !batch.movable) return;
+    this.text = batch.text;
+    this.tags = [...batch.rows.filter((row) => row.state === "failed" || row.state === "gone").map((row) => sessionTag(row.to)), ...batch.empty];
+    this.left = "";
+    this.tagProblem = null;
+    this.dismiss(batch);
+    this.keep();
+  }
+
+  /** One of them can be this very session: its thread is read again. */
+  private follow(run: Promise<void>): void {
+    void run.then(() => (this.ended += 1));
+  }
+
   /** The person looked at the terminal after a delivery nobody can vouch for. */
   reviewed(): void {
     this.outcome = null;
@@ -103,10 +202,11 @@ export class ComposerState {
   /** The session is over. Its tmux id is used again, and the next session must not find these words. */
   forget(): void {
     // ⚠ ONLY ITS OWN: kept past the end, it is forgotten once more on screen, and the id's draft is the next session's then.
-    if (this.text || this.to) this.drafts.delete(this.key);
+    if (this.text || this.to || this.tags.length > 0) this.drafts.delete(this.key);
     if (this.text) this.left = this.text;
     this.before = {
       to: this.to ?? this.before?.to ?? null,
+      tags: this.tags.length > 0 ? this.tags : (this.before?.tags ?? []),
       outcome: this.outcome ?? this.before?.outcome ?? null,
       answered: this.answered || (this.before?.answered ?? ""),
       lost: this.lost ?? this.before?.lost ?? null,
@@ -114,6 +214,8 @@ export class ComposerState {
     this.lost = null;
     this.text = "";
     this.to = null;
+    this.tags = [];
+    this.tagProblem = null;
     this.outcome = null;
     this.noteError = "";
     this.answered = "";
@@ -126,6 +228,7 @@ export class ComposerState {
     this.before = null;
     if (this.text || !this.left) this.to ??= before.to;
     else [this.text, this.to] = [this.left, before.to];
+    if (this.tags.length === 0) this.tags = before.tags;
     this.left = "";
     // ⚠ A delivery nobody can vouch for holds the next one still.
     this.outcome ??= before.outcome;
@@ -287,7 +390,7 @@ export class ComposerState {
   }
 
   private keep(): void {
-    if (this.text || this.to) this.drafts.set(this.key, { text: this.text, to: this.to });
+    if (this.text || this.to || this.tags.length > 0) this.drafts.set(this.key, { text: this.text, to: this.to, ...(this.tags.length > 0 ? { tags: this.tags } : {}) });
     else this.drafts.delete(this.key);
   }
 }
