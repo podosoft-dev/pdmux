@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## 0.35.1
+
+### Upgrade notes
+
+- There is no database migration. The host agent is **0.1.69**. Hosts with automatic updates on take it
+  by themselves, and their running sessions go on.
+- A computer now keeps one server link (access while the app is closed), of the workspace its app is
+  in. One made or removed in another workspace ends what is left in the first.
+
+### Conversations
+
+- Read a chat on a phone that lies on its side. The box took all of the room there: what you write and
+  its buttons now share one row.
+- Keep the newest message in view when a phone is turned.
+- After `@`, list a session whose own name has what you typed before sessions that only match by host.
+
+### Desktop app
+
+- When the app leaves a workspace, take that workspace's hosts out of the list at once, and remove this
+  computer's server link to it, also when the next workspace does not take this computer.
+- Connect once, not twice, when you choose a workspace while the app is connecting by itself.
+- Compare a synchronization conflict in words, showing only what differs.
+
+### Host agent
+
+- `pdmux-agent doctor` on a Mac says when the agent needs permission for the local network, and where to
+  turn it on. Without it, programs in a session get "No route to host" on macOS 15 and later.
+
 ## 0.35.0
 
 ### Upgrade notes
