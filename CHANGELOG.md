@@ -1,5 +1,52 @@
 # CHANGELOG
 
+## 0.35.0
+
+### Upgrade notes
+
+- There is no database migration, and the host agent stays at **0.1.68**.
+- Notes, tags and the older messages of a chat need only the server. New windows, web links and the
+  layout fixes of the desktop app need the new app as well. How a layout is merged after a lost
+  answer is decided on the server, so update the server too.
+
+### Conversations
+
+- Show what a session received on the left, and what it sent and what you wrote on the right, each
+  with who wrote to whom.
+- Give notes room to read: paragraphs, and lists that hang after their marker.
+- Open a file that a note names in the file viewer, at its line. Only files that exist on the
+  writer's host are links.
+- Open a chat with its last 20 items and read older ones while scrolling up. The words you read stay
+  in place. A new note no longer reads every open page again.
+- Type `@` in the box to leave a note for chosen sessions, or for every session of a host. The
+  receivers are shown before it is sent, and what became of each after. A note whose answer was lost
+  is left only once when it is sent again.
+- Keep what is written but not sent by person in every window.
+
+### API
+
+- `GET /notes/session` and the chat's messages take `limit`, and `GET /notes/session` takes `since`
+  and `rev` and answers which older notes changed. `POST /notes` takes an optional `requestId`.
+  Calls without them answer as before.
+
+### Desktop app
+
+- "Open in a new window" opens a terminal or a repository in a window of its own. It did nothing.
+- Open a web link that a program marked in a terminal in the browser.
+- Keep panes that were added after a first sign-in that was cut off, panes of a computer that is
+  shared in no workspace, and panes of a shared computer that was taken out of it.
+- Keep synchronizing after a computer was taken out of a workspace.
+- Add no pane twice when the answer to a saved layout was lost.
+- Say so when a workspace change did not happen, and stop waiting for it after 15 seconds.
+- Connect again, instead of signing out, when the server carries out a workspace change late.
+- Show the workspace by its name, and the last synchronization in your language and time zone, in
+  Settings > Server connection.
+
+### Hosts and sessions
+
+- Keep a pane that waits for its agent when late output of its old terminal arrives.
+- Name a computer that is in no workspace, instead of showing its pane as one of a deleted host.
+
 ## 0.34.1
 
 ### Upgrade notes
