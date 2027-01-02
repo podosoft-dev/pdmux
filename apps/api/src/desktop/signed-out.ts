@@ -1,10 +1,11 @@
 import { omitHostReferences } from "@pdmux/desktop-protocol";
 import type { Repository } from "typeorm";
-import type { LayoutRows, LayoutSets, LayoutView, PrefsView } from "../prefs/prefs.service";
+import type { LayoutRows, LayoutSets, LayoutView, NamedPayload, PrefsView } from "../prefs/prefs.service";
 import { signedOutOwner } from "../prefs/prefs.service";
 import type { DesktopClient } from "./desktop-client";
 import type { DesktopRecord } from "./desktop-record.entity";
 import type { DesktopService } from "./desktop.service";
+import { decideLayout } from "./layout-merge";
 import { layoutHostIds } from "./workspaces";
 
 /** What one person's desktop is to its server. `signedIn` is not "connected": a server that is away changes nothing. */
@@ -39,7 +40,7 @@ const NONE: ReadonlySet<string> = new Set();
  */
 export class SignedOutView implements LayoutSets {
   constructor(
-    private readonly client: Pick<DesktopClient, "access" | "signedOutSeeded" | "noteSignedOutSeeded" | "panePlaces">,
+    private readonly client: Pick<DesktopClient, "access" | "signedOutSeeded" | "noteSignedOutSeeded" | "signedOutFrom" | "panePlaces">,
     private readonly records: Repository<DesktopRecord>,
     private readonly service: Pick<DesktopService, "readsEveryHost">,
   ) {}
@@ -64,7 +65,26 @@ export class SignedOutView implements LayoutSets {
   }
 
   seeded(userId: string): Promise<boolean> { return this.client.signedOutSeeded(userId); }
-  noteSeeded(userId: string): Promise<void> { return this.client.noteSignedOutSeeded(userId); }
+  noteSeeded(userId: string, from?: NamedPayload[]): Promise<void> { return this.client.noteSignedOutSeeded(userId, from); }
+
+  /**
+   * Each layout's two edits are put together as a sync does it (`decideLayout`), from what both sets had when the
+   * signed-out one was started. ⚠ A state of 0.34.1 does not have that: then every pane of both is kept.
+   */
+  async carry(userId: string, rows: NamedPayload[], kept: NamedPayload[]): Promise<NamedPayload[]> {
+    const from = await this.client.signedOutFrom(userId) ?? [];
+    const bare = async (layouts: NamedPayload[]): Promise<Map<string, Record<string, unknown>>> => {
+      const payloads = await this.seed(userId, layouts.map((layout) => layout.payload));
+      return new Map(layouts.map(({ name }, at) => [name, { payload: payloads[at] ?? {} }]));
+    };
+    const [was, now] = [await bare(from), await bare(rows)];
+    const there = new Map(kept.map(({ name, payload }) => [name, { payload }]));
+    return [...now].flatMap(([name, mine]) => {
+      const decision = decideLayout({ base: was.get(name), mine, theirs: there.get(name) ?? null, deleted: !there.has(name) });
+      const value = decision.take === "merged" ? decision.value : decision.take === "mine" ? mine : null;
+      return value ? [{ name, payload: value.payload as Record<string, unknown> }] : [];
+    });
+  }
 
   async elsewhere(userId: string, layouts: readonly LayoutView[]): Promise<PrefsView["elsewhere"]> {
     const { signedIn, connection } = await this.client.access(userId);

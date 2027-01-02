@@ -15,7 +15,7 @@ import { hostRoute } from "./host-route";
 import type { DesktopAccess } from "./signed-out";
 import { terminalStream } from "./terminal-stream";
 import { serverNoticePageSchema } from "./notice-relay";
-import { accountOwner } from "../prefs/prefs.service";
+import { accountOwner, type NamedPayload } from "../prefs/prefs.service";
 import { decideLayout, hasPanes, namedAs } from "./layout-merge";
 import { accountFor, isHome, noteServer, outdated, upgradeAccounts, type StoredAccounts } from "./server-accounts";
 import { commonForm, elsewhereSaid, hostKeys, layoutHostIds, leaveWorkspaces, panePlaces, workspacesOf, type WorkspaceAccount, type Workspaces } from "./workspaces";
@@ -39,6 +39,11 @@ interface ClientState extends StoredAccounts<AccountState> {
   endedBy?: EndedBy;
   /** The signed-out layouts were started once (`PrefsService`): when the person deletes them all, they stay deleted. */
   signedOutSeeded?: boolean;
+  /**
+   * What the signed-out layouts were started from, while the first synchronization is still to come (`layoutStart`):
+   * only what was changed since is carried over then (`SignedOutView.carry`).
+   */
+  signedOutFrom?: NamedPayload[];
 }
 const isLayout = (key: string): boolean => key.startsWith("layout:");
 const contextSchema = z.object({ version: z.literal(DESKTOP_PROTOCOL_VERSION), userId: z.string(), scopeId: z.string(), organizations: z.array(z.object({ id: z.string(), name: z.string() })).optional(), server: z.string().min(1).max(128).optional() });
@@ -181,10 +186,12 @@ export class DesktopClient {
     return stored && await this.current(userId, stored);
   }
   async signedOutSeeded(userId: string): Promise<boolean> { return (await this.stateOf(userId))?.signedOutSeeded === true; }
-  async noteSignedOutSeeded(userId: string): Promise<void> {
+  async signedOutFrom(userId: string): Promise<NamedPayload[] | undefined> { return (await this.stateOf(userId))?.signedOutFrom; }
+  async noteSignedOutSeeded(userId: string, from?: NamedPayload[]): Promise<void> {
     const state = await this.stateOf(userId);
     if (!state) return;
     state.signedOutSeeded = true;
+    if (from && state.layoutStart !== undefined) state.signedOutFrom = from;
     await this.store.save({ userId, state: JSON.parse(JSON.stringify(state)) as Record<string, unknown> });
   }
   requireProfile(session: AuthSession): void {
@@ -527,13 +534,15 @@ export class DesktopClient {
     if (result.version !== DESKTOP_PROTOCOL_VERSION || result.userId !== account.userId || result.scopeId !== account.scopeId || !Array.isArray(result.records)) throw new Error("Invalid sync response");
     return result;
   }
+  /** The first synchronization of this computer got as far as the layouts. */
+  private started(): void { delete this.state.layoutStart; delete this.state.signedOutFrom; }
   /**
    * The layouts of a sync. The server's are in its answer; `decideLayout` holds them against what both sides had
    * after the last sync, and only a layout changed here is sent, as the answer to the very value the server has.
    * When that moved meanwhile the server says so, nothing is taken for done, and the next period does it again.
    * False when the connection ended meanwhile.
    */
-  private async syncLayouts(account: AccountState, local: ReadonlyMap<string, SyncRecord>, result: SyncResult, workspaces: Workspaces, epoch: number, send: boolean): Promise<boolean> {
+  private async syncLayouts(account: AccountState, local: Map<string, SyncRecord>, result: SyncResult, workspaces: Workspaces, epoch: number, send: boolean): Promise<boolean> {
     const session = this.session!;
     const synced = (this.state.layoutSets ??= {})[account.person] ??= {};
     const pending = (this.state.layoutPending ??= {})[account.person] ??= {};
@@ -561,6 +570,20 @@ export class DesktopClient {
     const starting = this.state.layoutStart === account.person;
     const replaced = starting && [...theirs.values()].some(({ value }) => value !== null && hasPanes(value));
     if (starting) await this.service.pdmux.prefs.startSignedOut(session.user.id);
+    if (replaced) {
+      // Everything is in the signed-out ones now. ⚠ FROM HERE ON WHAT IS HERE IS WHAT BOTH SIDES HAD, SO THE SERVER'S
+      // TAKE ITS PLACE, and it is stored before the first one does: a sync that ends halfway and starts over would
+      // take the server's layouts for this computer's own.
+      for (const [key, record] of [...local]) {
+        if (!isLayout(key) || !record.value) continue;
+        if (epoch !== this.epoch) return false;
+        if (theirs.has(key)) { synced[key] = commonForm(record.value, keys)!; continue; }
+        await this.service.apply(session, { key, kind: "layout", origin: "personal", value: null }, workspaces);
+        local.delete(key);
+      }
+      this.started();
+      await this.save();
+    }
     const edits: SyncChange[] = [];
     // A deletion first: the person may have made room for the layout that comes next.
     const all = [...new Set([...local.keys(), ...Object.keys(synced), ...theirs.keys()])].filter(isLayout)
@@ -568,10 +591,6 @@ export class DesktopClient {
     for (const key of all) {
       if (epoch !== this.epoch) return false;
       const mine = local.get(key)?.value ?? null, record = theirs.get(key);
-      if (replaced) {
-        if (record) await take(record); else await this.service.apply(session, { key, kind: "layout", origin: "personal", value: null }, workspaces);
-        continue;
-      }
       const ours = commonForm(mine, keys), theirsNow = commonForm(record?.value ?? null, keys);
       // The server has the edit whose answer was lost: only what changed here since is a new one.
       const arrived = pending[key] && recordHash(theirsNow) === recordHash(commonForm(pending[key].sent, keys));
@@ -589,7 +608,7 @@ export class DesktopClient {
       if (send && sent && ours) pending[key] = { sent, mine: ours }; else if (send) delete pending[key];
       edits.push({ key, kind: "layout", origin: "personal", value: outgoing, base: null, resolution: "local", resolutionBase: recordHash(record?.value ?? null) });
     }
-    if (starting) delete this.state.layoutStart;
+    if (starting) this.started();
     if (!send || edits.length === 0) return true;
     await this.save();
     edits.sort((a, b) => Number(a.value !== null) - Number(b.value !== null));

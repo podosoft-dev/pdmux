@@ -25,6 +25,8 @@ export type LayoutSet = "account" | "signed-out" | `account:${string}`;
 /** A set, and the owner its rows are stored under. */
 export interface LayoutRows { set: LayoutSet; key: string }
 
+export interface NamedPayload { name: string; payload: Record<string, unknown> }
+
 /** Which set a person's screens use now. Injected by the desktop runtime; a server has one set. */
 export interface LayoutSets {
   /** ⚠ Asked once per operation: what it answers names the rows of the whole operation. */
@@ -35,7 +37,13 @@ export interface LayoutSets {
   start(userId: string): Promise<LayoutRows>;
   /** Whether the signed-out set was started once. Kept apart from its rows: the person may delete them all. */
   seeded(userId: string): Promise<boolean>;
-  noteSeeded(userId: string): Promise<void>;
+  /** `from`: the payloads of the computer's first set it was started from, where it was (`carry`). */
+  noteSeeded(userId: string, from?: NamedPayload[]): Promise<void>;
+  /**
+   * What the signed-out set (`kept`) still lacks of the edits made in `rows` since it was started: the layouts to
+   * store in it, without the server's hosts. Nothing is deleted from it.
+   */
+  carry(userId: string, rows: NamedPayload[], kept: NamedPayload[]): Promise<NamedPayload[]>;
   /** See `PrefsView.elsewhere`. */
   elsewhere(userId: string, layouts: readonly LayoutView[]): Promise<PrefsView["elsewhere"]>;
   /** The account's payloads as the signed-out set starts with them: without the server's hosts. */
@@ -127,6 +135,8 @@ function withoutSaves(payload: Record<string, unknown>): Record<string, unknown>
   return rest;
 }
 
+const named = (rows: UserLayout[]): NamedPayload[] => rows.map(({ name, payload }) => ({ name, payload: withoutSaves(payload) }));
+
 /** When the payload was written, for "the newer write wins" (`chooseLayoutChange`). */
 export function layoutRevision(payload: Record<string, unknown>, fallback: Date): number {
   const revision = payload[LAYOUT_REVISION_KEY];
@@ -209,31 +219,54 @@ export class PrefsService {
    */
   private async seedSignedOut(owner: LayoutOwner, sets: LayoutSets): Promise<void> {
     if (await sets.seeded(owner.userId)) return;
-    if (!(await this.layouts.exists({ where: { userId: owner.key } })) && !(await this.insertSeed(owner, sets))) return;
-    await sets.noteSeeded(owner.userId);
-  }
-
-  /** Starts the signed-out set now, unless it was started before: what the account's set holds is about to change. */
-  async startSignedOut(userId: string): Promise<void> {
-    if (this.sets) await this.seedSignedOut({ userId, key: signedOutOwner(userId), set: "signed-out" }, this.sets);
-  }
-
-  /** False when there is no layout to start from. */
-  private async insertSeed(owner: LayoutOwner, sets: LayoutSets): Promise<boolean> {
+    if (await this.layouts.exists({ where: { userId: owner.key } })) { await sets.noteSeeded(owner.userId); return; }
     const { key } = await sets.start(owner.userId);
     const rows = await this.layouts.find({ where: { userId: key }, order: { name: "ASC" } });
-    if (rows.length === 0) return false;
+    // There is no layout to start from.
+    if (rows.length === 0) return;
     const payloads = await sets.seed(owner.userId, rows.map((row) => withoutSaves(row.payload)));
-    // Apart from every source row, so a revision of one set never fits a row of the other.
-    const createdAt = new Date(Math.max(Date.now(), ...rows.map((row) => row.createdAt.getTime() + SEED_GAP_MS)));
     try {
-      await this.layouts.insert(rows.map((row, at) => ({
-        userId: owner.key, name: row.name, isDefault: row.isDefault, payload: payloads[at] ?? {}, revision: 0, createdAt,
-      })) as Parameters<Repository<UserLayout>["insert"]>[0]);
+      await this.insertApart(owner, rows, rows.map((row, at) => ({ name: row.name, isDefault: row.isDefault, payload: payloads[at] ?? {} })));
     } catch (error) {
       if (!(await this.layouts.exists({ where: { userId: owner.key } }))) throw error;
     }
-    return true;
+    await sets.noteSeeded(owner.userId, key === owner.userId ? named(rows) : undefined);
+  }
+
+  /**
+   * The signed-out set has everything of the account's set from here on: what that one holds is about to change, at
+   * the first synchronization. Started now, unless it was started before.
+   *
+   * ⚠ STARTED BEFORE, IT MAY LACK SOMETHING: a person who signed out before any synchronization got through started
+   * it, and arranged more in the account's set after signing in again. Call it under the person's preferences lock.
+   */
+  async startSignedOut(userId: string): Promise<void> {
+    const { sets } = this;
+    if (!sets) return;
+    const owner: LayoutOwner = { userId, key: signedOutOwner(userId), set: "signed-out" };
+    await this.seedSignedOut(owner, sets);
+    const { key } = await sets.account(userId);
+    const rows = await this.layouts.find({ where: { userId: key }, order: { name: "ASC" } });
+    const kept = await this.layouts.find({ where: { userId: owner.key }, order: { name: "ASC" } });
+    const carried = await sets.carry(userId, named(rows), named(kept));
+    if (carried.length === 0) return;
+    const added: Array<Pick<UserLayout, "name" | "isDefault" | "payload">> = [];
+    for (const { name, payload } of carried) {
+      const row = kept.find((other) => other.name === name);
+      const saves = readLayoutSaves(row?.payload);
+      if (row) await this.writeRow(row.id, { payload: saves ? { ...payload, [LAYOUT_SAVES_KEY]: saves } : payload });
+      else added.push({ name, payload, isDefault: !kept.some((other) => other.isDefault) && rows.some((other) => other.name === name && other.isDefault) });
+    }
+    // ⚠ PAST `MAX_LAYOUTS_PER_USER` TOO: refused, every synchronization would fail from now on, or a layout be lost.
+    if (added.length > 0) await this.insertApart(owner, rows, added);
+    // Said at once: when what follows fails, the next attempt must not carry the same edit again.
+    await sets.noteSeeded(userId, named(rows));
+  }
+
+  /** New rows for `owner`, apart from every source row, so a revision of one set never fits a row of the other. */
+  private async insertApart(owner: LayoutOwner, sources: UserLayout[], rows: Array<Pick<UserLayout, "name" | "isDefault" | "payload">>): Promise<void> {
+    const createdAt = new Date(Math.max(Date.now(), ...sources.map((row) => row.createdAt.getTime() + SEED_GAP_MS)));
+    await this.layouts.insert(rows.map((row) => ({ userId: owner.key, ...row, revision: 0, createdAt })) as Parameters<Repository<UserLayout>["insert"]>[0]);
   }
 
   /** The screens' set changed: each of its layouts is announced, so an open screen reads them again. */

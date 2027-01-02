@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { UserLayout } from "../prefs/user-layout.entity";
+import { DesktopConnection } from "./desktop-connection.entity";
 import { DesktopRecord } from "./desktop-record.entity";
 import { getAuth } from "../auth/auth-provider";
 import { ProductLogger } from "../logging/product-logger";
@@ -41,6 +42,16 @@ const away = async (work: () => Promise<void>): Promise<void> => {
   world.mood = "unreachable";
   await world.sync().catch(() => undefined);
   await work();
+};
+
+/** Signs in while no synchronization gets through. */
+const interrupted = async (): Promise<void> => {
+  const { fetch: real } = globalThis;
+  globalThis.fetch = Object.assign(async (...request: Parameters<typeof fetch>) => {
+    if (String(request[0]).endsWith("/desktop/sync")) throw new TypeError("away");
+    return real(...request);
+  }, { preconnect: (): void => {} });
+  try { expect((await world.signIn()).status).toBe(200); } finally { globalThis.fetch = real; }
 };
 
 beforeEach(async () => {
@@ -294,6 +305,126 @@ describe("[TC-PDDESKTOP-092] the first sign-in of a computer leaves the account'
     expect(await onServer("second")).toEqual(before);
     expect(idsOf(await onDesktop())).toEqual(["s"]);
     expect(idsOf(payloadOf((await signedOut()).layouts))).toEqual(["slot-1"]);
+  });
+
+  describe("[TC-PDDESKTOP-102] that was interrupted before the first synchronization", () => {
+    const later = () => pane("later", world.local);
+
+    it.each([["a", { default: ["a"] }], ["none", {}]])("the panes added after signing in again stay signed out (%s on the server)", async (_what, account) => {
+      await fresh(() => [start()], account as Record<string, string[]>);
+      const before = await serverAll();
+      await interrupted();
+      expect(idsOf(payloadOf((await signedOut()).layouts))).toEqual(["slot-1"]);
+      await interrupted();
+      await arrange([start(), later()]);
+      const own = await world.desktop.prefs.createLayout("local", "Own", { mode: "split2", slots: [pane("o", world.local)] });
+      world.stop(); await world.start();
+      await world.signIn(); await settle();
+      if (before.length > 0) expect([await serverAll(), await names(), idsOf(await onDesktop())]).toEqual([before, ["default"], ["a"]]);
+      else expect(idsOf(await onServer())).toEqual(["later", "slot-1"]);
+      const { layouts } = await signedOut();
+      expect([idsOf(payloadOf(layouts)), idsOf(payloadOf(layouts, own.name))]).toEqual([["later", "slot-1"], ["o"]]);
+      expect(layouts.filter((row) => row.isDefault).map((row) => row.name)).toEqual(["default"]);
+    });
+
+    it("what was arranged signed out meanwhile stays too, and what was closed on either side stays closed", async () => {
+      await fresh(() => [start(), pane("out", world.local), pane("in", world.local)], { default: ["a"] });
+      await interrupted(); await signedOut();
+      await arrange([start(), null, pane("in", world.local), pane("there", world.local)]);
+      await interrupted();
+      await arrange([start(), pane("out", world.local), null, later()]);
+      await settle();
+      expect(idsOf(payloadOf((await signedOut()).layouts))).toEqual(["later", "slot-1", "there"]);
+    });
+
+    it("a layout deleted signed out does not come back when nothing was changed in it", async () => {
+      await fresh(() => [start()], { default: ["a"] });
+      const own = await world.desktop.prefs.createLayout("local", "Own", { mode: "tab", slots: [pane("o", world.local)] });
+      await interrupted(); await signedOut();
+      await world.desktop.prefs.removeLayout("local", own.name);
+      await interrupted(); await arrange([start(), later()]); await settle();
+      expect((await signedOut()).layouts.map((row) => row.name)).toEqual(["default"]);
+    });
+
+    it("a state that does not say what the signed-out layouts started from (0.34.1) loses no pane", async () => {
+      await fresh(() => [start()], { default: ["a"] });
+      await interrupted(); await signedOut(); await arrange([start(), pane("there", world.local)]);
+      await interrupted(); await arrange([start(), later()]);
+      world.stop();
+      const rows = world.desktopData.getRepository(DesktopConnection);
+      const row = await rows.findOneByOrFail({ userId: "local" });
+      delete row.state.signedOutFrom;
+      await rows.save({ userId: "local", state: row.state });
+      await world.start(); await world.signIn(); await settle();
+      expect(idsOf(payloadOf((await signedOut()).layouts))).toEqual(["later", "slot-1", "there"]);
+    });
+
+    it("nothing of another person gets in, and no pane of a server's host", async () => {
+      await fresh(() => [start()], { default: ["a"] });
+      await putOnServer("second", [pane("s", "3b0f1f5e-0000-4000-8000-000000000002")]);
+      await interrupted(); await arrange([start(), later()]); await signedOut();
+      await world.become("second"); await settle();
+      await arrange([...((await onDesktop())!.slots as unknown[]), pane("private", world.local)]); await settle();
+      await world.control("disconnect");
+      world.server.session.user.id = "remote";
+      await interrupted();
+      // One synchronization that brings the hosts and ends before the layouts.
+      const ends = spyOn(world.desktop.prefs, "startSignedOut").mockRejectedValueOnce(new Error("disk"));
+      await world.sync().catch(() => undefined); ends.mockRestore();
+      const [mirror] = (await mirrorOf(world.remote)).slice(-1);
+      await arrange([start(), later(), pane("on-server", mirror!), pane("last", world.local)]);
+      await settle();
+      expect(idsOf(payloadOf((await signedOut()).layouts))).toEqual(["last", "later", "slot-1"]);
+      expect(idsOf(await onServer("second"))).toEqual(["private", "s"]);
+    });
+
+    it("keeps every layout, also where both sets together are more than one person may make", async () => {
+      await fresh(() => [start()], { default: ["a"] });
+      await interrupted(); await signedOut();
+      const make = async (what: string) => { for (let at = 1; at < 12; at += 1) await world.desktop.prefs.createLayout("local", `${what} ${at}`, { mode: "tab", slots: [pane(`${what}${at}`, world.local)] }); };
+      await make("out"); await interrupted(); await make("in"); await settle();
+      expect((await world.status()).error).toBeNull();
+      expect((await signedOut()).layouts).toHaveLength(23);
+    });
+
+    it("a pane that got another id signed out is there once after five failures", async () => {
+      await fresh(() => [start()], { default: ["a"] });
+      await interrupted(); await signedOut();
+      await arrange([start(), { ...pane("slot-2", world.local), session: "there" }]);
+      await interrupted();
+      await arrange([start(), { ...pane("slot-2", world.local), session: "later" }]);
+      for (let time = 0; time < 5; time += 1) {
+        // The set is carried over, and storing that the start is over fails.
+        const fails = spyOn(world.desktop.router.client as unknown as { started(): void }, "started").mockImplementation(() => { throw new Error("disk"); });
+        await world.sync().catch(() => undefined);
+        expect(fails).toHaveBeenCalled();
+        fails.mockRestore();
+      }
+      await settle();
+      const { layouts } = await signedOut();
+      expect((payloadOf(layouts)!.slots as Array<{ session: string }>).map((slot) => slot.session).sort()).toEqual(["later", "main", "there"]);
+    });
+
+    it.each([["before any of them is taken", "layout:"], ["after one was", "layout:web-made"]])("five failures %s leave one set of each, and no copy", async (_when, refused) => {
+      await fresh(() => [start()], { default: ["a"], "web-made": ["c"] });
+      const own = await world.desktop.prefs.createLayout("local", "Own", { mode: "tab", slots: [pane("o", world.local)] });
+      await interrupted(); await signedOut(); await interrupted();
+      await arrange([start(), later()]);
+      for (let time = 0; time < 5; time += 1) {
+        const { service } = world.desktop.router, apply = service.apply.bind(service);
+        const fails = spyOn(service, "apply").mockImplementation((session, record, workspaces) => record.key.startsWith(refused) ? Promise.reject(new Error("disk")) : apply(session, record, workspaces));
+        await world.sync().catch(() => undefined);
+        expect((await world.status()).error).toBe("DESKTOP_SYNC_FAILED");
+        fails.mockRestore();
+        world.stop(); await world.start(); await interrupted();
+      }
+      await settle();
+      expect([idsOf(await onDesktop()), idsOf(await onDesktop("web-made")), await names()]).toEqual([["a"], ["c"], ["default", "web-made"]]);
+      const { layouts } = await signedOut();
+      expect(Object.fromEntries(layouts.map((row) => [row.name, idsOf(row.payload)]))).toEqual({ default: ["later", "slot-1"], [own.name]: ["o"] });
+      expect(await world.desktopData.getRepository(UserLayout).count()).toBe(4);
+      for (const left of ["signedOutFrom", "layoutStart"]) expect(stored()).not.toHaveProperty(left);
+    });
   });
 });
 
