@@ -12,7 +12,7 @@ import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRecord } from "./desktop-record.entity";
 import { KeyedMutex } from "./keyed-mutex";
 import type { StoredLayout } from "./server-accounts";
-import { commonForm, NO_WORKSPACES, type Workspaces } from "./workspaces";
+import { commonForm, DESKTOP_HOST_KEY, layoutHostIds, NO_WORKSPACES, type Workspaces } from "./workspaces";
 import { appearanceSchema, hostSchema, layoutSchema, widgetsSchema } from "./record-schema";
 
 /** The first few things wrong with a sync body, each as `where: what`; the body itself is never quoted. */
@@ -178,6 +178,7 @@ export class DesktopService {
           current.set(record.key, record);
         }
       }
+      await this.nameSharedHosts(session);
       const snapshot = await this.snapshot(session);
       for (const record of snapshot) await this.remember(session, record);
       // ⚠ Not for a key, as in `GET /prefs`.
@@ -229,6 +230,7 @@ export class DesktopService {
           const name = this.connectionKey ? [this.connectionKey, record.key] : record.key;
           const host = await this.pdmux.hosts.create(scope, { label: `desktop:${recordHash(name).slice(0, 48)}`, enabled: value.enabled });
           binding = await this.remember(session, record, host.id);
+          await this.nameSharedHosts(session);
         } else await this.pdmux.hosts.update(scope, binding.hostId, { enabled: value.enabled, sortOrder: value.sortOrder });
         // On the server, a shared row keeps the desktop's services and Git roots in its own rows, so
         // the computer's link agent gets the same configuration as the desktop's embedded agent.
@@ -275,6 +277,20 @@ export class DesktopService {
       if (hostId) await this.pdmux.prefs.deleteHostPref(session.user.id, scope, hostId);
     } else if (record.kind === "appearance" && record.value) appearanceSchema.parse(record.value);
     await this.remember(session, record);
+  }
+
+  /**
+   * A computer that is a host nowhere has no id a layout could name: its panes are stored by its sync key. Once it is
+   * a host here they name its row, as the host list does. To a sync nothing changes: there both are the key.
+   */
+  private async nameSharedHosts(session: AuthSession): Promise<void> {
+    const layouts = (await this.pdmux.prefs.readAccount(session.user.id)).layouts.map(({ name, payload }) => ({ name, payload, hosts: [...layoutHostIds(payload)] }))
+      .filter(({ hosts }) => hosts.some(id => DESKTOP_HOST_KEY.test(id)));
+    if (layouts.length === 0) return;
+    const ids = new Map((await this.bindings(session)).flatMap(row => row.kind === "host" && row.hostId ? [[row.key, row.hostId] as const] : []));
+    for (const { name, payload, hosts } of layouts) {
+      if (hosts.some(id => ids.has(id))) await this.pdmux.prefs.putLayout(session.user.id, name, mapHostIds(payload, ids) as Record<string, unknown>, undefined);
+    }
   }
 
   /** Makes a host's services and Git roots the ones in a synced host record. */

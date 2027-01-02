@@ -287,3 +287,26 @@ describe("[TC-PDDESKTOP-089] a pane nobody could be asked about", () => {
     expect(state.elsewhereHosts).toEqual([]);
   });
 });
+
+describe("[TC-PDDESKTOP-103] a pane of a computer that is a host in no workspace", () => {
+  const KEY = "host:3b0f1f5e-0000-4000-8000-000000000001:3b0f1f5e-0000-4000-8000-000000000002";
+  const ORG: HostsFrom = { connection: "org" };
+  const stored = (hostId: string, revision: number, unsure: string[]): PrefsView => ({
+    hostPrefs: {}, elsewhere: { connection: "org", hosts: [], unsure },
+    layouts: [{ name: "default", isDefault: true, updatedAt: "", revision, payload: { mode: "split4", page: 0, slots: [pane("1", hostId, "remote"), pane("2", "local", "mine")], focusId: null, zoomId: null } }],
+  }) as unknown as PrefsView;
+
+  it("stays in what is shown and saved, and is the host's pane on an open page once the computer is shared", async () => {
+    const state = open(stored(KEY, 7, [KEY]), [LOCAL], ORG);
+    expect(sessions(state)).toEqual(["remote", "mine"]);
+    await edit(state);
+    expect(saved()).toEqual([["remote", "mine", "new"]]);
+    putLayout.mockClear();
+    listed([LOCAL, IN_A], ORG);
+    read.mockResolvedValue(stored("in-a", 300, []));
+    (state as unknown as { layoutChanged: (notice: null) => void }).layoutChanged(null);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(state.layout.slots.map((slot) => slot?.hostId)).toEqual(["in-a", "local"]);
+    expect(putLayout).not.toHaveBeenCalled();
+  });
+});

@@ -166,3 +166,71 @@ describe("[TC-PDDESKTOP-097] the server's own check, whatever an app sends", () 
     expect(await codeOf(send([change], session))).toBe("FLEET_ADMIN_REQUIRED");
   });
 });
+
+describe("[TC-PDDESKTOP-103] a computer that is a host in no workspace", () => {
+  const onServer = async () => payloadOf((await world.server.prefs.readAccount("remote")).layouts);
+  const onDesktop = async () => payloadOf((await world.account()).layouts);
+  const arrange = async (slots: unknown[]): Promise<void> => {
+    const { layouts, layoutSet } = await world.read();
+    const now = layouts.find((row) => row.name === "default");
+    await world.save({ mode: "split4", ...now?.payload, slots }, layoutSet!, now?.revision);
+  };
+  const saveOnWeb = async (slots: unknown[]): Promise<void> => {
+    await world.server.prefs.saveScreenLayout("remote", "default", { ...(await onServer()), slots }, undefined);
+  };
+  const own = async () => (await world.server.hosts.list(B)).find((host) => host.id !== box)?.id;
+  /** What `GET /prefs` says of the layouts' hosts. */
+  const said = async () => world.server.router.service.pdmux.layoutHosts!.elsewhere("remote", B, (await world.server.prefs.read("remote")).layouts.map((row) => row.payload));
+
+  beforeEach(async () => {
+    await world.close(); mock.restore();
+    world = await World.open();
+    world.organizations = [{ id: B, name: "B" }];
+    box = (await world.server.hosts.create(B, { label: "box-b" })).id;
+    world.manager = false;
+    await world.server.prefs.putLayout("remote", "default", { mode: "split4", slots: [pane("x", box)], revision: Date.now() }, true);
+    await world.move(B); await world.sync();
+    await arrange([pane("x", await mirror()), pane("own", world.local)]);
+    await world.sync();
+  });
+
+  it("has its pane on the server by its sync key, which is not said to be gone", async () => {
+    expect(panesOf(await onServer())).toEqual([box, await ownKey()]);
+    expect(await said()).toEqual({ hosts: [], unsure: [await ownKey()] });
+  });
+
+  it("has the pane of its host there once it is shared, and nothing changes here", async () => {
+    const before = await onDesktop();
+    may(true); await world.sync();
+    expect(panesOf(await onServer())).toEqual([box, (await own())!]);
+    expect(await said()).toEqual({ hosts: [] });
+    const { revision } = (await world.server.prefs.readAccount("remote")).layouts[0]!;
+    for (let time = 0; time < 5; time += 1) await world.sync();
+    expect((await world.server.prefs.readAccount("remote")).layouts[0]!.revision).toBe(revision);
+    expect(await onDesktop()).toEqual(before);
+    expect((await world.status()).error).toBeNull();
+  });
+
+  it("also where a page saves the key again after that", async () => {
+    may(true); await world.sync();
+    await saveOnWeb([pane("x", box), pane("own", await ownKey()), pane("web", box)]);
+    await world.sync(); await world.sync();
+    expect(panesOf(await onServer())).toEqual([box, (await own())!, box]);
+    expect(panesOf(await onDesktop())).toEqual([await mirror(), world.local, await mirror()]);
+  });
+
+  it("becomes the host's pane on the person's other computer as well", async () => {
+    const deviceId = crypto.randomUUID(), other = `host:${deviceId}:${crypto.randomUUID()}`;
+    await saveOnWeb([pane("x", box), pane("own", await ownKey()), pane("other", other)]);
+    await world.sync();
+    expect(panesOf(await onDesktop())[2]).toBe(other);
+    expect((await world.read()).elsewhere).toMatchObject({ unsure: [other] });
+    may(true);
+    await world.server.router.service.sync(world.server.session, { version: 1, deviceId, name: "Other", changes: [{ key: other, kind: "host", origin: deviceId, base: null,
+      value: { label: "other", address: null, description: null, tags: [], sortOrder: 0, enabled: true, services: [], roots: [] } }] });
+    await world.sync();
+    const row = (await world.desktopData.getRepository(DesktopRecord).findOneByOrFail({ key: other })).hostId!;
+    expect(panesOf(await onDesktop())[2]).toBe(row);
+    expect((await world.list()).map((host) => host.id)).toContain(row);
+  });
+});

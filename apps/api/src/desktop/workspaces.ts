@@ -46,6 +46,9 @@ export interface Workspaces {
 }
 export const NO_WORKSPACES: Workspaces = { others: new Map(), foreign: new Set() };
 
+/** The sync key of a computer's own host: `host:<device>:<its host there>`. */
+export const DESKTOP_HOST_KEY = /^host:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 /** Every host a layout names: its panes, docks and card settings. */
 export function layoutHostIds(value: unknown, found = new Set<string>()): Set<string> {
   if (Array.isArray(value)) for (const item of value) layoutHostIds(item, found);

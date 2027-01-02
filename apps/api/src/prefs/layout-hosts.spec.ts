@@ -58,6 +58,17 @@ describe("[TC-PDDESKTOP-089] the server names only hosts of scopes the person is
     expect(await service.elsewhere("ann", "org-a", [layout(["host:server:x", "'"]), {}, { slots: "x" }])).toEqual({ hosts: [] });
   });
 
+  it("[TC-PDDESKTOP-103] says that it does not know where a computer is that is shared nowhere, and asks nobody", async () => {
+    const key = `host:${crypto.randomUUID()}:${crypto.randomUUID()}`;
+    const find = spyOn(source.getRepository(Host), "find");
+    expect(await service.elsewhere("ann", "org-a", [layout([key])])).toEqual({ hosts: [], unsure: [key] });
+    expect(find).not.toHaveBeenCalled();
+    find.mockRestore();
+    expect(await service.elsewhere("ann", "org-a", [layout([key, id["box-b"]!, id.secret!])])).toEqual({ hosts: [{ id: id["box-b"]!, name: "box-b" }], unsure: [key] });
+    isMember.mockRejectedValueOnce(new Error("database away"));
+    expect(await service.elsewhere("ann", "org-a", [layout([id["box-b"]!, key])])).toEqual({ hosts: [], unsure: [id["box-b"]!, key] });
+  });
+
   it("says that it does not know when the membership or the hosts cannot be read", async () => {
     isMember.mockRejectedValueOnce(new Error("database away"));
     expect(await service.elsewhere("ann", "org-a", [layout([id["box-b"]!])])).toEqual({ hosts: [], unsure: [id["box-b"]!] });
