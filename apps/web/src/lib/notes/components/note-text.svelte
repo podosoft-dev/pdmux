@@ -8,7 +8,7 @@
   import { untrack } from "svelte";
   import type { PathCandidate } from "@pdmux/core";
   import { useFileLinks } from "#lib/dashboard/file-links.svelte.js";
-  import { noteLines, spellings, type NoteLine } from "../note-text";
+  import { askedPaths, noteLines, spellings, type NoteLine } from "../note-text";
   import { noteWriter } from "../note-writer";
   import type { Note } from "../types";
 
@@ -16,7 +16,7 @@
 
   const files = useFileLinks();
   const lines = $derived(noteLines(note.text));
-  const paths = $derived(lines.flatMap((line) => line.paths.flatMap(spellings)));
+  const paths = $derived(askedPaths(lines));
   const writer = $derived(noteWriter(note));
   const reachable = $derived(!!files && !!writer && files.notes.reachable(writer.hostId));
   let onScreen = $state(false);

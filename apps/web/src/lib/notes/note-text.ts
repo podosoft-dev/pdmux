@@ -35,6 +35,23 @@ const columns = (space: string): number => [...space].reduce((sum, one) => sum +
 export const spellings = (candidate: PathCandidate): string[] =>
   [candidate.path, ...candidate.alternates].filter((path) => path.length <= FS_RESOLVE_CAPS.maxPathChars);
 
+/**
+ * Spellings asked about for one note. ⚠ A NOTE IS WRITTEN BY ANYBODY, and one of a few hundred characters can name
+ * hundreds: what it asks is paid by the reader. Two dozen paths with the text after some of them glued on still fit.
+ */
+export const NOTE_PATHS_MAX = 40;
+
+/** What is asked about for a note: each word with all of its spellings, from the top, as many as fit. */
+export function askedPaths(lines: readonly NoteLine[]): string[] {
+  const asked = new Set<string>();
+  for (const candidate of lines.flatMap((line) => line.paths)) {
+    const more = spellings(candidate).filter((path) => !asked.has(path));
+    if (asked.size + more.length > NOTE_PATHS_MAX) break;
+    for (const path of more) asked.add(path);
+  }
+  return [...asked];
+}
+
 /** Web addresses stay text, and so does a word that may show another path than it names. */
 function pathsOf(body: string): PathCandidate[] {
   if (DIRECTION.test(body)) return [];

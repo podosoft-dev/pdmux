@@ -5,6 +5,10 @@
  * ⚠ THE SAME BUDGET AS THE TERMINALS'. Only notes on screen ask, paths of one session go together, one request of a
  * session is on its way at a time, and an answer is kept. A question that got no answer is not a "no": it is asked
  * again later, a few times, while its note stays on screen.
+ *
+ * ⚠ NOTES ARE WRITTEN BY ANYBODY, so what they can have a reader ask is bounded: per note (`askedPaths`), per minute
+ * over all of them, and in the length of one request. An answer on screen is never dropped for room: it would be asked
+ * for again at once, for as long as the note is there.
  */
 import { SvelteMap } from "svelte/reactivity";
 import type { TerminalSlot } from "@pdmux/core";
@@ -18,6 +22,11 @@ export const NOTE_LINK_KEEP_MS = 5 * 60_000;
 /** A file the session is about to write is not there for a moment. */
 export const NOTE_LINK_MISS_MS = 60_000;
 export const NOTE_LINK_RETRY_MS = 30_000;
+/** Requests of all notes together in any minute: a quarter of what the route gives one person, as the terminals ask there too. */
+export const NOTE_LINK_PER_MINUTE = 60;
+const MINUTE_MS = 60_000;
+/** The paths of one request as its address carries them: a letter outside ASCII takes nine characters. The longest path fits alone. */
+export const NOTE_LINK_QUERY_MAX = 6_000;
 const TRIES = 3;
 const KEPT_MAX = 512;
 
@@ -39,11 +48,25 @@ interface Session {
 
 const keyOf = (slot: TerminalSlot): string => `${slot.hostId}\n${slot.sessionId ?? slot.tmuxId}`;
 
+/** As many of the paths as one request takes, at least one. */
+function batchOf(paths: readonly string[]): string[] {
+  const batch: string[] = [];
+  let length = 0;
+  for (const path of paths.slice(0, FS_RESOLVE_CAPS.maxPaths)) {
+    length += new URLSearchParams([["path", path]]).toString().length + 1;
+    if (batch.length > 0 && length > NOTE_LINK_QUERY_MAX) break;
+    batch.push(path);
+  }
+  return batch;
+}
+
 export class NoteFileLinks {
   readonly #resolver: NoteResolver;
   readonly #hostOf: (hostId: string) => HostView | null | undefined;
   readonly #answers = new SvelteMap<string, { file: FileLinkAnswer | null; at: number }>();
   readonly #sessions = new Map<string, Session>();
+  /** When each request of the last minute went out, oldest first. */
+  #sent: number[] = [];
 
   constructor(resolver: NoteResolver, hostOf: (hostId: string) => HostView | null | undefined) {
     this.#resolver = resolver;
@@ -87,7 +110,14 @@ export class NoteFileLinks {
     session.timer = setTimeout(() => {
       session.timer = null;
       void this.#ask(session);
-    }, Math.max(NOTE_LINK_REST_MS, session.retryAt - Date.now()));
+    }, Math.max(NOTE_LINK_REST_MS, session.retryAt - Date.now(), this.#wait()));
+  }
+
+  /** How long until the minute has room for one more request. */
+  #wait(): number {
+    const now = Date.now();
+    this.#sent = this.#sent.filter((at) => at > now - MINUTE_MS);
+    return this.#sent.length < NOTE_LINK_PER_MINUTE ? 0 : this.#sent[0]! + MINUTE_MS - now;
   }
 
   #unknown(session: Session): string[] {
@@ -101,10 +131,16 @@ export class NoteFileLinks {
   async #ask(session: Session): Promise<void> {
     session.asking = true;
     const key = keyOf(session.slot);
+    let full = false;
     try {
       for (let paths = this.#unknown(session); paths.length > 0; paths = this.#unknown(session)) {
         if (!this.reachable(session.slot.hostId)) return;
-        const batch = paths.slice(0, FS_RESOLVE_CAPS.maxPaths);
+        if (this.#wait() > 0) {
+          full = true;
+          return;
+        }
+        const batch = batchOf(paths);
+        this.#sent.push(Date.now());
         const files = await this.#resolver.resolve(session.slot, batch);
         batch.forEach((path, index) => this.#keep(`${key}\n${path}`, files[index] ?? null));
         session.failed = 0;
@@ -115,7 +151,7 @@ export class NoteFileLinks {
       session.retryAt = Date.now() + NOTE_LINK_RETRY_MS;
     } finally {
       session.asking = false;
-      if (session.failed > 0 && session.paths.size > 0) this.#later(session);
+      if ((session.failed > 0 || full) && session.paths.size > 0) this.#later(session);
     }
   }
 
@@ -124,7 +160,13 @@ export class NoteFileLinks {
     this.#answers.set(key, { file, at: Date.now() });
     for (const oldest of this.#answers.keys()) {
       if (this.#answers.size <= KEPT_MAX) break;
-      this.#answers.delete(oldest);
+      if (!this.#onScreen(oldest)) this.#answers.delete(oldest);
     }
+  }
+
+  #onScreen(key: string): boolean {
+    // A path is of one line, so the last line of the key is the path.
+    const at = key.lastIndexOf("\n");
+    return this.#sessions.get(key.slice(0, at))?.paths.has(key.slice(at + 1)) ?? false;
   }
 }
