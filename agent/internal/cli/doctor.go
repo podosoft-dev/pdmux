@@ -62,6 +62,8 @@ type DoctorInput struct {
 	File func() (check Check, ok bool)
 	// Socket reports a local socket path the platform cannot take; ok is false when all fit.
 	Socket func() (check Check, ok bool)
+	// LocalNetwork is the macOS advice for an agent that needs the person's permission; ok is false elsewhere.
+	LocalNetwork func() (check Check, ok bool)
 	// HooksOff is the config file's `"hooks": false`.
 	HooksOff bool
 	// NoAutoHooks is a platform on which the agent never installs them by itself.
@@ -126,6 +128,11 @@ func RunDoctor(in DoctorInput) []Check {
 	}
 	if in.Socket != nil {
 		if check, ok := in.Socket(); ok {
+			checks = append(checks, check)
+		}
+	}
+	if in.LocalNetwork != nil {
+		if check, ok := in.LocalNetwork(); ok {
 			checks = append(checks, check)
 		}
 	}
