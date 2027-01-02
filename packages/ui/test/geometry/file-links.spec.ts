@@ -216,6 +216,55 @@ test.describe('[TC-PDFILE-046] printed file paths are links in the real terminal
 	});
 });
 
+test.describe('[TC-PDFILE-104] a web link a program marked opens at its address', () => {
+	const link = (address: string): string => `\x1b]8;;${address}\x1b\\the docs\x1b]8;;\x1b\\`;
+
+	async function press(page: Page, address: string): Promise<void> {
+		await open(page);
+		await print(page, [link(address)]);
+		await hover(page, 2, 0);
+		const point = await at(page, 2, 0);
+		await page.mouse.click(point.x, point.y);
+	}
+
+	test('in a browser it gets a tab of its own, which does not know the page it came from', async ({ page, baseURL }) => {
+		const asked: string[] = [];
+		page.on('dialog', (dialog) => { asked.push(dialog.message()); void dialog.accept(); });
+		const opened = page.context().waitForEvent('page');
+		const address = new URL('/file-links.html?docs', baseURL).href;
+		await press(page, address);
+		const tab = await opened;
+		await tab.waitForURL(address);
+		expect(await tab.evaluate(() => window.opener)).toBeNull();
+		expect(asked).toHaveLength(1);
+		expect(asked[0]).toContain(address);
+		expect((await state(page)).sent).toEqual([]);
+	});
+
+	// The desktop app opens no window for a page. It reads the address that was asked for and hands it
+	// to the browser, so an address set afterwards, on the window it refused, reaches nobody.
+	test('where every window is refused, the address was in the question', async ({ page }) => {
+		await page.addInitScript(() => {
+			const calls: string[] = [];
+			Object.assign(window, { asked: calls });
+			window.open = (address) => { calls.push(String(address ?? '')); return null; };
+		});
+		page.on('dialog', (dialog) => void dialog.accept());
+		await press(page, 'https://docs.example.test/start');
+		await expect.poll(() => page.evaluate(() => (window as unknown as { asked: string[] }).asked)).toEqual(['https://docs.example.test/start']);
+	});
+
+	test('the answer "no" opens nothing', async ({ page }) => {
+		const asked: string[] = [], opened: string[] = [];
+		page.on('dialog', (dialog) => { asked.push(dialog.message()); void dialog.dismiss(); });
+		page.context().on('page', (tab) => opened.push(tab.url()));
+		await press(page, 'https://docs.example.test/start');
+		await expect.poll(() => asked.length).toBe(1);
+		await page.waitForTimeout(300);
+		expect(opened).toEqual([]);
+	});
+});
+
 test.describe('[TC-PDFILE-047] a tap on a printed file path opens it', () => {
 	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
 	test.use({ hasTouch: true });

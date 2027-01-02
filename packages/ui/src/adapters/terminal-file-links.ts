@@ -601,24 +601,19 @@ export function fileUrlPath(url: string): string | null {
 }
 
 /**
- * An `http(s)` OSC 8 link, opened the way xterm opens one when no handler is set.
+ * An `http(s)` OSC 8 link: ask, then open it without an opener.
  *
- * ⚠ THIS IS XTERM'S DEFAULT, COPIED, NOT A NEW BEHAVIOUR. Setting `linkHandler` (which `file:`
- * links need, since xterm drops every non-http link otherwise) replaces xterm's default for
- * web links too, and a web link must keep working the way it did: ask, then open without an
- * opener (`@xterm/xterm` 5.5.0, `OscLinkProvider.ts` `defaultActivate`).
+ * Setting `linkHandler` (which `file:` links need, since xterm drops every non-http link
+ * otherwise) replaces xterm's default for web links too, so its question is asked here
+ * (`@xterm/xterm` 5.5.0, `OscLinkProvider.ts` `defaultActivate`).
+ *
+ * ⚠ THE ADDRESS IS IN THE CALL. xterm opens an empty window and sets the address on it afterwards.
+ * The desktop app refuses every window a page asks for and hands the address it was asked for to
+ * the browser: an empty one went nowhere, so the link asked and then did nothing.
  */
 function openWebLink(uri: string): void {
 	if (typeof window === 'undefined') return;
 	const answer = window.confirm(`Do you want to navigate to ${uri}?\n\nWARNING: This link could potentially be dangerous`);
-	if (!answer) return;
-	const opened = window.open();
-	if (!opened) return;
-	try {
-		opened.opener = null;
-	} catch {
-		// Electron can throw here; the link still opens.
-	}
-	opened.location.href = uri;
+	if (answer) window.open(uri, '_blank', 'noopener');
 }
 
