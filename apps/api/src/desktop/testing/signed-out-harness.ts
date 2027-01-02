@@ -18,9 +18,11 @@ import { HostServicesService } from "../../hosts/host-services.service";
 import { Host } from "../../hosts/host.entity";
 import { HostsService } from "../../hosts/hosts.service";
 import { PersonalFeed } from "../../notifications/personal-feed";
+import { pdmuxHttpPlugin } from "../../pdmux/pdmux.http";
 import { PDMUX, type PdmuxServices } from "../../pdmux/pdmux.services";
 import { PrefsService, type LayoutChange, type LayoutSet, type LayoutView, type PrefsView } from "../../prefs/prefs.service";
 import { LayoutHosts } from "../../prefs/layout-hosts";
+import { SHARES } from "../../shares/shares.http";
 import { UserHostPref } from "../../prefs/user-host-pref.entity";
 import { UserLayout } from "../../prefs/user-layout.entity";
 import { fakeAgentReleases } from "../../testing/fake-agent-releases";
@@ -52,6 +54,8 @@ export async function database(): Promise<DataSource> {
 export interface Side {
   router: DesktopRouter;
   app: { handle(request: Request): Promise<Response> };
+  /** The product's own host routes, as a web page calls them. */
+  web: { handle(request: Request): Promise<Response> };
   hosts: HostsService;
   prefs: PrefsService;
   feed: PersonalFeed;
@@ -73,6 +77,8 @@ function side(source: DataSource, userId: string, cookie: string | null, layoutH
     hostServices: new HostServicesService(source.getRepository(HostService), hosts),
     hostGitRoots: new HostGitRootsService(source.getRepository(HostGitRoot), hosts),
     agentRegistry: { isConnected: () => false },
+    database: { assertReady: () => undefined }, audit: { recordRequest: async () => undefined },
+    access: { host: async (who: AuthSession) => ({ via: "own", homeScope: resolveScopeId(who) }) },
     auth: { requireSession: async (request: Request) => {
       if (cookie !== null && request.headers.get("cookie") !== cookie) throw new AppException("AUTH_REQUIRED", "Sign in", 401);
       return session;
@@ -81,13 +87,15 @@ function side(source: DataSource, userId: string, cookie: string | null, layoutH
   const services = new ServiceRegistry();
   services.register(PDMUX, pdmux);
   services.register(ACCESS_POLICY, { register: () => undefined } as never);
+  services.register(SHARES, { ofHost: async () => [], end: async () => undefined } as never);
   desktopModule.configure?.({} as never, services);
   const plugin = desktopModule.plugin?.({ services, shutdown: new Shutdown() } as unknown as AppContext);
   if (!plugin) throw new Error("The desktop module has no plugin");
-  const app = new Elysia().onError(({ error }) => error instanceof AppException
+  const serving = () => new Elysia().onError(({ error }) => error instanceof AppException
     ? Response.json({ error: { code: error.code } }, { status: error.statusCode })
-    : Response.json({ error: { code: String(error) } }, { status: 500 })).use(plugin);
-  return { router: services.resolve(DESKTOP), app, hosts, prefs, feed, announced, session, scope: `personal:${userId}` };
+    : Response.json({ error: { code: String(error) } }, { status: 500 }));
+  const app = serving().use(plugin), web = serving().use(pdmuxHttpPlugin({ services } as unknown as AppContext));
+  return { router: services.resolve(DESKTOP), app, web, hosts, prefs, feed, announced, session, scope: `personal:${userId}` };
 }
 
 export const pane = (id: string, hostId: string): Record<string, unknown> => ({ id, hostId, kind: "attach", session: "main" });
@@ -107,6 +115,9 @@ async function fill(source: DataSource, rows: Rows): Promise<void> {
   }
 }
 
+/** A computer with the desktop app: its database, the app as it runs now, and its own host. */
+export interface Computer { data: DataSource; desktop: Side; local: string }
+
 export class World {
   /** This computer's host, the server's, and the id the desktop gave its mirror of that one. */
   local = "";
@@ -124,7 +135,7 @@ export class World {
   desktop!: Side;
   private readonly before = new Map<string, string | undefined>();
 
-  private constructor(readonly server: Side, private readonly serverData: DataSource, readonly desktopData: DataSource) {}
+  private constructor(readonly server: Side, private readonly serverData: DataSource, public desktopData: DataSource) {}
 
   /**
    * A computer and its server as the real 0.34.0 left them, both started now with this code. The states were written
@@ -218,6 +229,15 @@ export class World {
   /** A server whose database is from before it heard of a record. */
   async forgetOnServer(key: string): Promise<void> { await this.serverData.getRepository(DesktopRecord).delete({ key }); }
 
+  /** An administrator of the workspace that is open on the server removes a host in the web edition. */
+  async removeOnWeb(hostId: string): Promise<void> {
+    const { session, web } = this.server;
+    const user = { ...session.user };
+    Object.assign(session.user, { id: "administrator", role: "admin" });
+    try { expect((await web.handle(new Request(`${SERVER}/hosts/${hostId}`, { method: "DELETE", headers: { cookie: COOKIE } }))).status).toBe(200); }
+    finally { Object.assign(session.user, { role: undefined }, user); }
+  }
+
   /** The layouts the screens show, and the account's own whatever they show. */
   read(): Promise<PrefsView> { return this.desktop.prefs.read("local"); }
   account(): Promise<PrefsView> { return this.desktop.prefs.readAccount("local"); }
@@ -239,6 +259,20 @@ export class World {
     this.stop(); this.server.router.close();
     for (const [key, value] of this.before) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     await this.desktopData.destroy(); await this.serverData.destroy();
+  }
+
+  /** The computer everything here is done on, and another one with the same server. */
+  get computer(): Computer { return { data: this.desktopData, desktop: this.desktop, local: this.local }; }
+  use({ data, desktop, local }: Computer): void { this.desktopData = data; this.desktop = desktop; this.local = local; }
+  /** Another computer, on which nobody signed in yet. Whoever adds one closes it. */
+  async addComputer(): Promise<Computer> {
+    const first = this.computer;
+    this.desktopData = await database();
+    await this.start();
+    this.local = (await this.desktop.hosts.create(this.desktop.scope, { label: "another-computer" })).id;
+    const added = this.computer;
+    this.use(first);
+    return added;
   }
 
   /** What the shell sends (`StackManager.control`). */

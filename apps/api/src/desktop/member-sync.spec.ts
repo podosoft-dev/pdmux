@@ -233,4 +233,59 @@ describe("[TC-PDDESKTOP-103] a computer that is a host in no workspace", () => {
     expect(panesOf(await onDesktop())[2]).toBe(row);
     expect((await world.list()).map((host) => host.id)).toContain(row);
   });
+
+  describe("[TC-PDDESKTOP-111] that was shared and is taken out again", () => {
+    const takeOut = async (): Promise<string> => { const id = (await own())!; await world.removeOnWeb(id); return id; };
+    const expectOwn = async (count: number): Promise<void> => {
+      expect(panesOf(await onDesktop())).toEqual([await mirror(), ...Array<string>(count).fill(world.local)]);
+      expect(panesOf(await onServer())).toEqual([box, ...Array<string>(count).fill(await ownKey())]);
+      expect(await said()).toEqual({ hosts: [], unsure: [await ownKey()] });
+      expect(await world.status()).toMatchObject({ error: null, connected: true });
+    };
+    const more = async (): Promise<void> => {
+      const { slots } = (await onDesktop())!;
+      await arrange([...(slots as unknown[]), pane("more", world.local)]);
+      await world.sync();
+    };
+
+    it.each([["saved before it was shared", false], ["added while it was shared", true]])("keeps its pane %s", async (_when, added) => {
+      may(true); await world.sync();
+      if (added) await more();
+      may(false);
+      await takeOut(); await world.sync(); await world.sync();
+      await expectOwn(added ? 2 : 1);
+    });
+
+    it("keeps the panes added after that, also after a restart", async () => {
+      may(true); await world.sync(); may(false);
+      await takeOut(); await world.sync(); await more();
+      world.stop(); await world.start(); await world.move(B); await world.sync();
+      await expectOwn(2);
+    });
+
+    it("its removal by a person whose desktop may manage the hosts leaves no pane of an unknown host", async () => {
+      may(true); await world.sync();
+      const id = await takeOut(); await world.sync(); await world.sync();
+      expect(await world.shown()).toEqual(["box-b"]);
+      expect(panesOf(await onServer())).toEqual([box, id]);
+      expect(await said()).toEqual({ hosts: [] });
+    });
+
+    it("keeps its panes where the person's other computer hears of it later, and edits them before", async () => {
+      may(true); await world.sync(); may(false);
+      const first = world.computer, other = await world.addComputer();
+      world.use(other); await world.move(B); await world.sync();
+      const row = (await world.desktopData.getRepository(DesktopRecord).findOneByOrFail({ key: `host:${(await first.desktop.router.client!.access("local")).deviceId}:${first.local}` })).hostId!;
+      world.use(first); await takeOut(); await world.sync();
+      const key = await ownKey();
+      world.use(other);
+      try {
+        await arrange([pane("x", await mirror()), pane("own", row), pane("late", row)]);
+        for (let time = 0; time < 3; time += 1) await world.sync();
+        world.use(first); await world.sync();
+        expect(panesOf(await onServer())).toEqual([box, key, key]);
+        expect(panesOf(await onDesktop())).toEqual([await mirror(), world.local, world.local]);
+      } finally { world.use(other); world.stop(); await other.data.destroy(); world.use(first); }
+    });
+  });
 });

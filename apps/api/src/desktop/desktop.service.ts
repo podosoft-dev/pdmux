@@ -147,6 +147,8 @@ export class DesktopService {
       const current = new Map((await this.snapshot(session)).map(record => [record.key, record]));
       const conflicts: SyncResult["conflicts"] = [];
       const refused: string[] = [];
+      // This app's own computers that somebody took out of here, and that stay on that computer.
+      const takenOutKeys = new Set<string>();
       // ⚠ A PERSON WHO MAY NOT MANAGE THE HOSTS HERE CHANGES NONE, whatever the app sends. Each such change is refused
       // by itself: an app sends every host it knows, and refusing the call hid all of them. A key is refused as before.
       const member = !session.apiKey && !canManageFleet(session);
@@ -173,6 +175,7 @@ export class DesktopService {
           if (change.origin !== batch.deviceId) continue;
           decision = "conflict";
         }
+        if (decision === "conflict" && change.kind === "host" && takenOut) takenOutKeys.add(change.key);
         if (decision === "conflict") { conflicts.push({ key: change.key, local: change, server: remote, serverHash: recordHash(remote.value) }); continue; }
         if (decision === "local") {
           const record: SyncRecord = { key: change.key, kind: change.kind, origin: change.origin, value: change.value };
@@ -180,7 +183,7 @@ export class DesktopService {
           current.set(record.key, record);
         }
       }
-      await this.nameSharedHosts(session);
+      await this.nameSharedHosts(session, takenOutKeys);
       const snapshot = await this.snapshot(session);
       for (const record of snapshot) await this.remember(session, record);
       // ⚠ Not for a key, as in `GET /prefs`.
@@ -222,6 +225,8 @@ export class DesktopService {
           await this.pdmux.hosts.remove(scope, binding.hostId).catch((error: unknown) => {
             if (!(error instanceof AppException && error.statusCode === 404)) throw error;
           });
+          // The last moment this desktop knows which host its row was: afterwards the row's id says nothing to anybody.
+          if (this.origin !== "server" && record.origin !== this.origin) await this.renameInLayouts(session, new Map([[binding.hostId, record.key]]));
         }
         await this.remember(session, record, null); return;
       }
@@ -257,7 +262,10 @@ export class DesktopService {
       if (record.value) {
         const value = layoutSchema.parse(record.value);
         if (name !== value.name) throw new AppException("DESKTOP_RECORD_INVALID", "Layout key does not match", 400);
-        const ids = new Map(rows.filter(row => row.hostId).map(row => [row.key, row.hostId!]));
+        const ids = await this.liveHosts(session);
+        // A removed host keeps its old id, by which it reads as gone, but for a layout that names it by its key already.
+        const named = layoutHostIds((await this.pdmux.prefs.readAccount(session.user.id)).layouts.find(layout => layout.name === name)?.payload);
+        for (const row of rows) if (row.hostId && !ids.has(row.key) && !named.has(row.key)) ids.set(row.key, row.hostId);
         // The server names a host of another workspace by its own id: back to this desktop's row of it.
         const elsewhere = new Map((await this.mirrorsElsewhere(session, workspaces)).map(row => [`${row.connectionKey} ${row.key}`, row.hostId]));
         for (const [connectionKey, hostIds] of workspaces.others) {
@@ -282,17 +290,33 @@ export class DesktopService {
     await this.remember(session, record);
   }
 
+  /** Sync key -> host, without the hosts that were removed here: their rows still name them (`hostIds` of a sync). */
+  private async liveHosts(session: AuthSession): Promise<Map<string, string>> {
+    const live = new Set((await this.pdmux.hosts.list(resolveScopeId(session))).map(host => host.id));
+    return new Map((await this.bindings(session)).flatMap(row => row.kind === "host" && row.hostId && live.has(row.hostId) ? [[row.key, row.hostId] as const] : []));
+  }
+
   /**
    * A computer that is a host nowhere has no id a layout could name: its panes are stored by its sync key. Once it is
    * a host here they name its row, as the host list does. To a sync nothing changes: there both are the key.
+   *
+   * `takenOut` are computers that were a host here and are none any more, each synchronizing now: their panes are
+   * named by the key again. ⚠ ONLY WHEN THE COMPUTER ITSELF SAYS THAT IT IS STILL THERE: any other removed host is
+   * gone, and by a key its panes would stay on every screen as ones whose host nobody knows.
    */
-  private async nameSharedHosts(session: AuthSession): Promise<void> {
-    const layouts = (await this.pdmux.prefs.readAccount(session.user.id)).layouts.map(({ name, payload }) => ({ name, payload, hosts: [...layoutHostIds(payload)] }))
-      .filter(({ hosts }) => hosts.some(id => isDesktopHostKey(id)));
-    if (layouts.length === 0) return;
-    const ids = new Map((await this.bindings(session)).flatMap(row => row.kind === "host" && row.hostId ? [[row.key, row.hostId] as const] : []));
-    for (const { name, payload, hosts } of layouts) {
-      if (hosts.some(id => ids.has(id))) await this.pdmux.prefs.putLayout(session.user.id, name, mapHostIds(payload, ids) as Record<string, unknown>, undefined);
+  private async nameSharedHosts(session: AuthSession, takenOut: ReadonlySet<string> = new Set()): Promise<void> {
+    if (takenOut.size === 0) {
+      const { layouts } = await this.pdmux.prefs.readAccount(session.user.id);
+      if (!layouts.some(({ payload }) => [...layoutHostIds(payload)].some(id => isDesktopHostKey(id)))) return;
+    }
+    const ids = await this.liveHosts(session);
+    if (takenOut.size > 0) for (const row of await this.bindings(session)) if (row.kind === "host" && row.hostId && takenOut.has(row.key)) ids.set(row.hostId, row.key);
+    await this.renameInLayouts(session, ids);
+  }
+
+  private async renameInLayouts(session: AuthSession, ids: ReadonlyMap<string, string>): Promise<void> {
+    for (const { name, payload } of (await this.pdmux.prefs.readAccount(session.user.id)).layouts) {
+      if ([...layoutHostIds(payload)].some(id => ids.has(id))) await this.pdmux.prefs.putLayout(session.user.id, name, mapHostIds(payload, ids) as Record<string, unknown>, undefined);
     }
   }
 
