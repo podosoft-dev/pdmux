@@ -6,7 +6,7 @@
   import GitCompareIcon from "@lucide/svelte/icons/git-compare";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import CloudIcon from "@lucide/svelte/icons/cloud";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import type { SyncConflict } from "@pdmux/desktop-protocol";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -51,7 +51,13 @@
     // Said only while the app is elsewhere: after a lost connection it can still arrive there by itself.
     failed = false; missed = chosen;
     await refresh().catch(() => undefined);
+    await tick();
+    // The control can stand at the window's lower edge: the line under it is brought into sight.
+    document.getElementById("desktop-workspace-failed")?.scrollIntoView({ block: "nearest" });
   }
+  const workspaceFailed = $derived(missed !== null && missed !== workspace);
+  /** Whether the list of workspaces is drawn: a failed change is said under it, else at the card's foot. */
+  const choosing = $derived(Boolean(data.status.connected && data.status.organizations?.length));
   async function download(file: string): Promise<void> {
     const response = await fetch(`/api/desktop/agents/${data.agents?.version}/prefetch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
     if (!response.ok) throw new Error("DESKTOP_AGENT_DOWNLOAD_FAILED");
@@ -62,6 +68,7 @@
     if (!response.ok) throw new Error("DESKTOP_SYNC_FAILED"); conflict = null;
   }
 </script>
+{#snippet failedChange()}<p id="desktop-workspace-failed" class="text-status-danger text-sm" role="alert">{i18n.t.desktop.actionFailed}</p>{/snippet}
 <div class="flex h-full min-h-0 flex-col gap-5 overflow-y-auto p-6 [scrollbar-width:thin]" data-pdmux-region="page" data-testid="desktop-connection">
   <PageHeading icon={CloudIcon} title={i18n.t.desktop.title} />
   <LocalHostCard />
@@ -72,12 +79,13 @@
         <p class="text-sm" role="status">{data.status.connected ? (data.status.bridgeConnected ? i18n.t.desktop.connected : i18n.t.desktop.reconnecting) : signedInToServer(data.status) ? i18n.t.desktop.reconnecting : i18n.t.desktop.localOnly}</p>
         <p class="text-muted-foreground text-sm" data-testid="desktop-share-summary">{data.status.notShared ? i18n.t.desktop.notShared : i18n.t.desktop.shareSummary}</p>
         {#if data.status.serverUrl}<p class="text-muted-foreground break-all text-sm">{data.status.serverUrl} · {data.status.scopeId}</p>{/if}
-        {#if data.status.connected && data.status.organizations?.length}
+        {#if choosing && data.status.organizations}
           <div class="grid max-w-xl gap-2"><Label for="desktop-workspace">{i18n.t.desktop.workspace}</Label>
             <Select.Root type="single" bind:value={() => workspace, value => { void chooseWorkspace(value); }}>
-              <Select.Trigger id="desktop-workspace" disabled={busy} class="min-w-0 max-w-full" title={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal}><SelectName text={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal} /></Select.Trigger>
+              <Select.Trigger id="desktop-workspace" aria-describedby={workspaceFailed ? "desktop-workspace-failed" : undefined} disabled={busy} class="min-w-0 max-w-full" title={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal}><SelectName text={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal} /></Select.Trigger>
               <Select.Content><Select.Item value="personal">{i18n.t.desktop.personal}</Select.Item>{#each data.status.organizations as organization (organization.id)}<Select.Item value={organization.id}><SelectName text={organization.name} wrap /></Select.Item>{/each}</Select.Content>
             </Select.Root>
+            {#if workspaceFailed}{@render failedChange()}{/if}
           </div>
         {/if}
         {#if data.status.lastSync}<p class="text-muted-foreground text-xs">{i18n.t.desktop.lastSync}: {data.status.lastSync}</p>{/if}
@@ -91,7 +99,7 @@
           <div class="grid max-w-xl gap-2"><Label for="desktop-code">{i18n.t.desktop.code}</Label><Input id="desktop-code" bind:value={code} autocomplete="off" /></div>
           <Button variant="outline" disabled={busy || code.length < 32} onclick={() => change(authenticate)}>{i18n.t.desktop.complete}</Button>
         {/if}
-        {#if missed !== null && missed !== workspace}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.actionFailed}</p>
+        {#if workspaceFailed}{#if !choosing}{@render failedChange()}{/if}
         {:else if failed || data.status.error}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
       </Card.Content>
     </Card.Root>

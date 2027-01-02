@@ -28,7 +28,8 @@ async function open(page: Page, lang: string, refusals: number, dark = false, ar
   });
   await page.addInitScript(() => {
     const workspace = (id: string | null): Promise<unknown> => (window as unknown as { chooseWorkspace: (id: string | null) => Promise<unknown> }).chooseWorkspace(id);
-    Object.assign(window, { pdmuxDesktop: { connection: { workspace } } });
+    // The app draws this computer's own card above the connection: it puts the control that much lower.
+    Object.assign(window, { pdmuxDesktop: { connection: { workspace }, localAgent: { status: () => Promise.resolve({ phase: "ready" }) } } });
   });
   await page.goto(`/?part=settings&tab=connection&desktop&lang=${lang}${dark ? "&dark" : ""}`);
   await expect(page.locator("#desktop-workspace")).toHaveText(words(lang).personal!);
@@ -47,14 +48,33 @@ for (const lang of LANGS) {
       const alert = page.getByTestId("desktop-connection").getByRole("alert");
       await expect(alert).toHaveText(said.actionFailed!);
       await expect(page.locator("#desktop-workspace")).toHaveText(said.personal!);
-      await alert.scrollIntoViewIfNeeded();
-      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `workspace-failed-${lang}-${theme}.png`) });
       await page.locator("#desktop-workspace").click();
       await expect(page.getByRole("option", { selected: true })).toHaveText(said.personal!);
       await page.keyboard.press("Escape");
       await choose(page);
       await expect(page.locator("#desktop-workspace")).toHaveText(ORGANIZATION.name);
       await expect(alert).toHaveCount(0);
+    });
+  }
+}
+
+/** The desktop window as it opens, a smaller one, its smallest, and a phone. */
+for (const [width, height] of [[1440, 960], [1024, 768], [900, 640], [390, 844]] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`[TC-PDDESKTOP-105] the failure is seen under the control without scrolling (${width}x${height}, ${theme})`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await open(page, "ko", 1, theme === "dark");
+      await choose(page);
+      const alert = page.getByTestId("desktop-connection").getByRole("alert");
+      await expect(alert).toHaveText(words("ko").actionFailed!);
+      await page.waitForTimeout(300);
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `workspace-failed-${width}-${theme}.png`) });
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      const control = (await page.locator("#desktop-workspace").boundingBox())!;
+      const line = (await alert.boundingBox())!;
+      expect(line.y - (control.y + control.height)).toBeGreaterThanOrEqual(0);
+      expect(line.y - (control.y + control.height)).toBeLessThan(16);
+      await expect(page.locator("#desktop-workspace")).toHaveAttribute("aria-describedby", (await alert.getAttribute("id"))!);
     });
   }
 }
