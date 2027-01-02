@@ -158,11 +158,11 @@ export class DesktopService {
         if (change.kind === "host" && !member) assertCanManageFleet(session);
         const prior = current.get(change.key);
         if (prior && (prior.kind !== change.kind || prior.origin !== change.origin)) throw new AppException("DESKTOP_RECORD_INVALID", "Record ownership cannot change", 400);
-        // A host that is not here, and its card settings: this person's app may not bring it.
-        const host = current.get(change.kind === "widgets" ? change.key.slice("widgets:".length) : change.key);
-        // The card settings of a computer that was taken out have no host here either, whoever sends them.
-        const ofTakenOut = change.kind === "widgets" && takenOutKeys.has(change.key.slice("widgets:".length));
-        if (ofTakenOut || member && (change.kind === "host" ? !prior : change.kind === "widgets" && !host?.value)) { refused.push(change.key); continue; }
+        // ⚠ CARD SETTINGS OF A HOST THAT IS NOT HERE ARE REFUSED BY THEMSELVES, WHOEVER SENDS THEM: a computer was taken
+        // out while its person was signed out, and every synchronization of theirs, the layouts too, failed on them.
+        const hostless = change.kind === "widgets" && !current.get(change.key.slice("widgets:".length))?.value;
+        // And a host that is not here this person's app may not bring.
+        if (hostless || member && change.kind === "host" && !prior) { refused.push(change.key); continue; }
         if (!prior && change.kind === "host" && (change.origin !== batch.deviceId || !change.key.startsWith(`host:${batch.deviceId}:`))) throw new AppException("DESKTOP_RECORD_INVALID", "Cannot claim this host", 403);
         const remote: SyncRecord = prior ?? { key: change.key, kind: change.kind, origin: change.origin, value: null };
         let decision = change.resolution && change.resolutionBase !== recordHash(remote.value) ? "conflict" : chooseChange(change.base, recordHash(change.value), recordHash(remote.value), current.has(change.key), change.resolution);
@@ -289,12 +289,14 @@ export class DesktopService {
       if (record.key !== `widgets:${value.hostKey}` || !hostId) throw new AppException("DESKTOP_RECORD_INVALID", "Unknown preference host", 400);
       await this.pdmux.prefs.putHostPref(session.user.id, scope, hostId, value.widgets);
     } else if (record.kind === "widgets" && !record.value) {
-      const hostId = rows.find(row => row.key === record.key.slice("widgets:".length))?.hostId;
+      const hostId = (await this.liveHosts(session)).get(record.key.slice("widgets:".length));
       if (hostId) await this.pdmux.prefs.deleteHostPref(session.user.id, scope, hostId);
     } else if (record.kind === "appearance" && record.value) appearanceSchema.parse(record.value);
     await this.remember(session, record);
   }
 
+  /** Sync key -> row, of every host there is a row of here, shown or not. */
+  hostRows(session: AuthSession): Promise<ReadonlyMap<string, string>> { return this.everyHost.run(true, () => this.liveHosts(session)); }
   /** Sync key -> host, without the hosts that were removed here: their rows still name them (`hostIds` of a sync). */
   private async liveHosts(session: AuthSession): Promise<Map<string, string>> {
     const live = new Set((await this.pdmux.hosts.list(resolveScopeId(session))).map(host => host.id));

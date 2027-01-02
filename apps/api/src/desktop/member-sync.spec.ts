@@ -271,6 +271,66 @@ describe("[TC-PDDESKTOP-103] a computer that is a host in no workspace", () => {
       expect(await said()).toEqual({ hosts: [] });
     });
 
+    describe("[TC-PDDESKTOP-112] while a person who may manage the hosts is signed out", () => {
+      const become = async (userId: string, manager: boolean): Promise<void> => {
+        await world.control("disconnect");
+        world.server.session.user.id = userId; world.manager = manager;
+        await world.move(B); await world.sync();
+      };
+      const settings = (): Promise<unknown> => world.desktop.prefs.putHostPref("local", world.desktop.scope, world.local, { open: true });
+      beforeEach(async () => {
+        await world.server.prefs.putLayout("second", "default", { mode: "split4", slots: [pane("s", box)], revision: Date.now() }, true);
+        await become("second", true); await become("remote", false);
+        await takeOut();
+      });
+
+      it("is removed from their app without a question, and its unsent card settings with it", async () => {
+        await settings();
+        await become("second", true); await world.sync();
+        expect(await world.status()).toMatchObject({ error: null, conflicts: [] });
+        expect(await world.shown()).toEqual(["box-b"]);
+        expect(await labels()).toEqual(["box-b"]);
+      });
+
+      it("goes on after that where its card settings were synchronized", async () => {
+        await become("second", true); await world.sync();
+        world.local = (await world.desktop.hosts.create(world.desktop.scope, { label: "this-computer" })).id;
+        await settings(); await world.sync(); await world.sync();
+        await takeOut(); await world.sync();
+        for (let time = 0; time < 3; time += 1) {
+          await world.sync();
+          expect(await world.status()).toMatchObject({ error: null, conflicts: [] });
+        }
+        expect(await world.shown()).toEqual(["box-b"]);
+      });
+
+      it("is asked about when it was changed here meanwhile, and the layouts go on", async () => {
+        await rename("renamed-here"); await settings();
+        await become("second", true); await world.sync();
+        expect((await world.status()).conflicts).toMatchObject([{ key: await ownKey(), server: { value: null } }]);
+        const boxHere = (await world.list()).find((host) => host.label === "box-b")!.id as string;
+        await arrange([pane("s", boxHere), pane("new", boxHere)]); await world.sync();
+        expect(panesOf(payloadOf((await world.server.prefs.readAccount("second")).layouts))).toEqual([box, box]);
+        expect(await world.status()).toMatchObject({ error: null });
+        expect(await world.shown()).toEqual(["box-b", "renamed-here"]);
+      });
+
+      it("card settings of a host that is gone stop no layout of the same call", async () => {
+        const key = `host:server:${box}`;
+        const layout = { name: "desk", isDefault: false, payload: { mode: "tab", slots: [], revision: 1 } };
+        await world.server.hosts.remove(B, box);
+        may(true);
+        for (const more of [{ base: null }, { base: "0", resolution: "local", resolutionBase: recordHash(null) }]) {
+          const answer = await world.server.router.service.sync(world.server.session, { version: 1, deviceId: crypto.randomUUID(), name: "Desktop", changes: [
+            { key: `widgets:${key}`, kind: "widgets", origin: "personal", value: { hostKey: key, widgets: { open: true } }, ...more },
+            { key: "layout:desk", kind: "layout", origin: "personal", value: layout, base: null },
+          ] });
+          expect(answer.conflicts).toEqual([]);
+          expect(answer.records.find((record) => record.key === "layout:desk")?.value).toMatchObject({ name: "desk" });
+        }
+      });
+    });
+
     it("[TC-PDDESKTOP-112] its card settings stop no synchronization while the person has not chosen, and stay here", async () => {
       may(true); await world.sync(); may(false);
       await takeOut(); await world.sync(); may(true); await world.sync();

@@ -111,7 +111,9 @@ rights, and this computer is not put there. It stays usable in the app, and **Se
 is not shared. The server decides: a synchronization refuses each host change of that person by itself (`refused`
 names the keys) and answers the rest. A computer that became a host there earlier stays one, and what is changed on it
 waits until the person may manage hosts; taken out there by an administrator, it stays in the app, its panes still open its terminals, and once the person may
-manage hosts the app asks whether to share it again, as a new host. Nothing of that is kept between synchronizations, so new rights count at the
+manage hosts the app asks whether to share it again, as a new host. When a person who may manage hosts was signed out while it
+was taken out, their app removes it at the next sign-in, and asks only if it was changed there meanwhile; card settings that
+were not sent yet are dropped, and never hold up the rest of a synchronization. Nothing of that is kept between synchronizations, so new rights count at the
 next one. A server of 0.34.0 refuses the whole call instead, and the app asks it again without the host changes.
 
 A sync waits for host writes in its workspace and for the same user's preference writes, and those

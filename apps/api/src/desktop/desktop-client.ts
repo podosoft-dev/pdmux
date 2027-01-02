@@ -464,8 +464,9 @@ export class DesktopClient {
         const local = new Map(records.map(record => [record.key, record]));
         // The layouts are not in it: what the server has of them comes with the answer, and decides (`syncLayouts`).
         const changes: SyncChange[] = records.filter(record => record.kind !== "layout").map(record => ({ ...record, base: account.bases[record.key]?.hash ?? null }));
+        // ⚠ FIELD BY FIELD: a base is the server's answer, whose `hash` is no part of a change, and the server refuses the whole call for it.
         for (const [key, base] of Object.entries(account.bases)) {
-          if (!local.has(key) && !isLayout(key)) changes.push({ ...base.record, value: null, base: base.hash });
+          if (!local.has(key) && !isLayout(key)) changes.push({ key, kind: base.record.kind, origin: base.record.origin, value: null, base: base.hash });
         }
         if (operation) {
           const change = changes.find(record => record.kind === "host" && record.key === operation.removeHost);
@@ -489,12 +490,13 @@ export class DesktopClient {
         // What this computer says of itself and the server did not take stays as it is here, and is not for a person to settle.
         const kept = new Set(changes.filter(({ kind, origin, key }) => kind === "host" && origin === this.state.deviceId && result.refused?.includes(key)).map(({ key }) => key));
         this.notShared = [...kept].some(key => local.get(key)?.value && !result.records.some(record => record.key === key && record.value));
+        let rows: ReadonlyMap<string, string> | undefined;
         for (const record of [...result.records].sort((a, b) => Number(b.kind === "host") - Number(a.kind === "host"))) {
           if (epoch !== this.epoch) return;
           // Taken out there by an administrator: with the right to add it again, the person is asked (a conflict).
           if (kept.has(record.key) && !record.value) delete account.bases[record.key];
-          // Card settings the server has no host for stay here too.
-          if (record.kind === "widgets" && result.refused?.includes(record.key)) continue;
+          // Card settings the server has no host for stay here too, and those of a host this app does not have stay there.
+          if (record.kind === "widgets" && (result.refused?.includes(record.key) || record.value && !(rows ??= await this.service.hostRows(this.session)).has(record.key.slice("widgets:".length)))) continue;
           if (record.kind === "layout" || kept.has(record.key) || result.conflicts.some(conflict => conflict.key === record.key)) continue;
           if (!local.has(record.key) || recordHash(local.get(record.key)?.value ?? null) !== recordHash(record.value)) await this.service.apply(this.session, record, workspaces);
           account.bases[record.key] = { hash: record.hash, record };
