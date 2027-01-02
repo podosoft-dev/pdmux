@@ -378,6 +378,19 @@ at. The agent never loads its own job again. Its diagnostic is
 corrected. With `"serviceRepair": false` it sends none, and `doctor` says it
 without a warning.
 
+**macOS: machines on your local network.** From macOS 15 on, a program needs the person's permission to
+reach other machines on the local network. An agent installed for one account is such a program, and macOS
+counts everything run in its sessions as the agent. Without the permission, a connection to a server or a
+machine on that network ends with `No route to host`. The internet is not affected, and neither are Apple's own
+tools such as `ssh`. Turn on the entry that starts with `pdmux-agent` in **System Settings > Privacy & Security >
+Local Network**, signed in to the Mac as that account.
+
+Programs run from Terminal or over ssh are always allowed. So a command can work there and fail in a pdmux
+session, and `pdmux-agent doctor` can pass beside an agent that cannot connect: its `local network` line says
+so. A system installation needs no permission. On a Mac nobody sits at, an administrator can allow address
+ranges for every program instead
+([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
+
 Five operational consequences follow:
 
 - **With no supervisor the update is refused** (`NO_RESTART_SOURCE`). For an agent installed with
