@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { readLayoutSaves } from "@pdmux/core";
 import { UserLayout } from "../prefs/user-layout.entity";
 import { DesktopConnection } from "./desktop-connection.entity";
 import { DesktopRecord } from "./desktop-record.entity";
@@ -668,6 +669,124 @@ describe("[TC-PDDESKTOP-094] an edit that was not sent yet outlives a workspace 
     await arrange([on("s1", "one"), on("s2", "other")]);
     await settle();
     for (const now of [await onServer(), await onDesktop()]) expect(sessions(now)).toEqual(["one", "other"]);
+  });
+
+  describe("[TC-PDDESKTOP-104] with an edit on the web between the lost answer and the next sync", () => {
+    /** A web screen's own save, compared and noted in the row as `PUT /prefs/layouts/:name` does. */
+    const web = async (change: (slots: Array<Record<string, unknown> | null>) => unknown[], name = "default"): Promise<void> => {
+      const { payload, revision } = (await world.server.prefs.readAccount("remote")).layouts.find((row) => row.name === name)!;
+      await world.server.prefs.saveScreenLayout("remote", name, { ...payload, slots: change(payload.slots as never) }, undefined, "web-page", revision);
+    };
+    const both = async (...want: string[]): Promise<void> => {
+      await settle();
+      for (const now of [await onServer(), await onDesktop()]) {
+        expect(sessions(now)).toEqual(want);
+        expect(new Set(idsOf(now)).size).toBe(want.length);
+      }
+    };
+    const here = async (...added: unknown[]): Promise<void> => arrange([...((await onDesktop())!.slots as unknown[]), ...added]);
+    /** Here and on the web a pane was added under one id, and the answer to the merged layout is lost. */
+    const collided = async (): Promise<void> => {
+      await arrange([on("s1", "one")]); await settle();
+      await here(on("s2", "mine"));
+      await web((slots) => [...slots, on("s2", "web", world.remote)]);
+      await unanswered();
+      expect(sessions(await onServer())).toEqual(["mine", "one", "web"]);
+    };
+
+    it("a pane that got another id in the merge is there once", async () => {
+      await collided();
+      await web((slots) => [...slots, on("s9", "more", world.remote)]);
+      await both("mine", "more", "one", "web");
+    });
+
+    it("also after five lost answers, each with the app started again, and nothing stays behind", async () => {
+      await collided();
+      for (let time = 0; time < 5; time += 1) {
+        await web((slots) => [...slots, on(`s${100 * (time + 1)}`, `w${time}`, world.remote)]);
+        world.stop(); await world.start(); await interrupted();
+        await here(on(`s${100 * (time + 1)}`, `d${time}`));
+        await unanswered();
+      }
+      await web((slots) => [...slots, on("s9", "more", world.remote)]);
+      await both("d0", "d1", "d2", "d3", "d4", "mine", "more", "one", "w0", "w1", "w2", "w3", "w4", "web");
+      expect(Object.values((stored() as unknown as { layoutPending: Record<string, object> }).layoutPending)).toEqual([{}]);
+    });
+
+    it("a pane the web renamed or closed after it arrived is not added again", async () => {
+      await collided();
+      await web((slots) => slots.map((slot) => (slot?.session === "mine" ? { ...slot, session: "renamed" } : slot)));
+      await both("one", "renamed", "web");
+      await here(on("s7", "again")); await unanswered();
+      await web((slots) => slots.filter((slot) => slot?.session !== "again"));
+      await both("one", "renamed", "web");
+    });
+
+    it("an equal pane that the web really added is there beside ours", async () => {
+      await collided();
+      await web((slots) => [...slots, on("s8", "mine")]);
+      await both("mine", "mine", "one", "web");
+    });
+
+    it("an edit made here after the lost answer is kept beside the web's, with an equal pane as well", async () => {
+      await collided();
+      await here(on("s7", "mine"), on("s8", "here"));
+      await web((slots) => [...slots, on("s9", "more", world.remote)]);
+      await both("here", "mine", "mine", "more", "one", "web");
+    });
+
+    it("a pane of the web's that is closed here before the merged layout was sent stays closed", async () => {
+      const box = (await world.server.hosts.create(world.server.scope, { label: "box-2" })).id;
+      await collided();
+      await web((slots) => [...slots, on("s9", "more", world.remote)]);
+      await here(on("s7", "here"));
+      // Removing a host sends no layout, and puts the two edits together here.
+      const gone = await world.desktop.router.client!.cloudRequest({ hostKey: `host:server:${box}`, method: "DELETE", path: `/hosts/${(await mirrorOf(box))[0]}`, headers: {} }, null, new AbortController().signal);
+      expect([gone.status, sessions(await onDesktop())]).toEqual([200, ["here", "mine", "more", "one", "web"]]);
+      await arrange(((await onDesktop())!.slots as Array<{ session: string } | null>).map((slot) => (slot?.session === "more" ? null : slot)));
+      await both("here", "mine", "one", "web");
+    });
+
+    it("a save that did not arrive is sent with everything in it", async () => {
+      await arrange([on("s1", "one")]); await settle();
+      await here(on("s2", "mine"));
+      const { fetch: real } = globalThis;
+      let requests = 0;
+      globalThis.fetch = Object.assign(async (...request: Parameters<typeof fetch>) => {
+        if (String(request[0]).endsWith("/desktop/sync") && (requests += 1) === 2) throw new TypeError("never left");
+        return real(...request);
+      }, { preconnect: (): void => {} });
+      try { await world.sync().catch(() => undefined); } finally { globalThis.fetch = real; }
+      expect([requests, sessions(await onServer())]).toEqual([2, ["one"]]);
+      // A pane under our id, and one equal to ours under another.
+      await web((slots) => [...slots, on("s2", "web", world.remote), on("s5", "mine")]);
+      await both("mine", "mine", "one", "web");
+    });
+
+    it("a layout made here whose first save was not answered takes what the web changed in it", async () => {
+      const own = await world.desktop.prefs.createLayout("local", "Own", { mode: "split4", slots: [on("o1", "own")] });
+      await unanswered();
+      await web(() => [on("o1", "renamed")], own.name);
+      await settle();
+      for (const now of [await onServer("remote", own.name), await onDesktop(own.name)]) expect(sessions(now)).toEqual(["renamed"]);
+    });
+
+    it("a server that does not note the save (an older one) loses no pane", async () => {
+      const put = world.server.prefs.putLayout.bind(world.server.prefs);
+      spyOn(world.server.prefs, "putLayout").mockImplementation((...args) => put(...(args.slice(0, 7) as Parameters<typeof put>)));
+      await collided();
+      await web((slots) => [...slots, on("s9", "more", world.remote), on("s8", "mine")]);
+      await both("mine", "mine", "more", "one", "web");
+    });
+
+    it("the list of saves stays one a web page can read", async () => {
+      await collided();
+      const saves = readLayoutSaves((await world.server.prefs.readAccount("remote")).layouts.find((row) => row.name === "default")!.payload)!;
+      expect(saves.from).toBeNull();
+      expect(saves.list.filter((save) => save.page === "web-page")).toHaveLength(1);
+      const made = saves.list.map((save) => save.on);
+      expect(made).toEqual([...made].sort((a, b) => a - b));
+    });
   });
 
   it("waits while a host is removed, which does not fail because of it", async () => {

@@ -323,6 +323,9 @@ export class PrefsService {
    * records, deletions and creations alike, and keeps the default true.
    *
    * ⚠ THE ACCOUNT'S SET, ALWAYS: this is the desktop sync's write. Screens save through `saveScreenLayout`.
+   *
+   * `landed` names a desktop's edit in the row's list of saves, as a screen's compared save is: an answer can be lost,
+   * and after another save nothing else in the row says whether the edit is in it.
    */
   async putLayout(
     userId: string,
@@ -332,8 +335,9 @@ export class PrefsService {
     writer: string | null = null,
     createMissing = true,
     baseRevision?: number,
+    landed?: string,
   ): Promise<LayoutView> {
-    return this.store(await this.account(userId), name, payload, isDefault, writer, createMissing, baseRevision);
+    return this.store(await this.account(userId), name, payload, isDefault, writer, createMissing, baseRevision, landed);
   }
 
   private async store(
@@ -344,6 +348,7 @@ export class PrefsService {
     writer: string | null,
     createMissing: boolean,
     baseRevision?: number,
+    landed?: string,
   ): Promise<LayoutView> {
     if (!LAYOUT_NAME.test(name)) {
       throw new AppException("LAYOUT_NAME_INVALID", "Layout name must be 1-64 word characters", 400);
@@ -358,7 +363,8 @@ export class PrefsService {
     const labelled = typeof kept === "string" && !(LAYOUT_LABEL_KEY in given) ? { ...given, [LAYOUT_LABEL_KEY]: kept } : given;
     // The row's list of landed saves is the server's (`readLayoutSaves`): every write keeps it, a
     // compared save that lands adds itself in the same statement, and a payload sent never sets it.
-    const saves = readLayoutSaves(existing?.payload);
+    const taken = readLayoutSaves(existing?.payload);
+    const saves = landed === undefined ? taken : withLayoutSave(taken, landed, existing ? layoutRevisionOf(existing) : 0);
     const nextPayload = saves ? { ...labelled, [LAYOUT_SAVES_KEY]: saves } : labelled;
     const nextDefault = isDefault ?? existing?.isDefault ?? name === DEFAULT_LAYOUT_NAME;
     let saved: UserLayout;

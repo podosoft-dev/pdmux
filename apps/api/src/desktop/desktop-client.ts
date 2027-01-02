@@ -16,7 +16,7 @@ import type { DesktopAccess } from "./signed-out";
 import { terminalStream } from "./terminal-stream";
 import { serverNoticePageSchema } from "./notice-relay";
 import { accountOwner, type NamedPayload } from "../prefs/prefs.service";
-import { decideLayout, hasPanes, namedAs } from "./layout-merge";
+import { decideLayout, editName, hasLanded, hasPanes, namedAs } from "./layout-merge";
 import { accountFor, isHome, noteServer, outdated, upgradeAccounts, type StoredAccounts } from "./server-accounts";
 import { commonForm, elsewhereSaid, hostKeys, layoutHostIds, leaveWorkspaces, panePlaces, workspacesOf, type WorkspaceAccount, type Workspaces } from "./workspaces";
 
@@ -593,7 +593,7 @@ export class DesktopClient {
       const mine = local.get(key)?.value ?? null, record = theirs.get(key);
       const ours = commonForm(mine, keys), theirsNow = commonForm(record?.value ?? null, keys);
       // The server has the edit whose answer was lost: only what changed here since is a new one.
-      const arrived = pending[key] && recordHash(theirsNow) === recordHash(commonForm(pending[key].sent, keys));
+      const arrived = pending[key] && (hasLanded(record?.value, pending[key].edit) || recordHash(theirsNow) === recordHash(commonForm(pending[key].sent, keys)));
       const base = commonForm((arrived ? pending[key]!.mine : synced[key]) ?? null, keys) ?? undefined;
       const decision = decideLayout({ base, mine: ours, theirs: theirsNow, deleted: record !== undefined });
       if (decision.take === "wait") continue;
@@ -602,11 +602,23 @@ export class DesktopClient {
         continue;
       }
       const value = decision.take === "merged" ? namedAs(decision.value, [record?.value, mine], keys) : mine;
+      // ⚠ STORED HERE BEFORE IT IS SENT: a pane can get another id in it, and when the answer is lost the next merge has
+      // to find it under that one. What the server has now is in it, so that is what both sides had from here on, and
+      // not a moment earlier: a base with panes that are not here yet reads as panes closed here.
+      if (decision.take === "merged") {
+        const merged: SyncRecord = { key, kind: "layout", origin: "personal", value };
+        await this.service.apply(session, merged, workspaces);
+        local.set(key, merged);
+        if (theirsNow) synced[key] = theirsNow;
+        delete pending[key];
+      }
       // As it leaves: what the server answers with is compared to this.
       const outgoing = mapHostIds(value, ownElsewhere) as SyncRecord["value"];
       const sent = commonForm(outgoing, keys);
-      if (send && sent && ours) pending[key] = { sent, mine: ours }; else if (send) delete pending[key];
-      edits.push({ key, kind: "layout", origin: "personal", value: outgoing, base: null, resolution: "local", resolutionBase: recordHash(record?.value ?? null) });
+      const edit: SyncChange = { key, kind: "layout", origin: "personal", value: outgoing, base: null, resolution: "local", resolutionBase: recordHash(record?.value ?? null) };
+      const now = commonForm(value, keys);
+      if (send && sent && now) pending[key] = { sent, mine: now, edit: editName(edit) }; else if (send) delete pending[key];
+      edits.push(edit);
     }
     if (starting) this.started();
     if (!send || edits.length === 0) return true;

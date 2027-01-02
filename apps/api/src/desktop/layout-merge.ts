@@ -1,4 +1,5 @@
-import { rebaseLayout, type TerminalLayout } from "@pdmux/core";
+import { createHash } from "node:crypto";
+import { readLayoutSaves, rebaseLayout, type TerminalLayout } from "@pdmux/core";
 import { canonical, mapHostIds } from "@pdmux/desktop-protocol";
 import { layoutHostIds } from "./workspaces";
 
@@ -42,6 +43,22 @@ export function decideLayout({ base, mine, theirs, deleted }: LayoutSides): Layo
   if (same(mine, base)) return { take: theirs || deleted ? "theirs" : "wait" };
   if (!theirs || same(theirs, base)) return { take: "mine" };
   return mine ? merged(base, mine, theirs) : { take: "theirs" };
+}
+
+/**
+ * The name of an edit a desktop sends: what it sends, and the value of the server it was made on. Both sides make it
+ * from the change itself, and the server keeps it with the layout (`PrefsService.putLayout`, `landed`).
+ */
+export function editName(change: { value: unknown; resolutionBase?: string }): string {
+  return createHash("sha256").update(canonical([change.resolutionBase ?? null, change.value])).digest("hex");
+}
+
+/**
+ * Whether the server's layout says that the edit is in it, whatever was saved on top since. False from a server before
+ * it kept the names, and after so many saves that the name is gone: then a pane may be there twice, and none is lost.
+ */
+export function hasLanded(theirs: Value | null | undefined, edit: string | undefined): boolean {
+  return edit !== undefined && readLayoutSaves(theirs?.payload)?.list.some((save) => save.page === edit) === true;
 }
 
 /** Ours where we changed it, theirs otherwise. */

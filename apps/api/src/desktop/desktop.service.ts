@@ -11,6 +11,7 @@ import { assertCanManageFleet, canManageFleet, resolveScopeId } from "../fleet/s
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRecord } from "./desktop-record.entity";
 import { KeyedMutex } from "./keyed-mutex";
+import { editName } from "./layout-merge";
 import type { StoredLayout } from "./server-accounts";
 import { commonForm, DESKTOP_HOST_KEY, layoutHostIds, NO_WORKSPACES, type Workspaces } from "./workspaces";
 import { appearanceSchema, hostSchema, layoutSchema, widgetsSchema } from "./record-schema";
@@ -174,7 +175,7 @@ export class DesktopService {
         if (decision === "conflict") { conflicts.push({ key: change.key, local: change, server: remote, serverHash: recordHash(remote.value) }); continue; }
         if (decision === "local") {
           const record: SyncRecord = { key: change.key, kind: change.kind, origin: change.origin, value: change.value };
-          await this.apply(session, record);
+          await this.apply(session, record, NO_WORKSPACES, change.kind === "layout" && change.resolutionBase !== undefined ? editName(change) : undefined);
           current.set(record.key, record);
         }
       }
@@ -200,8 +201,9 @@ export class DesktopService {
     }));
   }
 
-  apply(session: AuthSession, record: SyncRecord, workspaces: Workspaces = NO_WORKSPACES): Promise<void> { return this.everyHost.run(true, () => this.applied(session, record, workspaces)); }
-  private async applied(session: AuthSession, record: SyncRecord, workspaces: Workspaces): Promise<void> {
+  /** `landed`: see `PrefsService.putLayout`. */
+  apply(session: AuthSession, record: SyncRecord, workspaces: Workspaces = NO_WORKSPACES, landed?: string): Promise<void> { return this.everyHost.run(true, () => this.applied(session, record, workspaces, landed)); }
+  private async applied(session: AuthSession, record: SyncRecord, workspaces: Workspaces, landed?: string): Promise<void> {
     const scope = resolveScopeId(session);
     if (record.kind !== "host" && record.origin !== "personal") throw new AppException("DESKTOP_RECORD_INVALID", "Invalid personal record", 400);
     if (record.kind === "appearance" && record.key !== "appearance") throw new AppException("DESKTOP_RECORD_INVALID", "Invalid appearance key", 400);
@@ -263,7 +265,7 @@ export class DesktopService {
             if (local) ids.set(serverId, local);
           }
         }
-        await this.pdmux.prefs.putLayout(session.user.id, name, mapHostIds(value.payload, ids) as Record<string, unknown>, value.isDefault);
+        await this.pdmux.prefs.putLayout(session.user.id, name, mapHostIds(value.payload, ids) as Record<string, unknown>, value.isDefault, null, true, undefined, landed);
       } else {
         await this.pdmux.prefs.deleteLayout(session.user.id, name).catch((error: unknown) => { if (!(error instanceof AppException && error.statusCode === 404)) throw error; });
       }

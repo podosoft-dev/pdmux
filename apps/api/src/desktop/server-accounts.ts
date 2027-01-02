@@ -23,10 +23,11 @@ export interface StoredAccounts<Account extends WorkspaceAccount> {
   /** Person -> what both sides held. ⚠ PER PERSON, NOT PER WORKSPACE as `bases` are: a layout is stored once on each side. */
   layoutSets?: Record<string, SyncedLayouts>;
   /**
-   * Person -> record key -> an edit whose answer did not come yet: the value sent (`sent`), and the one stored here
-   * that it was made from (`mine`). The server may have it, and a pane merged into it once more would be there twice.
+   * Person -> record key -> an edit whose answer did not come yet: the value sent (`sent`), the one stored here
+   * then (`mine`), and its name (`editName`; absent from 0.34.1). The server may have it, and a pane merged into it
+   * once more would be there twice.
    */
-  layoutPending?: Record<string, Record<string, { sent: Record<string, unknown>; mine: Record<string, unknown> }>>;
+  layoutPending?: Record<string, Record<string, { sent: Record<string, unknown>; mine: Record<string, unknown>; edit?: string }>>;
 }
 
 /** A layout of the computer's first set: record key, and the value in `commonForm`. */
