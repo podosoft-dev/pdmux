@@ -16,6 +16,13 @@ interface Others {
   meets: Map<string, Meets[]>;
   /** The list of AI chats cannot be read. */
   down: boolean;
+  /** Its next reads wait for this. */
+  wait: Promise<void> | null;
+  /** The server knows no numbers for notes. */
+  old: boolean;
+  /** The second host is not connected, and the third one's name. */
+  offline: boolean;
+  lab: string;
   sessions: { name: string; key: string; run?: boolean; ai?: boolean; on?: string }[];
 }
 
@@ -23,13 +30,14 @@ interface Others {
 async function open(page: Page, over: Partial<Others> = {}, query = "", own: Partial<Fleet> = {}): Promise<{ server: Fleet; others: Others }> {
   const server = fleet(own);
   const others: Others = {
-    got: [], prompts: [], meets: new Map(), down: false,
+    got: [], prompts: [], meets: new Map(), down: false, wait: null, old: false, offline: false, lab: "lab",
     sessions: [
       { name: "claude-1", key: "$1", ai: true }, { name: "issues", key: "$2" }, { name: "\ud55c\uae00 \uc138\uc158", key: "$5" }, { name: "nightly", key: "$6", run: true },
       { name: "issues", key: "$1", on: LAB },
     ],
     ...over,
   };
+  const numbers = new Set<unknown>();
   await serve(page, server);
   const chat = { id: "c-other", hostId: OTHER, hostLabel: "edge-02", backend: "tmux", sessionKey: "$1", name: "claude-1", provider: "claude", connected: true, state: "busy", takesPrompts: true, createdAt: AT, updatedAt: AT };
   const own1 = { ...chat, id: CHAT, hostId: HOST, sessionKey: "$3", name: "issues" };
@@ -47,24 +55,24 @@ async function open(page: Page, over: Partial<Others> = {}, query = "", own: Par
       const mine = ["$3", "$4"].filter((key) => !(server.ended && key === "$3")).map((key) => ({
         name: key === "$3" ? "issues" : "deploy", backend: "tmux", tmuxId: key, activity: { state: "idle", profile: "claude" }, automation: { enabled: true, lease: null, pending: null },
       }));
-      return route.fulfill({ json: [host(HOST, "build-01", mine), host(OTHER, "edge-02", of(OTHER)), host(LAB, "lab", of(LAB))].filter((one) => one.sessions.length > 0) });
+      return route.fulfill({ json: [host(HOST, "build-01", mine), { ...host(OTHER, "edge-02", of(OTHER)), ...(others.offline ? { online: false, connected: false } : {}) }, host(LAB, others.lab, of(LAB))].filter((one) => one.sessions.length > 0) });
     }
     if (path === "/conversations" && !post) {
+      await others.wait;
       if (others.down) return refuse(503, "UNAVAILABLE");
       return route.fulfill({ json: { conversations: [own1, chat], retentionDays: 14, canManage: true } });
     }
     const body = (post ? route.request().postDataJSON() : {}) as Record<string, unknown>;
     const to = path === "/notes" && post ? `${body.hostId}/${body.tmuxId}` : path === "/conversations/c-other/send" ? `${OTHER}/$1` : null;
-    if (path === "/notes/session") {
-      const asked = new URL(route.request().url()).searchParams;
-      const key = `${asked.get("hostId")}/${asked.get("tmuxId")}`;
-      const now = new Date().toISOString();
-      const notes = others.got.filter((one) => one.to === key).map((one, id) => ({ id: `n${id}`, kind: "text", direction: "received", text: one.text, createdAt: now, readAt: null, readBy: null, deliverable: true, from: { kind: "person", key: "me", name: "Me", mine: true }, to: { kind: "session", hidden: true } }));
-      return route.fulfill({ json: { notes: notes.reverse(), next: null, retentionDays: 30, endedAt: null, asOf: now } });
-    }
     if (to === null) return route.fallback();
+    if (path === "/notes" && others.old && body.requestId) return refuse(400, "VALIDATION_ERROR");
+    if (path === "/notes" && numbers.has(body.requestId)) return refuse(409, "NOTE_DUPLICATE");
+    if (path !== "/notes" && others.offline) return refuse(409, "CONVERSATION_OFFLINE");
     const store = (): void => {
-      if (path === "/notes") others.got.push({ to, text: String(body.text) });
+      if (path === "/notes") {
+        others.got.push({ to, text: String(body.text) });
+        if (body.requestId) numbers.add(body.requestId);
+      }
       else others.prompts.push({ text: body.text, requestId: body.requestId });
     };
     if (path !== "/notes" && others.prompts.some((one) => one.requestId === body.requestId)) return refuse(409, "CONVERSATION_DUPLICATE");
@@ -281,6 +289,162 @@ test("[TC-PDCOORD-423] where nobody can say who receives, nothing goes and the w
   expect(others.prompts).toHaveLength(1);
 });
 
+test("[TC-PDCOORD-423] a lost note goes again once, and one left to a server without numbers is the person's to send again", async ({ page }) => {
+  const { others } = await open(page, { meets: new Map<string, Meets[]>([[`${LAB}/$1`, ["after"]]]) });
+  await pick(page, "lab/iss");
+  await box(page).pressSequentially("Hello");
+  await box(page).press("Enter");
+  await expect(results(page).locator("[data-state='lost']")).toContainText("Sending again does not send it twice.");
+  await expect(button(page, "Write again")).toHaveCount(0);
+  await button(page, "Send again to 1").click();
+  await expect(results(page)).toContainText("Sent to 1 session");
+  expect(others.got).toHaveLength(1);
+  others.old = true;
+  others.meets.set(`${LAB}/$1`, ["after"]);
+  await pick(page, "lab/iss");
+  await box(page).pressSequentially("Hello");
+  await box(page).press("Enter");
+  await expect(results(page).locator("[data-state='unsure']")).toContainText("Whether it arrived is not known.");
+  await expect(page.getByRole("button", { name: /^Send again/ })).toHaveCount(0);
+  await button(page, "Write again").click();
+  await expect(tags(page)).toHaveText([/issues\s*lab/]);
+  await expect(box(page)).toHaveValue("Hello");
+  expect(others.got).toHaveLength(2);
+});
+
+test("[TC-PDCOORD-423] the open session tagged itself: an unknown delivery before is looked at first", async ({ page }) => {
+  const { server } = await open(page, {}, "", { outcome: "lost" });
+  await expect(button(page, "Send to AI")).toBeVisible();
+  await box(page).fill("First");
+  await button(page, "Send to AI").click();
+  await expect(line(page)).toContainText("Delivery is uncertain.");
+  await box(page).fill("");
+  await pick(page, "build-01/iss");
+  await box(page).pressSequentially("Second ");
+  await expect(line(page)).toContainText("Delivery is uncertain.");
+  await expect(button(page, "Send to 1")).toBeDisabled();
+  await box(page).press("Enter");
+  // Another session's is not held by it.
+  await pick(page, "lab/iss");
+  await expect(button(page, "Send to 2")).toBeDisabled();
+  await button(page, "Remove issues, build-01").click();
+  await expect(button(page, "Send to 1")).toBeEnabled();
+  await pick(page, "build-01");
+  await expect(button(page, "Send to 3")).toBeDisabled();
+  await expect(results(page)).toHaveCount(0);
+  expect(server.posts).toHaveLength(1);
+  server.outcome = "done";
+  await button(page, "I checked the terminal").click();
+  await button(page, "Send to 3").click();
+  await expect(results(page)).toContainText("Sent to all 3 sessions");
+  expect(server.posts.map((post) => post.body.text)).toEqual(["First", "Second "]);
+});
+
+test("[TC-PDCOORD-423] the results stay while one is sent again", async ({ page }) => {
+  const { others } = await open(page, { meets: new Map<string, Meets[]>([[`${LAB}/$1`, ["NOTE_RATE_LIMITED"]]]) });
+  await pick(page, "lab/iss");
+  await box(page).pressSequentially("Hello");
+  await box(page).press("Enter");
+  const close = button(page, "Close this result");
+  await expect(close).toBeEnabled();
+  let free = (): void => undefined;
+  others.wait = new Promise<void>((done) => (free = done));
+  const again = button(page, "Send again to 1");
+  await again.evaluate((element: HTMLButtonElement) => { element.click(); element.click(); });
+  await expect(close).toBeDisabled();
+  await close.click({ force: true });
+  await expect(results(page)).toHaveCount(1);
+  free();
+  await expect(results(page)).toContainText("Sent to 1 session");
+  await expect(close).toBeEnabled();
+  expect(others.got).toHaveLength(1);
+});
+
+test("[TC-PDCOORD-419] while Korean is composed the arrow and Escape are the browser's, and the next ones the list's", async ({ page }) => {
+  await open(page, { sessions: [{ name: "\ud55c\uae00 1", key: "$1" }, { name: "\ud55c\uae00 2", key: "$2" }] });
+  await box(page).pressSequentially("@");
+  const keyboard = await page.context().newCDPSession(page);
+  await keyboard.send("Input.imeSetComposition", { text: "\ud55c", selectionStart: 1, selectionEnd: 1 });
+  await expect(options(page)).toHaveCount(2);
+  const composed = (key: string, more: object) => box(page).evaluate((element, [name, init]) => element.dispatchEvent(new KeyboardEvent("keydown", { key: name as string, bubbles: true, cancelable: true, ...(init as object) })), [key, more] as const);
+  // True: nobody took it from the browser. Safari marks the key that ends a composition by 229 alone.
+  for (const key of ["ArrowDown", "Escape", "Enter", "Tab"]) for (const more of [{ isComposing: true }, { keyCode: 229 }]) expect([key, await composed(key, more)]).toEqual([key, true]);
+  await expect(options(page).nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(tags(page)).toHaveCount(0);
+  await keyboard.send("Input.insertText", { text: "\ud55c" });
+  await expect(box(page)).toHaveValue("@\ud55c");
+  await box(page).press("ArrowDown");
+  await expect(options(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  await box(page).press("Enter");
+  await expect(tags(page)).toHaveText([/\ud55c\uae00 2/]);
+  await expect(box(page)).toHaveValue("");
+});
+
+test("[TC-PDCOORD-420] names with blanks, @, emoji and letters from the right stand whole beside their own host", async ({ page }) => {
+  const hebrew = "\u05d1\u05d3\u05d9\u05e7\u05d4 1";
+  const { others } = await open(page, {
+    lab: "\u05de\u05e2\u05d1\u05d3\u05d4",
+    sessions: [{ name: "ops@night shift", key: "$8" }, { name: "🚀 ship", key: "$2" }, { name: hebrew, key: "$1", on: LAB }, { name: "ended", key: "$7", on: LAB }],
+    meets: new Map<string, Meets[]>([[`${LAB}/$1`, ["NOTE_RATE_LIMITED"]]]),
+  });
+  await pick(page, "ops@night");
+  await pick(page, "🚀");
+  await pick(page, "\u05d1\u05d3\u05d9");
+  await pick(page, "ended");
+  await expect(tags(page)).toHaveText([/ops@night shift\s*edge-02/, /🚀 ship\s*edge-02/, new RegExp(hebrew), /ended/]);
+  // One ends and one is renamed before they are sent to.
+  others.sessions = others.sessions.filter((one) => one.name !== "ended").map((one) => (one.name === "🚀 ship" ? { ...one, name: "landed" } : one));
+  await page.evaluate(() => dispatchEvent(new Event("feed")));
+  await expect(tags(page).last()).toContainText("Cannot receive");
+  await expect(page.getByTestId("chat-tag-reach").getByRole("listitem")).toHaveText([/ops@night shift/, /landed/, new RegExp(hebrew)]);
+  await box(page).pressSequentially("Hello");
+  await button(page, "Send to 3").click();
+  await expect(results(page)).toContainText("Not sent to 2 of 4");
+  expect(others.got.map((one) => one.to)).toEqual([`${OTHER}/$8`, `${OTHER}/$2`]);
+  const names = results(page).locator("[data-state='failed'] > span:first-child > *");
+  const [name, host] = [(await names.nth(0).boundingBox())!, (await names.nth(1).boundingBox())!];
+  expect(name.x + name.width).toBeLessThanOrEqual(host.x);
+});
+
+test("[TC-PDCOORD-422] a host that is not connected: its AI says so and its notes are left", async ({ page }) => {
+  const { others } = await open(page, { offline: true });
+  await pick(page, "edge");
+  await box(page).pressSequentially("Hello");
+  await box(page).press("Enter");
+  await expect(results(page)).toContainText("Not sent to 1 of 3");
+  await expect(results(page).locator("[data-state='failed']")).toContainText("The host is not connected.");
+  others.offline = false;
+  await button(page, "Send again to 1").click();
+  await expect(results(page)).toContainText("Sent to all 3 sessions");
+  expect([others.prompts.length, others.got.length]).toEqual([1, 2]);
+});
+
+test("[TC-PDCOORD-421] sixty sessions get it once each, and with a keyboard open the box stays whole over the results", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 300 });
+  const many = Array.from({ length: 60 }, (_, at) => ({ name: `a-rather-long-session-name-${at}`, key: `$${at + 10}` }));
+  const { others } = await open(page, { sessions: many, meets: new Map(many.slice(0, 9).map((one): [string, Meets[]] => [`${OTHER}/${one.key}`, ["NOTE_RATE_LIMITED"]])) });
+  await pick(page, "edge");
+  await box(page).pressSequentially("Hello");
+  await button(page, "Send to 60").click();
+  await expect(results(page)).toContainText("Not sent to 9 of 60");
+  expect(new Set(others.got.map((one) => one.to)).size).toBe(51);
+  expect(others.got).toHaveLength(51);
+  await pick(page, "edge");
+  await box(page).pressSequentially("Once more");
+  for (const part of [box(page), button(page, "Send to 60"), tags(page).first(), line(page)]) {
+    const rect = (await part.boundingBox())!;
+    expect([rect.y >= 0, rect.y + rect.height <= 300, rect.x + rect.width <= 320]).toEqual([true, true, true]);
+  }
+  // What is left of the messages is under the results, not over them.
+  const shown = (await page.getByTestId("chat-tag-sent").boundingBox())!;
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest("[data-testid='chat-tag-sent']"), [shown.x + 20, shown.y + 6])).toBe(true);
+  const again = button(page, "Send again to 9");
+  await again.scrollIntoViewIfNeeded();
+  await again.click();
+  await expect(results(page)).toContainText("Sent to all 60 sessions");
+  expect(others.got).toHaveLength(60);
+});
+
 test("[TC-PDCOORD-424] an @ that is not picked is text, and goes where it went before", async ({ page }) => {
   const { server, others } = await open(page);
   await box(page).pressSequentially("Mail me@example.com about @types/node");
@@ -312,7 +476,7 @@ for (const dark of [false, true]) {
     await open(page, { meets: new Map<string, Meets[]>([[`${OTHER}/$2`, ["NOTE_RATE_LIMITED"]]]) }, dark ? "dark" : "");
     await pick(page, "edge");
     await box(page).pressSequentially("Hello");
-    for (const text of [tags(page).locator("span").first(), page.getByTestId("chat-tag-reach").locator("li").first(), line(page).locator("span").first()]) expect(await contrast(text)).toBeGreaterThanOrEqual(4.5);
+    for (const text of [tags(page).locator("bdi").first(), tags(page).locator("span").first(), page.getByTestId("chat-tag-reach").locator("li").first(), line(page).locator("span").first()]) expect(await contrast(text)).toBeGreaterThanOrEqual(4.5);
     await box(page).press("Enter");
     await expect(results(page)).toContainText("Not sent to 1 of 3");
     for (const text of [results(page).getByRole("status"), results(page).locator("[data-state='failed'] > span").last()]) expect(await contrast(text)).toBeGreaterThanOrEqual(4.5);

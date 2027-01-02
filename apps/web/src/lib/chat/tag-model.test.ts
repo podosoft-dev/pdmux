@@ -63,6 +63,16 @@ describe("what can be picked", () => {
     expect(offered("nobody")).toEqual([]);
   });
 
+  it("[TC-PDCOORD-419] names with blanks, @, emoji and letters written from the right are found by any part of them", () => {
+    const odd = host("h4", "\u05de\u05d7\u05e9\u05d1 1", [{ name: "my session 2" }, { name: "ops@night" }, { name: "🚀 ship" }, { name: "\u0627\u062e\u062a\u0628\u0627\u0631-3" }]);
+    const hosts = [odd];
+    expect(offered("2", { hosts })).toEqual(["h4/my session 2"]);
+    expect(offered("ops@night", { hosts })).toEqual(["h4/ops@night"]);
+    expect(offered("🚀", { hosts })).toEqual(["h4/🚀 ship"]);
+    expect(offered("\u0627\u062e", { hosts })).toEqual(["h4/\u0627\u062e\u062a\u0628\u0627\u0631-3"]);
+    expect(offered("\u05de\u05d7/ship", { hosts })).toEqual(["h4/🚀 ship"]);
+  });
+
   it("[TC-PDCOORD-421] only what can receive: notes off without an AI chat, and another organization's host without one, are left out", () => {
     const muted = (ref: { sessionKey: string }) => ref.sessionKey === "$1";
     expect(offered("claude", { muted })).toEqual(["h1/claude-1"]);
