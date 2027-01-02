@@ -45,6 +45,8 @@ class SlowAgent {
   private readonly running = new Map<string, { name: string; native: boolean }>();
   private says: TerminalServerFrame[] = [];
   readonly typed: Record<string, string> = {};
+  /** What it was asked to open, in order. */
+  readonly targets: Extract<TerminalClientFrame, { type: "open" }>["target"][] = [];
 
   constructor(private readonly registry: AgentRegistryService) {}
 
@@ -63,6 +65,7 @@ class SlowAgent {
       const native = frame.target.backend === "native";
       const name = frame.target.session ?? "shell";
       this.running.set(termId, { name, native });
+      this.targets.push(frame.target);
       this.says.push(native ? { type: "ready", termId, pid: 1, backend: "native", sessionId: NATIVE_ID } : { type: "ready", termId, pid: 1, backend: "tmux" });
       this.says.push({ type: "output", termId, data: `<${name}>`, dropped: 0 });
     } else if (frame.type === "input") {
@@ -90,6 +93,11 @@ class SlowAgent {
     for (const frame of this.says.splice(0)) this.registry.emitTerminalFrame(HOST, frame);
   }
 
+  /** The ids of its terminals, by the name of the session. */
+  get ids(): Record<string, string> {
+    return Object.fromEntries([...this.running].map(([termId, pane]) => [pane.name, termId]));
+  }
+
   get open(): string[] {
     return [...this.running.values()].map((pane) => pane.name).sort();
   }
@@ -103,7 +111,7 @@ interface Seen {
   sessions: string[];
 }
 
-describe("[TC-PDDESKTOP-100] late frames of a closed terminal, through the page's relay and the server's", () => {
+describe("late frames of a closed terminal, through the page's relay and the server's", () => {
   let registry: AgentRegistryService;
   let relay: TerminalRelayService;
   let agent: SlowAgent;
@@ -128,9 +136,12 @@ describe("[TC-PDDESKTOP-100] late frames of a closed terminal, through the page'
     restoreAudit();
   });
 
-  function connectAgent(): void {
+  function dialAgent(): void {
     registry.register(HOST, agent, "token-1");
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
+  }
+  function connectAgent(): void {
+    dialAgent();
     registry.noteWelcomed(HOST, agent);
   }
 
@@ -284,6 +295,52 @@ describe("[TC-PDDESKTOP-100] late frames of a closed terminal, through the page'
     expect(pane.ended).toBe(0);
     expect(pane.text).not.toContain("LATE");
     expect(agent.typed).toEqual({ alpha: "k" });
+  });
+
+  it("[TC-PDDESKTOP-106] what an agent that is back says before its welcome ends no pane that waits to be opened again", () => {
+    const at = page();
+    const panes = [open(at, "s1", "alpha"), open(at, "s2", "beta")];
+    agent.arrive();
+    agent.dropped();
+    registry.unregister(HOST, agent);
+    dialAgent();
+    agent.arrive();
+    expect(panes.map(state)).toEqual([only("alpha"), only("beta")]);
+    expect(agent.open).toEqual([]);
+    registry.noteWelcomed(HOST, agent);
+    agent.arrive();
+    for (const pane of panes) pane.terminal.send("k");
+    expect(panes.map((pane) => [pane.ended, pane.text])).toEqual([[0, "<alpha><alpha>"], [0, "<beta><beta>"]]);
+    expect(agent.typed).toEqual({ alpha: "k", beta: "k" });
+    expect(agent.open).toEqual(["alpha", "beta"]);
+  });
+
+  it("[TC-PDDESKTOP-106] a refusal of the open before the loss does not end it either, and a pane closed meanwhile opens nothing", () => {
+    const at = page();
+    const [kept, closed] = [open(at, "s1", "alpha"), open(at, "s2", "beta")];
+    agent.arrive();
+    const before = agent.ids;
+    agent.dropped();
+    registry.unregister(HOST, agent);
+    dialAgent();
+    registry.emitTerminalFrame(HOST, { type: "error", termId: before.alpha!, message: "SESSION_NOT_FOUND" });
+    closed.terminal.close();
+    registry.noteWelcomed(HOST, agent);
+    agent.arrive();
+    expect([kept.ended, agent.open]).toEqual([0, ["alpha"]]);
+  });
+
+  it("[TC-PDDESKTOP-106] the id of a native session that was being created still reaches the waiting pane, which is opened on it", () => {
+    const at = page();
+    const pane = open(at, "s1", "build", { backend: "native", intent: "create" });
+    agent.dropped();
+    registry.unregister(HOST, agent);
+    dialAgent();
+    agent.arrive();
+    expect(pane.sessions).toEqual([NATIVE_ID]);
+    registry.noteWelcomed(HOST, agent);
+    expect(agent.targets.at(-1)).toMatchObject({ backend: "native", sessionId: NATIVE_ID, intent: "attach" });
+    expect([pane.ended, agent.open]).toEqual([0, ["build"]]);
   });
 
   it("[TC-PDDESKTOP-100] a page of before, which opens every terminal of a slot under the slot's id, gets nothing of the closed one", () => {

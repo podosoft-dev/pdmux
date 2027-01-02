@@ -288,6 +288,10 @@ export class TerminalRelayService {
     if (!connection || connection.hostId !== hostId) return;
     const pane = connection.panes.get(clientTermId);
     if (pane?.agentTermId !== frame.termId) return;
+    // ⚠ A WAITING PANE HAS NO TERMINAL. Its agent ended the one it had when the connection dropped, and may say so
+    // over the next connection, before the pane can be opened again: taken for the pane's own, that `exit` ended it.
+    // Only a `ready` still counts: it names the session an open started, which must be attached and not made twice.
+    if (pane.waiting && frame.type !== "ready") return;
 
     if (frame.type === "output") {
       this.deliverOutput(connection, pane, frame.data, frame.dropped);
