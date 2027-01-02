@@ -323,6 +323,9 @@ const PATTERN_ALLOW = [
 	{ file: 'agent/internal/activity/testdata/screens/cl353-draft-above-tab-wide.txt', ids: ['korean'] },
 	{ file: 'agent/internal/activity/sent_text_end_test.go', ids: ['korean'] },
 	{ file: 'agent/internal/agent/dispatch_long_text_test.go', ids: ['korean'] },
+	// A note's words as people write them: a Korean particle joined to a file's name is cut
+	// off before the name is looked up, and a list keeps its multi-byte characters.
+	{ file: 'apps/web/src/lib/notes/note-text.test.ts', ids: ['korean'] },
 	// Quoted patch tests use Korean filenames to verify octal UTF-8 decoding and
 	// compatibility with stored paths. Translating these names removes the regression.
 	{ file: 'agent/internal/git/diff_paths_test.go', ids: ['korean'] },
