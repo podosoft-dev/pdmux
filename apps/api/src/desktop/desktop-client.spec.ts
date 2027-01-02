@@ -135,6 +135,22 @@ it("[TC-PDDESKTOP-012] reports a deletion conflict instead of silently removing 
   } finally { f.client.disconnect(); }
 });
 
+it("[TC-PDDESKTOP-114] says the name of the host a conflict is about, also for its card settings", async () => {
+  const f = hostDeletionFixture();
+  try {
+    await f.client.attach(session("local"), "local-cookie");
+    await f.client.connect("https://server.example.test", "cloud-cookie");
+    f.conflict();
+    await expect(f.client.cloudRequest({ hostKey: f.key, method: "DELETE", path: `/hosts/${f.hostId}`, headers: {} }, null, new AbortController().signal)).rejects.toMatchObject({ statusCode: 409 });
+    const { state } = f.client as unknown as { state: { selected: string; accounts: Record<string, { conflicts: unknown[] }> } };
+    const cards = { key: `widgets:${f.key}`, kind: "widgets", origin: "personal", value: { hostKey: f.key } };
+    const theme = { key: "appearance", kind: "appearance", origin: "personal", value: { theme: "dark" } };
+    for (const local of [cards, theme]) state.accounts[state.selected]!.conflicts.push({ key: local.key, local, server: local, serverHash: "h" });
+    const { conflicts } = f.client.status() as { conflicts: Array<{ key: string; label?: string }> };
+    expect(conflicts.map(({ key, label }) => [key, label])).toEqual([[f.key, "Offline desktop"], [`widgets:${f.key}`, "Offline desktop"], ["appearance", undefined]]);
+  } finally { f.client.disconnect(); }
+});
+
 it.each([false, true])("[TC-PDDESKTOP-012] waits for a running sync before deletion and checks cancellation (disconnect=%s)", async disconnect => {
   const f = hostDeletionFixture();
   let unlock: (() => void) | undefined;

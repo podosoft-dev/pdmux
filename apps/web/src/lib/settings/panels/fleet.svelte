@@ -4,6 +4,7 @@
   import * as Card from "#lib/components/ui/card/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { getI18n } from "#lib/i18n/index.js";
+  import { workspaceName } from "#lib/desktop.js";
   import FleetSettingsForm from "#lib/dashboard/components/fleet-settings-form.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
@@ -14,6 +15,7 @@
   let { data, onTarget }: { data: FleetPanelData; onTarget: (target: "local" | "server") => void } = $props();
   const settings = useSettings();
   const i18n = getI18n();
+  const named = $derived(workspaceName(data.desktopStatus, i18n.t.desktop.personal));
   const shell = useShellState();
   const localHosts = $derived(shell.feed.hosts.filter(host => host.origin?.kind !== "server"));
 </script>
@@ -41,7 +43,7 @@
   {#if data.desktopStatus.local}
     <div class="text-muted-foreground space-y-1 text-sm" data-testid="settings-target-description">
       <div class="flex items-center gap-1"><span>{data.settingsTarget === "server" ? i18n.t.desktop.settings.server : i18n.t.desktop.settings.local}</span><InfoHint label={i18n.t.desktop.settings.target} text={data.settingsTarget === "server" ? i18n.t.desktop.settings.serverDescription : i18n.t.desktop.settings.localDescription} /></div>
-      {#if data.settingsTarget === "server"}<p class="break-all">{data.desktopStatus.serverUrl} · {data.desktopStatus.organizations?.find(organization => organization.id === data.desktopStatus.scopeId)?.name ?? i18n.t.desktop.personal}</p>{/if}
+      {#if data.settingsTarget === "server"}<p class="break-all">{data.desktopStatus.serverUrl}{#if named}{` · ${named}`}{/if}</p>{/if}
       {#if !data.desktopStatus.connected}<p>{i18n.t.desktop.settings.signInRequired} <Button onclick={() => settings?.show("connection")} variant="link" size="sm" class="h-auto p-0">{i18n.t.desktop.title}</Button></p>{/if}
     </div>
   {/if}

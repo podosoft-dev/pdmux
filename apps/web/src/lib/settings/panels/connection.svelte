@@ -7,7 +7,6 @@
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import CloudIcon from "@lucide/svelte/icons/cloud";
   import { onMount, tick } from "svelte";
-  import type { SyncConflict } from "@pdmux/desktop-protocol";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
@@ -18,8 +17,8 @@
   import DialogClose from "#lib/popups/dialog-close.svelte";
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable from "#lib/components/data-table.svelte";
-  import { getI18n } from "#lib/i18n/index.js";
-  import { desktopConnection, signedInToServer } from "#lib/desktop.js";
+  import { formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { desktopConnection, signedInToServer, workspaceName, type DesktopStatusView } from "#lib/desktop.js";
   import LocalHostCard from "#lib/desktop/local-host-card.svelte";
   import ServerLinkCard from "#lib/desktop/server-link-card.svelte";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
@@ -30,7 +29,15 @@
   let server = $state(""); let code = $state(""); let busy = $state(false); let pending = $state(false); let failed = $state(false);
   /** The workspace whose choice failed: the sign-in holds, in the workspace the app is in. */
   let missed = $state<string | null>(null);
-  let conflict = $state<SyncConflict | null>(null);
+  type Conflict = NonNullable<DesktopStatusView["conflicts"]>[number];
+  let conflict = $state<Conflict | null>(null);
+  const named = $derived(workspaceName(data.status, i18n.t.desktop.personal));
+  /** What a conflict is about, in words: its key holds only ids. */
+  function conflictName({ label, local }: Conflict): string {
+    if (local.kind === "appearance") return i18n.t.desktop.conflictAppearance;
+    const host = label ?? i18n.t.desktop.conflictHost;
+    return local.kind === "widgets" ? `${host} · ${i18n.t.pdmux.card.settings}` : host;
+  }
   const columns = $derived([{ key: "key", icon: TypeIcon, label: i18n.t.desktop.item }, { key: "action", icon: ZapIcon, label: i18n.t.desktop.review }]);
   onMount(() => { server = data.status.serverUrl ?? ""; const timer = setInterval(() => { void refresh(); }, 5_000); return () => clearInterval(timer); });
   async function run(action: () => Promise<unknown>): Promise<void> {
@@ -78,17 +85,17 @@
       <Card.Content class="space-y-4">
         <p class="text-sm" role="status">{data.status.connected ? (data.status.bridgeConnected ? i18n.t.desktop.connected : i18n.t.desktop.reconnecting) : signedInToServer(data.status) ? i18n.t.desktop.reconnecting : i18n.t.desktop.localOnly}</p>
         <p class="text-muted-foreground text-sm" data-testid="desktop-share-summary">{data.status.notShared ? i18n.t.desktop.notShared : i18n.t.desktop.shareSummary}</p>
-        {#if data.status.serverUrl}<p class="text-muted-foreground break-all text-sm">{data.status.serverUrl} · {data.status.scopeId}</p>{/if}
+        {#if data.status.serverUrl}<p class="text-muted-foreground break-all text-sm">{data.status.serverUrl}{#if named}{` · ${named}`}{/if}</p>{/if}
         {#if choosing && data.status.organizations}
           <div class="grid max-w-xl gap-2"><Label for="desktop-workspace">{i18n.t.desktop.workspace}</Label>
             <Select.Root type="single" bind:value={() => workspace, value => { void chooseWorkspace(value); }}>
-              <Select.Trigger id="desktop-workspace" aria-describedby={workspaceFailed ? "desktop-workspace-failed" : undefined} disabled={busy} class="min-w-0 max-w-full" title={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal}><SelectName text={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal} /></Select.Trigger>
+              <Select.Trigger id="desktop-workspace" aria-describedby={workspaceFailed ? "desktop-workspace-failed" : undefined} disabled={busy} class="min-w-0 max-w-full" title={named ?? i18n.t.desktop.personal}><SelectName text={named ?? i18n.t.desktop.personal} /></Select.Trigger>
               <Select.Content><Select.Item value="personal">{i18n.t.desktop.personal}</Select.Item>{#each data.status.organizations as organization (organization.id)}<Select.Item value={organization.id}><SelectName text={organization.name} wrap /></Select.Item>{/each}</Select.Content>
             </Select.Root>
             {#if workspaceFailed}{@render failedChange()}{/if}
           </div>
         {/if}
-        {#if data.status.lastSync}<p class="text-muted-foreground text-xs">{i18n.t.desktop.lastSync}: {data.status.lastSync}</p>{/if}
+        {#if data.status.lastSync}<p class="text-muted-foreground text-xs">{i18n.t.desktop.lastSync}: {formatDateTime(data.status.lastSync)}</p>{/if}
         <div class="grid max-w-xl gap-2"><Label for="desktop-server">{i18n.t.desktop.serverUrl}</Label><Input id="desktop-server" type="url" bind:value={server} placeholder="https://example.com" disabled={busy} /></div>
         <div class="flex flex-wrap gap-2">
           <Button onclick={() => change(connect)} disabled={busy || !server}>{i18n.t.desktop.signIn}</Button>
@@ -108,7 +115,7 @@
       <Card.Header><Card.Title class="flex items-center gap-1">{i18n.t.desktop.conflicts}<InfoHint label={i18n.t.desktop.conflicts} text={i18n.t.desktop.conflictDescription} /></Card.Title></Card.Header>
       <Card.Content>
         <DataTable {columns} rows={data.status.conflicts ?? []} empty={i18n.t.desktop.noConflicts}>
-          {#snippet row(item)}<Table.Cell class="max-w-xs truncate">{item.key}</Table.Cell><Table.Cell><Button size="sm" variant="outline" onclick={() => { conflict = item; }}>{i18n.t.desktop.review}</Button></Table.Cell>{/snippet}
+          {#snippet row(item)}<Table.Cell class="max-w-xs truncate" title={conflictName(item)}>{conflictName(item)}</Table.Cell><Table.Cell><Button size="sm" variant="outline" onclick={() => { conflict = item; }}>{i18n.t.desktop.review}</Button></Table.Cell>{/snippet}
         </DataTable>
       </Card.Content>
     </Card.Root>
@@ -123,7 +130,7 @@
 </div>
 <Dialog.Root open={Boolean(conflict)} onOpenChange={open => { if (!open) conflict = null; }}>
   <Dialog.Content showCloseButton={false} class="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
-    <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={GitCompareIcon} />{i18n.t.desktop.review}</Dialog.Title><Dialog.Description>{conflict?.key}</Dialog.Description></Dialog.Header>
+    <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={GitCompareIcon} />{i18n.t.desktop.review}</Dialog.Title><Dialog.Description>{conflict ? conflictName(conflict) : ""}</Dialog.Description></Dialog.Header>
     <div class="grid min-w-0 gap-4 sm:grid-cols-2">
       <section class="min-w-0"><h2 class="mb-2 text-sm font-medium">{i18n.t.desktop.localValue}</h2><pre class="bg-muted max-h-80 overflow-auto rounded-md p-3 text-xs">{JSON.stringify(conflict?.local.value, null, 2)}</pre></section>
       <section class="min-w-0"><h2 class="mb-2 text-sm font-medium">{i18n.t.desktop.serverValue}</h2><pre class="bg-muted max-h-80 overflow-auto rounded-md p-3 text-xs">{JSON.stringify(conflict?.server.value, null, 2)}</pre></section>

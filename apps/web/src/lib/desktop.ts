@@ -16,7 +16,15 @@ export interface DesktopStatusView {
   /** The person may not add hosts to this workspace, so this computer is not in it. Absent from an older API. */
   notShared?: boolean;
   error?: string | null;
-  conflicts?: SyncConflict[];
+  /** `label`: the name of the host it is about. Absent from an older API, and for what is not of a host. */
+  conflicts?: Array<SyncConflict & { label?: string }>;
+}
+
+/** The name of the workspace the app is in: `personal` for the person's own, null for one the server did not name. */
+export function workspaceName(status: DesktopStatusView, personal: string): string | null {
+  if (!status.scopeId) return null;
+  if (status.scopeId.startsWith("personal:")) return personal;
+  return status.organizations?.find((organization) => organization.id === status.scopeId)?.name ?? null;
 }
 
 /**

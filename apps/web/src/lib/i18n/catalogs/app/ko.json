@@ -1744,6 +1744,8 @@
     "reconnecting": "다시 연결하는 중",
     "localOnly": "로컬 모드",
     "lastSync": "마지막 동기화",
+    "conflictAppearance": "앱 테마와 언어",
+    "conflictHost": "호스트",
     "serverUrl": "서버 주소",
     "signIn": "브라우저에서 로그인",
     "signOut": "서버 연결 해제",
