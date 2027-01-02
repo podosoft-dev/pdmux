@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { connectFailure, reconnectDelayMs, withoutStoredExpiry, type SessionCipher } from "./cloud-session.js";
+import { connectFailure, reconnectDelayMs, withoutStoredExpiry, workspaceLeft, type SessionCipher } from "./cloud-session.js";
 
 // A reversible stand-in for safeStorage: the code under test must not care what the cipher is.
 const cipher: SessionCipher = {
@@ -37,4 +37,10 @@ it("[TC-PDDESKTOP-030] a failed launch connection is retried with backoff unless
   expect([0, 1, 2, 3].map(reconnectDelayMs)).toEqual([5_000, 10_000, 20_000, 40_000]);
   expect(reconnectDelayMs(20)).toBe(300_000);
   expect(reconnectDelayMs(-1)).toBe(5_000);
+});
+
+it("[TC-PDDESKTOP-113] only the local API's own word counts as a workspace the server changed by itself", () => {
+  const status = { local: true, signedIn: true, connected: false, workspaceLeft: true };
+  expect(workspaceLeft(status)).toBe(true);
+  for (const other of [{ ...status, workspaceLeft: false }, { ...status, workspaceLeft: undefined }, {}, null, undefined, "502"]) expect(workspaceLeft(other)).toBe(false);
 });

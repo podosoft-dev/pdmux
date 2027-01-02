@@ -174,13 +174,17 @@ as `signedIn`, which is not `connected`.
 
 - **A server that is away is not a sign-out.** No network, a deploy, a gateway's 502/503 and a rate
   limit leave the app signed in, also when it is started without a network.
-- **The sign-in ends** when the person signs out, when the server refuses the session (401 or 403) or the
-  session moved to another account or workspace by itself, and when the app starts without a saved sign-in it can use
+- **The sign-in ends** when the person signs out, when the server refuses the session (401 or 403), the session
+  is another account's or another server answers at the address, and when the app starts without a saved sign-in it can use
   (none saved, or the system's secret store cannot open it). The state is stored, so it is the same after a
   restart. `signInEnded` is true when it was not the person who ended it.
 - **Choosing another workspace in the app is not a sign-out.** The connection is paused while the server
   switches, and the hosts stay offline meanwhile. A switch the server could not answer goes back to the
   workspace it was in and is retried, also after the app was closed in between.
+- **Nor is a workspace the server changed by itself**: a change it carried out after the app gave up waiting, or a
+  person who was taken out of the workspace. The next synchronization finds it and sends nothing, `GET /desktop/status`
+  says `workspaceLeft`, and the app connects to the workspace the server names within about ten seconds. The
+  terminals and windows of the one it left close, as after a switch.
 - **Signed out, a server host is nowhere**: not in the list, its detail and its other routes (404
   `HOST_NOT_FOUND`), terminals or MCP. Its open terminals close and its notices leave the feed. Nothing is
   deleted: signing in again shows the same hosts under the same ids.

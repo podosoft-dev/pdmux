@@ -245,7 +245,8 @@ describe("[TC-PDDESKTOP-075] an ended sign-in is still ended after a restart", (
     await world.expectServerWhole();
   });
   it.each([
-    ["the session moved to another workspace", "DESKTOP_SCOPE_CHANGED", () => { world.context = { scopeId: "org-2" }; }],
+    ["the session is another account's, in another workspace", "DESKTOP_SCOPE_CHANGED", () => { world.context = { userId: "somebody-else", scopeId: "org-2" }; }],
+    ["another server answers, in another workspace", "DESKTOP_SCOPE_CHANGED", () => { world.serverId = "server-two"; world.context = { scopeId: "org-2" }; }],
     ["the session is another account's", "DESKTOP_SCOPE_CHANGED", () => { world.context = { userId: "somebody-else" }; }],
     ["the server refuses who it is (401)", "DESKTOP_SESSION_EXPIRED", () => { world.identity = () => new Response(null, { status: 401 }); }],
     ["the server refuses who it is (403)", "DESKTOP_SESSION_EXPIRED", () => { world.identity = () => new Response(null, { status: 403 }); }],
@@ -293,6 +294,56 @@ describe("[TC-PDDESKTOP-075] an ended sign-in is still ended after a restart", (
     world = await World.signedIn();
     world.stop();
     expect(await state()).toMatchObject({ signedIn: true });
+  });
+});
+
+describe("[TC-PDDESKTOP-113] a sign-in the server moved to another workspace by itself", () => {
+  const left = async (): Promise<void> => {
+    await world.moveOnServer("org-2");
+    world.sent.splice(0);
+    expect(await codeOf(world.sync())).toBe("DESKTOP_SCOPE_CHANGED");
+  };
+  it("is kept and only paused, and nothing is sent to either workspace", async () => {
+    world = await World.signedIn();
+    const before = (await world.read()).layouts;
+    await left();
+    expect(await world.status()).toMatchObject({ signedIn: true, signInEnded: false, connected: false, workspaceLeft: true, error: null });
+    expect(await state()).toMatchObject({ signedIn: true });
+    expect([world.sent, (await world.read()).layoutSet, (await world.read()).layouts]).toEqual([[], "account", before]);
+    // And it is not asked again until the shell connects.
+    await world.sync();
+    expect(world.sent).toEqual([]);
+  });
+  it("closes the terminals of the workspace it left at once, and goes on when the shell connects again", async () => {
+    world = await World.signedIn();
+    const closed = spyOn(world.desktop.router, "closeServerTerminals");
+    await left();
+    // At once, not when it is connected again: until then what is typed would go to the workspace it left.
+    expect(closed).toHaveBeenCalled();
+    expect((await world.signIn()).status).toBe(200);
+    expect(await world.status()).toMatchObject({ signedIn: true, connected: true, scopeId: "org-2", workspaceLeft: false, error: null });
+    await world.sync();
+    await world.moveOnServer(null);
+    expect(await codeOf(world.sync())).toBe("DESKTOP_SCOPE_CHANGED");
+    await world.signIn();
+    expect(panesOf(payloadOf((await world.read()).layouts))).toEqual([world.mirror, world.local]);
+    await world.expectServerWhole();
+  });
+  it("is told once: a connect that fails is the shell's to repeat, and the sign-in still holds", async () => {
+    world = await World.signedIn();
+    await left();
+    world.mood = 503;
+    expect((await world.signIn()).status).toBe(409);
+    expect(await world.status()).toMatchObject({ signedIn: true, connected: false, workspaceLeft: false });
+    world.mood = "up";
+    await world.signIn();
+    expect(await world.status()).toMatchObject({ connected: true, scopeId: "org-2" });
+  });
+  it("is over when the person signs out meanwhile", async () => {
+    world = await World.signedIn();
+    await left();
+    await world.control("disconnect");
+    expect(await world.status()).toMatchObject({ signedIn: false, signInEnded: false, workspaceLeft: false });
   });
 });
 

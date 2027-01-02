@@ -58,6 +58,14 @@ export function reconnectDelayMs(attempt: number): number {
 }
 
 /**
+ * Whether the local API (`GET /desktop/status`) says that the server has this sign-in in another workspace than the
+ * one it was connected to, and waits to be connected again.
+ */
+export function workspaceLeft(status: unknown): boolean {
+  return typeof status === "object" && status !== null && (status as { workspaceLeft?: unknown }).workspaceLeft === true;
+}
+
+/**
  * Whether the local API, just connected, names another workspace than the one chosen (null: the personal one).
  * `status` is its answer: the scope is the one the server gave with the session, on a server of any version. An
  * answer without one says nothing, and is not taken for another workspace.

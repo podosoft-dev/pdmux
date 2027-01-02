@@ -225,12 +225,16 @@ export class World {
   /** Selects a workspace on the server (null: the person's own) and connects to it, as the shell's switch does. */
   async move(organizationId: string | null): Promise<void> {
     await this.control("pause");
+    await this.moveOnServer(organizationId);
+    expect((await this.signIn()).status).toBe(200);
+  }
+  /** The server alone has the sign-in in another workspace: the app was not told. */
+  async moveOnServer(organizationId: string | null): Promise<void> {
     this.server.session.session.activeOrganizationId = organizationId;
     // A fleet manager everywhere unless a test says otherwise: a sync registers this computer's host too.
     this.server.session.user.role = this.manager ? "admin" : "user";
     // Only membership is asked of the auth database: everybody is in every workspace here.
     spyOn((await getAuth().$context).adapter, "findOne").mockResolvedValue({ id: "member" });
-    expect((await this.signIn()).status).toBe(200);
   }
 
   /** Another person signs in to the server on this computer. */
