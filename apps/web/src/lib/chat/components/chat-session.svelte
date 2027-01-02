@@ -9,6 +9,7 @@
    */
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import { Button } from "#lib/components/ui/button/index.js";
   import { conversationsApi } from "#lib/conversations/api.js";
@@ -25,6 +26,7 @@
   import type { ChatSource } from "../chat-source";
   import { isTyped, stateNow, waitsFor } from "../composer-model";
   import { Covered } from "../covered.svelte";
+  import { watchUp } from "../going-up";
   import { chatKey, noteRefOf } from "../model";
   import { entriesOf, firstUnseen, isMine, lastWaiting, matches, otherEnds, type ChatFilter } from "../thread-view";
   import type { ChatTarget } from "../types";
@@ -78,12 +80,14 @@
     return thread.outgoing.filter((row) => row.text.toLowerCase().includes(looked));
   });
 
-  /** Where what was not seen starts, found once: seeing it takes nothing of the line away. */
-  let newFrom = $state.raw<string | null>(null);
+  /** What was not seen when it was opened, kept: seeing it takes nothing of the line away. */
+  let unseen = $state.raw<{ row: ReturnType<typeof source.inbox.rows.get>; upTo: string } | null>(null);
+  /** Where that starts. It may be further up than what was read so far: the line then goes up with every older page. */
+  const newFrom = $derived(unseen ? (firstUnseen(thread.items.filter((item) => item.at <= unseen!.upTo), unseen.row)?.at ?? null) : null);
   let marked = $state(false);
   $effect(() => {
     if (marked || thread.status !== "ready" || source.inbox.asOf === null) return;
-    newFrom = untrack(() => firstUnseen(thread.items, source.inbox.rows.get(key))?.at ?? null);
+    unseen = untrack(() => ({ row: source.inbox.rows.get(key), upTo: thread.items.at(-1)?.at ?? "" }));
     marked = true;
   });
   const entries = $derived(entriesOf(shown, times, newFrom));
@@ -152,6 +156,7 @@
   $effect.pre(() => {
     void entries;
     void thread.more;
+    void thread.olderFailed;
     void sending;
     untrack(() => {
       place.box = box;
@@ -215,12 +220,28 @@
     });
   });
 
+  let olderBox = $state<HTMLElement | null>(null);
+  /** The choice whose last step back showed nothing. Going up asks for no more of it: the button does. */
+  let fruitless: unknown = null;
   async function older(): Promise<void> {
+    const [chosen, before] = [match, shown.length];
+    const held = olderBox?.contains(document.activeElement);
     place.release();
-    await thread.older(match);
+    await thread.older(chosen);
     await tick();
-    if (!thread.more) box?.focus({ preventScroll: true });
+    if (chosen === match) fruitless = shown.length === before ? chosen : null;
+    if (!thread.more && held && document.activeElement === document.body) focusThread();
   }
+
+  /** The person goes up and nears the top. ⚠ WHAT FAILED IS ASKED FOR AGAIN BY THE BUTTON ALONE, or every move would ask. */
+  function goUp(): void {
+    if (thread.status === "ready" && thread.more && !thread.readingOlder && !thread.olderFailed && fruitless !== match) void older();
+  }
+  function scrolled(): void {
+    // A screen ahead, so the older ones are mostly there when the person is.
+    if (place.scrolled() && box && box.scrollTop < box.clientHeight) goUp();
+  }
+  $effect(() => (box ? watchUp(box, goUp) : undefined));
 
   /** A filter keeps reading until it shows something or nothing is left, once for each choice. */
   async function choose(next: ChatFilter): Promise<void> {
@@ -275,7 +296,7 @@
     const past = asked.life === undefined ? source.chat.past(asked) : { born: undefined };
     untrack(() => (past ? thread.over(past.born) : thread.reported(sessions)));
   });
-  rereadInLanguage(() => void thread.refresh());
+  rereadInLanguage(() => void thread.refresh(true));
 
   // ── The request to read the notes ─────────────────────────────────────────
   const count = $derived(source.notes.of(ref));
@@ -379,6 +400,7 @@
 <div class="relative flex min-h-0 flex-1 flex-col">
   <p class="sr-only" role="status" data-testid="chat-announced">{announced}</p>
   <p class="sr-only" role="status" data-testid="chat-outgoing-announced">{turned}</p>
+  <p class="sr-only" role="status" data-testid="chat-older-announced">{thread.readingOlder ? copy.olderReading : ""}</p>
   <!-- The box takes the focus, so the arrow keys scroll it in every browser. It is `relative`, so what is
        placed out of view inside it (the words for a screen reader) stays inside it and scrolls no page. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -388,7 +410,7 @@
     role="region"
     aria-label={fmt(copy.threadOf, { name: asked.name })}
     tabindex="0"
-    onscroll={() => place.scrolled()}
+    onscroll={scrolled}
     data-testid="chat-thread"
     data-chat-state={showing}
   >
@@ -408,9 +430,14 @@
         {@render onTheWay()}
       {:else}
         {#if thread.more}
-          <div class="mx-auto flex w-fit flex-col items-center gap-1">
-            <Button variant="outline" size="sm" class="tap-target" disabled={thread.readingOlder} onclick={() => void older()} data-testid="chat-older">{copy.older}</Button>
-            {#if thread.olderFailed}<p class="text-status-danger text-xs" role="alert">{notes.olderFailed}</p>{/if}
+          <div bind:this={olderBox} class="mx-auto flex w-fit flex-col items-center gap-1" data-testid="chat-older-place">
+            {#if thread.olderFailed}<p class="text-status-danger text-xs" role="alert">{copy.olderFailed}</p>{/if}
+            <!-- Not `disabled` while it reads: that would take the focus away from who pressed it. -->
+            <Button variant="outline" size="sm" class="tap-target aria-disabled:opacity-60" aria-disabled={thread.readingOlder} onclick={() => void older()} data-testid="chat-older">
+              {#if thread.readingOlder}<LoaderCircleIcon class="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />{copy.olderReading}
+              {:else if thread.olderFailed}<RotateCwIcon class="size-3.5" aria-hidden="true" />{notes.retry}
+              {:else}{copy.older}{/if}
+            </Button>
           </div>
         {/if}
         {@render keptLine(true)}

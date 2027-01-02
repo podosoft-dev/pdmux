@@ -156,8 +156,12 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
   *session* has not read. A person reading a note is not the session reading it. *Mark all read* is
   the person's choice.
 - **A new note shows without opening again.** At the end of a thread it comes into view; while a
-  person reads above, nothing moves and a button says how many are new. A thread reads 50 notes at a
-  time and the older ones when asked. A read that failed says so, and is never shown as *no notes*.
+  person reads above, nothing moves and a button says how many are new. A chat opens with
+  the newest 20 notes and the newest 20 AI messages. The older ones are read page by page as the
+  person scrolls up, or with the button at the top of the thread. When something new comes, only the
+  newest page is read again, and with it the older notes on screen that still wait to be read. A read
+  that failed says so, and is never shown as *no notes*; an older page that failed is asked for again
+  with the button only.
 
 **What sessions exchanged.** The routes read the notes that are kept (§1) in one of two ways.
 Neither marks anything read, and a session has neither:

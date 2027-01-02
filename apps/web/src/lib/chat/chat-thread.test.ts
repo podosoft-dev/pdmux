@@ -1,10 +1,11 @@
 import { ApiError } from "@podosoft/podokit-api-client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { History } from "#lib/conversations/api.js";
 import type { Message, Summary } from "#lib/conversations/model.js";
 import { at, HOST_A, note, session } from "#lib/notes/testing.js";
 import type { SessionNote } from "#lib/notes/types.js";
 import { ChatThread, type ChatThreadApi } from "./chat-thread.svelte";
+import { fakeSession, TARGET as IT } from "./testing";
 import type { TimelineItem } from "./timeline";
 import type { ChatTarget } from "./types";
 
@@ -40,8 +41,8 @@ function server(options: { notes?: SessionNote[]; chats?: Record<string, Message
       state.asked.push(`notes ${cursor ?? ""} ${ref.endedAt ?? ""}`);
       fail("notes");
       const newest = [...state.notes].reverse();
-      const start = cursor ? Number(cursor) : 0;
-      return { notes: newest.slice(start, start + size), next: start + size < newest.length ? String(start + size) : null, retentionDays: 30, asOf: at(999), endedAt: null };
+      const rest = newest.filter((one) => !cursor || one.createdAt < cursor);
+      return { notes: rest.slice(0, size), next: rest.length > size ? rest[size - 1]!.createdAt : null, retentionDays: 30, asOf: at(999), endedAt: null };
     },
     session: async (ref) => {
       state.asked.push(`session ${"chat" in ref ? ref.chat : (ref.endedAt ?? "")}`);
@@ -199,5 +200,168 @@ describe("ChatThread", () => {
     release();
     await reading;
     expect(words(other.items)).toEqual(["n3"]);
+  });
+});
+
+describe("a chat read page by page", () => {
+  /** A session of 120 notes and 120 AI messages, turn about, with what each request asked for. `old`: a server that knows no sizes. */
+  function long(options: { old?: boolean; tied?: boolean } = {}) {
+    const it_ = fakeSession();
+    it_.notes.push(...Array.from({ length: 120 }, (_, index) => ({ ...noteAt(index * 2), readAt: at(index * 2), deliverable: false })));
+    it_.chats[0]!.messages.push(...Array.from({ length: 120 }, (_, index) => messageAt(index * 2 + (options.tied ? 0 : 1))));
+    const asked: string[] = [];
+    const state = { old: options.old ?? false, keptSince: undefined as string | undefined };
+    const sizes = <T>(what: string, limit: number | undefined, read: () => Promise<T>): Promise<T> => {
+      asked.push(limit === undefined ? what : `${what} ${limit}`);
+      // `dto()` of a server that does not know the parameter.
+      if (state.old && limit !== undefined) return Promise.reject(new ApiError("VALIDATION_ERROR", "Request validation failed: limit", 400));
+      return read();
+    };
+    const api: ChatThreadApi = {
+      session: it_.api.session,
+      notes: (ref, cursor, limit) => sizes(cursor ? "older notes" : "notes", limit, () => it_.api.notes(ref, cursor, limit)),
+      history: (id, before, limit) => sizes(before ? "older ai" : "ai", limit, async () => ({ ...(await it_.api.history(id, before, limit)), ...(limit && state.keptSince ? { keptSince: state.keptSince } : {}) })),
+    };
+    return { ...it_, api, asked, state, thread: new ChatThread(IT, api) };
+  }
+  const all = Array.from({ length: 240 }, (_, index) => (index % 2 ? `m${index}` : `n${index}`));
+
+  it("[TC-PDCOORD-414] opens with one page of 20 of each side, and no older one", async () => {
+    const { thread, asked } = long();
+    await thread.refresh();
+    expect(asked).toEqual(["notes 20", "ai 20"]);
+    expect(words(thread.items)).toEqual(all.slice(-words(thread.items).length));
+    expect([words(thread.items).length >= 39, thread.more]).toEqual([true, true]);
+  });
+
+  it("[TC-PDCOORD-415] a step back reads one page at a time, never two requests at once, until nothing is left", async () => {
+    const { thread, asked, api } = long();
+    let [running, most] = [0, 0];
+    for (const name of ["notes", "history"] as const) {
+      const read = api[name] as (...given: unknown[]) => Promise<unknown>;
+      (api as unknown as Record<string, unknown>)[name] = async (...given: unknown[]) => {
+        most = Math.max(most, (running += 1));
+        await Promise.resolve();
+        return read(...given).finally(() => (running -= 1));
+      };
+    }
+    await thread.refresh();
+    for (let step = 0; thread.more; step += 1) {
+      asked.length = 0;
+      await Promise.all([thread.older(), thread.older()]);
+      expect([step < 20, asked.length]).toEqual([true, 1]);
+    }
+    expect([words(thread.items), most]).toEqual([all, 1]);
+    asked.length = 0;
+    await thread.older();
+    expect(asked).toEqual([]);
+  });
+
+  it("[TC-PDCOORD-415] asks one side after the other where both end at the same time", async () => {
+    const { thread, asked, api } = long({ tied: true });
+    await thread.refresh();
+    let [running, most] = [0, 0];
+    for (const name of ["notes", "history"] as const) {
+      const read = api[name] as (...given: unknown[]) => Promise<unknown>;
+      (api as unknown as Record<string, unknown>)[name] = (...given: unknown[]) => {
+        most = Math.max(most, (running += 1));
+        return read(...given).finally(() => (running -= 1));
+      };
+    }
+    asked.length = 0;
+    await thread.older();
+    expect([asked, most]).toEqual([["older notes 20", "older ai 20"], 1]);
+  });
+
+  it("[TC-PDCOORD-416] a new answer asks for no older page, and more than a page of them leaves no gap above", async () => {
+    const { thread, asked, chats } = long();
+    await thread.refresh();
+    for (let step = 0; step < 4; step += 1) await thread.older();
+    const before = words(thread.items);
+    chats[0]!.messages.push(messageAt(241));
+    asked.length = 0;
+    await thread.refresh();
+    expect(asked).toEqual(["notes 20", "ai 20"]);
+    expect(words(thread.items)).toEqual([...before, "m241"]);
+    const came = Array.from({ length: 130 }, (_, index) => messageAt(242 + index));
+    chats[0]!.messages.push(...came);
+    await thread.refresh();
+    expect(words(thread.items)).toEqual([...before, "m241", ...came.map((one) => one.id)]);
+  });
+
+  it("[TC-PDCOORD-416] messages whose time is over go from the older pages too, and nothing older is asked for", async () => {
+    const { thread, asked, state, chats, notes } = long();
+    notes.length = 0;
+    await thread.refresh();
+    await thread.older();
+    expect(words(thread.items)).toHaveLength(40);
+    state.keptSince = at(181);
+    chats[0]!.messages = chats[0]!.messages.filter((one) => one.createdAt > at(181));
+    await thread.refresh();
+    expect([words(thread.items)[0], thread.more]).toEqual(["m183", false]);
+    asked.length = 0;
+    await thread.older();
+    expect(asked).toEqual([]);
+  });
+
+  it("[TC-PDCOORD-416] the page before a message that is not kept any more is the end of the chat, not of what is shown", async () => {
+    const { thread, chats, notes } = long();
+    notes.length = 0;
+    await thread.refresh();
+    chats[0]!.messages = chats[0]!.messages.slice(-19);
+    await thread.older();
+    expect([words(thread.items), thread.more, thread.olderFailed]).toEqual([chats[0]!.messages.map((one) => one.id), false, false]);
+  });
+
+  it("[TC-PDCOORD-417] an older page that failed is asked for again by nothing but the next step back", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+    try {
+      const { thread, asked, api, feed } = long();
+      const stop = thread.listen(feed);
+      await thread.refresh();
+      const { notes, history } = api;
+      api.notes = (ref, cursor, limit) => (cursor ? (asked.push("older notes"), Promise.reject(new Error("offline"))) : notes(ref, cursor, limit));
+      api.history = (id, before, limit) => (before ? (asked.push("older ai"), Promise.reject(new Error("offline"))) : history(id, before, limit));
+      const shown = words(thread.items);
+      asked.length = 0;
+      await thread.older();
+      expect([thread.olderFailed, thread.more, thread.readingOlder, words(thread.items), asked.length]).toEqual([true, true, false, shown, 1]);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(asked.filter((one) => one.startsWith("older"))).toHaveLength(1);
+      Object.assign(api, { notes, history });
+      await thread.older();
+      expect([thread.olderFailed, words(thread.items).length > shown.length]).toEqual([false, true]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("[TC-PDCOORD-418] shows everything of a server that refuses a size, and asks it for one only once", async () => {
+    const { thread, asked, notes } = long({ old: true });
+    await thread.refresh();
+    expect(asked).toEqual(["notes 20", "notes", "ai"]);
+    for (let step = 0; step < 20 && thread.more; step += 1) await thread.older();
+    notes.push(noteAt(240));
+    await thread.refresh();
+    expect(words(thread.items)).toEqual([...all, "n240"]);
+    expect(asked.filter((one) => / \d+$/.test(one))).toEqual(["notes 20"]);
+  });
+
+  it("[TC-PDCOORD-418] never asks for more than a server gives, and takes another refusal for what it is", async () => {
+    const { thread, asked, api, notes, chats } = long();
+    await thread.refresh();
+    const rare = (item: TimelineItem): boolean => item.kind === "note" && item.note.id === "n0";
+    while (thread.more) await thread.older(rare);
+    notes.push(...Array.from({ length: 90 }, (_, index) => noteAt(300 + index)));
+    chats[0]!.messages.push(...Array.from({ length: 150 }, (_, index) => messageAt(400 + index)));
+    await thread.refresh();
+    await thread.refresh(true);
+    for (const one of asked) expect([one, Number(one.split(" ").at(-1)) <= (one.includes("ai") ? 100 : 50)]).toEqual([one, true]);
+    api.notes = () => Promise.reject(new ApiError("VALIDATION_ERROR", "Request validation failed: at", 400));
+    await thread.refresh();
+    expect(thread.failing).toBe(true);
   });
 });

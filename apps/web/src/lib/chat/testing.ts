@@ -83,9 +83,9 @@ export function fakeSession(took = 0) {
   };
   connect();
   const api: ChatThreadApi = {
-    notes: (ref, cursor) => answer("notes", () => {
+    notes: (ref, cursor, limit) => answer("notes", () => {
       const end = ref.endedAt ?? (endedAt && ref.at && notes.length > 0 && endedAt >= ref.at ? endedAt : null);
-      const { page, next } = pager(() => (end === endedAt ? notes : []), NOTE_PAGE)(cursor);
+      const { page, next } = pager(() => (end === endedAt ? notes : []), NOTE_PAGE)(cursor, limit);
       return { notes: page, next, retentionDays: 30, asOf: now(), endedAt: end };
     }),
     session: (ref) => answer("session", () => {
@@ -96,11 +96,12 @@ export function fakeSession(took = 0) {
       }
       return { session: found && found.ended === (ref.endedAt !== undefined) && found.endedAt === (ref.endedAt ?? null) ? found : null };
     }),
-    history: (id, before) => answer(id, () => {
+    history: (id, before, limit = HISTORY_PAGE) => answer(id, () => {
+      if (limit > HISTORY_PAGE) throw new ApiError("VALIDATION_ERROR", "Request validation failed: limit", 400);
       const chat = chats.find((one) => one.summary.id === id);
       const end = before ? chat?.messages.findIndex((one) => one.id === before) : chat?.messages.length;
       if (!chat || end === undefined || end < 0) throw new ApiError("CONVERSATION_NOT_FOUND", "Conversation not found", 404);
-      const start = Math.max(0, end - HISTORY_PAGE);
+      const start = Math.max(0, end - limit);
       return { conversation: summaryOf(chat), messages: chat.messages.slice(start, end), next: start > 0 ? chat.messages[start]!.id : null };
     }),
   };

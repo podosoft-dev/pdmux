@@ -130,9 +130,8 @@ describe("a session that ended, on a server that gives its id to the next one", 
     one.asked.length = 0;
     const thread = new ChatThread({ ...TARGET, chat: "c1" }, one.api);
     await thread.refresh();
-    expect([thread.items.length, thread.more, thread.ended]).toEqual([100, true, true]);
-    await thread.older();
-    await thread.older();
+    expect([thread.items.length, thread.more, thread.ended]).toEqual([20, true, true]);
+    for (let step = 0; step < 11; step += 1) await thread.older();
     expect(thread.items.map((item) => item.key)).toEqual(Array.from({ length: 230 }, (_, index) => `m/c1/a${index}`));
     expect([thread.more, thread.status, thread.conversations.map((chat) => chat.state), one.asked.includes("notes")]).toEqual([false, "ready", ["ended"], false]);
   });

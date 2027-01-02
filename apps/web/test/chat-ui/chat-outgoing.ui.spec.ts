@@ -351,14 +351,16 @@ test("[TC-PDCOORD-350] a filter for notes hides them, a search takes those with 
   await fire(page);
   await expect(row(page, "another")).toContainText(words.uncertain);
   expect(await gap()).toBeLessThan(40);
-  await scroller.evaluate((element) => {
-    element.scrollTop = 200;
+  // Further up than the end, and not so far that older messages are read.
+  const up = await scroller.evaluate((element) => {
+    element.scrollTop -= 200;
     element.dispatchEvent(new Event("scroll"));
+    return element.scrollTop;
   });
   held.outgoing.push(one("c", "third"));
   await fire(page);
   await expect(rows(page)).toHaveCount(3);
-  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(200);
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(up);
   await page.getByTestId("chat-filter-notes").click();
   await expect(rows(page)).toHaveCount(0);
   await page.getByTestId("chat-filter-ai").click();

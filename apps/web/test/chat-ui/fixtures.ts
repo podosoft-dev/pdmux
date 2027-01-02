@@ -5,7 +5,7 @@ import { noteLine } from "@pdmux/core";
 /**
  * The chat, note and conversation routes of one session, answered as the server's code answers them: notes newest first,
  * 50 a page (`note-exchange.ts`); an AI chat's messages oldest first, the newest 100, with `before` the id to read on
- * from (`conversations.service.ts`); the session's row and what the person has seen of it (`chat.service.ts`); errors
+ * from (`conversations.service.ts`); `limit` for fewer of either; the session's row and what the person has seen of it (`chat.service.ts`); errors
  * in the product's envelope. 60 notes and 80 messages over three days.
  */
 export const HOST = "11111111-1111-4111-8111-111111111111";
@@ -158,6 +158,12 @@ export class Server {
   down = new Set<"notes" | "ai">();
   /** What was asked of the server, as `METHOD path?query` and the body. */
   asked: { path: string; method: string; body: unknown }[] = [];
+  /** A server of 0.34.1 and before, which refuses a parameter it does not know. */
+  old = false;
+  /** The page further back of this kind fails while it is here. */
+  olderDown: "notes" | "ai" | null = null;
+  /** What an older page waits for before it is answered. */
+  olderHeld: Promise<void> | null = null;
   nudge = { id: "d1", status: "done", refusal: null as string | null, sentAt: at(25, 5, 0) };
 
   arrive(part: Partial<FixtureNote> = {}): void {
@@ -239,6 +245,15 @@ export class Server {
         const lines = Array.from({ length: 80 }, (_, index) => `line ${index + 1}`);
         return ok({ path: url.searchParams.get("path"), lines, binary: false, truncated: false, bytes: lines.join("\n").length, error: null });
       }
+
+      const limit = url.searchParams.get("limit");
+      const most = path === "/notes/session" ? NOTE_PAGE : HISTORY_PAGE;
+      if (limit !== null && (this.old || !(Number(limit) >= 1 && Number(limit) <= most))) return refusal(route, 400, "VALIDATION_ERROR");
+      const size = Number(limit ?? most);
+      const kind = url.searchParams.has("cursor") ? "notes" : url.searchParams.has("before") ? "ai" : null;
+      if (kind && this.olderHeld) await this.olderHeld;
+      if (kind && this.olderDown === kind) return refusal(route, 500, "INTERNAL_ERROR");
+
       if (path === "/chat/unseen") {
         const row = this.row()?.unseen;
         return ok({ sessions: row && row.notes + row.answers > 0 ? [row] : [], more: false, asOf: AS_OF });
@@ -263,9 +278,10 @@ export class Server {
         const endedAt = then ?? (this.endedAt && opened && this.notes.length > 0 && this.endedAt >= opened ? this.endedAt : null);
         const newestFirst = endedAt === this.endedAt ? [...this.notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)) : [];
         const cursor = url.searchParams.get("cursor");
-        const start = cursor ? newestFirst.findIndex((one) => one.id === cursor) + 1 : 0;
-        const slice = newestFirst.slice(start, start + NOTE_PAGE);
-        return ok({ notes: slice, next: start + NOTE_PAGE < newestFirst.length ? slice.at(-1)!.id : null, retentionDays: 30, endedAt, asOf: AS_OF });
+        const placeOf = (one: FixtureNote): string => `${one.createdAt} ${one.id}`;
+        const rest = newestFirst.filter((one) => !cursor || placeOf(one) < cursor);
+        const slice = rest.slice(0, size);
+        return ok({ notes: slice, next: rest.length > size ? placeOf(slice.at(-1)!) : null, retentionDays: 30, endedAt, asOf: AS_OF });
       }
       if (path === "/notes/accepting") {
         this.muted = !(body as { accepting: boolean }).accepting;
@@ -290,7 +306,7 @@ export class Server {
         const before = url.searchParams.get("before");
         const end = before ? found.messages.findIndex((message) => message.id === before) : found.messages.length;
         if (end < 0) return refusal(route, 404, "CONVERSATION_NOT_FOUND");
-        const start = Math.max(0, end - HISTORY_PAGE);
+        const start = Math.max(0, end - size);
         return ok({ conversation: this.summaries()[this.chats.indexOf(found)], messages: found.messages.slice(start, end), next: start > 0 ? found.messages[start]!.id : null });
       }
       return refusal(route, 404, "NOT_FOUND");

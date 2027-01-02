@@ -143,12 +143,15 @@ test("[TC-PDCOORD-132] [TC-PDCOORD-254] holds the place while older messages are
   await expect(newLine(page)).toHaveCount(1);
 
   // Older messages come above what is read, and it stays where it is.
+  let free = (): void => undefined;
+  server.olderHeld = new Promise((done) => (free = done));
   await scrollTo(page, 0);
   const first = page.locator("[data-pdmux-item]").first();
   const held = page.locator(`[data-pdmux-item="${await first.getAttribute("data-pdmux-item")}"]`);
   const topWas = await held.evaluate((one) => one.getBoundingClientRect().top);
   const items = await page.locator("[data-pdmux-item]").count();
-  await page.getByTestId("chat-older").click();
+  server.olderHeld = null;
+  free();
   await expect.poll(() => page.locator("[data-pdmux-item]").count()).toBeGreaterThan(items);
   await expect.poll(() => held.evaluate((one) => one.getBoundingClientRect().top)).toBeCloseTo(topWas, 0);
   expect(await atEnd(page)).toBe(false);
@@ -493,10 +496,7 @@ test("[TC-PDCOORD-131] says how long notes are kept at the start of a thread, an
   // Older messages can still be read, so the start is not on screen yet.
   await expect(page.getByTestId("chat-older")).toBeVisible();
   await expect(kept).toHaveCount(0);
-  for (let press = 0; press < 5 && (await page.getByTestId("chat-older").count()) > 0; press += 1) {
-    await page.getByTestId("chat-older").click();
-    await expect(page.getByTestId("chat-older")).toBeEnabled().catch(() => undefined);
-  }
+  await wheelUp(page, atStart(page), 400);
   await expect(page.getByTestId("chat-older")).toHaveCount(0);
   await expect(kept).toHaveText(words);
   const [line, first] = await Promise.all([kept.boundingBox(), page.getByTestId("chat-list").boundingBox()]);
@@ -694,6 +694,197 @@ test("[TC-PDCOORD-413] asks nothing for a note that is not on screen", async ({ 
   await open(page, server);
   await page.waitForTimeout(600);
   expect(resolves(server)).toEqual([]);
+  // Older than the first page: read by scrolling, and asked about only once it is seen.
+  await wheelUp(page, () => text(page, "far/away.md").isVisible());
   await text(page, "far/away.md").scrollIntoViewIfNeeded();
   await expect.poll(() => resolves(server).some((one) => one.path.includes("far%2Faway.md"))).toBe(true);
+
+});
+
+/** What was asked for of what was said: the pages further back, and all of them. */
+const olderAsked = (server: Server) => server.asked.filter((one) => /^\/notes\/session.*[?&]cursor=|^\/conversations\/.*[?&]before=/.test(one.path));
+const pagesAsked = (server: Server) => server.asked.filter((one) => /^\/notes\/session|^\/conversations\/[^/]+$/.test(one.path));
+const count = (page: Page) => page.locator("[data-pdmux-item]").count();
+/** Turns the wheel up over the thread, a notch at a time, until `done` or so many notches. */
+async function wheelUp(page: Page, done: () => Promise<boolean> | boolean, notches = 80): Promise<void> {
+  await thread(page).hover();
+  for (let notch = 0; notch < notches && !(await done()); notch += 1) {
+    await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(30);
+  }
+}
+const atStart = (page: Page) => async (): Promise<boolean> => (await page.getByTestId("chat-older").count()) === 0;
+const everything = (server: Server): number => server.notes.length + server.chats.reduce((all, chat) => all + chat.messages.length, 0);
+
+test("[TC-PDCOORD-414] opens with one page of 20 of each side, and asks for nothing older while nobody goes up", async ({ page }) => {
+  const server = new Server();
+  await open(page, server);
+  await page.waitForTimeout(1_000);
+  expect(pagesAsked(server).map((one) => [one.path.split("?")[0], new URLSearchParams(one.path.split("?")[1]).get("limit")])).toEqual([["/notes/session", "20"], ["/conversations/chat-b", "20"]]);
+  await fire(page, "notes");
+  await page.setViewportSize({ width: 420, height: 400 });
+  await page.waitForTimeout(500);
+  expect(olderAsked(server)).toEqual([]);
+});
+
+test("[TC-PDCOORD-415] reads the older pages as the person scrolls up, one at a time, and what they read stays where it is", async ({ page }) => {
+  const server = new Server();
+  await open(page, server);
+  let free = (): void => undefined;
+  server.olderHeld = new Promise((done) => (free = done));
+  const before = await count(page);
+  await wheelUp(page, () => olderAsked(server).length > 0);
+  await scrollTo(page, 0);
+  await wheelUp(page, () => false, 10);
+  // On its way, however much the person goes on: one request, said to a screen reader.
+  expect(olderAsked(server)).toHaveLength(1);
+  await expect(page.getByTestId("chat-older-announced")).toHaveText(english.chat.olderReading);
+  const held = page.locator(`[data-pdmux-item="${await page.locator("[data-pdmux-item]").first().getAttribute("data-pdmux-item")}"]`);
+  const top = await held.evaluate((one) => one.getBoundingClientRect().top);
+  server.olderHeld = null;
+  free();
+  await expect.poll(() => count(page)).toBeGreaterThan(before);
+  await expect.poll(() => held.evaluate((one) => one.getBoundingClientRect().top)).toBeCloseTo(top, 0);
+  await expect(page.getByTestId("chat-older-announced")).toHaveText("");
+  // Standing still asks for nothing more.
+  await page.waitForTimeout(500);
+  expect(olderAsked(server)).toHaveLength(1);
+  await wheelUp(page, atStart(page), 400);
+  await expect(page.getByTestId("chat-older")).toHaveCount(0);
+  expect(await count(page)).toBe(everything(server));
+  const asked = olderAsked(server).length;
+  await wheelUp(page, () => false, 20);
+  expect(olderAsked(server)).toHaveLength(asked);
+});
+
+test("[TC-PDCOORD-415] a thread too short to scroll goes on when the person goes up, and not by itself", async ({ page }) => {
+  const server = new Server();
+  await open(page, server, "", { width: 1000, height: 6_000 });
+  expect(await thread(page).evaluate((box) => box.scrollHeight <= box.clientHeight)).toBe(true);
+  await page.waitForTimeout(500);
+  expect(olderAsked(server)).toEqual([]);
+  await wheelUp(page, () => false, 1);
+  await expect.poll(() => olderAsked(server).length).toBe(1);
+  await expect(page.getByTestId("chat-older-announced")).toHaveText("");
+  await thread(page).focus();
+  await page.keyboard.press("PageUp");
+  await expect.poll(() => olderAsked(server).length).toBeGreaterThan(1);
+});
+
+test("[TC-PDCOORD-415] a search that finds little asks for a bounded number of pages and then waits for the button", async ({ page }) => {
+  const server = new Server();
+  // One AI chat long enough that no single step reads it to its beginning.
+  const long = Array.from({ length: 2_500 }, (_, index) => ({
+    id: `x${index}`, role: index % 2 ? ("assistant" as const) : ("user" as const), text: index === 2_499 ? "the needle" : `message ${index}`,
+    createdAt: new Date(Date.UTC(2026, 11, 24, 8) + index * 30_000).toISOString(),
+  }));
+  server.chats = [{ ...server.chats[0]!, messages: long }];
+  await open(page, server);
+  await page.getByTestId("chat-menu").click();
+  await page.getByTestId("chat-find").click();
+  await page.getByTestId("chat-find-input").fill("needle");
+  await expect.poll(() => count(page)).toBe(1);
+  await page.waitForTimeout(500);
+  expect(olderAsked(server)).toEqual([]);
+  await wheelUp(page, () => olderAsked(server).length > 0, 3);
+  await expect(page.getByTestId("chat-older-announced")).toHaveText("");
+  const asked = olderAsked(server).length;
+  expect(asked).toBeLessThanOrEqual(11);
+  await wheelUp(page, () => false, 15);
+  await page.waitForTimeout(500);
+  expect(olderAsked(server)).toHaveLength(asked);
+  await page.getByTestId("chat-older").click();
+  await expect.poll(() => olderAsked(server).length).toBeGreaterThan(asked);
+});
+
+test("[TC-PDCOORD-416] a new note asks for one small page with older pages open, and an older note still turns read", async ({ page }) => {
+  const server = new Server();
+  const waiting = server.notes.find((one) => one.text.startsWith("note 30:"))!;
+  Object.assign(waiting, { readAt: null, readBy: null, deliverable: true });
+  await open(page, server);
+  await wheelUp(page, atStart(page), 400);
+  const before = await count(page);
+  const note = page.getByTestId("chat-note").filter({ hasText: "note 30:" });
+  await expect(note).toHaveCount(1);
+  const unread = await note.innerText();
+  Object.assign(waiting, { readAt: "2026-12-25T05:25:00.000Z", readBy: "session", deliverable: false });
+  server.arrive();
+  server.asked = [];
+  await fire(page, "notes");
+  await expect.poll(() => count(page)).toBe(before + 1);
+  await expect.poll(() => note.innerText()).not.toBe(unread);
+  // The newest page, and the one the waiting note is in.
+  expect(pagesAsked(server).map((one) => one.path.includes("cursor="))).toEqual([false, true]);
+  server.arrive();
+  server.asked = [];
+  await expect(async () => {
+    await fire(page, "notes");
+    expect(await count(page)).toBe(before + 2);
+  }).toPass();
+  expect(olderAsked(server)).toEqual([]);
+});
+
+test("[TC-PDCOORD-417] says in its place that an older page could not be read, and only the button asks again", async ({ page }) => {
+  const server = new Server();
+  await open(page, server);
+  server.olderDown = "ai";
+  await wheelUp(page, () => olderAsked(server).length > 0);
+  await scrollTo(page, 0);
+  const place = page.getByTestId("chat-older-place");
+  await expect(place.getByRole("alert")).toHaveText(english.chat.olderFailed);
+  const button = place.getByRole("button", { name: english.notes.retry });
+  await expect(button).toBeInViewport();
+  const asked = olderAsked(server).length;
+  await wheelUp(page, () => false, 20);
+  await page.waitForTimeout(6_000);
+  expect(olderAsked(server)).toHaveLength(asked);
+  // Nor does it ask under another filter.
+  await page.getByTestId("chat-filter-ai").click();
+  await wheelUp(page, () => false, 40);
+  await page.waitForTimeout(300);
+  expect(olderAsked(server)).toHaveLength(asked);
+  await page.getByTestId("chat-filter-all").click();
+  // What can be read still comes, and the thread does not say that it is out of date.
+  await expect(page.getByTestId("chat-away")).toHaveCount(0);
+  server.olderDown = null;
+  const before = await count(page);
+  await button.click();
+  await expect.poll(() => count(page)).toBeGreaterThan(before);
+  await expect(place.getByRole("alert")).toHaveCount(0);
+});
+
+test("[TC-PDCOORD-417] reads the older pages with the keyboard alone, and the focus stays with the person", async ({ page }) => {
+  const server = new Server();
+  await open(page, server);
+  const button = page.getByTestId("chat-older");
+  await button.focus();
+  for (let step = 0; step < 100 && (await button.count()) > 0; step += 1) {
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(50);
+    // On the button, or on the thread once there is no button: never nowhere.
+    expect(["chat-older", "chat-thread"]).toContain(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.testid));
+  }
+  await expect(button).toHaveCount(0);
+  await expect(thread(page)).toBeFocused();
+});
+
+test("[TC-PDCOORD-418] shows the whole chat of a server that refuses a page size", async ({ page }) => {
+  const server = new Server();
+  server.old = true;
+  await open(page, server);
+  await wheelUp(page, atStart(page), 400);
+  expect(await count(page)).toBe(server.notes.length + server.chats.reduce((all, chat) => all + chat.messages.length, 0));
+  expect(server.asked.filter((one) => one.path.includes("limit="))).toHaveLength(1);
+  await expect(page.getByTestId("chat-missing")).toHaveCount(0);
+});
+
+test("[TC-PDCOORD-415] the line over what was not seen goes up to where that starts", async ({ page }) => {
+  const server = new Server();
+  server.unseen = { notes: 30, answers: 0 };
+  await open(page, server);
+  await expect(newLine(page)).toHaveCount(1);
+  await wheelUp(page, atStart(page), 400);
+  await expect(newLine(page)).toHaveCount(1);
+  const first = server.notes.filter((one) => one.direction === "received" && !(one.from as { mine?: true }).mine).at(-30)!;
+  expect(await newLine(page).evaluate((line) => line.closest<HTMLElement>("[data-pdmux-item]")!.dataset.pdmuxItem)).toBe(`n/${first.id}`);
 });

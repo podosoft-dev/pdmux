@@ -6953,6 +6953,8 @@
     "missingAi": "Could not read the AI chat. Only the notes are shown.",
     "away": "Updates stopped. Retrying…",
     "older": "Show older messages",
+    "olderReading": "Reading older messages…",
+    "olderFailed": "Could not read the older messages.",
     "newHere": "New from here",
     "fresh": "{n} new messages",
     "freshOne": "1 new message",

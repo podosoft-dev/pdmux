@@ -3,6 +3,7 @@ import type { MuxSession } from "@pdmux/protocol";
 import { conversationsApi, type History } from "#lib/conversations/api.js";
 import { mergeMessages, type Message, type Outgoing, type Summary } from "#lib/conversations/model.js";
 import { notesApi } from "#lib/notes/api.js";
+import { NOTES_MAX } from "#lib/notes/note-thread.svelte.js";
 import { ReadQueue } from "#lib/notes/read-queue.js";
 import { SessionThread } from "#lib/notes/session-thread.svelte.js";
 import type { NotePage, NoteSessionRef, SessionNote } from "#lib/notes/types.js";
@@ -10,13 +11,14 @@ import { chatApi } from "./api";
 import { noteRefOf } from "./model";
 import { OutgoingLedger, type OutgoingRow } from "./outgoing.svelte";
 import { MESSAGES_GAP_MS, Pace, SESSION_GAP_MS } from "./pace";
+import { SizedReads } from "./sized-reads";
 import { mergeTimeline, type TimelineItem, type TimelineSource } from "./timeline";
 import type { ChatRef, ChatTarget, SeenTimes, SessionRow } from "./types";
 
 export interface ChatThreadApi {
-  notes(ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string): Promise<NotePage>;
+  notes(ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string, limit?: number): Promise<NotePage>;
   session(ref: (ChatRef & { endedAt?: string }) | { chat: string }): Promise<{ session: SessionRow | null }>;
-  history(id: string, before?: string): Promise<History>;
+  history(id: string, before?: string, limit?: number): Promise<History>;
 }
 
 /** The part of the fleet's feed a thread reads again on. */
@@ -27,6 +29,10 @@ export interface ThreadFeed {
 
 /** A notice can be lost without the stream noticing. */
 const RECHECK_MS = 30_000;
+/** AI messages one page asks for. */
+const MESSAGES_STEP = 20;
+/** The most one page may ask for (`MESSAGES_PAGE` of the server). */
+const MESSAGES_MAX = 100;
 /** Reads one step takes at most, so a rare kind in a long session does not hold the screen; the rest is one press away. */
 const STEP_PAGES = 10;
 /** What could not be read is read again this soon, and this often once that lasts. */
@@ -86,6 +92,7 @@ export class ChatThread {
   private retry: ((after: number | null) => void) | null = null;
   readingOlder = $state(false);
   olderFailed = $state(false);
+  private readonly sized = new SizedReads();
 
   constructor(
     readonly target: ChatTarget,
@@ -95,9 +102,9 @@ export class ChatThread {
   ) {
     this.noted = new SessionThread(
       { ...noteRefOf(target), ...(target.endedAt ? { endedAt: target.endedAt } : {}) },
-      async (ref, cursor) => {
+      async (ref, cursor, limit) => {
         try {
-          const page = await api.notes(ref, cursor);
+          const page = await this.sized.read((size) => api.notes(ref, cursor, size), limit);
           this.notesFailed = this.notesRefused = false;
           return page;
         } catch (cause) {
@@ -245,7 +252,9 @@ export class ChatThread {
     this.noted.over(born);
   }
 
-  refresh(): Promise<void> {
+  /** `whole`: also the older notes shown, which may read differently now (another language). */
+  refresh(whole = false): Promise<void> {
+    if (whole) this.noted.thread.again();
     return this.queue.refresh(async () => {
       await this.readList();
       await this.readPages(true);
@@ -294,11 +303,11 @@ export class ChatThread {
       const before = this.items.filter(match).length;
       try {
         for (let step = 0; step < STEP_PAGES && this.more; step += 1) {
-          const read = await Promise.all(this.timeline.next.map((source) => (source === 0 ? this.readOlderNotes() : this.readOlderChat())));
-          if (read.includes(false)) {
-            this.olderFailed = true;
-            break;
+          for (const source of this.timeline.next) {
+            // One at a time. Where the first page shows nothing that `match` takes, the next ones are as large as they get.
+            if (!(await (source === 0 ? this.readOlderNotes(step > 0) : this.readOlderChat(step > 0)))) this.olderFailed = true;
           }
+          if (this.olderFailed) break;
           if (this.items.filter(match).length > before) break;
         }
       } finally {
@@ -307,18 +316,18 @@ export class ChatThread {
     });
   }
 
-  private async readOlderNotes(): Promise<boolean> {
-    await this.noted.thread.readOlder();
+  private async readOlderNotes(large: boolean): Promise<boolean> {
+    await this.noted.thread.readOlder(large ? NOTES_MAX : undefined);
     return !this.noted.thread.olderFailed || this.notesRefused;
   }
 
   /** The next page back of the AI side: of the oldest chat opened, else the newest page of the chat before it. */
-  private async readOlderChat(): Promise<boolean> {
+  private async readOlderChat(large = false): Promise<boolean> {
     const chat = this.chats.find((one) => !one.opened || one.next !== null);
     if (!chat) return true;
     try {
       const sent = this.ledger.mark(chat.summary.id);
-      const page = await this.api.history(chat.summary.id, chat.opened ? (chat.next ?? undefined) : undefined);
+      const page = await this.history(chat.summary.id, chat.opened ? (chat.next ?? undefined) : undefined, large ? MESSAGES_MAX : MESSAGES_STEP);
       // An older page says nothing about what is on its way.
       if (!chat.opened) this.ledger.settle(chat.summary.id, sent, page.outgoing ?? []);
       this.put(chat.summary.id, (now) => ({
@@ -332,9 +341,32 @@ export class ChatThread {
       return true;
     } catch (cause) {
       if (!refusedForGood(cause)) return false;
-      this.drop(chat.summary.id);
+      if (!chat.opened || !chat.next) this.drop(chat.summary.id);
+      // The message the page goes on from is not kept any more, so nothing older is; or the chat itself is gone.
+      else if (!(await this.readNewest((one) => one.summary.id === chat.summary.id))) return false;
+      else this.put(chat.summary.id, (now) => (now.next === chat.next ? { ...now, messages: now.messages.filter((one) => one.id !== chat.next), next: null } : now));
       return true;
     }
+  }
+
+  private history(id: string, before: string | undefined, size: number): Promise<History> {
+    return this.sized.read((limit) => this.api.history(id, before, limit), size);
+  }
+
+  /**
+   * The newest page of a chat, and where more came than it holds the ones before it, until they meet what was read: a
+   * person further up keeps what they read. After too many of them the thread starts from here again.
+   */
+  private async newest(chat: Chat): Promise<History> {
+    const known = new Set(chat.messages.map((message) => message.id));
+    const first = await this.history(chat.summary.id, undefined, MESSAGES_STEP);
+    let { messages, next } = first;
+    for (let step = 1; step < STEP_PAGES && next && known.size > 0 && !messages.some((message) => known.has(message.id)); step += 1) {
+      const page = await this.history(chat.summary.id, next, MESSAGES_MAX);
+      messages = mergeMessages(page.messages, messages);
+      next = page.next;
+    }
+    return { ...first, messages, next };
   }
 
   /**
@@ -381,7 +413,7 @@ export class ChatThread {
       this.chats.filter(which).map(async (chat) => {
         try {
           const sent = this.ledger.mark(chat.summary.id);
-          const page = await this.api.history(chat.summary.id);
+          const page = await this.newest(chat);
           // ⚠ ONE STEP WITH THE MESSAGES: a frame shows a prompt on its way or in the record, never both and never neither.
           this.ledger.settle(chat.summary.id, sent, page.outgoing ?? []);
           this.put(chat.summary.id, (now) => ({ ...latest(now, page), due: chat.summary.connected && !page.conversation.connected }));
@@ -423,13 +455,18 @@ export class ChatThread {
   }
 }
 
-/** The newest page put in place of the end of what was read. */
+/** The newest messages put in place of the end of what was read, without what is not kept any more. */
 function latest(chat: Chat, page: History): Omit<Chat, "due"> {
-  const last = chat.messages.at(-1)?.id;
-  const outgoing = page.outgoing ?? [];
-  const overlap = chat.opened && page.next !== null && last !== undefined && page.messages.some((message) => message.id === last);
-  // Without an overlap the page is all there is in order: more came than it holds, or older ones expired.
-  return overlap
-    ? { ...chat, summary: page.conversation, messages: mergeMessages(chat.messages, page.messages), outgoing }
-    : { summary: page.conversation, messages: page.messages, next: page.next, outgoing, opened: true };
+  const read = { summary: page.conversation, outgoing: page.outgoing ?? [], opened: true };
+  const past = page.messages.findIndex((message) => message.id === chat.messages[0]?.id);
+  // They reach past the oldest one read: those before it wait for a person to ask.
+  if (past > 0) return { ...read, messages: page.messages.slice(past), next: page.messages[past]!.id };
+  const at = chat.messages.findIndex((message) => message.id === page.messages[0]?.id);
+  // They do not meet what was read, or are all there is.
+  if (at < 0 || !page.next) return { ...read, messages: page.messages, next: page.next };
+  const under = chat.messages.slice(0, at);
+  const { keptSince = "" } = page;
+  const kept = under.filter((message) => message.createdAt > keptSince);
+  // Where one is over, every one before it is.
+  return { ...read, messages: [...kept, ...page.messages], next: kept.length < under.length ? null : chat.next };
 }
