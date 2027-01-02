@@ -341,7 +341,7 @@
       />
       <div class="flex items-center justify-between gap-2">
         {#if tagged}
-          <div class="max-h-16 min-w-0 flex-1 overflow-y-auto px-1.5 text-xs" data-testid="chat-tag-reach">
+          <div class="max-h-18 min-w-0 flex-1 overflow-y-auto px-1.5 text-xs" data-testid="chat-tag-reach">
             {#if reach.length > 0}
               <span>{counted(reach.length, tagWords.reachOne, tagWords.reach)}</span>
               <ul class="text-muted-foreground flex flex-wrap gap-x-2">
@@ -349,7 +349,7 @@
                   {@const Icon = one.ai ? SparklesIcon : StickyNoteIcon}
                   <li class="flex max-w-full min-w-0 items-center gap-1">
                     <Icon class="size-3 shrink-0" aria-hidden="true" /><span class="sr-only">{one.ai ? copy.ai : copy.note}</span>
-                    <span class="min-w-0 truncate">{one.name}{manyHosts ? ` (${one.host})` : ""}</span>
+                    <span class="min-w-0 truncate"><bdi>{one.name}</bdi>{#if manyHosts}&nbsp;(<bdi>{one.host}</bdi>){/if}</span>
                   </li>
                 {/each}
               </ul>

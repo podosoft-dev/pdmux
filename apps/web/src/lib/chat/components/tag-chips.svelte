@@ -23,14 +23,14 @@
 <ul class="flex max-h-24 min-w-0 flex-wrap gap-1 overflow-y-auto" aria-label={copy.to} data-testid="chat-tags">
   {#each tags as tag (tagKey(tag))}
     {@const nobody = known !== null && resolve([tag], known).to.length === 0}
-    <li class={["bg-muted flex max-w-full min-w-0 items-center gap-1.5 rounded-lg pl-2 text-xs", nobody && "text-status-danger"]} data-testid="chat-tag">
+    <li class={["flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border pl-2 text-xs", nobody && "text-status-danger"]} data-testid="chat-tag">
       {#if tag.kind === "host"}
         <ServerIcon class="size-3.5 shrink-0" aria-hidden="true" />
-        <span class="min-w-0 truncate font-medium">{tag.host}</span>
+        <bdi class="min-w-0 truncate font-medium">{tag.host}</bdi>
         <span class={["shrink-0", !nobody && "text-muted-foreground"]}>{nobody ? copy.cannot : copy.everyone}</span>
       {:else}
         <SquareTerminalIcon class="size-3.5 shrink-0" aria-hidden="true" />
-        <span class="min-w-0 truncate font-medium">{tag.name}</span>
+        <bdi class="min-w-0 truncate font-medium">{tag.name}</bdi>
         <span class={["min-w-0 truncate", nobody ? "shrink-0" : "text-muted-foreground"]}>{nobody ? copy.cannot : tag.host}</span>
       {/if}
       <Button variant="ghost" size="icon-sm" class="size-7 shrink-0 pointer-coarse:size-11" {disabled} aria-label={fmt(copy.remove, { name: nameOf(tag) })} onclick={() => onRemove(tag)}>

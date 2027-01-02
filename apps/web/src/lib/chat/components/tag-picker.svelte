@@ -59,11 +59,11 @@
     >
       {#if tag.kind === "host"}
         <ServerIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-        <span class="min-w-0 truncate font-medium">{tag.host}</span>
+        <bdi class="min-w-0 truncate font-medium">{tag.host}</bdi>
         <span class="text-muted-foreground ml-auto shrink-0 text-xs">{counted(choice.receivers, copy.wholeOne, copy.whole)}</span>
       {:else}
         <SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-        <span class="min-w-0 truncate">{tag.name}</span>
+        <bdi class="min-w-0 truncate">{tag.name}</bdi>
         <span class="text-muted-foreground ml-auto max-w-1/2 shrink-0 truncate text-xs">{choice.inRun ? fmt(copy.inRun, { host: tag.host }) : tag.host}</span>
       {/if}
     </div>
