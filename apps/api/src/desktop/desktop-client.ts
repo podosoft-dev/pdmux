@@ -133,6 +133,11 @@ export class DesktopClient {
   private stopped = true;
   private error: string | null = null;
   private lastSync: string | null = null;
+  /**
+   * The server has this sign-in in another workspace than the one connected here: a change it carried out after
+   * the app gave up waiting, or one the person did not ask for. Paused, and still signed in; the shell connects again.
+   */
+  private workspaceLeft = false;
   /** The last sync could not put this computer into the workspace: the person may not add hosts there. */
   private notShared = false;
   /** Who the server said this is, and on which connection: kept while that server is away. */
@@ -229,7 +234,8 @@ export class DesktopClient {
       // Kept from the last connect while the server is away: the account menu still says who is signed in.
       user: signedIn && this.cloudUser?.connection === this.state.selected ? this.cloudUser.user : null,
       serverUrl: account?.url ?? null, userId: account?.userId ?? null, scopeId: account?.scopeId ?? null,
-      organizations: account?.organizations ?? [], lastSync: this.lastSync, notShared: signedIn && this.notShared, error: this.error, conflicts: (account?.conflicts ?? []).filter(conflict => conflict.local.kind !== "layout") };
+      organizations: account?.organizations ?? [], lastSync: this.lastSync, notShared: signedIn && this.notShared, workspaceLeft: this.workspaceLeft, error: this.error,
+      conflicts: (account?.conflicts ?? []).filter(conflict => conflict.local.kind !== "layout") };
   }
   private async save(userId = this.session?.user.id): Promise<void> {
     if (userId) await this.store.save({ userId, state: JSON.parse(JSON.stringify(this.state)) as Record<string, unknown> });
@@ -237,6 +243,7 @@ export class DesktopClient {
   async connect(url: string, cookie: string): Promise<void> {
     if (!this.session) throw new AppException("DESKTOP_PROFILE_REQUIRED", "No local profile", 409);
     const startingEpoch = this.epoch;
+    this.workspaceLeft = false; // Taken up: a shell that fails to connect keeps trying by itself.
     const parsed = new URL(url);
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) throw new AppException("DESKTOP_SERVER_INVALID", "Use an HTTPS server origin", 400);
     const response = await fetch(`${parsed.origin}/api/desktop/context`, { headers: { cookie }, redirect: "error", signal: AbortSignal.timeout(15_000) });
@@ -320,7 +327,7 @@ export class DesktopClient {
   /** Ends the connection only. Stopping the app and a workspace switch do this, and stay signed in. */
   disconnect(): void {
     this.epoch += 1; this.connectionAbort.abort();
-    this.stopped = true; this.cloudCookie = "";
+    this.stopped = true; this.cloudCookie = ""; this.workspaceLeft = false;
     this.identityCheckedAt = 0;
     clearInterval(this.timer); this.timer = undefined;
     clearTimeout(this.bridgeTimer); this.bridgeTimer = undefined;
@@ -412,8 +419,10 @@ export class DesktopClient {
     // session's validity. Keep the cookie and timer so the next poll can recover.
     if (!response.ok) throw new AppException("DESKTOP_SERVER_UNAVAILABLE", "The server is temporarily unavailable", 503);
     const context = contextSchema.parse(await response.json());
-    if (context.userId !== account.userId || context.scopeId !== account.scopeId) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Reconnect after switching workspace", 409); }
+    if (context.userId !== account.userId) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Reconnect after switching account", 409); }
     if (context.server && account.server && context.server !== account.server) { await this.signOut("server"); throw new AppException("DESKTOP_SCOPE_CHANGED", "Another server answers at this address", 409); }
+    // ⚠ NOT A SIGN-OUT: the same person on the same server. Nothing more goes to either workspace from here.
+    if (context.scopeId !== account.scopeId) { this.disconnect(); this.workspaceLeft = true; throw new AppException("DESKTOP_SCOPE_CHANGED", "The server is in another workspace", 409); }
     noteServer(this.state.accounts, { origin: account.url, ...context });
     this.noteOrganizations(this.state.selected, context.organizations);
     // get-session also works with servers that predate profile information in the
@@ -516,7 +525,8 @@ export class DesktopClient {
         }
       } finally { release(); }
     } catch (error) {
-      this.error = error instanceof AppException ? error.code : "DESKTOP_SYNC_FAILED";
+      // Another workspace is no failure to show: the shell connects to it in a moment.
+      if (!this.workspaceLeft) this.error = error instanceof AppException ? error.code : "DESKTOP_SYNC_FAILED";
       throw error;
     } finally { this.running = false; for (const resolve of this.idleWaiters.splice(0)) resolve(); }
   }

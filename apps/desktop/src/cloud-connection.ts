@@ -184,6 +184,11 @@ export class CloudConnection {
     }
     await (usable ? this.resume() : this.withoutSession());
   }
+  /**
+   * The server moved this sign-in to another workspace by itself (`workspaceLeft`): connected again with the same
+   * sign-in, as after a switch, and the link of this computer follows (`connected`).
+   */
+  followWorkspace(): void { this.reconnect(this.generation, 0); }
   /** Uses the sign-in this shell holds: at launch, and after the local API was started again. Never waits for the server. */
   private async resume(): Promise<void> {
     // Before the first connect, which may find no network: an app updated from one that did not store

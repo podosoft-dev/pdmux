@@ -1,4 +1,5 @@
 import { CloudConnection, registerDesktopProtocol } from "./cloud-connection.js";
+import { workspaceLeft } from "./cloud-session.js";
 import { LocalAgent } from "./local-agent.js";
 import { LINK_SETTING_FILE, ServerLink, systemLinkDependencies, type ServerLinkStatus, type ServerLinkTarget } from "./server-link.js";
 import {
@@ -308,9 +309,14 @@ async function initialize(): Promise<void> {
     });
     await cloud.initialize();
     setInterval(() => {
-      if (pages.size === 0) return;
       // No answer while the runtime starts again: the next one tells.
-      runtime.localRequest("/desktop/status").then(async (response) => { if (signInEnded(await response.json())) endConnection(); }).catch(() => undefined);
+      runtime.localRequest("/desktop/status").then(async (response) => {
+        const status: unknown = await response.json();
+        const left = workspaceLeft(status);
+        // The other windows hold terminals of the connection that is over, as when the person ends it.
+        if (left || signInEnded(status)) endConnection();
+        if (left) cloud?.followWorkspace();
+      }).catch(() => undefined);
     }, 5_000);
     // A saved session reconnects on its own and reconciles then. This covers a desktop that starts
     // signed out (an installed link is left alone and the status says it is still reachable) and an

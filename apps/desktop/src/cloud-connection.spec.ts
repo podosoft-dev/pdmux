@@ -241,6 +241,21 @@ describe("[TC-PDDESKTOP-105] the workspace the server names after a switch is co
     expect([asked, told, connections, endings, cloud.signedIn()]).toEqual([["/api/auth/organization/set-active"], ["pause", "connect"], 1, 0, true]);
   });
 
+  it("[TC-PDDESKTOP-113] connects again with the same sign-in when the server moved it by itself, and keeps trying", async () => {
+    const timers: Array<() => void> = [];
+    spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => { timers.push(run); return 0; }) as unknown as typeof setTimeout);
+    const settled = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+    refuse = { connect: 409 };
+    cloud.followWorkspace();
+    await settled();
+    expect([told, connections, endings, timers.length]).toEqual([["connect"], 0, 0, 1]);
+    refuse = {};
+    timers[0]!();
+    await settled();
+    // Heard as after any connect: the link of this computer is made in the new workspace.
+    expect([told, connections, endings, cloud.signedIn()]).toEqual([["connect", "connect"], 1, 0, true]);
+  });
+
   it("says nothing of the workspace when another sign-in was started meanwhile", async () => {
     const shell = cloud as unknown as { generation: number };
     answers = { get connect() { shell.generation += 1; return { connected: true, userId: "u1", scopeId: "personal:u1" }; } };
