@@ -296,6 +296,35 @@ test.describe("under a finger", () => {
     });
   }
 
+  for (const early of [false, true]) {
+    test(`[TC-PDCOORD-429] turning the phone keeps the newest note in view${early ? ", also where the browser moves the thread first" : ""}`, async ({ page }) => {
+      // Safari on iOS does: its scroll event comes before the new size is observed.
+      if (early) {
+        await page.addInitScript(() =>
+          addEventListener("resize", () => {
+            const box = document.querySelector("[data-pdmux-item]")?.closest(".overflow-y-auto");
+            if (box) box.scrollTop -= 124;
+          }),
+        );
+      }
+      await page.setViewportSize({ width: 390, height: 664 });
+      const server = await serve(page, everyKind());
+      await openPanel(page, server);
+      await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+      for (const [width, height] of [[750, 290], [390, 664], [750, 290]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(300);
+        expect(await fromEnd(page), `${width}x${height}`).toBeLessThan(2);
+      }
+      // Somebody who reads further up is not taken to the end.
+      await thread(page).evaluate((box) => (box.scrollTop = 200));
+      await page.waitForTimeout(100);
+      await page.setViewportSize({ width: 390, height: 664 });
+      await page.waitForTimeout(300);
+      expect(await fromEnd(page)).toBeGreaterThan(40);
+    });
+  }
+
   test("[TC-PDCOORD-134] a phone on its side still shows notes between the head and the draft", async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     const server = await serve(page, everyKind());

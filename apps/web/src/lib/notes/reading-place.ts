@@ -16,6 +16,8 @@ export class ReadingPlace {
   follows = true;
   /** Where the box was when it was last moved or looked at. */
   private placed = -1;
+  /** How large the box was then. */
+  private size = "";
 
   constructor(
     /** The attribute that names one item of the thread. */
@@ -24,11 +26,24 @@ export class ReadingPlace {
     private readonly moved: (follows: boolean) => void = () => {},
   ) {}
 
+  private put(box: HTMLElement): void {
+    this.placed = box.scrollTop;
+    this.size = `${box.clientWidth}x${box.clientHeight}`;
+  }
+
+  /**
+   * The box followed its end, and has another size than when it was put there. ⚠ THE BROWSER MOVES IT THEN,
+   * AND SAYS SO FIRST: turn a phone, and the scroll event of Safari on iOS comes before the new size is observed.
+   */
+  private reshaped(box: HTMLElement): boolean {
+    return this.follows && this.placed >= 0 && this.size !== `${box.clientWidth}x${box.clientHeight}`;
+  }
+
   /** Takes where the box is for where the person wants to be. */
   private judge(): void {
     const box = this.box;
     if (!box) return;
-    this.placed = box.scrollTop;
+    this.put(box);
     this.follows = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR;
   }
 
@@ -37,7 +52,7 @@ export class ReadingPlace {
     const box = this.box;
     if (!box) return;
     box.scrollTop = box.scrollHeight;
-    this.placed = box.scrollTop;
+    this.put(box);
     this.follows = true;
     this.moved(true);
   }
@@ -66,7 +81,8 @@ export class ReadingPlace {
   /** Call before the list is drawn again; what it returns, after, puts the end or the same item back in its place. */
   hold(): () => void {
     // A scroll event comes a frame late, and an item can be first.
-    if (this.box?.clientHeight && this.placed >= 0 && this.box.scrollTop !== this.placed) this.judge();
+    const box = this.box;
+    if (box?.clientHeight && this.placed >= 0 && box.scrollTop !== this.placed && !this.reshaped(box)) this.judge();
     const place = this.follows ? null : this.first();
     return () => {
       const box = this.box;
@@ -84,6 +100,10 @@ export class ReadingPlace {
     const was = this.placed;
     // The event of `toEnd` comes a frame late. What grew under the items since is not a person who scrolled away.
     if (this.follows && this.box?.scrollTop === was) return false;
+    if (this.box?.clientHeight && this.reshaped(this.box)) {
+      this.toEnd();
+      return false;
+    }
     this.judge();
     this.moved(this.follows);
     return !this.follows && this.placed < was;
