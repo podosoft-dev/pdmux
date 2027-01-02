@@ -56,3 +56,15 @@ export function connectFailure(error: unknown): ConnectFailure {
 export function reconnectDelayMs(attempt: number): number {
   return Math.min(5_000 * 2 ** Math.max(0, attempt), 300_000);
 }
+
+/**
+ * Whether the local API, just connected, names another workspace than the one chosen (null: the personal one).
+ * `status` is its answer: the scope is the one the server gave with the session, on a server of any version. An
+ * answer without one says nothing, and is not taken for another workspace.
+ */
+export function inAnotherWorkspace(status: unknown, organizationId: string | null): boolean {
+  if (!status || typeof status !== "object") return false;
+  const { scopeId, userId } = status as { scopeId?: unknown; userId?: unknown };
+  if (typeof scopeId !== "string" || typeof userId !== "string") return false;
+  return scopeId !== (organizationId ?? `personal:${userId}`);
+}

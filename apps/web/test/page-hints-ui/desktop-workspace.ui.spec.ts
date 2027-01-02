@@ -1,0 +1,69 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { serve } from "./server";
+
+/** Choosing a workspace in the desktop app's settings, when the app answers that the change failed. */
+const LANGS = ["en", "ko"] as const;
+const words = (lang: string) => (JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as { desktop: Record<string, string> }).desktop;
+const ORGANIZATION = { id: "org-2", name: "Payments" };
+
+/** The window's bridge refuses as often as `refusals` says, and then the server is in the workspace asked for. */
+async function open(page: Page, lang: string, refusals: number, dark = false, arrives = false): Promise<void> {
+  let scopeId = "personal:u1";
+  await serve(page);
+  await page.route("**/api/desktop/status", (route) => route.fulfill({ json: {
+    local: true, signedIn: true, connected: true, bridgeConnected: true, serverUrl: "https://server.example.test", userId: "u1", scopeId, organizations: [ORGANIZATION], lastSync: null, error: null, conflicts: [],
+  } }));
+  await page.route("**/api/desktop/agents", (route) => route.fulfill({ json: { version: "0.1.0", artifacts: [] } }));
+  let asked = 0;
+  await page.exposeFunction("chooseWorkspace", (id: string | null) => {
+    asked += 1;
+    if (asked <= refusals) {
+      // The server moved, and was lost before it could say so: the app connects again by itself.
+      if (arrives) setTimeout(() => { scopeId = id ?? "personal:u1"; }, 1_000);
+      throw new Error("The server is in another workspace");
+    }
+    scopeId = id ?? "personal:u1";
+  });
+  await page.addInitScript(() => {
+    const workspace = (id: string | null): Promise<unknown> => (window as unknown as { chooseWorkspace: (id: string | null) => Promise<unknown> }).chooseWorkspace(id);
+    Object.assign(window, { pdmuxDesktop: { connection: { workspace } } });
+  });
+  await page.goto(`/?part=settings&tab=connection&desktop&lang=${lang}${dark ? "&dark" : ""}`);
+  await expect(page.locator("#desktop-workspace")).toHaveText(words(lang).personal!);
+}
+const choose = async (page: Page): Promise<void> => {
+  await page.locator("#desktop-workspace").click();
+  await page.getByRole("option", { name: ORGANIZATION.name }).click();
+};
+
+for (const lang of LANGS) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`[TC-PDDESKTOP-105] a workspace change that failed says so, does not look switched, and can be chosen again (${lang}, ${theme})`, async ({ page }) => {
+      const said = words(lang);
+      await open(page, lang, 1, theme === "dark");
+      await choose(page);
+      const alert = page.getByTestId("desktop-connection").getByRole("alert");
+      await expect(alert).toHaveText(said.actionFailed!);
+      await expect(page.locator("#desktop-workspace")).toHaveText(said.personal!);
+      await alert.scrollIntoViewIfNeeded();
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `workspace-failed-${lang}-${theme}.png`) });
+      await page.locator("#desktop-workspace").click();
+      await expect(page.getByRole("option", { selected: true })).toHaveText(said.personal!);
+      await page.keyboard.press("Escape");
+      await choose(page);
+      await expect(page.locator("#desktop-workspace")).toHaveText(ORGANIZATION.name);
+      await expect(alert).toHaveCount(0);
+    });
+  }
+}
+
+test("[TC-PDDESKTOP-105] the failure is no longer said once the app reached the chosen workspace by itself", async ({ page }) => {
+  await open(page, "en", 1, false, true);
+  await choose(page);
+  const alert = page.getByTestId("desktop-connection").getByRole("alert");
+  await expect(alert).toHaveText(words("en").actionFailed!);
+  await expect(page.locator("#desktop-workspace")).toHaveText(ORGANIZATION.name, { timeout: 15_000 });
+  await expect(alert).toHaveCount(0);
+});

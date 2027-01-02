@@ -28,11 +28,13 @@
   let { data, refresh, onConnectionChange }: { data: ConnectionPanelData; refresh: () => Promise<void>; onConnectionChange: () => void } = $props();
   const i18n = getI18n();
   let server = $state(""); let code = $state(""); let busy = $state(false); let pending = $state(false); let failed = $state(false);
+  /** The workspace whose choice failed: the sign-in holds, in the workspace the app is in. */
+  let missed = $state<string | null>(null);
   let conflict = $state<SyncConflict | null>(null);
   const columns = $derived([{ key: "key", icon: TypeIcon, label: i18n.t.desktop.item }, { key: "action", icon: ZapIcon, label: i18n.t.desktop.review }]);
   onMount(() => { server = data.status.serverUrl ?? ""; const timer = setInterval(() => { void refresh(); }, 5_000); return () => clearInterval(timer); });
   async function run(action: () => Promise<unknown>): Promise<void> {
-    busy = true; failed = false;
+    busy = true; failed = false; missed = null;
     try { await action(); await refresh(); } catch { failed = true; } finally { busy = false; }
   }
   async function change(action: () => Promise<unknown>): Promise<void> {
@@ -41,6 +43,15 @@
   }
   async function connect(): Promise<void> { const bridge = desktopConnection(); if (bridge) { await bridge.connect(server); pending = true; } }
   async function authenticate(): Promise<void> { const bridge = desktopConnection(); if (bridge) { await bridge.authenticate(code); pending = false; code = ""; } }
+  /** The one the app is in, never the one asked for: after a change that failed the list must offer that one again. */
+  const workspace = $derived(data.status.scopeId?.startsWith("personal:") ? "personal" : data.status.scopeId ?? "personal");
+  async function chooseWorkspace(chosen: string): Promise<void> {
+    await change(async () => { await desktopConnection()?.workspace(chosen === "personal" ? null : chosen); });
+    if (!failed) return;
+    // Said only while the app is elsewhere: after a lost connection it can still arrive there by itself.
+    failed = false; missed = chosen;
+    await refresh().catch(() => undefined);
+  }
   async function download(file: string): Promise<void> {
     const response = await fetch(`/api/desktop/agents/${data.agents?.version}/prefetch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
     if (!response.ok) throw new Error("DESKTOP_AGENT_DOWNLOAD_FAILED");
@@ -63,7 +74,7 @@
         {#if data.status.serverUrl}<p class="text-muted-foreground break-all text-sm">{data.status.serverUrl} · {data.status.scopeId}</p>{/if}
         {#if data.status.connected && data.status.organizations?.length}
           <div class="grid max-w-xl gap-2"><Label for="desktop-workspace">{i18n.t.desktop.workspace}</Label>
-            <Select.Root type="single" value={data.status.scopeId?.startsWith("personal:") ? "personal" : data.status.scopeId ?? "personal"} onValueChange={value => change(async () => { await desktopConnection()?.workspace(value === "personal" ? null : value); })}>
+            <Select.Root type="single" bind:value={() => workspace, value => { void chooseWorkspace(value); }}>
               <Select.Trigger id="desktop-workspace" disabled={busy} class="min-w-0 max-w-full" title={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal}><SelectName text={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal} /></Select.Trigger>
               <Select.Content><Select.Item value="personal">{i18n.t.desktop.personal}</Select.Item>{#each data.status.organizations as organization (organization.id)}<Select.Item value={organization.id}><SelectName text={organization.name} wrap /></Select.Item>{/each}</Select.Content>
             </Select.Root>
@@ -80,7 +91,8 @@
           <div class="grid max-w-xl gap-2"><Label for="desktop-code">{i18n.t.desktop.code}</Label><Input id="desktop-code" bind:value={code} autocomplete="off" /></div>
           <Button variant="outline" disabled={busy || code.length < 32} onclick={() => change(authenticate)}>{i18n.t.desktop.complete}</Button>
         {/if}
-        {#if failed || data.status.error}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
+        {#if missed !== null && missed !== workspace}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.actionFailed}</p>
+        {:else if failed || data.status.error}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
       </Card.Content>
     </Card.Root>
     <ServerLinkCard notShared={data.status.notShared === true} />

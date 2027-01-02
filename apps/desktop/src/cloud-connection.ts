@@ -8,7 +8,7 @@ import { readFile, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { StackManager } from "./stack-manager.js";
 import { logError } from "./log.js";
-import { COOKIE_STORAGE_KEY, connectFailure, reconnectDelayMs, withoutStoredExpiry } from "./cloud-session.js";
+import { COOKIE_STORAGE_KEY, connectFailure, inAnotherWorkspace, reconnectDelayMs, withoutStoredExpiry } from "./cloud-session.js";
 
 const sessionCipher = {
   encrypt: (value: string) => safeStorage.encryptString(value),
@@ -62,10 +62,12 @@ export class CloudConnection {
     if (!cookie || !this.url) throw new Error("Sign in first");
     return fetch(`${this.url}/api${path}`, { method, headers: { cookie, origin: this.url, "content-type": "application/json" }, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(15_000) });
   }
-  private async connected(): Promise<void> {
-    if (!this.client?.getCookie()) return;
-    await this.stack.control("connect", { url: this.url, cookie: this.client.getCookie() });
+  /** Resolves to what the local API says of the connection it made. */
+  private async connected(): Promise<unknown> {
+    if (!this.client?.getCookie()) return undefined;
+    const status = await this.stack.control("connect", { url: this.url, cookie: this.client.getCookie() });
     this.hooks.connected();
+    return status;
   }
   private createClient(): ReturnType<typeof cloudClient> {
     const generation = this.generation;
@@ -136,8 +138,13 @@ export class CloudConnection {
         throw new Error("Workspace selection failed");
       }
       this.persist();
-      try { await this.connected(); }
+      let status: unknown;
+      try { status = await this.connected(); }
       catch (error) { this.connectFailed(generation, 0, error); throw error; }
+      if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
+      // ⚠ THE ANSWER TO THE CHANGE IS NO PROOF OF IT: it once said yes while the server stayed in the workspace
+      // it was in. The app is connected to that one now, and goes on there.
+      if (inAnotherWorkspace(status, organizationId)) throw new Error("The server is in another workspace");
       return { connected: true };
     });
     ipcMain.handle("pdmux:connection:disconnect", async event => {

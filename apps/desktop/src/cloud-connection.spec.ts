@@ -33,6 +33,10 @@ let cloud: InstanceType<typeof CloudConnection>;
 let told: string[];
 let refuse: Record<string, number>;
 let endings: number;
+/** What the local API answers an action with. */
+let answers: Record<string, unknown>;
+/** How often the shell heard that the local API is connected. */
+let connections: number;
 const window = { webContents: { mainFrame: { url: `${APP}/` }, send: () => undefined } } as unknown as BrowserWindow;
 const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame } as unknown as IpcMainInvokeEvent;
 const jar = (entries: Record<string, unknown>): string => encryptString(JSON.stringify(entries)).toString("base64");
@@ -42,14 +46,14 @@ const save = (value: unknown): Promise<void> => writeFile(sessionFile(), encrypt
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), "pdmux-cloud-"));
-  told = []; refuse = {}; endings = 0; keychain = true;
+  told = []; refuse = {}; endings = 0; keychain = true; answers = {}; connections = 0;
   const stack = { control: async (action: string): Promise<unknown> => {
     told.push(action);
     if (refuse[action]) throw Object.assign(new Error("refused"), { status: refuse[action] });
-    return {};
+    return answers[action] ?? {};
   } } as unknown as StackManager;
   cloud = new CloudConnection(window, stack, APP, folder, "profile", async () => undefined, SERVER,
-    { connected: () => undefined, beforeSessionEnds: async () => undefined, sessionEnded: () => { endings += 1; } });
+    { connected: () => { connections += 1; }, beforeSessionEnds: async () => undefined, sessionEnded: () => { endings += 1; } });
 });
 // The session file may still be on its way to the disk.
 afterEach(async () => { cloud.close(); mock.restore(); await (cloud as unknown as { write: Promise<void> }).write; await rm(folder, { recursive: true }); });
@@ -159,4 +163,58 @@ it.each([
   expect(told.filter((action) => action === "connect")).toHaveLength(connects);
   expect(told).not.toContain("disconnect");
   expect(endings).toBe(ended);
+});
+
+describe("[TC-PDDESKTOP-105] the workspace the server names after a switch is compared with the chosen one", () => {
+  const choose = (organizationId: string | null): Promise<unknown> => handlers.get("pdmux:connection:workspace")!(event, organizationId) as Promise<unknown>;
+  /** What the local API answers a connect with: its status, in the workspace the server named. */
+  const inWorkspace = (scopeId: string | null): void => { answers = { connect: { connected: true, userId: "u1", scopeId, organizations: [] } }; };
+  beforeEach(async () => {
+    await save({ url: SERVER, values: [["better-auth.cookie", signedInJar()]] });
+    await cloud.initialize();
+    await Bun.sleep(0);
+    (cloud as unknown as { client: object }).client = { getCookie: () => "token", $fetch: async () => ({ data: {}, error: null }) };
+    told.length = 0; connections = 0;
+  });
+
+  it.each<[string, string | null, string]>([
+    ["an organization, and stays in the personal one", "org-2", "personal:u1"],
+    ["an organization, and stays in another", "org-2", "org-1"],
+    ["the personal one, and stays in an organization", null, "org-1"],
+    ["the personal one, and is in somebody else's", null, "personal:u2"],
+  ])("fails when the server is asked for %s", async (_name, chosen, scopeId) => {
+    inWorkspace(scopeId);
+    await expect(choose(chosen)).rejects.toThrow("The server is in another workspace");
+    // Signed in and connected to the workspace it is in, which the app hears as after any connect.
+    expect([told, connections, endings, cloud.signedIn()]).toEqual([["pause", "connect"], 1, 0, true]);
+    inWorkspace(chosen ?? "personal:u1");
+    await expect(choose(chosen)).resolves.toEqual({ connected: true });
+  });
+
+  it.each<[string, string | null, string | null]>([
+    ["the organization", "org-2", "org-2"],
+    ["the personal one", null, "personal:u1"],
+    ["nothing it could be compared with", "org-2", null],
+  ])("succeeds when the server names %s", async (_name, chosen, scopeId) => {
+    inWorkspace(scopeId);
+    await expect(choose(chosen)).resolves.toEqual({ connected: true });
+  });
+
+  it("does not take a server that is away meanwhile for one in another workspace, and connects when it is back", async () => {
+    const timers: Array<() => void> = [];
+    spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => { timers.push(run); return 0; }) as unknown as typeof setTimeout);
+    inWorkspace("personal:u1"); refuse = { connect: 409 };
+    await expect(choose("org-2")).rejects.toThrow("refused");
+    inWorkspace("org-2"); refuse = {};
+    expect(timers).toHaveLength(1);
+    timers[0]!();
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect([told, connections, endings]).toEqual([["pause", "connect", "connect"], 1, 0]);
+  });
+
+  it("says nothing of the workspace when another sign-in was started meanwhile", async () => {
+    const shell = cloud as unknown as { generation: number };
+    answers = { get connect() { shell.generation += 1; return { connected: true, userId: "u1", scopeId: "personal:u1" }; } };
+    await expect(choose("org-2")).rejects.toThrow("Desktop connection was cancelled");
+  });
 });
