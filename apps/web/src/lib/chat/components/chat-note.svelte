@@ -49,7 +49,7 @@
   </div>
 {:else}
   <div
-    class={["bg-surface-recess grid max-w-[min(90%,38rem)] gap-1.5 rounded-2xl border px-3.5 py-2.5 [--muted-foreground:var(--muted-on-band)]", sent ? "ml-auto rounded-tr-sm" : "mr-auto rounded-tl-sm", note.kind === "overlap" && "border-dashed"]}
+    class={["grid max-w-[min(90%,38rem)] gap-1.5 rounded-2xl border px-3.5 py-2.5", sent ? "border-foreground/25 bg-background ml-auto rounded-tr-sm" : "bg-surface-recess mr-auto rounded-tl-sm [--muted-foreground:var(--muted-on-band)]", note.kind === "overlap" && "border-dashed"]}
     data-testid="chat-note"
     data-side={sent ? "sent" : "received"}
     data-fate={fate.kind}

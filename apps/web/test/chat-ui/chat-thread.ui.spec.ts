@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { contrast } from "../contrast";
 import english from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
 import { ENDED_AT, HOST, LITERAL, OTHER_HOST, PATH_NOTE, pathNotes, Server } from "./fixtures";
@@ -41,6 +41,9 @@ test("[TC-PDCOORD-247] [TC-PDCOORD-318] [TC-PDCOORD-410] puts what was received 
   const received = page.getByTestId("chat-note").filter({ hasText: "The deploy is done" });
   await expect(received).toContainText("deploy");
   await expect(received).toContainText("received note");
+  // What was sent does not share the ground of what was received.
+  const ground = (note: Locator): Promise<string> => note.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(await ground(sent)).not.toBe(await ground(received));
   const [width, mine, theirs, prompt, answer] = await Promise.all([
     thread(page).boundingBox(),
     own.boundingBox(),
