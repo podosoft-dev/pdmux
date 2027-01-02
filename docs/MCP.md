@@ -261,7 +261,7 @@ What `conversations:use` opens, for a key of the write tier or above ([CONVERSAT
 | REST | Tool | |
 |---|---|---|
 | `GET /conversations` | `conversations_list` | the chats, their state and whether a question waits |
-| `GET /conversations/:id` | `conversation_get` | one chat, 100 messages at a time |
+| `GET /conversations/:id` | `conversation_get` | one chat, 100 messages at a time; over REST `limit` (1 to 100; more is refused) asks for fewer, and the answer then has `keptSince`, the time before which messages are not kept any more |
 | `POST /conversations` | `conversation_connect` | from now what is said in a session is stored |
 | `POST /conversations/:id/disconnect` | `conversation_disconnect` | stops storing it |
 | `POST /conversations/:id/send` | `conversation_send` | a prompt for the CLI: it is stored at once and waits until the CLI is free. Without a way in of its own the CLI is typed into |

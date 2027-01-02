@@ -1,4 +1,4 @@
-import { cutoff, expireConversations, sweepConversations } from "./retention";
+import { cutoff, expireConversations, MESSAGES_PAGE, sweepConversations } from "./retention";
 import { isUUID } from "class-validator";
 import { createHash, randomUUID } from "node:crypto";
 import type { LocalConversation, MuxAsk, MuxSession } from "@pdmux/protocol";
@@ -67,7 +67,6 @@ export type Last = Pick<ConversationMessage, "role" | "id" | "createdAt" | "conv
 type Message = { id: string; role: Role; text: string; createdAt: string };
 const missing = (): AppException => new AppException("CONVERSATION_NOT_FOUND", "Conversation not found", 404);
 const connectedAlready = (): AppException => new AppException("CONVERSATION_CONNECTED", "A conversation is already connected", 409);
-const PAGE = 100;
 /** How often a key's reading of conversations is recorded, under one giving of the permission. */
 const READ_RECORD_EVERY_MS = 86_400_000;
 
@@ -271,7 +270,9 @@ export class ConversationService {
     };
   }
 
-  async detail(session: AuthSession, id: string, before?: string): Promise<{ conversation: Summary; messages: Message[]; outgoing: Outgoing[]; next: string | null }> {
+  /** `keptSince`, for a reader that named a size: what was said then or before is not kept any more, also of the pages it read earlier. */
+  async detail(session: AuthSession, id: string, before?: string, limit?: number): Promise<{ conversation: Summary; messages: Message[]; outgoing: Outgoing[]; next: string | null; keptSince?: string }> {
+    const size = limit ?? MESSAGES_PAGE;
     const { row, host } = await this.find(session, id);
     const since = await this.since(row.organizationId);
     const shown = await this.outgoing?.shown(row);
@@ -286,14 +287,14 @@ export class ConversationService {
         page: await repo.find({
           where: { conversationId: id, createdAt: MoreThan(since), ...(cursor ? { sequence: LessThan(cursor.sequence) } : {}) },
           select: { id: true, role: true, text: true, createdAt: true },
-          order: { sequence: "DESC" }, take: PAGE + 1,
+          order: { sequence: "DESC" }, take: size + 1,
         }),
         outgoing: shown && this.outgoing ? await this.outgoing.list(session, shown, manager, movedFrom) : [],
       };
     });
-    const messages = page.slice(0, PAGE).reverse().map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.createdAt.toISOString() }));
+    const messages = page.slice(0, size).reverse().map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.createdAt.toISOString() }));
     const conversation = await this.summary(row, host, true, undefined, outgoing.filter(({ state }) => state !== "delivered").length);
-    return { conversation, messages, outgoing, next: page.length > PAGE ? messages[0].id : null };
+    return { conversation, messages, outgoing, next: page.length > size ? messages[0].id : null, ...(limit === undefined ? {} : { keptSince: since.toISOString() }) };
   }
 
   /** Reads from one state of the database, whatever is stored meanwhile. */

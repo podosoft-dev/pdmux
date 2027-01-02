@@ -1,3 +1,4 @@
+import { Type } from "class-transformer";
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from "class-validator";
 import { Elysia } from "elysia";
 import { apiKeyOfSession } from "../auth/api-key-policy";
@@ -13,7 +14,7 @@ import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { sharesFor } from "../shares/shares.http";
 import { sessionKeyFrom } from "../terminal/session-id";
 import type { Provider } from "./conversation.entity";
-import { MAX_CONVERSATION_DAYS } from "./retention";
+import { MAX_CONVERSATION_DAYS, MESSAGES_PAGE } from "./retention";
 
 class ConnectDto {
   @IsUUID()
@@ -42,6 +43,14 @@ class PageDto {
   @IsOptional()
   @IsUUID()
   before?: string;
+
+  /** Messages in the page; `MESSAGES_PAGE` without it. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MESSAGES_PAGE)
+  limit?: number;
 }
 
 class TakeBackDto {
@@ -119,7 +128,8 @@ export const conversationsPlugin: AppPlugin = (context) => {
     })
     .get("/conversations/:id", async ({ request, params, query }) => {
       const caller = await conversationCaller(pdmux, request);
-      const detail = await service.detail(caller.session, params.id, dto(PageDto, query).before);
+      const { before, limit } = dto(PageDto, query);
+      const detail = await service.detail(caller.session, params.id, before, limit);
       await keyRead(pdmux, caller);
       return detail;
     })

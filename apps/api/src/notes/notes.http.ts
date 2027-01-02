@@ -74,6 +74,7 @@ export const notesHttpPlugin: AppPlugin = (context) => {
         ...(input.endedAt !== undefined ? { endedAt: momentOf(input.endedAt) } : {}),
         ...(input.at !== undefined ? { at: momentOf(input.at) } : {}),
         ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
         ...(input.locale !== undefined ? { locale: noticeLocale(input.locale) } : {}),
       });
     })

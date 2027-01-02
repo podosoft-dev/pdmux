@@ -1,8 +1,10 @@
 import { NOTE_LIMITS } from "@pdmux/core";
-import { ArrayMaxSize, ArrayMinSize, Equals, IsArray, IsBoolean, IsIn, IsISO8601, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf } from "class-validator";
+import { Type } from "class-transformer";
+import { ArrayMaxSize, ArrayMinSize, Equals, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from "class-validator";
 
 import { LOCALE_MAX_LENGTH } from "../../auth/account-locale";
 import { ClaimSessionDto } from "../../claims/dto/claim.dto";
+import { EXCHANGE_PAGE } from "../note-exchange";
 
 /**
  * The note's own rules (`NOTE_LIMITS`: 1000 characters, 20 lines, counted after cleaning) are
@@ -59,6 +61,14 @@ export class NoteExchangeDto extends NoteSessionDto {
   @IsString()
   @MaxLength(CURSOR_MAX)
   cursor?: string;
+
+  /** Notes in the page; `EXCHANGE_PAGE` without it. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(EXCHANGE_PAGE)
+  limit?: number;
 
   /** The screen's language, for what pdmux itself wrote (`noticeLocale`). */
   @IsOptional()

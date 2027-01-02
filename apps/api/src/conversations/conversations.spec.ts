@@ -1,6 +1,10 @@
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { AppException } from "../common/app-exception";
-import { conversationCaller } from "./conversations.http";
+import { Elysia } from "elysia";
+import { renderError } from "../app";
+import { ServiceRegistry, type AppContext } from "../core/services";
+import { PDMUX } from "../pdmux/pdmux.services";
+import { conversationCaller, conversationsPlugin } from "./conversations.http";
 import { randomUUID } from "node:crypto";
 import { agentLocalRequestSchema } from "@pdmux/protocol";
 import { AgentLocalService } from "../agents/agent-local.service";
@@ -11,6 +15,7 @@ import { claimsHarness, HOST_A, ORG, OTHER_ORG, tmux, type ClaimsHarness } from 
 import { AccessService, accessDependencies } from "../fleet/access";
 import { ConversationService } from "./conversations.service";
 import { ConversationMessage } from "./conversation.entity";
+import { MESSAGES_PAGE } from "./retention";
 
 const who = { user: { id: "pat", role: "user" }, session: { activeOrganizationId: ORG } };
 const admin = { ...who, user: { id: "owner", role: "admin" } };
@@ -146,6 +151,45 @@ describe("Conversation local operations", () => {
     await service.disconnect(who, id);
     const newer = await service.connect(who, target);
     await expect(service.detail(who, newer.id, first.next!)).rejects.toThrow();
+  });
+});
+
+describe("[TC-PDCOORD-418] a reader may ask for a smaller page of a chat", () => {
+  async function route() {
+    const service = await setup();
+    const { id } = await service.connect(who, target);
+    await h.db.getRepository(ConversationMessage).insert(Array.from({ length: MESSAGES_PAGE + 5 }, (_, n) => ({
+      id: randomUUID(), role: "assistant" as const, createdAt: new Date(h.clock.now), text: String(n), conversationId: id, eventId: String(n),
+    })));
+    const services = new ServiceRegistry();
+    services.register(PDMUX, { database: { assertReady: () => undefined }, auth: { requireSession: async () => who }, conversations: service } as unknown as PdmuxServices);
+    const plugin = new Elysia()
+      .onError(({ code, error, path, set }) => (error instanceof AppException ? renderError(code, error, path, set) : undefined))
+      .use(conversationsPlugin({ services } as AppContext));
+    const ask = async (query: string): Promise<{ status: number; json: Awaited<ReturnType<ConversationService["detail"]>> & { error?: { code: string } } }> => {
+      const response = await plugin.handle(new Request(`http://pdmux.test/conversations/${id}${query}`));
+      return { status: response.status, json: (await response.json()) as never };
+    };
+    return { ask };
+  }
+
+  it("[TC-PDCOORD-418] answers without a size as before, and with one that many, from which the next page goes on", async () => {
+    const { ask } = await route();
+    const whole = (await ask("")).json;
+    expect([whole.messages.length, Object.keys(whole).sort()]).toEqual([MESSAGES_PAGE, ["conversation", "messages", "next", "outgoing"]]);
+    const first = (await ask("?limit=20")).json;
+    expect(first.messages).toEqual(whole.messages.slice(-20));
+    expect(Date.parse(first.keptSince ?? "")).toBeLessThan(h.clock.now);
+    const rest = (await ask(`?limit=${MESSAGES_PAGE}&before=${first.next}`)).json;
+    expect([rest.messages.map((one) => one.text), rest.next]).toEqual([Array.from({ length: MESSAGES_PAGE - 15 }, (_, n) => String(n)), null]);
+  });
+
+  it("[TC-PDCOORD-418] refuses a size past the limit, and what is no size", async () => {
+    const { ask } = await route();
+    for (const limit of [String(MESSAGES_PAGE + 1), "0", "-1", "1.5", "all", ""]) {
+      const { status, json } = await ask(`?limit=${limit}`);
+      expect([limit, status, json.error?.code]).toEqual([limit, 400, "VALIDATION_ERROR"]);
+    }
   });
 });
 

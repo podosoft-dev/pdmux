@@ -13,6 +13,7 @@ import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { registerNoteOperations } from "./notes-local";
 import { notesHttpPlugin } from "./notes.http";
+import { EXCHANGE_PAGE } from "./note-exchange";
 import { SessionNote } from "./session-note.entity";
 import { notesHarness, ref, type NotesHarness } from "./testing/notes-harness";
 
@@ -369,6 +370,47 @@ describe("[TC-PDCOORD-318] whose note it is", () => {
       expect([path, await marked(path, notes, who(ORG, "write"))]).toEqual([path, [["from me", "-"], ["from my namesake", "-"], [SECRET, "-"]]]);
       // The key of an end still names nobody.
       expect((await ask(path)).raw).not.toContain("u-member");
+    }
+  });
+});
+
+describe("[TC-PDCOORD-418] a reader may ask for a smaller page of a session's notes", () => {
+  async function many() {
+    const it_ = await app();
+    const sender = await it_.h.notes.sessionSender(ORG, B5);
+    await it_.h.db.getRepository(SessionNote).insert(Array.from({ length: EXCHANGE_PAGE + 9 }, (_, index) => ({
+      organizationId: ORG, ...A3, senderKind: "session" as const, senderKey: sender.key, senderName: sender.name, senderSessionName: "deploy",
+      kind: "text" as const, text: `n${index}`, createdAt: new Date(it_.h.clock.now - Math.floor(index / 3) * 1000), readAt: null, expiresAt: new Date(it_.h.clock.now + 60_000),
+    })));
+    const read = async (query = ""): Promise<{ notes: { id: string }[]; next: string | null }> => {
+      const answer = await it_.ask(`/notes/session?${QUERY}${query}`);
+      expect([query, answer.status]).toEqual([query, 200]);
+      return answer.json as never;
+    };
+    return { ...it_, read };
+  }
+
+  it("[TC-PDCOORD-418] gives as many as asked, and goes on from there without a gap or a double, whatever the next size", async () => {
+    const { read } = await many();
+    const whole = await read();
+    expect(whole.notes).toHaveLength(EXCHANGE_PAGE);
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    for (const limit of [20, 1, 7, 20, EXCHANGE_PAGE]) {
+      const page = await read(`&limit=${limit}${cursor ? `&cursor=${cursor}` : ""}`);
+      if (page.next) expect(page.notes).toHaveLength(limit);
+      ids.push(...page.notes.map((note) => note.id));
+      cursor = page.next;
+    }
+    // The one `app` leaves is there too.
+    expect([cursor, ids.length, new Set(ids).size]).toEqual([null, EXCHANGE_PAGE + 10, EXCHANGE_PAGE + 10]);
+    expect(ids.slice(0, EXCHANGE_PAGE)).toEqual(whole.notes.map((note) => note.id));
+  });
+
+  it("[TC-PDCOORD-418] refuses a size past the limit, and what is no size", async () => {
+    const { ask } = await app();
+    for (const limit of [String(EXCHANGE_PAGE + 1), "1000000", "0", "-1", "1.5", "all", ""]) {
+      expect([limit, ...refusal(await ask(`/notes/session?${QUERY}&limit=${limit}`))]).toEqual([limit, 400, "VALIDATION_ERROR"]);
     }
   });
 });

@@ -20,7 +20,7 @@ import type { NoteReader, SessionNote } from "./session-note.entity";
  * keeps the name it had, without a host. A team share opens no notes, here as there.
  */
 
-/** Notes in one page of a session's exchange. */
+/** Notes in one page of a session's exchange, and the most a reader may ask for. */
 export const EXCHANGE_PAGE = 50;
 /** Pairs of ends in one page of the organization's exchanges. */
 export const EXCHANGES_PAGE = 30;
@@ -210,7 +210,7 @@ export function parametersOf(reading: Reading): Record<string, unknown> {
 }
 
 /** A session's exchange: what it received and what it sent, newest first. The caller has checked the session's host. */
-export async function readExchange(notes: Repository<SessionNote>, reading: Reading, session: ExchangeSession, cursor?: string): Promise<ExchangePage> {
+export async function readExchange(notes: Repository<SessionNote>, reading: Reading, session: ExchangeSession, cursor?: string, limit = EXCHANGE_PAGE): Promise<ExchangePage> {
   const from = after(cursor);
   const ended = (column: string): string => (session.endedAt ? `note."${column}" = :endedAt` : `note."${column}" IS NULL`);
   const rows = await query<{ id: string }>(
@@ -218,7 +218,7 @@ export async function readExchange(notes: Repository<SessionNote>, reading: Read
     `SELECT "id" FROM (SELECT note."id" AS "id", note."createdAt" AS "createdAt" ${VISIBLE_FROM}
        AND ((note."hostId" = :hostId AND note."backend" = :backend AND note."sessionKey" = :sessionKey AND ${ended("sessionEndedAt")})
          OR (note."senderKey" = :senderKey AND ${ended("senderEndedAt")}))) AS found
-     WHERE 1 = 1${from.sql} ORDER BY "createdAt" DESC, "id" DESC LIMIT ${EXCHANGE_PAGE + 1}`,
+     WHERE 1 = 1${from.sql} ORDER BY "createdAt" DESC, "id" DESC LIMIT ${limit + 1}`,
     {
       ...parametersOf(reading), ...from.parameters,
       hostId: session.hostId, backend: session.backend, sessionKey: session.sessionKey,
@@ -226,12 +226,12 @@ export async function readExchange(notes: Repository<SessionNote>, reading: Read
       ...(session.endedAt ? { endedAt: session.endedAt } : {}),
     },
   );
-  const page = await load(notes, reading, rows.slice(0, EXCHANGE_PAGE).map((row) => row.id));
+  const page = await load(notes, reading, rows.slice(0, limit).map((row) => row.id));
   const isReceiver = (row: SessionNote): boolean =>
     row.hostId === session.hostId && row.backend === session.backend && row.sessionKey === session.sessionKey && (row.sessionEndedAt?.getTime() ?? null) === (session.endedAt?.getTime() ?? null);
   return {
     notes: page.map(({ row, note }) => ({ ...note, direction: isReceiver(row) ? "received" : "sent" })),
-    next: nextOf(rows.length > EXCHANGE_PAGE, page),
+    next: nextOf(rows.length > limit, page),
     retentionDays: reading.retentionDays,
     endedAt: session.endedAt?.toISOString() ?? null,
     asOf: new Date(reading.now).toISOString(),

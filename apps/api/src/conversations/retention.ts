@@ -5,6 +5,9 @@ import { Conversation, ConversationMessage, ConversationRetention } from "./conv
 
 export const CONVERSATION_SWEEP = "pdmux.conversations.sweep";
 
+/** Messages in one page of a chat, and the most a reader may ask for. */
+export const MESSAGES_PAGE = 100;
+
 /** The longest an organization can have its AI chats kept. */
 export const MAX_CONVERSATION_DAYS = 365;
 

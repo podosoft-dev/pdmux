@@ -444,11 +444,11 @@ export class SessionNotesService {
    * session that runs under the id now, the earlier one that ended at `endedAt`, or the one that had
    * the id at `at`, which may have ended since: what a reader asks who opened it while it ran.
    */
-  async exchange(organizationId: string, ref: NoteSessionRef, options: { endedAt?: Date; at?: Date; cursor?: string; locale?: NoticeLocale; reader?: string } = {}): Promise<ExchangePage> {
+  async exchange(organizationId: string, ref: NoteSessionRef, options: { endedAt?: Date; at?: Date; cursor?: string; limit?: number; locale?: NoticeLocale; reader?: string } = {}): Promise<ExchangePage> {
     await this.hosts.get(organizationId, ref.hostId);
     const now = this.now();
     const endedAt = options.endedAt ?? (options.at ? await endedSince(this.notes, organizationId, ref, options.at) : null);
-    return readExchange(this.notes, { organizationId, now, retentionDays: await this.retentionDays(organizationId), locale: options.locale, reader: options.reader }, { ...ref, endedAt }, options.cursor);
+    return readExchange(this.notes, { organizationId, now, retentionDays: await this.retentionDays(organizationId), locale: options.locale, reader: options.reader }, { ...ref, endedAt }, options.cursor, options.limit);
   }
 
   /**

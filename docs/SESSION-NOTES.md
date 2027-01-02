@@ -519,7 +519,7 @@ last two, it exits 3. Ctrl-C ends it without a word.
 |---|---|
 | `GET /notes` | each session of the organization with live notes or with notes off: `unread` and `muted` |
 | `POST /notes/read` | a session's newest 20 notes in the order they came (`hostId`, `backend`, `sessionId` or `tmuxId`), how many older ones there are (`more`), whether it takes new ones; marks nothing read |
-| `GET /notes/session` | a session's exchange, newest first, 50 a page (`hostId`, `backend`, `sessionId` or `tmuxId`; `endedAt` for a session that ended, as an end of a note gives it; `at` for the one that ran then, also when it ended since; `cursor`); marks nothing read |
+| `GET /notes/session` | a session's exchange, newest first, 50 a page or `limit` of them (1 to 50; more is refused) (`hostId`, `backend`, `sessionId` or `tmuxId`; `endedAt` for a session that ended, as an end of a note gives it; `at` for the one that ran then, also when it ended since; `cursor`); marks nothing read |
 | `GET /notes/history` | individual notes, newest first, 50 per page. Combine `fromHost` and `toHost` (host IDs), `fromSession` and `toSession` (end keys), `q`, `locale`, `read` (`read` or `unread`) and `cursor`. The first page includes `fromSessions` and `toSessions` across the visible retention period. Marks nothing read |
 | `GET /notes/exchanges` | the organization's exchanges, the latest first, 30 a page (`q` to search, `cursor`); marks nothing read. pdmux's own screens no longer call it |
 | `POST /notes` | leaves a note from the signed-in person (`text`); answers the note |
