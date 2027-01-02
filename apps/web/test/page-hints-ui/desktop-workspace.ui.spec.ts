@@ -6,6 +6,9 @@ import { serve } from "./server";
 /** Choosing a workspace in the desktop app's settings, when the app answers that the change failed. */
 const LANGS = ["en", "ko"] as const;
 const words = (lang: string) => (JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as { desktop: Record<string, string> }).desktop;
+const SERVICE = { id: "6c0f0a39-6f43-4b1e-9d0f-6c3d2c1b0a01", label: "web", port: 5173, probe: "http", path: "/", urlTemplate: null, sortOrder: 0, enabled: true };
+const HOST = { label: "build-box", address: null, description: null, tags: ["desk"], sortOrder: 0, enabled: true, services: [SERVICE], roots: [] };
+const LONG = `The machine below the desk, with ${"a_very_long_word_".repeat(8)} in its description`;
 const ORGANIZATION = { id: "org-2", name: "Payments" };
 
 /** The window's bridge refuses as often as `refusals` says, and then the server is in the workspace asked for. */
@@ -111,15 +114,15 @@ test("[TC-PDDESKTOP-105] the failure is no longer said once the app reached the 
 
 for (const lang of LANGS) {
   for (const [name, width, theme] of [["wide", 1440, "light"], ["phone", 390, "dark"]] as const) {
-    test(`[TC-PDDESKTOP-114] the connection is told in names and in the page's own time, never in ids (${lang}, ${name})`, async ({ page }) => {
+    test(`[TC-PDDESKTOP-114] [TC-PDDESKTOP-117] the connection is told in names and in the page's own time, never in ids (${lang}, ${name})`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       const said = words(lang);
       const key = "host:0f0e0d0c-1111-4222-8333-444455556666:9a9b9c9d-1111-4222-8333-444455556666";
       const change = (kind: string, value: Record<string, unknown>) => ({ key: kind, kind, origin: "personal", value, base: null });
       const conflicts = [
-        { key, label: "build-box", local: change("host", { label: "build-box" }), server: change("host", { label: "build-box-2" }), serverHash: "1" },
-        { key: `widgets:${key}`, label: "build-box", local: change("widgets", { hostKey: key }), server: change("widgets", { hostKey: key }), serverHash: "2" },
-        { key: "appearance", local: change("appearance", { theme: "dark" }), server: change("appearance", { theme: "light" }), serverHash: "3" },
+        { key, label: "build-box", local: change("host", HOST), server: change("host", { ...HOST, label: "build-box-2", description: LONG, services: [{ ...SERVICE, port: 5174 }] }), serverHash: "1" },
+        { key: `widgets:${key}`, label: "build-box", local: change("widgets", { hostKey: key, widgets: { links: true } }), server: change("widgets", { hostKey: key, widgets: {} }), serverHash: "2" },
+        { key: "appearance", local: change("appearance", { theme: "dark", locale: "en" }), server: change("appearance", { theme: "light", locale: "en" }), serverHash: "3" },
       ];
       let scopeId = "personal:0a0b0c0d";
       const lastSync = "2027-01-02T09:44:45.093Z";
@@ -139,6 +142,22 @@ for (const lang of LANGS) {
       if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `connection-names-${lang}-${name}.png`) });
       await card.getByRole("row").filter({ hasText: "build-box" }).last().getByRole("button").click();
       await expect(page.getByRole("dialog").last()).toContainText("build-box · ");
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("desktop-conflict-fields")).toHaveCount(0);
+      // The dialog: only what differs, side by side, in words.
+      await card.getByRole("row").filter({ hasText: "build-box" }).first().getByRole("button").click();
+      const dialog = page.getByRole("dialog").last(), fields = dialog.getByTestId("desktop-conflict-fields");
+      await expect(fields.getByRole("heading")).toHaveCount(3);
+      await expect(fields).toContainText("web · 5174 · http · /");
+      for (const raw of [key, SERVICE.id, "sortOrder", "probe", "{", "null"]) expect(await dialog.innerText()).not.toContain(raw);
+      // Both values of a field are on one line, each in its own half, and a long one is not cut off.
+      const box = await fields.evaluate((element) => ({
+        cut: [...element.querySelectorAll("p")].filter((p) => p.scrollWidth > p.clientWidth + 1).length,
+        rows: [...element.querySelectorAll("section")].map((section) => [...section.querySelectorAll("p")].map((p) => Math.round(p.getBoundingClientRect().top))),
+        beyond: element.scrollWidth - element.clientWidth,
+      }));
+      expect([box.cut, box.beyond, box.rows.every(([mine, theirs]) => mine === theirs)]).toEqual([0, 0, true]);
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `conflict-${lang}-${name}.png`) });
       await page.keyboard.press("Escape");
       // A workspace the server did not name is left out, not shown by its number.
       scopeId = "org-9";

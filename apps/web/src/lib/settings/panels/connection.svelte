@@ -18,7 +18,9 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable from "#lib/components/data-table.svelte";
   import { formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { localeNames } from "#lib/i18n/messages.js";
   import { desktopConnection, signedInToServer, workspaceName, type DesktopStatusView } from "#lib/desktop.js";
+  import { conflictFields } from "#lib/desktop/conflict-fields.js";
   import LocalHostCard from "#lib/desktop/local-host-card.svelte";
   import ServerLinkCard from "#lib/desktop/server-link-card.svelte";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
@@ -38,6 +40,16 @@
     const host = label ?? i18n.t.desktop.conflictHost;
     return local.kind === "widgets" ? `${host} · ${i18n.t.pdmux.card.settings}` : host;
   }
+  const differing = $derived.by(() => {
+    if (!conflict) return [];
+    const { dash, desktop, language, theme, workflows } = i18n.t;
+    return conflictFields(conflict, {
+      name: dash.hosts.label, address: dash.hosts.address, description: dash.hosts.description, tags: dash.hosts.tags, services: dash.hosts.services,
+      repositories: dash.gitRoots.title, order: dash.hosts.sortOrder, state: dash.hosts.state, theme: desktop.preferences.appTheme, themes: theme, language: language.label, languages: localeNames,
+      widgets: dash.widgets, card: desktop.conflictCard, expanded: desktop.conflictExpanded, collapsed: desktop.conflictCollapsed,
+      on: workflows.editor.stateOn, off: workflows.editor.stateOff, none: desktop.conflictNone, deleted: desktop.conflictDeleted,
+    });
+  });
   const columns = $derived([{ key: "key", icon: TypeIcon, label: i18n.t.desktop.item }, { key: "action", icon: ZapIcon, label: i18n.t.desktop.review }]);
   onMount(() => { server = data.status.serverUrl ?? ""; const timer = setInterval(() => { void refresh(); }, 5_000); return () => clearInterval(timer); });
   async function run(action: () => Promise<unknown>): Promise<void> {
@@ -131,10 +143,16 @@
 <Dialog.Root open={Boolean(conflict)} onOpenChange={open => { if (!open) conflict = null; }}>
   <Dialog.Content showCloseButton={false} class="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
     <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={GitCompareIcon} />{i18n.t.desktop.review}</Dialog.Title><Dialog.Description>{conflict ? conflictName(conflict) : ""}</Dialog.Description></Dialog.Header>
-    <div class="grid min-w-0 gap-4 sm:grid-cols-2">
-      <section class="min-w-0"><h2 class="mb-2 text-sm font-medium">{i18n.t.desktop.localValue}</h2><pre class="bg-muted max-h-80 overflow-auto rounded-md p-3 text-xs">{JSON.stringify(conflict?.local.value, null, 2)}</pre></section>
-      <section class="min-w-0"><h2 class="mb-2 text-sm font-medium">{i18n.t.desktop.serverValue}</h2><pre class="bg-muted max-h-80 overflow-auto rounded-md p-3 text-xs">{JSON.stringify(conflict?.server.value, null, 2)}</pre></section>
-    </div>
+    {#if differing.length > 0}
+      <div class="grid min-w-0 gap-3 text-sm" data-testid="desktop-conflict-fields">
+        <div class="grid grid-cols-2 gap-3 border-b pb-2 font-medium"><span>{i18n.t.desktop.localValue}</span><span>{i18n.t.desktop.serverValue}</span></div>
+        {#each differing as field (field.name)}
+          <section class="min-w-0"><h2 class="text-muted-foreground mb-1 text-xs">{field.name}</h2>
+            <div class="grid grid-cols-2 gap-3"><p class="min-w-0 break-words whitespace-pre-line">{field.local}</p><p class="min-w-0 break-words whitespace-pre-line">{field.server}</p></div>
+          </section>
+        {/each}
+      </div>
+    {:else}<p class="text-sm" data-testid="desktop-conflict-same">{i18n.t.desktop.conflictSame}</p>{/if}
     <Dialog.Footer><Button variant="outline" disabled={busy} onclick={() => run(() => resolve("server"))}>{i18n.t.desktop.useServer}</Button><Button disabled={busy} onclick={() => run(() => resolve("local"))}>{i18n.t.desktop.useLocal}</Button></Dialog.Footer>
     <DialogClose />
   </Dialog.Content>
