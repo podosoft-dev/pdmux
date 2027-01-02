@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { verifyDesktopFirstRun } from "./desktop-first-run.mjs";
 import { verifyDesktopNavigation } from "./desktop-navigation.mjs";
+import { verifyPageWindow } from "./desktop-page-window.mjs";
 import { desktopPaths } from "./desktop-package-paths.mjs";
 import { assertNativeSmokeMachine } from "./native-smoke-boundary.mjs";
 import { join, relative, resolve, sep } from "node:path";
@@ -54,6 +55,7 @@ try {
   assert.ok((await window.locator("body").innerText()).length > 30, "Render the local workspace");
   await verifyDesktopFirstRun(window, `${screenshot}.menu.png`, { fresh: !process.argv.includes("--expect-preserved") });
   await verifyDesktopNavigation(window, `${screenshot}.navigation`);
+  await verifyPageWindow(application, window);
   if (process.platform === "win32") {
     assertNoRuntimeConsoles(baselineConsoles);
     // Playwright launches Electron through cmd.exe on Windows. Its process() PID

@@ -9,6 +9,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  screen,
   session,
   shell,
   Tray,
@@ -18,6 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
+import { PAGE_WINDOW_ARGUMENT, PageWindows, besideWindow, movesWithin, signInEnded, signInPageShown } from "./app-windows.js";
 import { userDataDirectory } from "./user-data.js";
 import { BackupService } from "./backup.js";
 import { desktopStartUrl, loadDesktopConfig, type DesktopConfig } from "./config.js";
@@ -95,17 +97,15 @@ function backupService(layout: RuntimeLayout, retention: number): BackupService 
   }, retention);
 }
 
-function secureWindow(appUrl: () => string): BrowserWindow {
+/** The first window, or with `pages` one for a page of its own. */
+function secureWindow(appUrl: () => string, openPage: (path: string) => void, pages?: { size: number }): BrowserWindow {
   const window = new BrowserWindow({
     title: "PDMux",
-    width: 1440,
-    height: 960,
-    minWidth: 900,
-    minHeight: 640,
+    ...(pages ? pageWindowPlace(pages.size) : { width: 1440, height: 960, minWidth: 900, minHeight: 640 }),
     show: false,
     webPreferences: {
       preload: join(moduleDirectory, "preload.cjs"),
-      additionalArguments: stack ? ["--pdmux-local-runtime=1"] : [],
+      additionalArguments: [...(stack ? ["--pdmux-local-runtime=1"] : []), ...(pages ? [PAGE_WINDOW_ARGUMENT] : [])],
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -113,9 +113,15 @@ function secureWindow(appUrl: () => string): BrowserWindow {
       webSecurity: true,
     },
   });
-  guardNavigation(window.webContents, appUrl, (url) => void shell.openExternal(url));
+  guardNavigation(window.webContents, appUrl, { external: (url) => void shell.openExternal(url), page: openPage });
   window.once("ready-to-show", () => window.show());
   return window;
+}
+
+/** ⚠ Not smaller: with 480 or less inside the frame the page takes the layout of a phone, which leads back into the app. */
+function pageWindowPlace(open: number): Electron.BrowserWindowConstructorOptions {
+  const opener = (BrowserWindow.getFocusedWindow() ?? mainWindow)?.getBounds() ?? screen.getPrimaryDisplay().workArea;
+  return { ...besideWindow(opener, screen.getDisplayMatching(opener).workArea, open), minWidth: 640, minHeight: 560 };
 }
 
 function configureRemoteCertificatePin(config: DesktopConfig): void {
@@ -202,6 +208,30 @@ async function initialize(): Promise<void> {
   const backup = backupService(layout, config.mode === "local" ? config.backupRetention : 5);
   let appUrl: string;
   let localProfileId: string | undefined;
+  let computer: string | undefined;
+  /** The host this computer is. While the local agent starts again it does not say so, and the last answer holds. */
+  const thisComputer = (): string | undefined => (computer = localAgent?.status().hostId ?? computer);
+  const openPage = (path: string): void => { thisComputer(); pages.open(path); };
+  const pages: PageWindows<BrowserWindow> = new PageWindows({
+    make: () => secureWindow(() => appUrl, openPage, pages),
+    appUrl: () => appUrl,
+    toFirst: (path) => {
+      const first = mainWindow, target = new URL(path, appUrl).href;
+      if (!first) return;
+      const there = first.webContents.getURL() === target, moves = movesWithin(first.webContents, 1_500);
+      first.show();
+      first.focus();
+      // The page goes there by itself and keeps what it holds, as after a click on a notification.
+      first.webContents.send("pdmux:notifications:open", { id: "", path });
+      // Only the dashboard listens: an account or admin page stays where it is, and is replaced.
+      void moves.then(async (moved) => { if (!moved && !there && !first.isDestroyed()) await first.loadURL(target); })
+        .catch((error: unknown) => logError("Open a page in the first window", error));
+    },
+    failed: (error) => logError("Open a page in its own window", error),
+  });
+  const endConnection = (): void => pages.endConnection(thisComputer());
+  /** Around what takes a while, such as a backup: the server's hosts can be opened until it is over. */
+  const endConnectionAround = async <T>(work: () => Promise<T>): Promise<T> => { endConnection(); try { return await work(); } finally { endConnection(); } };
 
   if (config.mode === "local") {
     try { await stat(layout.databasePath); await backup.create("update"); }
@@ -215,7 +245,7 @@ async function initialize(): Promise<void> {
         follow: () => { appUrl = webUrl; fileTransfers?.setAppUrl(webUrl); },
         signIn: () => authenticateLocal(webUrl, userData),
         resumeServer: () => cloud?.setAppUrl(webUrl),
-        openWindow: () => mainWindow?.loadURL(desktopStartUrl(webUrl, "local")),
+        openWindow: () => { pages.follow(); return mainWindow?.loadURL(desktopStartUrl(webUrl, "local")); },
         startAgent: () => localAgent?.start(),
         reconcileLink: () => reconcileLink(),
       }),
@@ -247,9 +277,9 @@ async function initialize(): Promise<void> {
     configureRemoteCertificatePin(config);
   }
 
-  const window = secureWindow(() => appUrl);
+  const window = secureWindow(() => appUrl, openPage);
   mainWindow = window;
-  const allowed = appPermission(window.webContents, () => Boolean(stack), () => appUrl);
+  const allowed = appPermission((contents) => contents === window.webContents || pages.has(contents), () => Boolean(stack), () => appUrl);
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => allowed(contents, permission, details));
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details)));
   fileTransfers = new DesktopFileTransfers(window, session.defaultSession, appUrl, userData);
@@ -270,13 +300,18 @@ async function initialize(): Promise<void> {
         return cloud.serverRequest(method, path, body);
       },
     });
-    cloud = new CloudConnection(window, stack, appUrl, userData, localProfileId, () => backup.create("manual"), config.mode === "local" ? config.serverUrl : config.url, {
+    cloud = new CloudConnection(window, stack, appUrl, userData, localProfileId, () => endConnectionAround(() => backup.create("manual")), config.mode === "local" ? config.serverUrl : config.url, {
       connected: () => reconcileLink("connected"),
-      beforeSessionEnds: async () => { clearTimeout(linkTimer); await serverLink?.release().catch(() => logError("Remove the server link", "DESKTOP_LINK_FAILED")); },
+      beforeSessionEnds: () => endConnectionAround(async () => { clearTimeout(linkTimer); await serverLink?.release().catch(() => logError("Remove the server link", "DESKTOP_LINK_FAILED")); }),
       // The link stays (server-link.ts `sessionEnded`): only the status changes.
-      sessionEnded: () => { clearTimeout(linkTimer); void serverLink?.sessionEnded().catch(() => logError("Reconcile the server link", "DESKTOP_LINK_FAILED")); },
+      sessionEnded: () => { endConnection(); clearTimeout(linkTimer); void serverLink?.sessionEnded().catch(() => logError("Reconcile the server link", "DESKTOP_LINK_FAILED")); },
     });
     await cloud.initialize();
+    setInterval(() => {
+      if (pages.size === 0) return;
+      // No answer while the runtime starts again: the next one tells.
+      runtime.localRequest("/desktop/status").then(async (response) => { if (signInEnded(await response.json())) endConnection(); }).catch(() => undefined);
+    }, 5_000);
     // A saved session reconnects on its own and reconciles then. This covers a desktop that starts
     // signed out (an installed link is left alone and the status says it is still reachable) and an
     // app update (a new bundled agent).
@@ -288,6 +323,14 @@ async function initialize(): Promise<void> {
     event.preventDefault();
     mainWindow?.hide();
   });
+  if (!stack) {
+    // A remote server's sign-in is the page's own, and the next person signs in on the same one.
+    const signedOut = (_event: unknown, url: string): void => { if (signInPageShown(url)) pages.closeAll(); };
+    window.webContents.on("did-navigate", signedOut);
+    window.webContents.on("did-navigate-in-page", signedOut);
+  }
+  // Without close-to-tray the app ends with its first window, and not with the last of the others.
+  window.once("closed", () => pages.closeAll());
 
   const updateBackup = config.mode === "local"
     ? backup
@@ -310,12 +353,13 @@ async function initialize(): Promise<void> {
     quitting = true;
     await stopRuntime();
   }, updateWindow);
-  const requireSender = (event: Electron.IpcMainInvokeEvent): void => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || new URL(event.senderFrame.url).origin !== new URL(appUrl).origin) throw new Error("Desktop origin required");
+  const requireSender = (event: Electron.IpcMainInvokeEvent, own = event.sender === window.webContents): void => {
+    if (!own || event.senderFrame !== event.sender.mainFrame || new URL(event.senderFrame.url).origin !== new URL(appUrl).origin) throw new Error("Desktop origin required");
   };
   if (stack) {
     const preferences = new TerminalPreferencesFile(join(userData, "terminal-preferences.json"));
-    ipcMain.handle("pdmux:preferences:read", event => { requireSender(event); return preferences.read(); });
+    // All that a page in a window of its own may ask for: its terminal looks as in the first window.
+    ipcMain.handle("pdmux:preferences:read", event => { requireSender(event, event.sender === window.webContents || pages.has(event.sender)); return preferences.read(); });
     ipcMain.handle("pdmux:preferences:save", (event, value: unknown) => { requireSender(event); return preferences.save(value); });
     ipcMain.handle("pdmux:desktop:action", async (event, action: unknown) => {
       requireSender(event);

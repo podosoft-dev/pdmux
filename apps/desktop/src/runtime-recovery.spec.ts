@@ -78,7 +78,7 @@ describe("[TC-PDDESKTOP-087] the window's rules follow the address of the restar
     let navigate!: (event: { preventDefault(): void }, url: string) => void;
     const external: string[] = [];
     const contents: GuardedContents = { setWindowOpenHandler: () => undefined, on: (_event, listener) => { navigate = listener; } };
-    guardNavigation(contents, () => appUrl, (url) => external.push(url));
+    guardNavigation(contents, () => appUrl, { external: (url) => external.push(url), page: () => undefined });
     const allowed = (url: string): boolean => { let prevented = false; navigate({ preventDefault: () => { prevented = true; } }, url); return !prevented; };
     expect([allowed(`${FIRST}/hosts`), allowed(`${SECOND}/hosts`)]).toEqual([true, false]);
     appUrl = SECOND;
@@ -89,12 +89,12 @@ describe("[TC-PDDESKTOP-087] the window's rules follow the address of the restar
 
   it("permissions", () => {
     let appUrl = FIRST;
-    const own = {};
-    const may = appPermission(own, () => true, () => appUrl);
+    const own = {}, page = {};
+    const may = appPermission((contents) => contents === own || contents === page, () => true, () => appUrl);
     const asks = (permission: string, url: string, contents: unknown = own): boolean => may(contents, permission, { isMainFrame: true, requestingUrl: `${url}/` });
     appUrl = SECOND;
     for (const permission of ["local-fonts", "clipboard-sanitized-write"]) {
-      expect([asks(permission, FIRST), asks(permission, SECOND), asks(permission, SECOND, {})]).toEqual([false, true, false]);
+      expect([asks(permission, FIRST), asks(permission, SECOND), asks(permission, SECOND, page), asks(permission, SECOND, {})]).toEqual([false, true, true, false]);
     }
     expect(asks("media", SECOND)).toBe(false);
   });

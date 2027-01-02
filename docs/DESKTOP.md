@@ -141,6 +141,24 @@ more, and a dialog says how the runtime ended last and offers **Try again** or *
 the tray, and until it is answered nothing starts the runtime, the local agent included. Quitting also ends a start or a database migration under way, and nothing starts
 after it.
 
+### A terminal or a repository in a window of its own
+
+**Open in a new window** of a pane, a session, a workflow session or the Git panel opens a second window of the
+app (`apps/desktop/src/app-windows.ts`). Only the two pages made for it get one, `/terminal` and `/git/<host>/<repository>`.
+Every other address of the app gets none, because the same address also serves the API and files of a host. HTTPS
+addresses outside the app open in the browser, and no link leads a window to another address.
+
+Such a window has the first one's guards and may write the clipboard, list the installed fonts and read the terminal
+settings. Signing in, settings, notices and file transfers belong to the first window: a page here that leads to another
+page of the app opens it there, and its own window closes. It uses the terminal settings of the moment it was opened.
+
+It moves with a runtime that was started again. Signing out, a sign-in the server ended, and choosing another account or
+workspace close the windows about hosts of the server; those about this computer stay. Only the local API hears of a
+sign-in the server ended, so the app asks it every 5 seconds while such a window is open. In remote mode every
+host is the server's, and the windows close when the first one shows the sign-in page. Closing a window ends its
+connection and not its session, and closing the first window to the tray leaves the others open. Without `closeToTray`
+they close with it.
+
 ### Before and after sign-in
 
 What the app shows follows one question: is it signed in to its server? `GET /desktop/status` answers it

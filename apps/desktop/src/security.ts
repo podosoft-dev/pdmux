@@ -45,35 +45,67 @@ export function isAllowedExternalUrl(target: string, appUrl: string): boolean {
   }
 }
 
+export interface OwnPage {
+  /** Path and query, without an address: the app's own may change. */
+  path: string;
+  /** The computer the page is about. */
+  hostId: string;
+}
+
+const REPOSITORY = /^\/git\/([^/]+)\/[^/]+$/;
+
+/**
+ * The app's pages that are made for a window of their own: one terminal, one repository. ⚠ NOTHING ELSE THE
+ * APP SERVES IS ONE. Its address also serves the API and files of a host, and what a window of the app
+ * shows runs with the app's own rights.
+ */
+export function ownPage(target: string, appUrl: string): OwnPage | null {
+  if (!isAllowedAppNavigation(target, appUrl)) return null;
+  const url = new URL(target);
+  const hostId = url.pathname === "/terminal" ? url.searchParams.get("host") : REPOSITORY.exec(url.pathname)?.[1];
+  return hostId ? { path: url.pathname + url.search, hostId } : null;
+}
+
 /** The part of Electron's `WebContents` the guards below use. */
 export interface GuardedContents {
   setWindowOpenHandler(handler: (details: { url: string }) => { action: "deny" }): void;
   on(event: "will-navigate", listener: (event: { preventDefault(): void }, url: string) => void): unknown;
 }
 
+/** Where a guarded window's links may lead besides its own address. */
+export interface GuardedOpens {
+  /** An HTTPS address outside the app, for the browser. */
+  external: (url: string) => void;
+  /** A page of the app, for a window of its own. */
+  page: (path: string) => void;
+}
+
 /**
- * Keeps the window on the app's own address and hands HTTPS links to the browser.
+ * Keeps the window on the app's own address, hands HTTPS links to the browser, and has the app make the
+ * windows a page asks for: one Electron made for the page would take over what the opener may do.
  *
  * ⚠ `appUrl` IS ASKED EACH TIME. A local runtime that was started again has another address; guards made
  * with the first one refused every navigation inside the app from then on.
  */
-export function guardNavigation(contents: GuardedContents, appUrl: () => string, openExternal: (url: string) => void): void {
+export function guardNavigation(contents: GuardedContents, appUrl: () => string, opens: GuardedOpens): void {
   contents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedExternalUrl(url, appUrl())) openExternal(url);
+    const page = ownPage(url, appUrl());
+    if (page) opens.page(page.path);
+    else if (isAllowedExternalUrl(url, appUrl())) opens.external(url);
     return { action: "deny" };
   });
   contents.on("will-navigate", (event, url) => {
     if (isAllowedAppNavigation(url, appUrl())) return;
     event.preventDefault();
-    if (isAllowedExternalUrl(url, appUrl())) openExternal(url);
+    if (isAllowedExternalUrl(url, appUrl())) opens.external(url);
   });
 }
 
-/** Whether the app's own window may use a permission, at the address the app has when it asks. */
-export function appPermission(own: unknown, local: () => boolean, appUrl: () => string) {
+/** Whether a window of the app may use a permission, at the address the app has when it asks. */
+export function appPermission(own: (contents: unknown) => boolean, local: () => boolean, appUrl: () => string) {
   return (contents: unknown, permission: string, details: { isMainFrame: boolean; requestingUrl?: string }): boolean =>
-    isAllowedFontPermission(permission, local(), contents === own, details.isMainFrame, details.requestingUrl, appUrl()) ||
-    isAllowedClipboardWrite(permission, contents === own, details.isMainFrame, details.requestingUrl, appUrl());
+    isAllowedFontPermission(permission, local(), own(contents), details.isMainFrame, details.requestingUrl, appUrl()) ||
+    isAllowedClipboardWrite(permission, own(contents), details.isMainFrame, details.requestingUrl, appUrl());
 }
 
 export function certificateMatches(
