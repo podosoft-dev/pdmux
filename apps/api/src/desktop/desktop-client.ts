@@ -235,7 +235,13 @@ export class DesktopClient {
       user: signedIn && this.cloudUser?.connection === this.state.selected ? this.cloudUser.user : null,
       serverUrl: account?.url ?? null, userId: account?.userId ?? null, scopeId: account?.scopeId ?? null,
       organizations: account?.organizations ?? [], lastSync: this.lastSync, notShared: signedIn && this.notShared, workspaceLeft: this.workspaceLeft, error: this.error,
-      conflicts: (account?.conflicts ?? []).filter(conflict => conflict.local.kind !== "layout") };
+      conflicts: (account?.conflicts ?? []).filter(conflict => conflict.local.kind !== "layout").map(conflict => ({ ...conflict, label: this.hostLabel(conflict) })) };
+  }
+  /** The name of the host a conflict is about: a screen says that, never the key. */
+  private hostLabel({ key, local, server }: SyncConflict): string | undefined {
+    const host = this.state.accounts[this.state.selected]?.bases[key.replace(/^widgets:/, "")]?.record.value;
+    const label = local.value?.label ?? server.value?.label ?? host?.label;
+    return typeof label === "string" ? label : undefined;
   }
   private async save(userId = this.session?.user.id): Promise<void> {
     if (userId) await this.store.save({ userId, state: JSON.parse(JSON.stringify(this.state)) as Record<string, unknown> });

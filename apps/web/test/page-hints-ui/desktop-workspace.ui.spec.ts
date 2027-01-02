@@ -108,3 +108,44 @@ test("[TC-PDDESKTOP-105] the failure is no longer said once the app reached the 
   await expect(page.locator("#desktop-workspace")).toHaveText(ORGANIZATION.name, { timeout: 15_000 });
   await expect(alert).toHaveCount(0);
 });
+
+for (const lang of LANGS) {
+  for (const [name, width, theme] of [["wide", 1440, "light"], ["phone", 390, "dark"]] as const) {
+    test(`[TC-PDDESKTOP-114] the connection is told in names and in the page's own time, never in ids (${lang}, ${name})`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const said = words(lang);
+      const key = "host:0f0e0d0c-1111-4222-8333-444455556666:9a9b9c9d-1111-4222-8333-444455556666";
+      const change = (kind: string, value: Record<string, unknown>) => ({ key: kind, kind, origin: "personal", value, base: null });
+      const conflicts = [
+        { key, label: "build-box", local: change("host", { label: "build-box" }), server: change("host", { label: "build-box-2" }), serverHash: "1" },
+        { key: `widgets:${key}`, label: "build-box", local: change("widgets", { hostKey: key }), server: change("widgets", { hostKey: key }), serverHash: "2" },
+        { key: "appearance", local: change("appearance", { theme: "dark" }), server: change("appearance", { theme: "light" }), serverHash: "3" },
+      ];
+      let scopeId = "personal:0a0b0c0d";
+      const lastSync = "2027-01-02T09:44:45.093Z";
+      await serve(page);
+      await page.route("**/api/desktop/status", (route) => route.fulfill({ json: {
+        local: true, signedIn: true, connected: true, bridgeConnected: true, serverUrl: "https://server.example.test", userId: "0a0b0c0d", scopeId, organizations: [ORGANIZATION], lastSync, error: null, conflicts,
+      } }));
+      await page.route("**/api/desktop/agents", (route) => route.fulfill({ json: { version: "0.1.0", artifacts: [] } }));
+      await page.goto(`/?part=settings&tab=connection&desktop&lang=${lang}${theme === "dark" ? "&dark" : ""}`);
+      const card = page.getByTestId("desktop-connection");
+      await expect(card).toContainText(`https://server.example.test · ${said.personal!}`);
+      const shown = await page.evaluate(([value, locale]) => new Date(value!).toLocaleString(locale), [lastSync, lang]);
+      await expect(card).toContainText(`${said.lastSync!}: ${shown}`);
+      await expect(card.getByRole("row").filter({ hasText: "build-box" })).toHaveCount(2);
+      await expect(card.getByRole("row").filter({ hasText: said.conflictAppearance! })).toHaveCount(1);
+      for (const raw of ["personal:", "0a0b0c0d", "host:", "widgets:", lastSync]) expect(await card.innerText()).not.toContain(raw);
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `connection-names-${lang}-${name}.png`) });
+      await card.getByRole("row").filter({ hasText: "build-box" }).last().getByRole("button").click();
+      await expect(page.getByRole("dialog").last()).toContainText("build-box · ");
+      await page.keyboard.press("Escape");
+      // A workspace the server did not name is left out, not shown by its number.
+      scopeId = "org-9";
+      await expect(card).not.toContainText(`https://server.example.test · ${said.personal!}`, { timeout: 15_000 });
+      expect(await card.innerText()).not.toContain("org-9");
+      scopeId = ORGANIZATION.id;
+      await expect(card).toContainText(`https://server.example.test · ${ORGANIZATION.name}`, { timeout: 15_000 });
+    });
+  }
+}

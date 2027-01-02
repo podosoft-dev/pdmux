@@ -1744,6 +1744,8 @@
     "reconnecting": "Reconnecting",
     "localOnly": "Local mode",
     "lastSync": "Last synchronized",
+    "conflictAppearance": "App theme and language",
+    "conflictHost": "Host",
     "serverUrl": "Server URL",
     "signIn": "Sign in with browser",
     "signOut": "Disconnect server",
